@@ -99,12 +99,11 @@ export function VolumeProfileOverlay({ chart, series, bars, step, symbol, scope,
         }}>
           {profileModeOptions.map(([value, label]) => <option key={value} value={value}>{label}</option>)}
         </select>
-        {mode === 'visible' && <>
+        {mode === 'visible' && (
           <select aria-label="Follow Mode anchor" value={follow} onChange={event => onChangePreferences({ follow: event.target.value === 'price' ? 'price' : 'camera' })}>
             <option value="camera">Follow Camera</option><option value="price">Follow Last Price</option>
           </select>
-          <span className="volume-profile-box-size" title={`Box Size ${lookbackMinutes} min`}>Box Size {lookbackMinutes} min</span>
-        </>}
+        )}
         <label className="volume-profile-side">{verticalLine ? 'Calculation side' : 'Histogram placement'}
           <select aria-label={verticalLine ? 'Volume profile calculation side' : 'Volume profile side'}
             title={verticalLine ? 'Side of the line to calculate' : undefined}
@@ -120,12 +119,13 @@ export function VolumeProfileOverlay({ chart, series, bars, step, symbol, scope,
           onClick={() => { if (!picking) onStartDrawing(); setDrawing(picking ? null : drawingKey) }}>
           {picking ? 'Cancel' : verticalLine ? 'Place line' : 'Draw range'}
         </button>}
-        <span className="volume-profile-poc" title={poc ? `POC ${((poc.low + poc.high) / 2).toFixed(precision)}` : undefined}>{poc && `POC ${((poc.low + poc.high) / 2).toFixed(precision)}`}</span>
         {range && onArmProfile && <button type="button" onClick={() => onArmProfile(mode === 'visible' ? undefined : range)}>Arm alert</button>}
-      </div>
-      <div className="volume-profile-status-row">
-        <span role="status" title={status ?? undefined}>{status}</span>
-        {current?.incomplete && !current.loading && <button type="button" onClick={retry}>Retry</button>}
+        <div className="volume-profile-readout">
+          {mode === 'visible' && <span className="volume-profile-box-size" title={`Box Size ${lookbackMinutes} min`}>Box Size {lookbackMinutes} min</span>}
+          {poc && <span className="volume-profile-poc" title={`POC ${((poc.low + poc.high) / 2).toFixed(precision)}`}>POC {((poc.low + poc.high) / 2).toFixed(precision)}</span>}
+          {current?.incomplete && !current.loading && <button type="button" onClick={retry}>Retry</button>}
+          <span role="status" title={status ?? undefined}>{status}</span>
+        </div>
       </div>
     </div>
     {picking && mode === 'fixed' && <FixedProfilePicker chart={chart} series={series} bars={bars} step={step} onCancel={() => setDrawing(null)}
