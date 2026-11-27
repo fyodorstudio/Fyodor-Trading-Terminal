@@ -349,6 +349,8 @@ Open **Replay** in the bottom dock. Drag the playhead to a completed candle or
 press **⌖** and click a completed candle to mark the start on the chart. Press
 **Play** to start from there. Set **Jump by** to change how many candles the
 arrow buttons and keyboard arrows step. A jump pauses at the destination.
+Press **Space** with the chart focused to play or pause. Replay shows Inspector
+icons through the playhead, and drawing tools work on the replay chart.
 With no selection, **Play** starts near the end of
 the loaded history. Use **Load earlier
 candles** to extend the timeline and **Return to live** to leave replay. Use the

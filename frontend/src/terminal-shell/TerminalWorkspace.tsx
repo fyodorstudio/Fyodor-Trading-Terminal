@@ -124,14 +124,14 @@ function TerminalWorkspaceContent() {
   const ledgerCurrencies = chartEventCurrencies(activeSymbol)
   const ledgerSupported = ledgerCurrencies.length === 2
   const openLedgerDetail = useCallback(() => { openDetail() }, [openDetail])
-  const pickerScope = !replaying && !replay.picking && (ledgerSupported || detailOpen) && (bottomDockWindow === 'ledger' || detailOpen) && bars.length && brokerClockProfile(brokerId) && !activeDrawingTool && !wildcards.placing && !wildcards.editor
+  const pickerScope = !replay.picking && (ledgerSupported || detailOpen) && (bottomDockWindow === 'ledger' || detailOpen) && replay.bars.length && brokerClockProfile(brokerId) && !activeDrawingTool && !wildcards.placing && !wildcards.editor
     ? `${brokerId}:${activeSymbol}:${timeframe}` : null
   const wildcardIconsVisible = eventIconMode === 'wildcards' || eventIconMode === 'all'
   const renderChartWithLedger = useCallback((chartApi: IChartApi, seriesApi: ISeriesApi<'Candlestick', Time>) => <>
-    {renderChartOverlay?.(chartApi, seriesApi)}
-    <LedgerCandlePicker chartApi={chartApi} bars={bars} />
-    <WildcardChartLayer chartApi={chartApi} seriesApi={seriesApi} bars={bars} step={timeframeToSeconds(timeframe)} visible={wildcardIconsVisible} context={`${brokerId}:${activeSymbol}:${timeframe}`} />
-  </>, [renderChartOverlay, bars, timeframe, wildcardIconsVisible, brokerId, activeSymbol])
+    {renderChartOverlay?.(chartApi, seriesApi, replay.end === null ? undefined : { bars: replay.bars, end: replay.end, pause: pauseReplay })}
+    <LedgerCandlePicker chartApi={chartApi} bars={replay.bars} />
+    <WildcardChartLayer chartApi={chartApi} seriesApi={seriesApi} bars={replay.bars} step={timeframeToSeconds(timeframe)} visible={wildcardIconsVisible} context={`${brokerId}:${activeSymbol}:${timeframe}`} />
+  </>, [renderChartOverlay, replay.bars, replay.end, pauseReplay, timeframe, wildcardIconsVisible, brokerId, activeSymbol])
   const closeRsiSettings = useCallback(() => setRsiSettingsOpen(false), [setRsiSettingsOpen])
   const closeAtrSettings = useCallback(() => setAtrSettingsOpen(false), [setAtrSettingsOpen])
   const closeMarketStructureSettings = useCallback(() => setMarketStructureSettingsOpen(false), [setMarketStructureSettingsOpen])
@@ -234,7 +234,9 @@ function TerminalWorkspaceContent() {
                   bars={replay.bars}
                   replayEnd={replay.end}
                   replaySeekRevision={replay.seekRevision}
+                  replayFocusRevision={replay.focusRevision}
                   onReplayStep={replaying && !replay.picking ? replay.stepBy : undefined}
+                  onReplayTogglePlay={replaying && !replay.picking ? replay.togglePlay : undefined}
                   replayAnchor={replay.picking || replay.anchor !== null ? {
                     anchor: replay.anchor, onPick: replay.picking ? replay.pickAnchor : undefined, onCancel: replay.cancelPicking,
                   } : undefined}
@@ -280,7 +282,7 @@ function TerminalWorkspaceContent() {
                   onSelectMacroMetric={selectMacroSeries}
                   onInspectMacroRelease={inspectMacroRelease}
                   refocusRequest={refocusRequest}
-                  activeDrawingTool={replaying || replay.picking ? null : activeDrawingTool}
+                  activeDrawingTool={replay.picking ? null : activeDrawingTool}
                   drawings={drawings}
                   selectedDrawingId={selectedDrawingId}
                   onSelectDrawing={setSelectedDrawingId}
@@ -297,14 +299,14 @@ function TerminalWorkspaceContent() {
                   hasOlderData={!marketData.chartHistoryComplete}
                   isLoadingOlderData={marketData.chartHistoryLoading}
                   onRequestOlderData={marketData.requestOlderBars}
-                  renderChartOverlay={replaying || replay.picking ? undefined : renderChartWithLedger}
+                  renderChartOverlay={replay.picking ? undefined : renderChartWithLedger}
                 />
               </MarketChartErrorBoundary>
               <MarketDataNotice status={marketData.chartStatus} symbol={activeSymbol} timeframe={timeframe} error={marketData.chartError} />
               {marketData.chartStatus === 'live' && marketData.chartHistoryLoading && (
                 <CandleHistoryLoadingNotice symbol={activeSymbol} timeframe={timeframe} />
               )}
-              {drawingToolbarVisible && !replaying && (
+              {drawingToolbarVisible && (
                 <FloatingDrawingToolbar
                 key={activeSymbol}
                 symbol={activeSymbol}

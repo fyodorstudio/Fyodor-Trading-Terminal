@@ -54,7 +54,9 @@ type MarketCandlestickChartProps = {
   bars: OhlcBar[]
   replayEnd?: number | null
   replaySeekRevision?: number | null
+  replayFocusRevision?: number | null
   onReplayStep?: (direction: -1 | 1) => void
+  onReplayTogglePlay?: () => void
   replayAnchor?: ReplayAnchorSelection
   fitContentKey: string
   precision: number
@@ -110,7 +112,9 @@ function MarketCandlestickChartComponent({
   bars,
   replayEnd,
   replaySeekRevision = null,
+  replayFocusRevision = replaySeekRevision,
   onReplayStep,
+  onReplayTogglePlay,
   replayAnchor,
   fitContentKey,
   precision,
@@ -167,6 +171,7 @@ function MarketCandlestickChartComponent({
   const seriesRef = useRef<ISeriesApi<'Candlestick', Time> | null>(null)
   const dailyCloseSeriesRef = useRef<ISeriesApi<'Line', Time> | null>(null)
   const lastReplaySeek = useRef<number | null>(null)
+  const lastReplayFocus = useRef<number | null>(null)
   const axisYearRef = useRef<HTMLSpanElement>(null)
   const axisClockRef = useRef({ clock, timeDisplay })
   const sessionBreaksRef = useRef<ReturnType<typeof createSessionBreaks> | null>(null)
@@ -467,7 +472,9 @@ function MarketCandlestickChartComponent({
     const prevBars = prevBarsRef.current
     const replaySeeked = lastReplaySeek.current !== replaySeekRevision
     lastReplaySeek.current = replaySeekRevision
-    if (replaySeeked) {
+    const replayRefocused = lastReplayFocus.current !== replayFocusRevision
+    lastReplayFocus.current = replayFocusRevision
+    if (replayRefocused) {
       liveFollowingRef.current = true
       dateWindowRef.current = null
       pendingWindowRef.current = false
@@ -539,7 +546,7 @@ function MarketCandlestickChartComponent({
         const to = bars.length - 1 + 8
         setLogicalRange({ from: Math.max(0, to - span), to })
       }
-      if (replaySeeked) {
+      if (replayRefocused) {
         const span = previousRange ? previousRange.to - previousRange.from : Math.min(120, bars.length + 7)
         const to = bars.length - 1 + 8
         chart.priceScale('right').applyOptions({ autoScale: true })
@@ -555,6 +562,7 @@ function MarketCandlestickChartComponent({
         pendingWindowRef.current = (dateWindowRef.current ?? window).from < bars[0].time - step / 2
         setMissingViewportHistory(pendingWindowRef.current)
       }
+      else if (replaySeeked && !replayRefocused && previousRange) setLogicalRange(previousRange)
       // The hidden horizon is the library's last point. Follow new live or
       // replay candles while the latest candle is in view and the user has not panned.
       if (!replaySeeked && liveFollowingRef.current && !isNewKey && !replaced && bars.length === prevBars.length + 1 && previousRange &&
@@ -567,7 +575,7 @@ function MarketCandlestickChartComponent({
       applyingDataRef.current = false
       updateAxisYear(readLogicalRange())
     }
-  }, [bars, hasDailyCloseHistory, fitContentKey, symbol, onDataApplied, precision, timeframe, clock.brokerId, readLogicalRange, setLogicalRange, replaySeekRevision, updateAxisYear])
+  }, [bars, hasDailyCloseHistory, fitContentKey, symbol, onDataApplied, precision, timeframe, clock.brokerId, readLogicalRange, setLogicalRange, replaySeekRevision, replayFocusRevision, updateAxisYear])
 
   useLayoutEffect(() => {
     const chart = chartRef.current
@@ -819,6 +827,11 @@ function MarketCandlestickChartComponent({
         onKeyDown={event => {
           if (!onReplayStep || event.defaultPrevented || event.altKey || event.ctrlKey || event.metaKey || event.shiftKey
             || (event.target as HTMLElement).closest('input, select, textarea, button, [contenteditable="true"]')) return
+          if (event.key === ' ') {
+            event.preventDefault()
+            if (!event.repeat) onReplayTogglePlay?.()
+            return
+          }
           if (event.key !== 'ArrowLeft' && event.key !== 'ArrowRight') return
           event.preventDefault()
           onReplayStep(event.key === 'ArrowLeft' ? -1 : 1)

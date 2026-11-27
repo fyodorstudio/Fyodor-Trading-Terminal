@@ -130,8 +130,8 @@ export function VolumeProfilePreloadControls({ symbol, connected, brokerOffset, 
       {job.available_symbols != null && job.completed_symbols > 0 && <> · {job.available_symbols} with cached ticks</>}
       {job.message && <> · {job.message}</>}
     </p>}
-    {firstCandle !== undefined && <p>{symbol} cached from {dateLabel(firstCandle)}.</p>}
-    {!!job?.incomplete_symbols.length && <p>Cached with history gaps for {job.incomplete_symbols.join(', ')}.</p>}
+    {firstCandle !== undefined && <p>{symbol} cached from {dateLabel(firstCandle)} (earliest ticks found).</p>}
+    {!!job?.incomplete_symbols.length && <p>Cached with history gaps for {job.incomplete_symbols.join(', ')}. Some dates may have no broker ticks.</p>}
     {!!job?.unavailable_symbols?.length && <p>Tick history unavailable for {job.unavailable_symbols.join(', ')}.</p>}
     {exactTicks === false && <p>Restart the MT5 bridge to enable exact tick preload.</p>}
     {exactTicks === true && !symbolCount && <p>Restart the MT5 bridge to view the full preload list.</p>}

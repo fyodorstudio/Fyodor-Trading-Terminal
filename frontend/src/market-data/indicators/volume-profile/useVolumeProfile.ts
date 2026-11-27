@@ -7,7 +7,7 @@ type HistoryFrame = {
   digits: number | null; levels: [number, number][]; source_generation: number
   done: boolean; incomplete: boolean; checked: number; total: number
 }
-type Reading = { key: string; scope: string; to: number; profile: TickProfile | null; loading: boolean; incomplete: boolean; checked: number; total: number }
+type Reading = { key: string; scope: string; to: number; profile: TickProfile | null; loading: boolean; incomplete: boolean; failed: boolean; checked: number; total: number }
 const secondsPerDay = 86_400
 
 async function readHistory(query: URLSearchParams, signal: AbortSignal, onFrame: (frame: HistoryFrame) => void) {
@@ -73,6 +73,7 @@ export function useVolumeProfile(symbol: string, scope: string, generation: numb
       const next: Reading = {
         key, scope, to: requestedEnd, profile: digits === undefined ? null : buildTickProfile(levels, digits),
         loading: historyLoading || liveLoading,
+        failed: historyFailed || liveFailed,
         incomplete: historyFailed || liveFailed || Boolean(history?.incomplete) || differentPrecision || (!!live && live.missing_minutes !== 0),
         checked: history?.checked ?? 0, total: history?.total ?? 0,
       }

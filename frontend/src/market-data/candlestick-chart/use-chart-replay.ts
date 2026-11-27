@@ -4,7 +4,7 @@ import type { OhlcBar } from '../contracts/OhlcBar'
 const initialLookback = 100
 export const replaySpeeds = [0.25, 0.50, 0.75, 1, 1.25, 1.50, 1.75, 2] as const
 type ReplaySpeed = typeof replaySpeeds[number]
-type ReplayPosition = { scope: string; time: number; playing: boolean; seekRevision: number; anchor?: number }
+type ReplayPosition = { scope: string; time: number; playing: boolean; seekRevision: number; focusRevision: number; anchor?: number }
 
 export function useChartReplay(open: boolean, scope: string, source: OhlcBar[], step: number, offset: number) {
   const [position, setPosition] = useState<ReplayPosition | null>(null)
@@ -49,11 +49,12 @@ export function useChartReplay(open: boolean, scope: string, source: OhlcBar[], 
 
   const cancelPicking = useCallback(() => setPickerScope(null), [])
 
-  function setIndex(target: number, play = false) {
+  function setIndex(target: number, play = false, focus = true) {
     if (latest < 0) return
     const at = Math.max(0, Math.min(latest, target))
     setPosition(current => ({ scope, time: source[at].time, playing: play && at < latest,
-      anchor: current?.scope === scope ? current.anchor : undefined, seekRevision: (current?.seekRevision ?? 0) + 1 }))
+      anchor: current?.scope === scope ? current.anchor : undefined, seekRevision: (current?.seekRevision ?? 0) + 1,
+      focusRevision: (current?.focusRevision ?? 0) + Number(focus || !current) }))
   }
 
   const pickAnchor = useCallback((time: number) => {
@@ -61,15 +62,17 @@ export function useChartReplay(open: boolean, scope: string, source: OhlcBar[], 
     const candle = source[findCandle(source, time, latest)]
     if (candle.time !== time || candle.closeOnly) return false
     cancelPicking()
-    setPosition(current => ({ scope, time, anchor: time, playing: false, seekRevision: (current?.seekRevision ?? 0) + 1 }))
+    setPosition(current => ({ scope, time, anchor: time, playing: false, seekRevision: (current?.seekRevision ?? 0) + 1,
+      focusRevision: (current?.focusRevision ?? 0) + 1 }))
     return true
   }, [picking, latest, source, scope, cancelPicking])
 
   return {
     bars, end, seekRevision: cursor?.seekRevision ?? null, index, latest, playing, speed, setSpeed, pause,
+    focusRevision: cursor?.focusRevision ?? null,
     anchor, picking, pickAnchor, cancelPicking, jump,
     setJump(value: number) { if (Number.isSafeInteger(value) && value > 0) setJump(value) },
-    stepBy(direction: -1 | 1) { cancelPicking(); setIndex(index + direction * jump) },
+    stepBy(direction: -1 | 1) { cancelPicking(); setIndex(index + direction * jump, false, false) },
     startPicking() { pause(); setPickerScope(scope) },
     seek(target: number) { cancelPicking(); setIndex(target) },
     togglePlay() {

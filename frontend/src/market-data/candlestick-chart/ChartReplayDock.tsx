@@ -20,6 +20,12 @@ export function ChartReplayDock({ source, replay, historyLoading, hasEarlier, lo
   return <section className="chart-replay" aria-label="Chart replay" onKeyDown={event => {
     if (replay.end === null || replay.picking || event.defaultPrevented || event.altKey || event.ctrlKey || event.metaKey || event.shiftKey
       || (event.target as HTMLElement).closest('input, select, textarea, [contenteditable="true"]')) return
+    if (event.key === ' ') {
+      if ((event.target as HTMLElement).closest('button')) return
+      event.preventDefault()
+      if (!event.repeat) replay.togglePlay()
+      return
+    }
     if (event.key !== 'ArrowLeft' && event.key !== 'ArrowRight') return
     event.preventDefault()
     replay.stepBy(event.key === 'ArrowLeft' ? -1 : 1)

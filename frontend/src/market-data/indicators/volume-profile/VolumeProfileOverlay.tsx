@@ -84,7 +84,8 @@ export function VolumeProfileOverlay({ chart, series, bars, step, symbol, scope,
     : mode === 'fixed' && !fixed ? 'Draw a range to start.'
     : verticalLine && cutoff === null ? 'Place a line to set the boundary.'
     : !range ? verticalLine ? 'No candles on this side of the line.' : 'No visible candles.'
-    : current?.incomplete && !current.loading ? 'Tick history may be incomplete.'
+    : current?.failed && !current.loading ? 'Could not finish loading tick history.'
+    : current?.incomplete && !current.loading ? profile ? 'Partial profile · tick history has gaps.' : 'No exact ticks available for this range.'
     : !current || current.loading ? (current?.total ? `Tick history · ${current.checked}/${current.total} days checked`
       : `${profile ? 'Updating' : 'Reading'} tick history…`)
     : !profile ? 'No ticks in this range.' : null

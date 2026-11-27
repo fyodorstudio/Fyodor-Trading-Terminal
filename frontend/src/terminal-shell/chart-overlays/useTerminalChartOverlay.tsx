@@ -17,14 +17,17 @@ export function useTerminalChartOverlay({ arrows, selectedArrowId, draftPlan, on
     timeframe: ChartTimeframe;
     symbol: string; inspectorIconsVisible: boolean; priceAlerts: PriceAlert[]; selectedAlertId: string | null;
     onAlertPriceChange: (id: string, price: number) => void; onAlertDragChange: (id: string | null) => void; onDeleteAlert: (id: string) => void }) {
-  return useCallback((chartApi: IChartApi, seriesApi: ISeriesApi<'Candlestick', Time>) => <>
+  return useCallback((chartApi: IChartApi, seriesApi: ISeriesApi<'Candlestick', Time>, replay?: { bars: OhlcBar[]; end: number; pause: () => void }) => <>
     <PriceAlertLines key={scopeKey} chartApi={chartApi} seriesApi={seriesApi} alerts={priceAlerts} symbol={symbol}
       dragEnabled={dragEnabled} onPriceChange={onAlertPriceChange} onDragChange={onAlertDragChange} onDeleteAlert={onDeleteAlert} selectedAlertId={selectedAlertId} />
     <PlannedTradePriceLines chartApi={chartApi} seriesApi={seriesApi} arrows={arrows} selectedArrowId={selectedArrowId}
       draftPlan={draftPlan} onSelectArrow={onSelectArrow} onPriceChange={onPriceChange} onTimeChange={onTimeChange}
-      precision={precision} dragEnabled={dragEnabled} scopeKey={scopeKey} bars={bars} timeframe={timeframe} />
-    {inspectorIconsVisible && <CalendarLayers chartApi={chartApi} supported={supported} markers={markers} currencyColors={currencyColors}
-      timeDisplay={timeDisplay} onSelectRelease={onSelectRelease} />}
+      precision={precision} dragEnabled={dragEnabled} scopeKey={scopeKey} bars={replay?.bars ?? bars} timeframe={timeframe} />
+    {inspectorIconsVisible && <CalendarLayers chartApi={chartApi} supported={supported} markers={replay ? markers.filter(marker => {
+      const at = marker.release.daily ? marker.release.daily.endChartTime : marker.release.chartTime
+      return marker.time < replay.end && at !== null && (marker.release.daily ? at <= replay.end : at < replay.end)
+    }) : markers} currencyColors={currencyColors}
+      timeDisplay={timeDisplay} onSelectRelease={replay ? id => { replay.pause(); onSelectRelease(id) } : onSelectRelease} />}
     <ChartInspectionDismiss chartApi={chartApi} onClear={onClearInspection} />
 
   </>, [supported, markers, currencyColors, timeDisplay, onSelectRelease, onClearInspection,
