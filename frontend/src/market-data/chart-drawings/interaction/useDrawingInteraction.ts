@@ -1,4 +1,4 @@
-import { useEffect, useId, useRef, useState, type PointerEvent as ReactPointerEvent } from 'react'
+import { useEffect, useEffectEvent, useId, useRef, useState, type PointerEvent as ReactPointerEvent } from 'react'
 import { type DrawingHandleKind } from '../ChartDrawingSelectionHandles'
 import type { ChartDrawingPoint, ChartDrawingRecord } from '../chart-drawing-record'
 import type { ChartDrawingScreenPoint } from '../chart-drawing-screen-point'
@@ -207,17 +207,15 @@ export function useDrawingInteraction({
     setDraft(constrainDrag(activeTool, dragDraftRef.current, event.shiftKey))
   }
 
-  const updateEdit = (editing: EditingHandle, point: ChartDrawingPoint, event: ReactPointerEvent<SVGSVGElement>, persist: boolean) => {
+  const applyEdit = (editing: EditingHandle, point: ChartDrawingPoint, logical: number | null, shift: boolean, persist: boolean) => {
     if (!editing.startPoint || !editing.initialPoints) return
-    const { x, y } = eventPosition(event)
-    if (!editing.moved && Math.hypot(x - editing.startX, y - editing.startY) < 3) return
-    editing.moved = true
-    const shifted = shiftEditedDrawingPoints(editing, point, coordinates, coordinates.xToLogical(eventPosition(event).x))
+    const shifted = shiftEditedDrawingPoints(editing, point, coordinates, logical)
     if (!shifted) return
     const original = editing.initialPoints[editing.pointIndex]
     const moved = shifted[editing.pointIndex]
     if (editing.kind === 'channel-corner') {
-      const points = editParallelChannel(editing.initialPoints, editing.pointIndex, point.price - editing.startPoint.price)
+      const points = editParallelChannel(editing.initialPoints, editing.pointIndex, shifted[editing.pointIndex % 2].time,
+        point.price - editing.startPoint.price)
       onUpdateDrawingPoints?.(editing.drawingId, points, persist)
     } else if (editing.kind === 'rectangle-corner') {
       onUpdateDrawingPoints?.(editing.drawingId, editRectangleCorner(editing.initialPoints, editing.pointIndex, shifted), persist)
@@ -230,7 +228,8 @@ export function useDrawingInteraction({
       const priceOnly = editing.kind === 'position-price' || editing.kind === 'position-entry-price' || isHorizontalDrawingTool(tool)
       const edited = {
         time: priceOnly ? original.time : moved.time,
-        price: tool === 'vertical-line' ? original.price : moved.price,
+        price: tool === 'vertical-line' ? original.price
+          : tool === 'trend-line' && shift ? editing.initialPoints[1 - editing.pointIndex]?.price ?? moved.price : moved.price,
       }
       if (editing.initialPoints.length !== editing.originalPoints?.length) {
         const points = [...editing.initialPoints]
@@ -238,6 +237,15 @@ export function useDrawingInteraction({
         onUpdateDrawingPoints?.(editing.drawingId, points, persist)
       } else onUpdateDrawingPoint(editing.drawingId, editing.pointIndex, edited, persist)
     }
+  }
+
+  const updateEdit = (editing: EditingHandle, point: ChartDrawingPoint, event: ReactPointerEvent<SVGSVGElement>, persist: boolean) => {
+    const { x, y } = eventPosition(event)
+    if (!editing.moved && Math.hypot(x - editing.startX, y - editing.startY) < 3) return
+    editing.moved = true
+    const logical = coordinates.xToLogical(x)
+    editing.lastMove = { point, logical }
+    applyEdit(editing, point, logical, event.shiftKey, persist)
   }
 
   const continueInteraction = (event: ReactPointerEvent<SVGSVGElement>) => {
@@ -366,20 +374,25 @@ export function useDrawingInteraction({
     }
   }, [activeTool])
 
+  const updateShift = useEffectEvent((event: KeyboardEvent) => {
+    if (event.key !== 'Shift' || event.repeat) return
+    const shift = event.type === 'keydown'
+    const editing = editingHandleRef.current
+    if (editing?.tool === 'trend-line' && editing.kind === 'point' && editing.lastMove) {
+      applyEdit(editing, editing.lastMove.point, editing.lastMove.logical, shift, false)
+    } else if (dragDraftRef.current.length && (activeTool === 'trend-line' || activeTool === 'trend-price-alert' || activeTool === 'price-note')) {
+      setDraft(constrainDrag(activeTool, dragDraftRef.current, shift))
+    }
+  })
   useEffect(() => {
-    if (activeTool !== 'trend-line' && activeTool !== 'trend-price-alert' && activeTool !== 'price-note') return
-    const updateShift = (event: KeyboardEvent) => {
-      if (event.key === 'Shift' && dragDraftRef.current.length) {
-        setDraft(constrainDrag(activeTool, dragDraftRef.current, event.type === 'keydown'))
-      }
-    }
-    window.addEventListener('keydown', updateShift)
-    window.addEventListener('keyup', updateShift)
+    const handleShift = (event: KeyboardEvent) => updateShift(event)
+    window.addEventListener('keydown', handleShift)
+    window.addEventListener('keyup', handleShift)
     return () => {
-      window.removeEventListener('keydown', updateShift)
-      window.removeEventListener('keyup', updateShift)
+      window.removeEventListener('keydown', handleShift)
+      window.removeEventListener('keyup', handleShift)
     }
-  }, [activeTool])
+  }, [])
 
   useEffect(() => {
     const cancel = (event: KeyboardEvent) => {

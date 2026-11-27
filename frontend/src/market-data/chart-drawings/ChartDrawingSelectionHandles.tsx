@@ -19,13 +19,14 @@ type ChartDrawingSelectionHandlesProps = {
   ) => void
 }
 
-function DrawingHandle({ cx, cy, style, onPointerDown, 'aria-label': label }: {
-  cx: number; cy: number; style?: CSSProperties; 'aria-label'?: string
+function DrawingHandle({ cx, cy, style, square, onPointerDown, 'aria-label': label }: {
+  cx: number; cy: number; style?: CSSProperties; square?: boolean; 'aria-label'?: string
   onPointerDown: (event: ReactPointerEvent<SVGElement>) => void
 }) {
   return <g style={style} onPointerDown={onPointerDown} aria-label={label}>
     <circle className="drawing-handle-hit-area" cx={cx} cy={cy} r="12" />
-    <circle className="drawing-resize-handle" cx={cx} cy={cy} r="7" style={style} />
+    {square ? <rect className="drawing-resize-handle" x={cx - 7} y={cy - 7} width="14" height="14" />
+      : <circle className="drawing-resize-handle" cx={cx} cy={cy} r="7" style={style} />}
   </g>
 }
 
@@ -56,8 +57,9 @@ export function ChartDrawingSelectionHandles({
           key={`${drawing.id}-${index}`}
           cx={point.x}
           cy={point.y}
-          style={{ cursor: 'ns-resize' }}
-          aria-label={`Resize channel edge vertically ${index + 1}`}
+          square
+          style={{ cursor: (screenPoints[0].x < screenPoints[1].x) === (index === 0 || index === 3) ? 'nwse-resize' : 'nesw-resize' }}
+          aria-label={`Resize channel corner ${index + 1}`}
           onPointerDown={(event) => onStartHandleEdit(event, drawing.id, index, 'channel-corner')}
         />
       ))}

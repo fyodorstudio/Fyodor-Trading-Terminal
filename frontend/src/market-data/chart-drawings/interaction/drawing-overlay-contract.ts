@@ -38,6 +38,7 @@ export type EditingHandle = {
   startX: number
   startY: number
   moved: boolean
+  lastMove?: { point: ChartDrawingPoint; logical: number | null }
   captureTarget: Element
   pointerId: number
   tool: DrawingToolId

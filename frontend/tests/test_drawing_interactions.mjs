@@ -81,6 +81,9 @@ try {
   const svg = () => host.querySelector('svg')
   const body = () => host.querySelector('.drawing-object')
   const handles = () => [...host.querySelectorAll('.drawing-resize-handle')]
+  const handleCenter = handle => handle.localName === 'rect'
+    ? [Number(handle.getAttribute('x')) + 7, Number(handle.getAttribute('y')) + 7]
+    : [Number(handle.getAttribute('cx')), Number(handle.getAttribute('cy'))]
   const seed = record => dom.localStorage.setItem('fyodor.chart-drawings.v1', JSON.stringify(record ? [record] : []))
   async function pointer(node, type, x, y, shiftKey = false) {
     assert.ok(node, type)
@@ -203,14 +206,15 @@ try {
     await drag(body(), 140, 100, 150, 105)
     assert.equal(selected, 'drawing', `${tool}: first interaction only selects`)
     assert.deepEqual(api.drawings[0].points, original.points, `${tool}: unselected body cannot move`)
-    assert.ok(handles().every(handle => handle.getAttribute('r') === '7'), `${tool}: visible handles are 14px`)
+    assert.ok(handles().every(handle => handle.localName === 'rect'
+      ? handle.getAttribute('width') === '14' : handle.getAttribute('r') === '7'), `${tool}: visible handles are 14px`)
     assert.equal(host.querySelectorAll('.drawing-handle-hit-area').length, handles().length)
     await drag(body(), 140, 100, 141, 101)
     assert.deepEqual(api.drawings[0].points, original.points, `${tool}: click jitter cannot move geometry`)
     // A quarter-bar move must remain fractional, and the grab can be far from an anchor.
     await drag(body(), 140, 100, 150, 105)
     const moved = api.drawings[0].points
-    close(Number(handles()[0].getAttribute('cx')), isHorizontalDrawingTool(tool) ? width / 2 : 110,
+    close(handleCenter(handles()[0])[0], isHorizontalDrawingTool(tool) ? width / 2 : 110,
       `${tool}: fractional movement renders at the translated x coordinate, rather than the left edge`)
     original.points.forEach((point, index) => {
       close(moved[index].time, point.time + (isHorizontalDrawingTool(tool) ? 0 : 15), `${tool}: translates every time anchor equally`)
@@ -432,14 +436,13 @@ try {
     assert.equal(api.drawings.length, 1, `${tool}: creation works without a candle under any vertex`)
     assert.ok(api.drawings[0].points.every(point => point.time > timeline.at(-1).time), `${tool}: future timestamps are saved`)
     assert.ok(handles().length > 0, `${tool}: future shapes remain visible and editable`)
-    close(Number(handles()[0].getAttribute('cx')), isHorizontalDrawingTool(tool) ? width / 2 : 360,
+    close(handleCenter(handles()[0])[0], isHorizontalDrawingTool(tool) ? width / 2 : 360,
       `${tool}: a fractional future anchor stays at the creation cursor`)
     // Resize a real endpoint in empty past space. Axis lines lock their irrelevant dimension.
     const handle = handles()[tool.includes('position') ? 3 : 0]
-    const x = Number(handle.getAttribute('cx')), y = Number(handle.getAttribute('cy'))
+    const [x, y] = handleCenter(handle)
     await drag(handle, x, y, 50, y - 15)
-    if (!isHorizontalDrawingTool(tool) && tool !== 'parallel-channel') assert.ok(api.drawings[0].points[tool.includes('position') ? 1 : 0].time < timeline[0].time, `${tool}: endpoint can move before loaded history`)
-    if (tool === 'parallel-channel') assert.equal(api.drawings[0].points[0].time, 1390, 'Channel corners only resize vertically, even in empty space')
+    if (!isHorizontalDrawingTool(tool)) assert.ok(api.drawings[0].points[tool.includes('position') ? 1 : 0].time < timeline[0].time, `${tool}: endpoint can move before loaded history`)
   }
 
   // Forgiving handle targets retain the offset at the initial grab.
@@ -453,7 +456,7 @@ try {
   seed(anchored); await render({ initiallySelected: 'drawing' }, 'viewport')
   assert.equal(primitives.size, 1)
   const snapshot = JSON.stringify(readChartDrawings())
-  const firstHandle = () => [Number(handles()[0].getAttribute('cx')), Number(handles()[0].getAttribute('cy'))]
+  const firstHandle = () => handleCenter(handles()[0])
   const before = firstHandle()
   const updatesBeforePan = liveUpdates + persistedUpdates
   projectionReads = 0

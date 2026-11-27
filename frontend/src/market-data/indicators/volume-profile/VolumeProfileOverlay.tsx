@@ -92,37 +92,41 @@ export function VolumeProfileOverlay({ chart, series, bars, step, symbol, scope,
   const poc = profile?.poc
   return <>
     <div className="volume-profile-controls" role="group" aria-label="Tick Volume Profile">
-      <select aria-label="Volume profile range" value={mode} onChange={event => {
-        const mode = event.target.value as ProfileMode
-        onChangePreferences({ mode }); setDrawing(null)
-      }}>
-        {profileModeOptions.map(([value, label]) => <option key={value} value={value}>{label}</option>)}
-      </select>
-      {mode === 'visible' && <>
-        <select aria-label="Follow Mode anchor" value={follow} onChange={event => onChangePreferences({ follow: event.target.value === 'price' ? 'price' : 'camera' })}>
-          <option value="camera">Follow Camera</option><option value="price">Follow Last Price</option>
+      <div className="volume-profile-controls-row">
+        <select aria-label="Volume profile range" value={mode} onChange={event => {
+          const mode = event.target.value as ProfileMode
+          onChangePreferences({ mode }); setDrawing(null)
+        }}>
+          {profileModeOptions.map(([value, label]) => <option key={value} value={value}>{label}</option>)}
         </select>
-        <span>Box Size {lookbackMinutes} min</span>
-      </>}
-      <label className="volume-profile-side">{verticalLine ? 'Calculation side' : 'Histogram placement'}
-        <select aria-label={verticalLine ? 'Volume profile calculation side' : 'Volume profile side'}
-          title={verticalLine ? 'Side of the line to calculate' : undefined}
-          value={verticalLine ? cutoffSide : side}
-          onChange={event => {
-            const value = event.target.value as ProfileSide
-            onChangePreferences(verticalLine ? { cutoffSide: value } : { side: value })
-          }}>
-          <option value="left">Left</option><option value="right">Right</option>
-        </select>
-      </label>
-      {mode !== 'visible' && <button type="button" aria-pressed={picking} disabled={!connected || !bars.length}
-        onClick={() => { if (!picking) onStartDrawing(); setDrawing(picking ? null : drawingKey) }}>
-        {picking ? 'Cancel' : verticalLine ? 'Place line' : 'Draw range'}
-      </button>}
-      {poc && <span className="volume-profile-poc">POC {((poc.low + poc.high) / 2).toFixed(precision)}</span>}
-      {status && <span role="status">{status}</span>}
-      {current?.incomplete && !current.loading && <button type="button" onClick={retry}>Retry</button>}
-      {range && onArmProfile && <button type="button" onClick={() => onArmProfile(mode === 'visible' ? undefined : range)}>Arm alert</button>}
+        {mode === 'visible' && <>
+          <select aria-label="Follow Mode anchor" value={follow} onChange={event => onChangePreferences({ follow: event.target.value === 'price' ? 'price' : 'camera' })}>
+            <option value="camera">Follow Camera</option><option value="price">Follow Last Price</option>
+          </select>
+          <span className="volume-profile-box-size" title={`Box Size ${lookbackMinutes} min`}>Box Size {lookbackMinutes} min</span>
+        </>}
+        <label className="volume-profile-side">{verticalLine ? 'Calculation side' : 'Histogram placement'}
+          <select aria-label={verticalLine ? 'Volume profile calculation side' : 'Volume profile side'}
+            title={verticalLine ? 'Side of the line to calculate' : undefined}
+            value={verticalLine ? cutoffSide : side}
+            onChange={event => {
+              const value = event.target.value as ProfileSide
+              onChangePreferences(verticalLine ? { cutoffSide: value } : { side: value })
+            }}>
+            <option value="left">Left</option><option value="right">Right</option>
+          </select>
+        </label>
+        {mode !== 'visible' && <button type="button" aria-pressed={picking} disabled={!connected || !bars.length}
+          onClick={() => { if (!picking) onStartDrawing(); setDrawing(picking ? null : drawingKey) }}>
+          {picking ? 'Cancel' : verticalLine ? 'Place line' : 'Draw range'}
+        </button>}
+        <span className="volume-profile-poc" title={poc ? `POC ${((poc.low + poc.high) / 2).toFixed(precision)}` : undefined}>{poc && `POC ${((poc.low + poc.high) / 2).toFixed(precision)}`}</span>
+        {range && onArmProfile && <button type="button" onClick={() => onArmProfile(mode === 'visible' ? undefined : range)}>Arm alert</button>}
+      </div>
+      <div className="volume-profile-status-row">
+        <span role="status" title={status ?? undefined}>{status}</span>
+        {current?.incomplete && !current.loading && <button type="button" onClick={retry}>Retry</button>}
+      </div>
     </div>
     {picking && mode === 'fixed' && <FixedProfilePicker chart={chart} series={series} bars={bars} step={step} onCancel={() => setDrawing(null)}
       onSelect={window => { setSelected({ scope, window }); setDrawing(null) }} />}

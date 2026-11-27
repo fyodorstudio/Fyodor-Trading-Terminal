@@ -14,14 +14,18 @@ export function parallelChannelCorners(points: ChartDrawingScreenPoint[]) {
 export function editParallelChannel(
   points: ChartDrawingPoint[],
   cornerIndex: number,
+  time: ChartDrawingPoint['time'],
   deltaPrice: number,
 ): ChartDrawingPoint[] {
   const [first, second, anchor] = points
   if (!first || !second || !anchor) return points
-  if (cornerIndex >= 2) {
-    return [first, second, { time: first.time, price: anchor.price + deltaPrice }]
-  }
-  // Either baseline corner moves that entire edge vertically. The opposite
-  // edge remains fixed, and time span and slope remain unchanged.
-  return [{ ...first, price: first.price + deltaPrice }, { ...second, price: second.price + deltaPrice }, anchor]
+  // Both edges share the time at each end. Vertical movement adjusts only
+  // the selected edge, using the same offset at both ends to keep it parallel.
+  const firstTime = cornerIndex % 2 === 0 ? time : first.time
+  const secondTime = cornerIndex % 2 === 1 ? time : second.time
+  const baselineDelta = cornerIndex < 2 ? deltaPrice : 0
+  const oppositeDelta = cornerIndex >= 2 ? deltaPrice : 0
+  return [{ time: firstTime, price: first.price + baselineDelta },
+    { time: secondTime, price: second.price + baselineDelta },
+    { time: firstTime, price: anchor.price + oppositeDelta }]
 }
