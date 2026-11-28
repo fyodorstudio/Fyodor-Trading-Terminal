@@ -1,6 +1,6 @@
 {
   "schema": 1,
-  "revision": 19,
+  "revision": 20,
   "items": [
     {
       "id": "2fa1fed9b60c498597cf7f5b87a516be",
@@ -134,6 +134,15 @@
       "at": "2026-04-07T12:00:00Z",
       "title": "Stocks surge, oil dives below $100 as Iran ceasefire sparks relief rally",
       "details": "The US dollar (DXY) fell sharply on April 7–8, 2026, primarily because of a breakthrough in the US–Iran conflict: President Donald Trump announced a conditional two-week ceasefire with Iran.\n\nThe announcement reversed weeks of safe-haven buying, as traders began unwinding their long-dollar positions.\n\nThree factors drove the selloff:\n1. Lower geopolitical risk: The ceasefire reduced fears of further US–Iran military escalation, encouraging investors to move away from the dollar toward riskier assets.\n2. Oil prices collapsed: Expectations that the Strait of Hormuz could reopen sent oil prices sharply lower, reducing inflation fears.\n3. Fed expectations shifted: Lower expected inflation weakened the case for prolonged restrictive US monetary policy, contributing to falling bond yields and renewed expectations of a possible Fed rate cut.\nOn April 8, DXY fell roughly 1% to around 98.9, while EUR/USD climbed above 1.16.",
+      "url": "",
+      "archived": false
+    },
+    {
+      "id": "84d4557d00d1445ba47ae559cc3fcc47",
+      "date": "2022-02-01",
+      "at": "2022-01-31T22:00:00Z",
+      "title": "cached tick",
+      "details": "",
       "url": "",
       "archived": false
     }
