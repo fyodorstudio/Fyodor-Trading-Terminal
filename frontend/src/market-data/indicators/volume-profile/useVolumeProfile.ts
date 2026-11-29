@@ -40,7 +40,7 @@ function subtractWindow(window: ProfileWindow, other: ProfileWindow) {
 }
 
 export function useVolumeProfile(symbol: string, scope: string, generation: number, offset: number, range: ProfileWindow | null,
-  refreshLive = true, moving = false, refreshInterval = 20_000) {
+  refreshLive = true, moving = false, refreshInterval = 20_000, keepPrevious = false) {
   const [reading, setReading] = useState<Reading | null>(null)
   const [retry, setRetry] = useState({ window: '', version: 0 })
   const [rollover, setRollover] = useState(0)
@@ -104,7 +104,7 @@ export function useVolumeProfile(symbol: string, scope: string, generation: numb
       if (moving && history?.done && !history.incomplete && history.digits !== null)
         aggregate.current = { scope, from: from!, to: historyEnd, digits: history.digits, levels: new Map(history.levels) }
       setReading(previous => next.loading && previous?.scope === scope &&
-        (refreshLive ? !next.profile : previous.to <= next.to)
+        (keepPrevious ? Boolean(previous.profile) : refreshLive ? !next.profile : previous.to <= next.to)
         ? { ...next, profile: previous.profile, to: previous.to } : next)
     }
     async function loadHistory() {
@@ -182,9 +182,9 @@ export function useVolumeProfile(symbol: string, scope: string, generation: numb
     }
     timer = window.setTimeout(load, moving ? 0 : 175)
     return () => { controller.abort(); window.clearTimeout(timer); if (moving) movingRequest.current = false }
-  }, [key, scope, from, to, symbol, generation, offset, attempt, refreshLive, moving, refreshInterval])
+  }, [key, scope, from, to, symbol, generation, offset, attempt, refreshLive, moving, refreshInterval, keepPrevious])
 
   return { current: key && reading?.key === key && from === desiredFrom && to === desiredTo ? reading : null,
-    profile: reading?.scope === scope && (refreshLive || (to !== undefined && reading.to <= to)) ? reading.profile : null,
+    profile: reading?.scope === scope && (refreshLive || (to !== undefined && (keepPrevious || reading.to <= to))) ? reading.profile : null,
     retry: () => setRetry({ window: windowKey, version: attempt + 1 }) }
 }

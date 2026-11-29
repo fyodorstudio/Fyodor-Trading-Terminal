@@ -26,6 +26,7 @@ import { selectNewsDate } from '../news-flow/settings'
 import { VolumeSettingsDialog } from '../market-data/indicators/volume/VolumeSettingsDialog'
 import { VolumeProfileSettingsDialog } from '../market-data/indicators/volume-profile/VolumeProfileSettingsDialog'
 import { ProfileAlertMonitor } from '../market-data/indicators/volume-profile/ProfileAlertMonitor'
+import { ReplayProfileAlertMonitor } from '../market-data/indicators/volume-profile/ReplayProfileAlertMonitor'
 import { VolumeProfileAlertsDock } from '../market-data/indicators/volume-profile/VolumeProfileAlertsDock'
 import { useProfileAlerts } from '../market-data/indicators/volume-profile/use-profile-alerts'
 import { readVolumeProfilePreferences, saveVolumeProfilePreferences, type VolumeProfilePreferences } from '../market-data/indicators/volume-profile/volume-profile-preferences'
@@ -86,6 +87,11 @@ function TerminalWorkspaceContent() {
   }, [pauseReplay, viewMacroRelease])
   const recordVpAlert = useCallback((message: string) => appendActivity('Chart', 'Volume Profile alert', message), [appendActivity])
   const vpAlerts = useProfileAlerts(brokerId, recordVpAlert)
+  const [vpReplayTestScope, setVpReplayTestScope] = useState<string | null>(null)
+  const vpReplayScope = `${brokerId}:${bridge.generation}:${activeSymbol}:${timeframe}`
+  if (vpReplayTestScope !== null && (!replaying || vpReplayTestScope !== vpReplayScope)) setVpReplayTestScope(null)
+  const vpReplayMonitor = vpAlerts.monitors.find(monitor => monitor.symbol === activeSymbol)
+  const vpReplayTesting = replaying && bridge.connected && vpReplayTestScope === vpReplayScope && Boolean(vpReplayMonitor)
   const monitorFromProfile = () => {
     vpAlerts.monitor(activeSymbol, timeframe, volumeProfile.autoLookbackMinutes)
     setLeftDockTab('vp-alerts')
@@ -142,6 +148,11 @@ function TerminalWorkspaceContent() {
       <ProfileAlertMonitor key={`${brokerId}:${bridge.generation}:${monitor.symbol}:${monitor.timeframe}:${monitor.lookbackMinutes}:${volumeProfile.pocTiming}`}
         monitor={monitor} quote={marketData.symbols.find(item => item.symbol === monitor.symbol)} timing={volumeProfile.pocTiming}
         generation={bridge.generation} offset={brokerOffsetSeconds} onReading={vpAlerts.onReading} onEvents={vpAlerts.onEvents} />)}
+    {vpReplayTesting && !replay.picking && vpReplayMonitor && bars[replay.index] &&
+      <ReplayProfileAlertMonitor key={`${vpReplayScope}:${volumeProfile.autoLookbackMinutes}:${replay.focusRevision}:${replay.anchor}`}
+        monitor={vpReplayMonitor} bars={bars} index={replay.index} step={timeframeToSeconds(timeframe)}
+        lookback={volumeProfile.autoLookbackMinutes} generation={bridge.generation} offset={brokerOffsetSeconds}
+        precision={quote?.precision ?? 5} onReading={vpAlerts.onReading} onEvents={vpAlerts.onEvents} />}
     <LedgerProvider broker={brokerId} enabled={ledgerCurrencies.length > 0 && (detailOpen || bottomDockWindow === 'ledger')} pickerScope={pickerScope} currencies={ledgerCurrencies}>
     <div className={`terminal-shell${bottomDockWindow ? ' bottom-dock-open' : ''}`}
       style={{ '--bottom-dock-height': `${dockSize.height}px` } as CSSProperties}>
@@ -161,7 +172,11 @@ function TerminalWorkspaceContent() {
           onCreatePriceAlert={() => chooseDrawingTool('price-alert')}
           armedVpAlerts={vpAlerts.monitors.length}
           vpAlerts={<VolumeProfileAlertsDock controller={vpAlerts} symbol={activeSymbol} lookback={volumeProfile.autoLookbackMinutes}
-            timeframe={timeframe} timing={volumeProfile.pocTiming} canMonitor={Boolean(brokerId && bridge.connected)} onSelectSymbol={selectSymbol} />}
+            timeframe={timeframe} timing={volumeProfile.pocTiming} canMonitor={Boolean(brokerId && bridge.connected)} onSelectSymbol={selectSymbol}
+            replayTest={replaying ? { enabled: vpReplayTesting, available: Boolean(bridge.connected && vpReplayMonitor), change: enabled => {
+              if (enabled) vpAlerts.enableSound()
+              setVpReplayTestScope(enabled ? vpReplayScope : null)
+            } } : undefined} />}
         />
 
         <section className="chart-workspace" aria-label={`${activeSymbol} chart workspace`}>
@@ -223,6 +238,7 @@ function TerminalWorkspaceContent() {
                   replayFocusRevision={replay.focusRevision}
                   onReplayStep={replaying && !replay.picking ? replay.stepBy : undefined}
                   onReplayTogglePlay={replaying && !replay.picking ? replay.togglePlay : undefined}
+                  liveCandleJump={!replaying && !replay.picking ? replay.jump : undefined}
                   replayAnchor={replay.picking || replay.anchor !== null ? {
                     anchor: replay.anchor, onPick: replay.picking ? replay.pickAnchor : undefined, onCancel: replay.cancelPicking,
                   } : undefined}
@@ -250,6 +266,7 @@ function TerminalWorkspaceContent() {
                   volumeProfile={volumeProfileEnabled ? {
                     symbol: activeSymbol, scope: `${brokerId}:${bridge.generation}:${activeSymbol}`, generation: bridge.generation, precision: quote?.precision ?? 5,
                     connected: bridge.connected, brokerOffset: brokerOffsetSeconds, replayEnd: replay.end, replaySeekRevision: replay.seekRevision,
+                    replayFocusRevision: replay.focusRevision, replayAnchorTime: replay.anchor,
                     drawingActive: Boolean(activeDrawingTool || wildcards.placing || wildcards.editor || replay.picking),
                     onStartDrawing: () => { selectCrosshair(); wildcards.setPlacing(false) },
                     preferences: volumeProfile, onChangePreferences: changeVolumeProfile,

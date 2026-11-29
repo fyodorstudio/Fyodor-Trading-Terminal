@@ -7,9 +7,10 @@ import { maxTrendQuoteGapMs, trendAlertSample } from '../../../price-alerts/tren
 import { bridgeRequest } from '../../../system-connectivity/bridge-status/bridge-client'
 import { movingProfileWindow } from './volume-profile'
 import { useVolumeProfile } from './useVolumeProfile'
-import { crossesProfileBand, profileBandAt, type ProfileMonitor, type ProfileMonitorReading } from './volume-profile-alerts'
+import { bandPrice, crossesProfileBand, profileBandAt, type ProfileMonitor, type ProfileMonitorReading } from './volume-profile-alerts'
 
 type CandlePage = { bars: OhlcBar[]; has_older: boolean; next_before?: number; next_start_pos: number; source_generation: number }
+const emptyBars: OhlcBar[] = []
 
 export function ProfileAlertMonitor({ monitor, quote, generation, offset, timing, onEvents, onReading }: {
   monitor: ProfileMonitor; quote: SymbolQuote | undefined; generation: number; offset: number; timing: 'close' | 'live'
@@ -67,33 +68,34 @@ export function ProfileAlertMonitor({ monitor, quote, generation, offset, timing
   }, [symbol, timeframe, synthetic, needed, candleSlot, quoteSlot, step, generation])
   useEffect(() => () => onReading(key, null), [key, onReading])
 
-  const bars = history?.slot === candleSlot ? history?.bars ?? [] : []
+  const bars = history?.slot === candleSlot ? history.bars : emptyBars
   const boxCandles = needed - 1
-  const liveRange = bars.length >= boxCandles ? movingProfileWindow(bars, 0, 0, step, lookbackMinutes, 1, true) : null
+  const liveRange = bars.length >= boxCandles ? movingProfileWindow(bars, step, lookbackMinutes) : null
   const end = bars.at(-1)?.time
   const closedBars = end !== undefined && end + step > chartTime ? bars.slice(0, -1) : bars
   const closedRange = timing === 'close' && closedBars.length >= boxCandles
-    ? movingProfileWindow(closedBars, 0, 0, step, lookbackMinutes, 1, true) : null
+    ? movingProfileWindow(closedBars, step, lookbackMinutes) : null
   const live = useVolumeProfile(symbol, `${key}:${generation}:auto`, generation, offset, liveRange, true, false, 5000)
   const closed = useVolumeProfile(symbol, `${key}:${generation}:close`, generation, offset, closedRange, false)
   const liveProfile = live.current && !live.current.loading && !live.current.incomplete ? live.current.profile : null
   const selected = timing === 'close' ? closed.current : live.current
-  const lastConfirmed = useRef<{ current: string; previous?: string } | null>(null)
+  const lastConfirmed = useRef<{ current: string; time?: number; previous?: string; previousTime?: number } | null>(null)
+  const closedTime = closedBars.at(-1)?.time
   const lastQuote = useRef<{ at: number; price: number } | null>(null)
   useEffect(() => {
     const now = Date.now()
     const price = priceAlertQuote(quote, now)
     const sample = trendAlertSample(quote, price, now)
     const digits = quote?.precision ?? 5
-    const mid = (row: { low: number; high: number }) => ((row.low + row.high) / 2).toFixed(digits)
+    const mid = (row: { low: number; high: number }) => bandPrice(row, digits)
     const events: string[] = []
     if (selected?.profile && !selected.loading && !selected.incomplete) {
       const next = mid(selected.profile.poc)
       if (lastConfirmed.current?.current !== next) {
         const previous = lastConfirmed.current?.current
-        lastConfirmed.current = { current: next, previous }
+        lastConfirmed.current = { current: next, time: closedTime, previous, previousTime: lastConfirmed.current?.time }
         if (previous !== undefined && monitor.pocChanges) events.push(`POC changed ${previous} → ${next}`)
-      }
+      } else lastConfirmed.current.time = closedTime
     }
     const prior = lastQuote.current
     if (!sample || live.current?.incomplete) lastQuote.current = null
@@ -110,8 +112,12 @@ export function ProfileAlertMonitor({ monitor, quote, generation, offset, timing
     const position = !sample ? 'Waiting for a live quote' : node ? `Inside ${node}` : liveProfile ? 'Outside POC, HVN and LVN'
       : history?.failed ? 'Could not load candles' : live.current?.incomplete ? 'Tick history incomplete'
       : history?.slot === candleSlot && bars.length < boxCandles ? 'Not enough candle history' : 'Loading profile…'
+    const previousIndex = timing === 'close' && lastConfirmed.current?.previousTime !== undefined
+      ? bars.findIndex(bar => bar.time === lastConfirmed.current?.previousTime) : -1
+    const confirmedIndex = closedTime === end ? bars.length - 1 : bars.length - 2
     onReading(key, { price: sample?.bid.toFixed(digits), priceLabel: synthetic ? 'Current index' : 'Current Bid', position, node,
-      poc: liveProfile ? mid(liveProfile.poc) : undefined, confirmedPoc: lastConfirmed.current?.current, previousPoc: lastConfirmed.current?.previous })
-  }, [liveProfile, live.current?.incomplete, selected, quote, observed, monitor, key, symbol, synthetic, history, candleSlot, bars.length, boxCandles, onEvents, onReading])
+      poc: liveProfile ? mid(liveProfile.poc) : undefined, confirmedPoc: lastConfirmed.current?.current, previousPoc: lastConfirmed.current?.previous,
+      previousPocAge: previousIndex >= 0 && confirmedIndex > previousIndex ? confirmedIndex - previousIndex : undefined })
+  }, [liveProfile, live.current?.incomplete, selected, quote, observed, monitor, key, symbol, synthetic, history, candleSlot, bars, boxCandles, closedTime, end, timing, onEvents, onReading])
   return null
 }

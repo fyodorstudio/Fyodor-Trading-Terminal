@@ -22,6 +22,8 @@ selected series. A last known schedule may differ from the final publication tim
 The Inspector release heading shows the sources for its schedule and readings.
 The MFDI box tooltip identifies the forecast provider and shows Actual minus Forecast.
 Pan or zoom to browse history. **Refocus** returns to the latest candles.
+Scroll over the chart to zoom time. Hold **Shift** to zoom price or **Ctrl** to
+zoom both axes.
 Timeframe changes retain the selected dates and price bounds in either direction.
 Pairs remember their own price bounds; a new pair inherits proportional vertical
 zoom and position in its own price units. The selected dates carry across pairs.
@@ -300,7 +302,11 @@ Select **VP** beside **MS** to show the Tick Volume Profile on the price chart.
 Select **Manual** or **Automatic** in the VP toolbar. Automatic follows the
 latest candle shown, including during replay. Its Box Size is independent of
 Manual. In Manual, choose **Follow Camera** and draw a box to set its size and
-position. Pan the chart to move candles through the box. The histogram updates
+position. Its right edge follows the candle nearest the selected position.
+Zoom keeps the Box Size in chart minutes. At the ends of loaded history, the
+whole box shifts onto the available candles so empty chart space does not
+replace candles in the range.
+Pan the chart to move candles through the box. The histogram updates
 as its candle window changes and keeps the last profile visible while it loads.
 Both moving boxes count chart minutes across session gaps and can be resized
 from their left edge.
@@ -345,12 +351,23 @@ candle close by default. **VP → Inputs → POC-change timing** can switch them
 live POC moves. The terminal needs to stay open for monitors to run, and Manual
 chart work leaves their Automatic profiles active.
 
+With a monitored symbol in replay, enable **Test alerts in replay** in VP
+Alerts. The card uses the chart timeframe and Automatic Box Size for the test.
+It shows the current POC, the previous distinct POC and how many candle closes
+ago that previous value last held. Playing or stepping forward can trigger a
+**Replay test** toast and the alert sound. Seek or rewind to establish a fresh
+baseline. Replay POC tests use completed candles, and price-reach tests compare
+consecutive closes against the prior candle's profile. Live monitors continue
+with their saved windows.
+
 ## Replay and sessions
 
 Open **Replay** in the bottom dock. Drag the playhead to a completed candle or
 press **⌖** and click a completed candle to mark the start on the chart. Press
 **Play** to start from there. Set **Jump by** to change how many candles the
 arrow buttons and keyboard arrows step. A jump pauses at the destination.
+On the live chart, focus the chart and use the left and right arrows to pan by
+the same number of candles, even with the Replay dock hidden.
 Press **Space** with the chart focused to play or pause. Replay shows Inspector
 icons through the playhead, and drawing tools work on the replay chart.
 With no selection, **Play** starts near the end of

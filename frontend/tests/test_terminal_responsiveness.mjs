@@ -53,14 +53,14 @@ const counters = {}, clocks = [], workerInputs = [], rangeListeners = new Set(),
 const count = name => { counters[name] = (counters[name] ?? 0) + 1 }
 const reset = () => { for (const key of Object.keys(counters)) delete counters[key]; clocks.length = 0 }
 let range = { from: now / 1000 + 10800 - 10 * 3600, to: now / 1000 + 10800 }, logicalRange = { from: 790, to: 800 }, plotted = [], ledgerPickTime = null
-let futureTimes = []
+let futureTimes = [], fixtureSpacing = 80
 const scale = {
   width: () => 900, options: () => ({ barSpacing: 80 }), getVisibleRange: () => range,
   getVisibleLogicalRange: () => logicalRange,
   timeToCoordinate: time => (Number(time) - Number(range.from)) / 3600 * 80,
   coordinateToTime: () => ledgerPickTime,
   timeToIndex: time => plotted.findIndex(bar => bar.time === time),
-  logicalToCoordinate: index => Number.isInteger(index) ? (index - logicalRange.from) * 80 : 0,
+  logicalToCoordinate: index => Number.isInteger(index) ? (index - logicalRange.from) * fixtureSpacing : 0,
   coordinateToLogical: x => Math.ceil(x / 80 + logicalRange.from),
   subscribeVisibleLogicalRangeChange: fn => rangeListeners.add(fn), unsubscribeVisibleLogicalRangeChange: fn => rangeListeners.delete(fn),
   subscribeSizeChange: fn => sizeListeners.add(fn), unsubscribeSizeChange: fn => sizeListeners.delete(fn),
@@ -209,6 +209,7 @@ const health = () => ({ api_version: '1', bridge: { status: 'running', started_a
 const journalFixture = { version: 1, revision: 0, arrows: [], deletedIds: [] }
 let wildcardFixture = { schema: 1, revision: 0, items: [] }
 let holdProfileRange = false, finishProfileRange, profileLivePeak = 111000
+let replayProfileChangeAt = null
 let preloadJob = null
 const preloadCommands = []
 const preloadSymbolGroups = {
@@ -235,11 +236,15 @@ globalThis.fetch = (url, options = {}) => {
   }
   if (u.startsWith('/api/v1/candle-ticks?')) return Promise.resolve({ ok: true,
     json: async () => ({ up: 62, down: 38, flat: 7, unknown: 2, synthetic: false }) })
-  if (u.startsWith('/api/v1/volume-profile?')) return Promise.resolve({ ok: true,
-    json: async () => ({
-      digits: 5, levels: [[110000, 30], [profileLivePeak, 75], [115000, 10]],
+  if (u.startsWith('/api/v1/volume-profile?')) {
+    const end = Number(new URL(u, 'http://localhost').searchParams.get('end'))
+    const peak = replayProfileChangeAt !== null && end >= replayProfileChangeAt && end < replayProfileChangeAt + 4 * 3600
+      ? 113000 : profileLivePeak
+    return Promise.resolve({ ok: true, json: async () => ({
+      digits: 5, levels: [[110000, 30], [peak, 75], [115000, 10]],
       missing_minutes: 0, source_generation: generation, method: 'ticks',
     }) })
+  }
   if (u.startsWith('/api/v1/volume-profile/range?')) {
     const frame = { done: false, checked: 1, total: 2, incomplete: false, digits: 5, levels: [[112000, 20]],
       source_generation: generation, method: 'ticks' }
@@ -476,16 +481,26 @@ try {
     const query = new URL(url, 'http://localhost').searchParams
     return query.get('symbol') === 'EURUSD' && Number(query.get('start')) === from && Number(query.get('end')) === to
   })
-  const movingEnd = () => plotted[Math.min(plotted.length - 1, Math.round(logicalRange.from + (logicalRange.to - logicalRange.from) * 0.94))].time + 3600
+  const movingIndex = () => Math.min(plotted.length - 1, Math.floor(logicalRange.from + scale.width() * 0.94 / fixtureSpacing))
+  const movingStart = () => plotted[movingIndex() - 5].time
+  const movingEnd = () => plotted[movingIndex()].time + 3600
   const chartDay = Math.floor((now / 1000 + clockOffset / 1000) / 86400) * 86400
-  assert.ok(containsWindow(Math.max(chartDay, movingEnd() - 6 * 3600), Math.min(chartDay + 86400, movingEnd())))
+  assert.ok(containsWindow(Math.max(chartDay, movingStart()), Math.min(chartDay + 86400, movingEnd())))
   assert.ok(container.querySelector('[aria-label="Moving Volume Profile window"]'))
-  const boxX = () => Number(container.querySelector('.volume-profile-moving-box').getAttribute('x'))
-  const boundary = plotted.length - 20 - 10 * 0.94 + 0.5
-  await React.act(async () => scale.setVisibleLogicalRange({ from: boundary - 0.01, to: boundary + 9.99 }))
-  const beforeBoundary = boxX()
-  await React.act(async () => scale.setVisibleLogicalRange({ from: boundary + 0.01, to: boundary + 10.01 }))
-  assert.ok(Math.abs(boxX() - beforeBoundary) < 0.01, 'Follow Mode stays anchored as the viewport crosses a fractional bar boundary')
+  const movingBox = () => container.querySelector('.volume-profile-moving-box')
+  const boxX = () => Number(movingBox().getAttribute('x'))
+  const boxWidth = () => Number(movingBox().getAttribute('width'))
+  const boxRight = () => boxX() + boxWidth()
+  for (const spacing of [60, 120, 80]) {
+    fixtureSpacing = spacing
+    await React.act(async () => scale.setVisibleLogicalRange({ from: 790, to: 790 + scale.width() / spacing - 1 }))
+    const barCentersInside = plotted.filter((_, index) => {
+      const x = scale.logicalToCoordinate(index)
+      return x > boxX() && x < boxRight()
+    })
+    assert.equal(barCentersInside.length, 6, 'Zoom keeps the same number of actual candles inside the box, even beside future whitespace')
+    assert.equal(barCentersInside.at(-1).time + 3600, movingEnd(), 'The box ends at the selected candle')
+  }
   await React.act(async () => scale.setVisibleLogicalRange(beforeProfileRange))
   assert.match(profileControls().textContent, /POC \(1\.11/)
   const fills = [], profileStrokes = []
@@ -530,7 +545,7 @@ try {
   const historicalProfiles = requests.slice(beforeHistoric).filter(url => url.startsWith('/api/v1/volume-profile'))
   assert.equal(historicalProfiles.length, 1, 'Historical Follow Mode ranges use one streamed request')
   const historicalQuery = new URL(historicalProfiles[0], 'http://localhost').searchParams
-  assert.equal(Number(historicalQuery.get('start')), movingEnd() - 6 * 3600)
+  assert.equal(Number(historicalQuery.get('start')), movingStart())
   assert.equal(Number(historicalQuery.get('end')), movingEnd())
   drawProfile()
   assert.match(profileControls().textContent, /POC \(1\.11.*0\/2 days checked/, 'An empty progress frame preserves the previous histogram and POC')
@@ -546,7 +561,7 @@ try {
   assert.ok(edges.every(edge => Number(edge.get('end')) - Number(edge.get('start')) === 3600))
   await React.act(async () => scale.setVisibleLogicalRange({ from: 787, to: 795 }))
   await cameraLoad()
-  assert.ok(containsWindow(Math.max(chartDay, movingEnd() - 6 * 3600), movingEnd()), 'The moving window keeps its lookback while the chart moves')
+  assert.ok(containsWindow(Math.max(chartDay, movingStart()), movingEnd()), 'The moving window keeps its lookback while the chart moves')
   await chooseProfile('Volume profile range', 'fixed')
   assert.match(profileControls().textContent, /POC \(—\)/, 'Fixed mode waits for its own range')
   await click(button('Draw range'))
@@ -687,9 +702,12 @@ try {
   })
   await pickCandle(liveEnd + 3600)
   assert.equal(pickReplayStart.getAttribute('aria-pressed'), 'true', 'Empty future space cannot become a replay anchor')
+  const beforeAnchorRange = { ...logicalRange }, beforeAnchorPrice = { ...priceRange }
   await pickCandle(bars[replayIndex].time)
   assert.equal(pickReplayStart.getAttribute('aria-pressed'), 'false')
   assert.equal(plotted.at(-1).time, bars[replayIndex].time, 'Picking a candle places the paused replay playhead at the anchor')
+  assert.deepEqual(logicalRange, beforeAnchorRange, 'Picking an anchor preserves the time viewport')
+  assert.deepEqual(priceRange, beforeAnchorPrice, 'Picking an anchor preserves the price viewport')
   await React.act(async () => props(playhead).onChange({ target: { valueAsNumber: replayIndex } }))
   assert.equal(plotted.at(-1).time, bars[replayIndex].time, 'Replay hides candles after the playhead')
   assert.ok(container.querySelector('[aria-label="Rectangle"]'), 'The drawing toolbar stays available in replay')
@@ -736,8 +754,9 @@ try {
   assert.deepEqual(logicalRange, beforeKeyboardJump, 'Replay arrows preserve the time viewport')
   assert.deepEqual(priceRange, beforeKeyboardPrice, 'Replay arrows preserve the price viewport')
   assert.ok(button('Play'), 'Arrow-key jumps pause playback')
-  assert.match(profileControls().textContent, /POC \(—\)/, 'Rewinding clears the histogram from a later playhead')
+  assert.match(profileControls().textContent, /POC \(\d.*Updating tick history/, 'Rewinding keeps the previous histogram while loading')
   await replayKey('ArrowRight')
+  assert.match(profileControls().textContent, /POC \(\d/, 'Stepping forward keeps the previous histogram while loading')
   await replayKey(' ')
   assert.ok(button('Pause'), 'Space starts replay from the chart')
   await replayKey(' ')
@@ -748,8 +767,25 @@ try {
   await click(button('Replay'))
   await click(button('Return to live'))
   assert.equal(plotted.at(-1).time, liveEnd, 'Return to live restores the newest candle')
-  await click(container.querySelector('[aria-label="Hide MFDI"]'))
+  const liveKeyboardRange = { ...logicalRange }
+  const liveKeyboardPrice = { ...priceRange }
+  await replayKey('ArrowLeft')
+  assert.deepEqual(logicalRange, { from: liveKeyboardRange.from - 3, to: liveKeyboardRange.to - 3 })
+  assert.deepEqual(priceRange, liveKeyboardPrice, 'Live keyboard pan preserves the price scale')
+  assert.equal(plotted.at(-1).time, liveEnd, 'Live keyboard pan keeps the latest candle in the series')
+  await replayKey('ArrowRight')
+  assert.deepEqual(logicalRange, liveKeyboardRange)
+  const liveJumpInput = container.querySelector('[aria-label="Chart replay"] input[type="number"]')
+  await React.act(async () => props(liveJumpInput).onChange({ target: { valueAsNumber: 1 } }))
   await click(button('Replay'))
+  assert.equal(container.querySelector('[aria-label="Chart replay"]'), null)
+  await replayKey('ArrowRight')
+  assert.deepEqual(logicalRange, { from: liveKeyboardRange.from + 1, to: liveKeyboardRange.to + 1 })
+  await replayKey('ArrowLeft')
+  assert.deepEqual(logicalRange, liveKeyboardRange)
+  await replayKey(' ')
+  assert.equal(plotted.at(-1).time, liveEnd, 'Space outside replay leaves the chart live')
+  await click(container.querySelector('[aria-label="Hide MFDI"]'))
   await React.act(async () => scale.setVisibleLogicalRange(beforeProfileRange))
   await click(showProfile)
   await click(button('Monitor this symbol'))
@@ -760,12 +796,13 @@ try {
   assert.match(container.querySelector('.vp-monitor-card').textContent, /EURUSD.*360 min/, 'The Automatic monitor remains available in Manual')
   await reply('ohlc'); await flush()
   await tick('load', 175); await tick('load', 175); await flush()
-  assert.match(container.querySelector('.vp-monitor-card').textContent, /POC 1\.11/)
+  const cardPocs = () => [...container.querySelectorAll('.vp-monitor-poc dd')].map(item => item.textContent)
+  assert.match(cardPocs()[0], /^1\.11/)
   const pocAlerts = () => [...container.querySelectorAll('.vp-monitor-card label')].find(label => label.textContent.includes('POC changes')).querySelector('input')
   await click(pocAlerts())
   profileLivePeak = 113000
   await tick('refresh', 5000); await flush()
-  assert.match(container.querySelector('.vp-monitor-card').textContent, /POC 1\.13/)
+  assert.match(container.querySelector('.vp-monitor-card').textContent, /Live POC 1\.13/)
   assert.equal(container.querySelector('.vp-alert-notice'), null, 'Live POC movement does not alert with candle-close timing')
   await click(container.querySelector('[aria-label="Volume Profile settings"]'))
   const timingSelect = [...container.querySelectorAll('[role="dialog"] select')].find(select => select.value === 'close')
@@ -779,13 +816,55 @@ try {
   profileLivePeak = 111000
   await tick('refresh', 5000); await flush()
   assert.match(container.querySelector('.vp-alert-notice').textContent, /POC changed 1\.13\d+ → 1\.11/)
-  assert.match(container.querySelector('.vp-monitor-card').textContent, /1\.13\d+ → 1\.11/)
+  assert.match(cardPocs()[0], /^1\.11/)
+  assert.match(cardPocs()[1], /^1\.13/)
   await click(container.querySelector('[aria-label="Dismiss VP alert"]'))
   await click(button('Automatic'))
+  const beforeReplayTestView = { ...logicalRange }, beforeReplayTestPrices = { ...priceRange }
+  await click(container.querySelector('[aria-label="Hide Volume Profile"]'))
+  await click(button('Replay'))
+  const seekReplayTest = index => React.act(async () => props(container.querySelector('[aria-label="Replay playhead"]')).onChange({ target: { valueAsNumber: index } }))
+  const replayAlertsCheckbox = () => container.querySelector('.vp-replay-toggle input')
+  const loadReplayAlert = async () => { await tick('load', 175); await flush() }
+  replayProfileChangeAt = bars[replayIndex + 1].time + 3600
+  await seekReplayTest(replayIndex + 2)
+  assert.equal(replayAlertsCheckbox().checked, false)
+  await click(replayAlertsCheckbox())
+  await loadReplayAlert()
+  assert.match(cardPocs()[0], /^1\.13/)
+  assert.equal(container.querySelector('.vp-alert-notice'), null, 'Enabling replay tests reads a baseline silently')
+  await loadReplayAlert()
+  await loadReplayAlert()
+  assert.match(cardPocs()[1], /^1\.11/)
+  assert.match(container.querySelector('.vp-monitor-poc').textContent, /Last seen 2 H1 candles ago/)
+  await seekReplayTest(replayIndex)
+  await loadReplayAlert()
+  await replayKey('ArrowRight')
+  await loadReplayAlert()
+  assert.match(container.querySelector('.vp-alert-notice').textContent, /Replay test · EURUSD · POC changed 1\.11\d+ → 1\.13/)
+  assert.match(container.querySelector('.vp-monitor-poc').textContent, /Last seen 1 H1 candle ago/)
+  await click(container.querySelector('[aria-label="Dismiss VP alert"]'))
+  await replayKey('ArrowLeft')
+  await loadReplayAlert()
+  assert.equal(container.querySelector('.vp-alert-notice'), null, 'Rewinding is silent')
+  await replayKey('ArrowRight')
+  await loadReplayAlert()
+  assert.match(container.querySelector('.vp-alert-notice').textContent, /Replay test.*POC changed/)
+  await click(container.querySelector('[aria-label="Dismiss VP alert"]'))
+  await click(button('Return to live'))
+  assert.equal(replayAlertsCheckbox(), null)
+  assert.match(cardPocs()[0], /^1\.11/, 'The live reading is independent of the replay test')
+  await click(button('Replay'))
+  replayProfileChangeAt = null
+  await React.act(async () => {
+    replayChart.dispatchEvent(new dom.Event('wheel', { bubbles: true }))
+    scale.setVisibleLogicalRange(beforeReplayTestView)
+    priceScale.setVisibleRange(beforeReplayTestPrices)
+  })
+  await click(container.querySelector('[aria-label="EURUSD monitor options"]'))
   await click(container.querySelector('[aria-label="Stop monitoring EURUSD"]'))
   assert.equal(JSON.parse(localStorage.getItem('fyodor.volume-profile-monitors.v1')).length, 0)
   if (pending.get('ohlc')?.length) await reply('ohlc')
-  await click(container.querySelector('[aria-label="Hide Volume Profile"]'))
   await click(button('Market Watch'))
   const marketStructureSettings = container.querySelector('[aria-label="Market Structure settings"]')
   const swingSlider = () => container.querySelector('.market-structure-toolbar-slider input')

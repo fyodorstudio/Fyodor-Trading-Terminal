@@ -47,16 +47,16 @@ export function useProfileAlerts(broker: string | null, onNotice: (message: stri
     })
   }, [])
 
-  const onEvents = useCallback((symbol: string, events: string[]) => {
+  const onEvents = useCallback((symbol: string, events: string[], replay = false) => {
     if (!current.current.some(item => item.broker === broker && item.symbol === symbol) || !events.length) return
-    const messages = events.map(event => `${symbol} · ${event}`)
+    const messages = events.map(event => `${replay ? 'Replay test · ' : ''}${symbol} · ${event}`)
     for (const message of messages) onNotice(message)
     setNotice(messages.join(' · '))
     sound.current?.play(1)
   }, [broker, onNotice])
 
   return {
-    monitors: monitors.filter(item => item.broker === broker), readings, onReading, onEvents,
+    monitors: monitors.filter(item => item.broker === broker), readings, onReading, onEvents, enableSound,
     notice, dismissNotice: () => setNotice(null),
     monitor(symbol: string, timeframe: ProfileMonitor['timeframe'], lookbackMinutes: number) {
       if (!broker || !symbol || current.current.some(item => item.broker === broker && item.symbol === symbol)) return

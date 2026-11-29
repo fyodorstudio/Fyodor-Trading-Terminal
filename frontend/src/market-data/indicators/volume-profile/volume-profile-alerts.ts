@@ -27,6 +27,11 @@ export type ProfileMonitor = {
 }
 export type ProfileMonitorReading = {
   price?: string; priceLabel: string; node?: ProfileNode; position: string; poc?: string; previousPoc?: string; confirmedPoc?: string
+  previousPocAge?: number
+}
+
+export function bandPrice(row: Pick<ProfileRow, 'low' | 'high'>, precision: number) {
+  return ((row.low + row.high) / 2).toFixed(precision)
 }
 
 export function readProfileMonitors(): ProfileMonitor[] {

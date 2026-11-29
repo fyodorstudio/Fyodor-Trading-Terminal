@@ -1,6 +1,7 @@
 import type { IChartApi, IPrimitivePaneRenderer, ISeriesApi, ISeriesPrimitive, Logical, Time } from 'lightweight-charts'
 import { drawingTimeToLogical, type DrawingTimeline } from '../../chart-drawings/drawing-coordinates'
-import type { ProfileWindow, TickProfile } from './volume-profile'
+import type { OhlcBar } from '../../contracts/OhlcBar'
+import { movingProfileWindow, type ProfileWindow, type TickProfile } from './volume-profile'
 import { defaultVolumeProfilePreferences, type VolumeProfileStyle } from './volume-profile-preferences'
 
 export type FixedProfileWindow = ProfileWindow & { price1: number; price2: number }
@@ -15,6 +16,20 @@ export function profileLogicalCoordinate(chart: IChartApi, logical: number) {
   const zero = scale.logicalToCoordinate(0 as Logical), one = scale.logicalToCoordinate(1 as Logical)
   // Native logical coordinates accept whole bar indices only.
   return zero === null || one === null ? null : zero + logical * (one - zero)
+}
+
+export function profileLogicalAt(chart: IChartApi, x: number) {
+  const scale = chart.timeScale()
+  const zero = scale.logicalToCoordinate(0 as Logical), one = scale.logicalToCoordinate(1 as Logical)
+  return zero === null || one === null || one === zero ? null : (x - zero) / (one - zero)
+}
+
+export function cameraProfileWindow(chart: IChartApi, bars: readonly OhlcBar[], step: number, lookbackMinutes: number, anchorRatio: number) {
+  const scale = chart.timeScale()
+  const visible = scale.getVisibleLogicalRange()
+  if (!visible || visible.from > bars.length - 1 || visible.to < 0) return null
+  const right = profileLogicalAt(chart, scale.width() * anchorRatio)
+  return right === null ? null : movingProfileWindow(bars, step, lookbackMinutes, right)
 }
 
 export function createVolumeProfileOverlay(chart: IChartApi, series: ISeriesApi<'Candlestick', Time>) {

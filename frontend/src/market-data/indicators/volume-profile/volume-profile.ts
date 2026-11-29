@@ -12,23 +12,21 @@ export function profileCandleWindow(bars: readonly OhlcBar[], from: number, to: 
   return first && last && first.time <= last.time ? { from: first.time, to: last.time + step } : null
 }
 
-export function movingProfileWindow(bars: readonly OhlcBar[], from: number, to: number, step: number,
-  lookbackMinutes: number, anchorRatio: number, followPrice = false): (ProfileWindow & { left: number; right: number }) | null {
-  if (!followPrice && (from > bars.length - 1 || to < 0)) return null
-  const anchorPosition = followPrice ? bars.length - 1 : Math.max(0, Math.min(bars.length - 1, from + (to - from) * anchorRatio))
-  const index = Math.round(anchorPosition)
-  const anchor = bars[index]
-  if (!anchor) return null
-
-  // Keep the box at the fractional viewport position. Query whole minutes
-  // relative to the candle under that position, across any gaps in the session.
+export function movingProfileWindow(bars: readonly OhlcBar[], step: number, lookbackMinutes: number,
+  right = bars.length - 0.5): (ProfileWindow & { left: number; right: number }) | null {
+  if (!bars.length) return null
   const seconds = lookbackMinutes * 60
   const candleCount = Math.ceil(seconds / step)
-  const firstIndex = index - candleCount + 1
+  const earliestAnchor = Math.min(candleCount, bars.length) - 1
+  const lastIndex = Math.max(earliestAnchor, Math.min(bars.length - 1, Math.floor(right)))
+  const firstIndex = lastIndex - candleCount + 1
+
+  // Move the whole window at the bounds of the loaded candles. This keeps
+  // the candle count intact and preserves the minute boundary across gaps.
   const open = bars[firstIndex]?.time ?? bars[0].time + firstIndex * step
-  const right = anchorPosition + 0.5
-  return { from: Math.max(0, open + candleCount * step - seconds), to: anchor.time + step,
-    left: right - seconds / step, right }
+  const edge = lastIndex + 0.5
+  return { from: Math.max(0, open + candleCount * step - seconds), to: bars[lastIndex].time + step,
+    left: edge - seconds / step, right: edge }
 }
 
 export function profileFromCutoff(bars: readonly OhlcBar[], cutoff: number, step: number, side: ProfileSide): ProfileWindow | null {

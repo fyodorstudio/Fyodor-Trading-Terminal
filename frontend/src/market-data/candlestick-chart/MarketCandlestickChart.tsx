@@ -57,6 +57,7 @@ type MarketCandlestickChartProps = {
   replayFocusRevision?: number | null
   onReplayStep?: (direction: -1 | 1) => void
   onReplayTogglePlay?: () => void
+  liveCandleJump?: number
   replayAnchor?: ReplayAnchorSelection
   fitContentKey: string
   precision: number
@@ -115,6 +116,7 @@ function MarketCandlestickChartComponent({
   replayFocusRevision = replaySeekRevision,
   onReplayStep,
   onReplayTogglePlay,
+  liveCandleJump,
   replayAnchor,
   fitContentKey,
   precision,
@@ -247,6 +249,13 @@ function MarketCandlestickChartComponent({
     }
     scale.setVisibleLogicalRange(range)
   }, [])
+  const rememberUserRange = useCallback((range: { from: number; to: number }) => {
+    dateWindowRef.current = captureDateWindow(range, prevBarsRef.current, previousStepRef.current)
+    pendingWindowRef.current = false
+    setMissingViewportHistory(false)
+    const history = historyStateRef.current
+    if (range.from < 100 && history.hasOlderData && !history.isLoadingOlderData) requestOlderDataRef.current()
+  }, [])
 
   useEffect(() => {
     historyStateRef.current = { hasOlderData, isLoadingOlderData }
@@ -290,6 +299,33 @@ function MarketCandlestickChartComponent({
     setChartApi(chart)
     setSeriesApi(priceSpace.overlaySeries)
 
+    const handleWheel = (event: WheelEvent) => {
+      const priceOnly = event.shiftKey && !event.ctrlKey
+      if (priceOnly) event.stopPropagation()
+      else {
+        requestedLogicalRangeRef.current = null
+        historyPagingArmedRef.current = true
+        liveFollowingRef.current = false
+      }
+      if (!priceOnly && !event.ctrlKey) return
+      event.preventDefault()
+      const delta = priceOnly ? event.deltaY || event.deltaX : event.deltaY
+      const scale = chart.priceScale('right')
+      const range = scale.getVisibleRange()
+      if (!delta || !range || !(range.to > range.from)) return
+      const pane = chart.panes()[0]?.getHTMLElement() ?? container
+      const y = event.clientY - pane.getBoundingClientRect().top
+      const cursor = y >= 0 && y < chart.paneSize(0).height ? priceSpace.overlaySeries.coordinateToPrice(y) : null
+      const anchor = cursor ?? (range.from + range.to) / 2
+      const units = event.deltaMode === 1 ? 32 : event.deltaMode === 2 ? 120 : 1
+      const factor = Math.exp(Math.max(-1, Math.min(1, delta * units / 100)) * 0.18)
+      const from = anchor + (range.from - anchor) * factor
+      const to = anchor + (range.to - anchor) * factor
+      if (Number.isFinite(from) && Number.isFinite(to) && to > from) scale.setVisibleRange({ from, to })
+    }
+    // Capture Shift before the library's time-axis wheel listener.
+    container.addEventListener('wheel', handleWheel, { capture: true, passive: false })
+
     const handleLogicalRangeChange = (range: { from: number; to: number } | null) => {
       const requested = requestedLogicalRangeRef.current
       if (requested) {
@@ -301,26 +337,12 @@ function MarketCandlestickChartComponent({
         return
       }
       updateAxisYear(range)
-      if (range && !applyingDataRef.current && historyPagingArmedRef.current) {
-        dateWindowRef.current = captureDateWindow(range, prevBarsRef.current, previousStepRef.current)
-        pendingWindowRef.current = false
-        setMissingViewportHistory(false)
-      }
-      const history = historyStateRef.current
-      if (
-        range
-        && !applyingDataRef.current
-        && range.from < 100
-        && historyPagingArmedRef.current
-        && history.hasOlderData
-        && !history.isLoadingOlderData
-      ) {
-        requestOlderDataRef.current()
-      }
+      if (range && !applyingDataRef.current && historyPagingArmedRef.current) rememberUserRange(range)
     }
     chart.timeScale().subscribeVisibleLogicalRangeChange(handleLogicalRangeChange)
 
     return () => {
+      container.removeEventListener('wheel', handleWheel, true)
       paneResize.destroy()
       paneResizeRef.current = null
       macroPaneRef.current?.destroy()
@@ -352,7 +374,7 @@ function MarketCandlestickChartComponent({
       setSeriesApi(null)
       chart.remove()
     }
-  }, [updateAxisYear])
+  }, [rememberUserRange, updateAxisYear])
 
   useEffect(() => {
     if (!chartApi || !seriesApi || !onSessionCursor) return
@@ -474,11 +496,17 @@ function MarketCandlestickChartComponent({
     lastReplaySeek.current = replaySeekRevision
     const replayRefocused = lastReplayFocus.current !== replayFocusRevision
     lastReplayFocus.current = replayFocusRevision
+    const preserveReplayView = replaySeeked && !replayRefocused && replaySeekRevision !== null
     if (replayRefocused) {
       liveFollowingRef.current = true
       dateWindowRef.current = null
       pendingWindowRef.current = false
       setMissingViewportHistory(false)
+    } else if (preserveReplayView) {
+      liveFollowingRef.current = false
+      const scale = chart.priceScale('right')
+      const prices = scale.options().autoScale ? scale.getVisibleRange() : null
+      if (prices) scale.setVisibleRange(prices)
     }
     const isNewKey = fittedKeyRef.current !== fitContentKey
     if (isNewKey) paneResizeRef.current?.cancel()
@@ -556,13 +584,13 @@ function MarketCandlestickChartComponent({
       prevBarsRef.current = bars
       previousStepRef.current = step
       const window = dateWindowRef.current
-      if (window && (replaced || futureReplaced || pendingWindowRef.current)) {
+      if (replaySeeked && !replayRefocused && previousRange) setLogicalRange(previousRange)
+      else if (window && (replaced || futureReplaced || pendingWindowRef.current)) {
         const range = projectDateWindow(window, bars, step)
         if (range) setLogicalRange(range)
         pendingWindowRef.current = (dateWindowRef.current ?? window).from < bars[0].time - step / 2
         setMissingViewportHistory(pendingWindowRef.current)
       }
-      else if (replaySeeked && !replayRefocused && previousRange) setLogicalRange(previousRange)
       // The hidden horizon is the library's last point. Follow new live or
       // replay candles while the latest candle is in view and the user has not panned.
       if (!replaySeeked && liveFollowingRef.current && !isNewKey && !replaced && bars.length === prevBars.length + 1 && previousRange &&
@@ -717,8 +745,28 @@ function MarketCandlestickChartComponent({
   const stopPanRef = useRef<(() => void) | null>(null)
   useEffect(() => () => { stopPanRef.current?.() }, [])
 
+  function panByCandles(amount: number) {
+    const range = readLogicalRange()
+    const last = bars.at(-1)
+    if (!range || !last) return
+    const horizon = futureTimelineRef.current?.endTime() ?? last.time
+    const lastSlot = bars.length - 1 + (horizon - last.time) / previousStepRef.current
+    // Match the native scroll bounds, which keep two timeline slots in view.
+    const minRight = Math.min(range.to, 1)
+    const maxRight = Math.max(range.to, lastSlot + range.to - range.from - 1)
+    const to = Math.max(minRight, Math.min(maxRight, range.to + amount))
+    if (to === range.to) return
+    const next = { from: range.from + (to - range.to), to }
+    liveFollowingRef.current = false
+    historyPagingArmedRef.current = true
+    setLogicalRange(next)
+    rememberUserRange(next)
+  }
+
   const handlePointerDown = (event: React.PointerEvent<HTMLDivElement>) => {
     if (chartRef.current && isChartPaneDivider(chartRef.current, event.target)) return
+    if (event.button === 0 && (onReplayStep || liveCandleJump) && (event.target as Element).matches('canvas, .market-chart-canvas'))
+      event.currentTarget.focus({ preventScroll: true })
     if (event.button === 0) liveFollowingRef.current = false
     requestedLogicalRangeRef.current = null
     historyPagingArmedRef.current = true
@@ -823,22 +871,23 @@ function MarketCandlestickChartComponent({
         ref={containerRef}
         className="market-chart-canvas"
         aria-label="Candlestick chart"
-        tabIndex={onReplayStep ? 0 : undefined}
+        tabIndex={onReplayStep || liveCandleJump ? 0 : undefined}
         onKeyDown={event => {
-          if (!onReplayStep || event.defaultPrevented || event.altKey || event.ctrlKey || event.metaKey || event.shiftKey
+          if (event.defaultPrevented || event.altKey || event.ctrlKey || event.metaKey || event.shiftKey
             || (event.target as HTMLElement).closest('input, select, textarea, button, [contenteditable="true"]')) return
-          if (event.key === ' ') {
+          if (event.key === ' ' && onReplayTogglePlay) {
             event.preventDefault()
-            if (!event.repeat) onReplayTogglePlay?.()
+            if (!event.repeat) onReplayTogglePlay()
             return
           }
-          if (event.key !== 'ArrowLeft' && event.key !== 'ArrowRight') return
+          if ((!onReplayStep && !liveCandleJump) || (event.key !== 'ArrowLeft' && event.key !== 'ArrowRight')) return
           event.preventDefault()
-          onReplayStep(event.key === 'ArrowLeft' ? -1 : 1)
+          const direction = event.key === 'ArrowLeft' ? -1 : 1
+          if (onReplayStep) onReplayStep(direction)
+          else if (liveCandleJump) panByCandles(direction * liveCandleJump)
         }}
         onPointerDown={handlePointerDown}
         onDoubleClick={handleDoubleClick}
-        onWheel={() => { requestedLogicalRangeRef.current = null; historyPagingArmedRef.current = true; liveFollowingRef.current = false }}
       />
       <span ref={axisYearRef} className="chart-axis-year" title="Year at right of chart" />
       {missingViewportHistory && bars.length > 0 && !isLoadingOlderData && <div className="chart-viewport-notice" role="status">

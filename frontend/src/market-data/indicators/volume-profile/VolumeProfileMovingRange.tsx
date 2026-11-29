@@ -1,39 +1,35 @@
 import { useRef, useState, type PointerEvent } from 'react'
-import type { IChartApi, ISeriesApi, Logical, LogicalRange, Time } from 'lightweight-charts'
+import type { IChartApi, ISeriesApi, Time } from 'lightweight-charts'
 import { useDrawingViewport } from '../../chart-drawings/useDrawingViewport'
 import type { OhlcBar } from '../../contracts/OhlcBar'
 import { movingProfileWindow } from './volume-profile'
-import { profileLogicalCoordinate } from './volume-profile-overlay'
+import { cameraProfileWindow, profileLogicalAt, profileLogicalCoordinate } from './volume-profile-overlay'
 import type { VolumeProfilePreferences } from './volume-profile-preferences'
 
 type WindowSettings = Pick<VolumeProfilePreferences, 'lookbackMinutes' | 'anchorRatio'>
 type Edge = 'lookbackMinutes' | 'anchorRatio'
 
-export function VolumeProfileMovingRange({ chart, series, bars, step, visible, settings, automatic, interactive, onChange }: {
+export function VolumeProfileMovingRange({ chart, series, bars, step, settings, automatic, interactive, onChange }: {
   chart: IChartApi; series: ISeriesApi<'Candlestick', Time>; bars: readonly OhlcBar[]; step: number
-  visible: LogicalRange; settings: WindowSettings; automatic: boolean; interactive: boolean
+  settings: WindowSettings; automatic: boolean; interactive: boolean
   onChange: (changes: Partial<WindowSettings>) => void
 }) {
   const svg = useRef<SVGSVGElement>(null)
   const drag = useRef<{ id: number; edge: Edge } | null>(null)
   const [draft, setDraft] = useState<Partial<WindowSettings> | null>(null)
   const { width, height } = useDrawingViewport(chart, series, svg, true)
-  const viewport = chart.timeScale().getVisibleLogicalRange() ?? visible
   const { lookbackMinutes, anchorRatio } = { ...settings, ...draft }
-  const range = movingProfileWindow(bars, viewport.from, viewport.to, step, lookbackMinutes, anchorRatio, automatic)
-  const left = range && profileLogicalCoordinate(chart, range.left)
+  const paneWidth = chart.timeScale().width()
+  const range = automatic ? movingProfileWindow(bars, step, lookbackMinutes) : cameraProfileWindow(chart, bars, step, lookbackMinutes, anchorRatio)
   const right = range && profileLogicalCoordinate(chart, range.right)
-  const span = viewport.to - viewport.from
+  const left = range && profileLogicalCoordinate(chart, range.left)
 
   function change(event: PointerEvent<SVGSVGElement>, edge: Edge): Partial<WindowSettings> | null {
-    const scale = chart.timeScale()
     const x = event.clientX - event.currentTarget.getBoundingClientRect().left
-    const zero = scale.logicalToCoordinate(0 as Logical)
-    const one = scale.logicalToCoordinate(1 as Logical)
-    if (zero === null || one === null || zero === one || !range || span <= 0) return null
-    const logical = (x - zero) / (one - zero)
-    if (edge === 'anchorRatio') return { anchorRatio: Math.min(1, Math.max(0, (logical - viewport.from - 0.5) / span)) }
-    return { lookbackMinutes: Math.max(1, Math.round((range.right - logical) * step / 60)) }
+    if (edge === 'anchorRatio') return paneWidth > 0 ? { anchorRatio: Math.min(1, Math.max(0, x / paneWidth)) } : null
+    const logical = profileLogicalAt(chart, x)
+    return logical === null || !range ? null
+      : { lookbackMinutes: Math.max(1, Math.round((range.right - logical) * step / 60)) }
   }
   function clear() { drag.current = null; setDraft(null) }
 
@@ -73,7 +69,10 @@ export function VolumeProfileMovingRange({ chart, series, bars, step, visible, s
           if (!direction) return
           event.preventDefault()
           event.stopPropagation()
-          if (edge === 'anchorRatio') onChange({ anchorRatio: Math.max(0, Math.min(1, anchorRatio + direction / Math.max(1, span))) })
+          if (edge === 'anchorRatio') {
+            const nextX = range && profileLogicalCoordinate(chart, range.right + direction)
+            if (nextX !== null && paneWidth > 0) onChange({ anchorRatio: Math.max(0, Math.min(1, nextX / paneWidth)) })
+          }
           else onChange({ lookbackMinutes: Math.max(1, lookbackMinutes - direction * step / 60) })
         }} />)}
   </svg>

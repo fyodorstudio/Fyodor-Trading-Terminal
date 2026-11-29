@@ -2,7 +2,7 @@ import { useEffect, useLayoutEffect, useRef, useState, type PointerEvent } from 
 import type { IChartApi, ISeriesApi, LogicalRange, Time } from 'lightweight-charts'
 import { useDrawingViewport } from '../../chart-drawings/useDrawingViewport'
 import type { OhlcBar } from '../../contracts/OhlcBar'
-import { createVolumeProfileOverlay, type FixedProfileWindow } from './volume-profile-overlay'
+import { cameraProfileWindow, createVolumeProfileOverlay, profileLogicalCoordinate, type FixedProfileWindow } from './volume-profile-overlay'
 import { movingProfileWindow, profileCandleWindow, profileFromCutoff, type ProfileMode } from './volume-profile'
 import { useVolumeProfile } from './useVolumeProfile'
 import { VolumeProfileCutoff } from './VolumeProfileCutoff'
@@ -15,12 +15,14 @@ export type VolumeProfileOptions = {
   symbol: string; scope: string; generation: number; precision: number; connected: boolean; brokerOffset: number
   replayEnd?: number | null
   replaySeekRevision?: number | null
+  replayFocusRevision?: number | null
+  replayAnchorTime?: number | null
   drawingActive: boolean; onStartDrawing: () => void
   preferences: VolumeProfilePreferences; onChangePreferences: (patch: Partial<VolumeProfilePreferences>) => void
   onMonitor?: () => void
 }
 
-export function VolumeProfileOverlay({ chart, series, bars, step, symbol, scope, generation, precision, connected, brokerOffset, replayEnd, replaySeekRevision,
+export function VolumeProfileOverlay({ chart, series, bars, step, symbol, scope, generation, precision, connected, brokerOffset, replayEnd, replaySeekRevision, replayFocusRevision, replayAnchorTime,
   drawingActive, onStartDrawing, preferences, onChangePreferences, onMonitor }: Chart & VolumeProfileOptions) {
   const { mode, cutoffSide, anchorRatio, view } = preferences
   const automatic = view === 'automatic'
@@ -38,23 +40,33 @@ export function VolumeProfileOverlay({ chart, series, bars, step, symbol, scope,
   const picking = drawing === drawingKey && !drawingActive && connected && !automatic
   const selectedRange = !automatic && mode === 'fixed' ? fixed
     : verticalLine ? cutoff === null ? null : profileFromCutoff(bars, cutoff, step, cutoffSide)
-    : visible && movingProfileWindow(bars, visible.from, visible.to, step, lookbackMinutes, anchorRatio, automatic)
+    : automatic ? movingProfileWindow(bars, step, lookbackMinutes)
+    : visible && cameraProfileWindow(chart, bars, step, lookbackMinutes, anchorRatio)
   const range = selectedRange && replayEnd != null ? selectedRange.from < replayEnd
     ? { from: selectedRange.from, to: Math.min(selectedRange.to, replayEnd) } : null
     : selectedRange
-  const profileScope = `${scope}:${step}:${automatic ? 'automatic' : mode}:${replayEnd == null ? 'live' : `replay:${replaySeekRevision}`}${verticalLine ? `:${cutoffSide}` : ''}`
+  const replayScope = automatic ? `${replayFocusRevision}:${replayAnchorTime}:${lookbackMinutes}` : replaySeekRevision
+  const profileScope = `${scope}:${step}:${automatic ? 'automatic' : mode}:${replayEnd == null ? 'live' : `replay:${replayScope}`}${verticalLine ? `:${cutoffSide}` : ''}`
   const { current, profile: loadedProfile, retry } = useVolumeProfile(symbol, profileScope,
-    generation, brokerOffset, connected ? range : null, replayEnd == null, !automatic && moving)
-  const profile = connected && (moving || range) ? loadedProfile : null
+    generation, brokerOffset, connected ? range : null, replayEnd == null, !automatic && moving, undefined, automatic && replayEnd != null)
+  const profile = connected && range ? loadedProfile : null
   if (drawing !== null && (drawingActive || drawing !== drawingKey)) setDrawing(null)
 
   useLayoutEffect(() => {
     if (!moving) return
     const scale = chart.timeScale()
     const update = (range: LogicalRange | null) => setVisible(range)
-    update(scale.getVisibleLogicalRange())
+    const resize = () => {
+      const range = scale.getVisibleLogicalRange()
+      update(range && { ...range })
+    }
+    resize()
     scale.subscribeVisibleLogicalRangeChange(update)
-    return () => scale.unsubscribeVisibleLogicalRangeChange(update)
+    scale.subscribeSizeChange(resize)
+    return () => {
+      scale.unsubscribeVisibleLogicalRangeChange(update)
+      scale.unsubscribeSizeChange(resize)
+    }
   }, [chart, moving])
   useLayoutEffect(() => {
     const pane = createVolumeProfileOverlay(chart, series)
@@ -86,7 +98,7 @@ export function VolumeProfileOverlay({ chart, series, bars, step, symbol, scope,
     : picking ? verticalLine ? 'Click a candle to place the line. Esc cancels.' : 'Drag across the candles. Esc cancels.'
     : !automatic && mode === 'fixed' && !fixed ? 'Draw a range to start.'
     : verticalLine && cutoff === null ? 'Place a line to set the boundary.'
-    : !range ? verticalLine ? 'No candles on this side of the line.' : 'No visible candles.'
+    : !range ? verticalLine ? 'No candles on this side of the line.' : moving && !automatic ? 'No candles in the box.' : 'No visible candles.'
     : current?.failed && !current.loading ? 'Could not finish loading tick history.'
     : current?.incomplete && !current.loading ? profile ? 'Partial profile · tick history has gaps.' : 'No exact ticks available for this range.'
     : !current || current.loading ? (current?.total ? `Tick history · ${current.checked}/${current.total} days checked`
@@ -130,7 +142,7 @@ export function VolumeProfileOverlay({ chart, series, bars, step, symbol, scope,
         else setSelected({ scope, window })
         setDrawing(null)
       }} />}
-    {moving && visible && <VolumeProfileMovingRange chart={chart} series={series} visible={visible} bars={bars} step={step} automatic={automatic}
+    {moving && visible && bars.length > 0 && <VolumeProfileMovingRange chart={chart} series={series} bars={bars} step={step} automatic={automatic}
       settings={{ lookbackMinutes, anchorRatio }} interactive={!picking && !drawingActive && connected}
       onChange={changes => automatic ? onChangePreferences({ autoLookbackMinutes: changes.lookbackMinutes }) : onChangePreferences(changes)} />}
     {verticalLine && (picking || cutoff !== null) && <VolumeProfileCutoff chart={chart} series={series} bars={bars} step={step}
@@ -166,10 +178,12 @@ function FixedProfilePicker({ chart, series, bars, step, onSelect, onCancel }: C
     if (first === null || last === null) return
     const range = profileCandleWindow(bars, Math.round(first), Math.round(last), step)
     const price1 = series.coordinateToPrice(origin.point.y), price2 = series.coordinateToPrice(end.y)
-    const visible = scale.getVisibleLogicalRange()
-    if (range && price1 !== null && price2 !== null && visible) onSelect({ ...range, price1, price2 }, {
-      lookbackMinutes: (Math.abs(Math.round(last) - Math.round(first)) + 1) * step / 60,
-      anchorRatio: Math.min(1, Math.max(0, (Math.max(first, last) - visible.from) / Math.max(1, visible.to - visible.from))),
+    const right = Math.min(bars.length - 1, Math.round(Math.max(first, last)))
+    const left = Math.max(0, Math.round(Math.min(first, last)))
+    const rightX = profileLogicalCoordinate(chart, right + 0.5)
+    if (range && price1 !== null && price2 !== null && rightX !== null && scale.width() > 0) onSelect({ ...range, price1, price2 }, {
+      lookbackMinutes: (right - left + 1) * step / 60,
+      anchorRatio: Math.min(1, Math.max(0, rightX / scale.width())),
     })
   }
   return <svg className="volume-profile-picker" aria-label="Draw volume profile range" tabIndex={0} ref={ref}

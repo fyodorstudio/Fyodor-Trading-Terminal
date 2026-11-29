@@ -13,6 +13,7 @@ const keys = [...Object.keys(globals), 'fetch', '__viewportChart']
 const previous = new Map(keys.map(key => [key, Object.getOwnPropertyDescriptor(globalThis, key)]))
 for (const [key, value] of Object.entries(globals)) Object.defineProperty(globalThis, key, { configurable: true, writable: true, value })
 let id = 0, fitted = 0, autoscaled = 0, range = null, plotted = [], future = []
+let priceRange = null
 let dailyCloses = [], watch = []
 let futureSets = 0, futureUpdates = 0
 const timers = new Map(), listeners = new Set(), requests = []
@@ -27,7 +28,8 @@ const scale = {
   getVisibleRange: () => null, fitContent: () => { fitted++; emit({ from: 0, to: plotted.length + 2 }) },
   subscribeVisibleLogicalRangeChange: fn => listeners.add(fn), unsubscribeVisibleLogicalRangeChange: fn => listeners.delete(fn),
 }
-const series = { applyOptions() {}, attachPrimitive() {}, detachPrimitive() {}, setData(bars) { plotted = bars; emit(bars.length ? { from: 0, to: bars.length } : null) }, update(bar) { plotted = [...plotted.slice(0, -1), bar] } }
+const series = { applyOptions() {}, attachPrimitive() {}, detachPrimitive() {}, setData(bars) { plotted = bars; emit(bars.length ? { from: 0, to: bars.length } : null) }, update(bar) { plotted = [...plotted.slice(0, -1), bar] },
+  coordinateToPrice: y => priceRange ? priceRange.to - (priceRange.to - priceRange.from) * y / 400 : null }
 const futureSeries = { setData(rows) { futureSets++; future = rows }, update(row) { futureUpdates++; future = [...future, row] },
   applyOptions() {}, attachPrimitive() {}, detachPrimitive() {}, createPriceLine() {}, removePriceLine() {} }
 const dailyLine = { setData(rows) { dailyCloses = rows }, applyOptions() {} }
@@ -35,7 +37,9 @@ globalThis.__viewportChart = { addSeries: (definition, options) => definition.ty
   ? (options.lineVisible === false ? futureSeries : dailyLine) : series,
   removeSeries(item) { if (item === dailyLine) dailyCloses = [] },
   chartElement: () => document.querySelector('.market-chart-canvas'), panes: () => [{ getHTMLElement: () => null }],
-  options: () => ({ leftPriceScale: { visible: false } }), timeScale: () => scale, priceScale: () => ({ width: () => 0, getVisibleRange: () => null, options: () => ({ autoScale: true }), applyOptions: () => autoscaled++ }), applyOptions() {}, remove() {} }
+  options: () => ({ leftPriceScale: { visible: false } }), timeScale: () => scale, paneSize: () => ({ height: 400 }),
+  priceScale: () => ({ width: () => 0, getVisibleRange: () => priceRange, options: () => ({ autoScale: true }),
+    applyOptions: () => autoscaled++, setVisibleRange: next => { priceRange = next } }), applyOptions() {}, remove() {} }
 const server = await createServer({ root: path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..'), server: { middlewareMode: true, hmr: false },
   ssr: { noExternal: ['lightweight-charts'] }, plugins: [{ name: 'viewport-canvas', enforce: 'pre',
     resolveId(source) { if (source === 'lightweight-charts') return '\0viewport-canvas' },
@@ -249,6 +253,44 @@ try {
   await reply(pending()[0], dates)
   assert.equal(dailyCloses.length, 0)
   assert.ok(plotted.every(bar => Number.isFinite(bar.open)), 'Broker indices continue to draw native candles')
+
+  // Model the library's native wheel listener on a descendant of the chart host.
+  const wheelTarget = document.createElement('canvas')
+  container.querySelector('.market-chart-canvas').append(wheelTarget)
+  let timeWheelCount = 0
+  wheelTarget.addEventListener('wheel', event => {
+    timeWheelCount++
+    if (event.deltaY) emit({ from: range.from + 0.5, to: range.to - 0.5 })
+  })
+  const wheel = async options => {
+    const { shiftKey = false, ctrlKey = false, ...delta } = options
+    const event = new dom.WheelEvent('wheel', { bubbles: true, cancelable: true, ...delta })
+    // The headless WheelEvent omits the MouseEvent coordinates and modifiers.
+    Object.defineProperties(event, { shiftKey: { value: shiftKey }, ctrlKey: { value: ctrlKey }, clientY: { value: 100 } })
+    await React.act(async () => wheelTarget.dispatchEvent(event))
+    return event
+  }
+  priceRange = { from: 1, to: 2 }
+  const firstPrice = { ...priceRange }
+  const priceSpan = () => priceRange.to - priceRange.from
+  await wheel({ deltaY: -100 })
+  assert.equal(timeWheelCount, 1, 'Plain scroll passes through to native time zoom')
+  assert.deepEqual(priceRange, firstPrice, 'Plain scroll leaves the price scale alone')
+  const afterPlain = { ...range }
+  const cursorPrice = series.coordinateToPrice(100)
+  const shift = await wheel({ deltaX: -100, shiftKey: true })
+  assert.equal(shift.defaultPrevented, true)
+  assert.equal(timeWheelCount, 1, 'Shift scroll stops the native time-axis handler, including when delivered as deltaX')
+  assert.deepEqual(range, afterPlain)
+  assert.ok(priceSpan() < 1)
+  assert.ok(Math.abs(series.coordinateToPrice(100) - cursorPrice) < 1e-12, 'Price zoom keeps the price at the cursor')
+  const shiftSpan = priceSpan()
+  const ctrl = await wheel({ deltaY: 100, ctrlKey: true })
+  assert.equal(ctrl.defaultPrevented, true, 'Ctrl scroll prevents browser page zoom')
+  assert.equal(timeWheelCount, 2)
+  assert.notDeepEqual(range, afterPlain)
+  assert.ok(priceSpan() > shiftSpan, 'Ctrl scroll also zooms the price scale')
+
   await React.act(async () => root.render(null))
 
   const { usePriceAlerts } = await server.ssrLoadModule('./src/price-alerts/usePriceAlerts.ts')

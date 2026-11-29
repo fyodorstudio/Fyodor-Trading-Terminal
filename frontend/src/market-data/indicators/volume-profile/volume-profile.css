@@ -5,7 +5,8 @@
   left: 50%;
   transform: translateX(-50%);
   box-sizing: border-box;
-  width: min(700px, calc(100% - 24px));
+  width: max-content;
+  max-width: calc(100% - 24px);
   height: 34px;
   display: grid;
   grid-template-rows: minmax(0, 1fr);
@@ -27,12 +28,13 @@
   white-space: nowrap;
 }
 .volume-profile-controls-row { overflow: auto hidden; scrollbar-width: thin; }
-.volume-profile-controls-row > :not(.volume-profile-readout) { flex: none; }
-.volume-profile-readout { margin-left: auto; justify-content: flex-end; min-width: min(210px, 100%); }
-.volume-profile-readout > span { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
-.volume-profile-readout > span:empty { display: none; }
-.volume-profile-readout > span:not([role]), .volume-profile-readout > button { flex-shrink: 0; max-width: 105px; }
-.volume-profile-readout > .volume-profile-value { flex: 0 1 auto; max-width: none; font-variant-numeric: tabular-nums; }
+.volume-profile-controls-row > * { flex: none; }
+.volume-profile-readout > [role="status"] {
+  flex: 0 0 145px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.volume-profile-value { font-variant-numeric: tabular-nums; }
 .volume-profile-value b { color: var(--accent); font-weight: 600; }
 .volume-profile-controls button[aria-pressed="true"] { border-color: var(--accent); }
 .volume-profile-view { text-transform: uppercase; }
@@ -64,9 +66,34 @@
 .vp-alert-dock form { display: grid; gap: 6px; }
 .vp-alert-dock form label { display: flex; justify-content: space-between; gap: 4px; align-items: center; }
 .vp-alert-dock input[type="number"] { width: 64px; }
-.vp-alert-dock ul { display: grid; gap: 5px; padding: 0; margin: 0; list-style: none; }
-.vp-alert-dock li { display: grid; gap: 6px; padding: 7px 0; border-top: 1px solid var(--border); }
-.vp-monitor-card fieldset { display: flex; flex-wrap: wrap; gap: 6px; margin: 0; padding: 4px 6px; border: 1px solid var(--border); }
+.vp-alert-dock ul { display: grid; gap: 8px; padding: 0; margin: 0; list-style: none; }
+.vp-alert-dock li { display: grid; gap: 8px; padding: 9px; border: 1px solid var(--border); border-radius: 6px; }
+.vp-alert-dock button, .vp-monitor-menu summary {
+  padding: 3px 6px; border: 1px solid var(--border); border-radius: 4px;
+  background: var(--surface-inset); color: var(--text-strong); font: inherit; cursor: pointer;
+}
+.vp-alert-dock button:disabled { opacity: 0.5; cursor: default; }
+.vp-replay-toggle, .vp-monitor-card label { display: inline-flex; align-items: center; gap: 4px; }
+.vp-alert-dock input[type="checkbox"] { accent-color: var(--accent); }
+.vp-monitor-header { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; color: var(--text-muted); }
+.vp-monitor-header .vp-monitor-symbol { font-weight: 700; }
+.vp-monitor-header .vp-monitor-replay { color: var(--accent); }
+.vp-monitor-menu { position: relative; margin-left: auto; }
+.vp-monitor-menu summary { list-style: none; }
+.vp-monitor-menu summary::-webkit-details-marker { display: none; }
+.vp-monitor-menu > div {
+  position: absolute; z-index: 2; right: 0; top: calc(100% + 3px); display: grid; gap: 3px;
+  width: max-content; padding: 4px; border: 1px solid var(--border); border-radius: 5px; background: var(--surface-panel);
+}
+.vp-monitor-meta { color: var(--text-muted); }
+.vp-monitor-meta strong { color: var(--text-strong); }
+.vp-monitor-poc { padding: 6px 8px; border-radius: 4px; background: var(--surface-inset); font-variant-numeric: tabular-nums; }
+.vp-monitor-poc dl { display: grid; gap: 3px; margin: 0; }
+.vp-monitor-poc dl div { display: flex; align-items: baseline; justify-content: space-between; gap: 6px; }
+.vp-monitor-poc dd { margin: 0; font-weight: 600; }
+.vp-monitor-poc dl div:first-child dd { font-size: 15px; color: var(--accent); }
+.vp-monitor-poc small { margin-top: 4px; }
+.vp-monitor-card fieldset { display: flex; flex-wrap: wrap; gap: 6px; margin: 0; padding: 4px 6px; border: 1px solid var(--border); border-radius: 4px; }
 .vp-alert-dock small { display: block; color: var(--text-muted); }
 .vp-alert-notice {
   position: absolute; z-index: 15; top: 48px; right: 12px; max-width: min(460px, 90%);

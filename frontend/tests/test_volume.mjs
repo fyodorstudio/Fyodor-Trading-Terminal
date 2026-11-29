@@ -138,17 +138,21 @@ try {
     ...Array.from({ length: 8 }, (_, i) => candle(friday + i * 3600000)),
     ...Array.from({ length: 3 }, (_, i) => candle(monday + i * 3600000)),
   ]
-  const beforeClose = movingProfileWindow(weekendBars, 0, 7, 3600, 360, 1)
-  const afterOpen = movingProfileWindow(weekendBars, 1, 8, 3600, 360, 1)
+  const beforeClose = movingProfileWindow(weekendBars, 3600, 360, 7.5)
+  const afterOpen = movingProfileWindow(weekendBars, 3600, 360, 8.5)
   assert.deepEqual(beforeClose, { from: weekendBars[2].time, to: weekendBars[7].time + 3600, left: 1.5, right: 7.5 })
   assert.deepEqual(afterOpen, { from: weekendBars[3].time, to: weekendBars[8].time + 3600, left: 2.5, right: 8.5 },
     'Follow Mode keeps six H1 candles across the weekend and includes Friday ticks when anchored on Monday')
-  const partial = movingProfileWindow(weekendBars, 1, 8, 3600, 150, 1)
-  assert.deepEqual(movingProfileWindow(weekendBars, 0, 2, 3600, 120, 0.94, true), {
-    from: weekendBars[9].time, to: weekendBars[10].time + 3600, left: 8.5, right: 10.5,
-  }, 'Follow Last Price remains anchored when the latest candle is off screen')
+  const partial = movingProfileWindow(weekendBars, 3600, 150, 8.5)
+  const latestWindow = { from: weekendBars[9].time, to: weekendBars[10].time + 3600, left: 8.5, right: 10.5 }
+  assert.deepEqual(movingProfileWindow(weekendBars, 3600, 120), latestWindow, 'Automatic uses the latest candle')
   assert.deepEqual(partial, { from: weekendBars[6].time + 1800, to: weekendBars[8].time + 3600, left: 6, right: 8.5 },
     'A partial candle uses its actual minute boundary across a gap')
+  for (const edge of [10.4, 10.6, 11.5, 20]) assert.deepEqual(movingProfileWindow(weekendBars, 3600, 120, edge), latestWindow,
+    'The whole candle window stays within the available history when the camera anchor falls past the latest candle')
+  assert.deepEqual(movingProfileWindow(weekendBars, 3600, 120, 0.1), {
+    from: weekendBars[0].time, to: weekendBars[1].time + 3600, left: -0.5, right: 1.5,
+  }, 'The whole candle window stays within the available history at the left boundary')
   assert.equal(profileCandleWindow(bars, bars.length + 2, bars.length + 4, 3600), null, 'Future whitespace has no ticks')
   const profile = buildTickProfile(new Map([[15000, 18], [15001, 2], [15002, 10], [15003, 1]]), 2)
   assert.equal(profile.count, 31)
