@@ -297,14 +297,13 @@ A pair's count contributes to both currencies. A currency with missing pair data
 shows **Unavailable**.
 
 Select **VP** beside **MS** to show the Tick Volume Profile on the price chart.
-**Follow Mode** shows a moving box with a saved lookback in chart minutes. Pan
-the chart to move candles through the box and use its handles to adjust the
-lookback or its position in the viewport. The box counts each candle's timeframe
-and keeps its width across session gaps at the same zoom. Zoom changes the
-box's width in pixels. The last profile stays visible while the new range loads.
-The toolbar displays **Box Size** in minutes. Choose **Follow Camera** to track
-the viewport or **Follow Last Price** to anchor the box to the last candle
-shown, including during replay. Resize either box from its left edge.
+Select **Manual** or **Automatic** in the VP toolbar. Automatic follows the
+latest candle shown, including during replay. Its Box Size is independent of
+Manual. In Manual, choose **Follow Camera** and draw a box to set its size and
+position. Pan the chart to move candles through the box. The histogram updates
+as its candle window changes and keeps the last profile visible while it loads.
+Both moving boxes count chart minutes across session gaps and can be resized
+from their left edge.
 For **Fixed Range**, select **Draw range** and drag a box over the candles. Its
 left and right edges set the time window. Right-click inside the box to clear it.
 For **Vertical Line**, select **Place line** and click a candle. Choose **Left**
@@ -312,8 +311,8 @@ to calculate from the earliest loaded candle up to the line, or **Right** to
 calculate from the marked candle through the latest loaded candle. The marked
 candle belongs to the right side. Drag the line to move the boundary.
 
-Use the gear beside **VP** to open **Inputs** and **Style**. **Inputs** controls
-the range and calculation. **Style** controls placement and the colours of
+Use the gear beside **VP** to open **Inputs** and **Style**. **Inputs** has
+the Manual tools, Automatic Box Size and the POC-change timing. **Style** controls histogram placement and the colours of
 profile bars, **POC**, **HVN**, and **LVN**.
 
 **Exact Ticks** counts MT5 ticks in each price band. Bid-based charts use quote
@@ -337,11 +336,14 @@ rechecks it. The live end continues to refresh from MT5.
 If MT5 times out during preload, set **VP preload timeout** in the bottom-right
 **Settings** popover and resume the job. The value is in seconds per MT5 call.
 
-Choose **Arm alert** on the VP or open **VP Alerts** beside Market Watch and
-Price Alerts. Choose the level and trigger for the current symbol. A live
-lookback can alert on a new level, price reaching a level, or both. A selected
-fixed window can alert when price reaches one of its levels. The terminal
-needs to stay open to monitor armed alerts.
+Choose **Monitor this symbol** in Automatic mode or open **VP Alerts** beside
+Market Watch and Price Alerts. Each card has its own timeframe and Box Size. It
+shows the current quote, its position relative to POC, HVN and LVN, and the
+previous and latest confirmed POC after a change. Price-reach alerts trigger
+when the live quote enters or crosses a selected band. POC-change alerts use
+candle close by default. **VP → Inputs → POC-change timing** can switch them to
+live POC moves. The terminal needs to stay open for monitors to run, and Manual
+chart work leaves their Automatic profiles active.
 
 ## Replay and sessions
 

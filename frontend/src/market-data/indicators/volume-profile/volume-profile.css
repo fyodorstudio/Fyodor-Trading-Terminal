@@ -32,7 +32,10 @@
 .volume-profile-readout > span { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 .volume-profile-readout > span:empty { display: none; }
 .volume-profile-readout > span:not([role]), .volume-profile-readout > button { flex-shrink: 0; max-width: 105px; }
-.volume-profile-box-size { font-variant-numeric: tabular-nums; }
+.volume-profile-readout > .volume-profile-value { flex: 0 1 auto; max-width: none; font-variant-numeric: tabular-nums; }
+.volume-profile-value b { color: var(--accent); font-weight: 600; }
+.volume-profile-controls button[aria-pressed="true"] { border-color: var(--accent); }
+.volume-profile-view { text-transform: uppercase; }
 
 .volume-profile-controls select,
 .volume-profile-controls button {
@@ -47,7 +50,6 @@
 
 .volume-profile-controls button:disabled { opacity: 0.5; cursor: default; }
 .volume-profile-side { display: inline-flex; align-items: center; gap: 4px; }
-.volume-profile-poc { color: var(--text-strong); font-variant-numeric: tabular-nums; }
 .volume-profile-picker { position: absolute; z-index: 8; inset: 0 auto auto 0; pointer-events: auto; cursor: crosshair; touch-action: none; }
 .volume-profile-picker rect { fill: rgba(94, 128, 223, 0.17); stroke: rgba(94, 128, 223, 0.85); pointer-events: none; }
 .volume-profile-cutoff { position: absolute; z-index: 8; inset: 0 auto auto 0; touch-action: none; }
@@ -63,7 +65,8 @@
 .vp-alert-dock form label { display: flex; justify-content: space-between; gap: 4px; align-items: center; }
 .vp-alert-dock input[type="number"] { width: 64px; }
 .vp-alert-dock ul { display: grid; gap: 5px; padding: 0; margin: 0; list-style: none; }
-.vp-alert-dock li { display: flex; flex-wrap: wrap; gap: 4px; justify-content: space-between; padding: 5px 0; border-top: 1px solid var(--border); }
+.vp-alert-dock li { display: grid; gap: 6px; padding: 7px 0; border-top: 1px solid var(--border); }
+.vp-monitor-card fieldset { display: flex; flex-wrap: wrap; gap: 6px; margin: 0; padding: 4px 6px; border: 1px solid var(--border); }
 .vp-alert-dock small { display: block; color: var(--text-muted); }
 .vp-alert-notice {
   position: absolute; z-index: 15; top: 48px; right: 12px; max-width: min(460px, 90%);

@@ -8,7 +8,7 @@ import { FloatingDrawingToolbar } from '../market-data/chart-drawings/FloatingDr
 import { ChartSettingsPopover } from '../market-data/chart-settings/ChartSettingsPopover'
 import { CandleHistoryLoadingNotice, MarketDataNotice } from '../market-data/mt5-feed/MarketDataNotice'
 import { BottomDockPanel } from '../workspace-docking/bottom-dock/BottomDockPanel'
-import { LeftDockPanel, type LeftDockTab } from '../workspace-docking/left-dock/LeftDockPanel'
+import { LeftDockPanel } from '../workspace-docking/left-dock/LeftDockPanel'
 import { ChartWorkspaceHeader } from './ChartWorkspaceHeader'
 import { ActivityDock, InspectorDock, LiveTerminalStatusBar } from './LiveTerminalPanels'
 import { useTerminalWorkspace } from './runtime/useTerminalWorkspace'
@@ -28,8 +28,6 @@ import { VolumeProfileSettingsDialog } from '../market-data/indicators/volume-pr
 import { ProfileAlertMonitor } from '../market-data/indicators/volume-profile/ProfileAlertMonitor'
 import { VolumeProfileAlertsDock } from '../market-data/indicators/volume-profile/VolumeProfileAlertsDock'
 import { useProfileAlerts } from '../market-data/indicators/volume-profile/use-profile-alerts'
-import type { ProfileAlert } from '../market-data/indicators/volume-profile/volume-profile-alerts'
-import type { ProfileWindow } from '../market-data/indicators/volume-profile/volume-profile'
 import { readVolumeProfilePreferences, saveVolumeProfilePreferences, type VolumeProfilePreferences } from '../market-data/indicators/volume-profile/volume-profile-preferences'
 import { AtrSettingsDialog } from '../market-data/indicators/atr/AtrSettingsDialog'
 import { MarketStructureSettingsDialog } from '../market-data/indicators/market-structure/MarketStructureSettingsDialog'
@@ -88,21 +86,10 @@ function TerminalWorkspaceContent() {
   }, [pauseReplay, viewMacroRelease])
   const recordVpAlert = useCallback((message: string) => appendActivity('Chart', 'Volume Profile alert', message), [appendActivity])
   const vpAlerts = useProfileAlerts(brokerId, recordVpAlert)
-  const [vpAlertFixed, setVpAlertFixed] = useState<{ symbol: string; range: ProfileWindow } | null>(null)
-  const fixedAlert = vpAlertFixed?.symbol === activeSymbol ? vpAlertFixed.range : undefined
-  const selectLeftDockTab = (tab: LeftDockTab) => { setVpAlertFixed(null); setLeftDockTab(tab) }
-  const armFromProfile = (range?: ProfileWindow) => {
-    setVpAlertFixed(range ? { symbol: activeSymbol, range } : null)
+  const monitorFromProfile = () => {
+    vpAlerts.monitor(activeSymbol, timeframe, volumeProfile.autoLookbackMinutes)
     setLeftDockTab('vp-alerts')
     marketWatch.open()
-  }
-  const vpGroups = new Map<string, ProfileAlert[]>()
-  for (const rule of vpAlerts.alerts) {
-    if (!rule.armed) continue
-    const key = rule.fixed ? `${rule.symbol}:${rule.fixed.from}:${rule.fixed.to}` : `${rule.symbol}:${rule.lookbackMinutes}`
-    const group = vpGroups.get(key) ?? []
-    group.push(rule)
-    vpGroups.set(key, group)
   }
   const hasDailyCloseHistory = quote?.synthetic === true && timeframe === 'D1' && replay.bars.some(bar => bar.closeOnly)
   const tickActivityOpen = volume.enabled && (quote?.synthetic === true || volume.mode === 'tick-delta')
@@ -151,10 +138,10 @@ function TerminalWorkspaceContent() {
     <DisplayClockProvider brokerId={brokerId} brokerOffsetSeconds={brokerOffsetSeconds} preference={timeDisplay}>
     <NewsSoundAlerts />
     <PriceAlertDeliveryNotice controller={priceAlerts} />
-    {bridge.connected && marketData.marketWatchStatus === 'live' && [...vpGroups].map(([key, rules]) =>
-      <ProfileAlertMonitor key={`${brokerId}:${bridge.generation}:${key}`} rules={rules}
-        quote={marketData.symbols.find(item => item.symbol === rules[0].symbol)}
-        generation={bridge.generation} offset={brokerOffsetSeconds} onEvents={vpAlerts.onEvents} />)}
+    {bridge.connected && vpAlerts.monitors.map(monitor =>
+      <ProfileAlertMonitor key={`${brokerId}:${bridge.generation}:${monitor.symbol}:${monitor.timeframe}:${monitor.lookbackMinutes}:${volumeProfile.pocTiming}`}
+        monitor={monitor} quote={marketData.symbols.find(item => item.symbol === monitor.symbol)} timing={volumeProfile.pocTiming}
+        generation={bridge.generation} offset={brokerOffsetSeconds} onReading={vpAlerts.onReading} onEvents={vpAlerts.onEvents} />)}
     <LedgerProvider broker={brokerId} enabled={ledgerCurrencies.length > 0 && (detailOpen || bottomDockWindow === 'ledger')} pickerScope={pickerScope} currencies={ledgerCurrencies}>
     <div className={`terminal-shell${bottomDockWindow ? ' bottom-dock-open' : ''}`}
       style={{ '--bottom-dock-height': `${dockSize.height}px` } as CSSProperties}>
@@ -169,13 +156,12 @@ function TerminalWorkspaceContent() {
           marketWatchError={marketData.marketWatchError}
           onSelectSymbol={selectSymbol}
           activeTab={leftDockTab}
-          onSelectTab={selectLeftDockTab}
+          onSelectTab={setLeftDockTab}
           priceAlerts={priceAlerts}
           onCreatePriceAlert={() => chooseDrawingTool('price-alert')}
-          armedVpAlerts={vpAlerts.alerts.filter(alert => alert.armed).length}
-          vpAlerts={<VolumeProfileAlertsDock key={`${activeSymbol}:${fixedAlert?.from}:${fixedAlert?.to}:${volumeProfile.lookbackMinutes}`}
-            controller={vpAlerts} symbol={activeSymbol} lookback={volumeProfile.lookbackMinutes}
-            fixed={fixedAlert} canArm={Boolean(brokerId && bridge.connected)} onSelectSymbol={selectSymbol} />}
+          armedVpAlerts={vpAlerts.monitors.length}
+          vpAlerts={<VolumeProfileAlertsDock controller={vpAlerts} symbol={activeSymbol} lookback={volumeProfile.autoLookbackMinutes}
+            timeframe={timeframe} timing={volumeProfile.pocTiming} canMonitor={Boolean(brokerId && bridge.connected)} onSelectSymbol={selectSymbol} />}
         />
 
         <section className="chart-workspace" aria-label={`${activeSymbol} chart workspace`}>
@@ -267,7 +253,7 @@ function TerminalWorkspaceContent() {
                     drawingActive: Boolean(activeDrawingTool || wildcards.placing || wildcards.editor || replay.picking),
                     onStartDrawing: () => { selectCrosshair(); wildcards.setPlacing(false) },
                     preferences: volumeProfile, onChangePreferences: changeVolumeProfile,
-                    onArmProfile: !replaying && bridge.connected ? armFromProfile : undefined,
+                    onMonitor: bridge.connected ? monitorFromProfile : undefined,
                   } : undefined}
                   marketStructure={marketStructure}
                   atr={atr}

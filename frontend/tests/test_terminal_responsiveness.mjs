@@ -208,7 +208,7 @@ const health = () => ({ api_version: '1', bridge: { status: 'running', started_a
   calendar: { status: 'live', instance_id: 'fixture', server_utc_offset_seconds: 10800 }, operations: {} })
 const journalFixture = { version: 1, revision: 0, arrows: [], deletedIds: [] }
 let wildcardFixture = { schema: 1, revision: 0, items: [] }
-let holdProfileRange = false, finishProfileRange
+let holdProfileRange = false, finishProfileRange, profileLivePeak = 111000
 let preloadJob = null
 const preloadCommands = []
 const preloadSymbolGroups = {
@@ -237,7 +237,7 @@ globalThis.fetch = (url, options = {}) => {
     json: async () => ({ up: 62, down: 38, flat: 7, unknown: 2, synthetic: false }) })
   if (u.startsWith('/api/v1/volume-profile?')) return Promise.resolve({ ok: true,
     json: async () => ({
-      digits: 5, levels: [[110000, 30], [111000, 75], [115000, 10]],
+      digits: 5, levels: [[110000, 30], [profileLivePeak, 75], [115000, 10]],
       missing_minutes: 0, source_generation: generation, method: 'ticks',
     }) })
   if (u.startsWith('/api/v1/volume-profile/range?')) {
@@ -461,10 +461,17 @@ try {
   assert.equal(panes.length, 1, 'VP overlays the price pane')
   await tick('load', 175); await flush()
   const profileControls = () => container.querySelector('[aria-label="Tick Volume Profile"]')
+  assert.equal(button('Automatic').getAttribute('aria-pressed'), 'true')
+  assert.equal(profileControls().querySelector('[aria-label="Volume profile side"]'), null)
+  await click(button('Manual'))
+  const cameraLoad = async () => {
+    if ([...timers.values()].some(timer => timer.fn.name === 'sampleViewport')) await tick('sampleViewport', 90)
+    await tick('load', 0); await flush()
+  }
+  await cameraLoad()
   const profileModes = profileControls().querySelector('[aria-label="Volume profile range"]')
   assert.equal(profileModes.value, 'visible')
-  assert.equal(profileModes.querySelector('option[value="visible"]').textContent, 'Follow Mode')
-  assert.match(profileControls().querySelector('[aria-label="Volume profile side"]').parentElement.textContent, /Histogram placement/)
+  assert.equal(profileModes.querySelector('option[value="visible"]').textContent, 'Follow Camera')
   const containsWindow = (from, to) => profileRequests().some(url => {
     const query = new URL(url, 'http://localhost').searchParams
     return query.get('symbol') === 'EURUSD' && Number(query.get('start')) === from && Number(query.get('end')) === to
@@ -480,7 +487,7 @@ try {
   await React.act(async () => scale.setVisibleLogicalRange({ from: boundary + 0.01, to: boundary + 10.01 }))
   assert.ok(Math.abs(boxX() - beforeBoundary) < 0.01, 'Follow Mode stays anchored as the viewport crosses a fractional bar boundary')
   await React.act(async () => scale.setVisibleLogicalRange(beforeProfileRange))
-  assert.match(profileControls().textContent, /POC 1\.11/)
+  assert.match(profileControls().textContent, /POC \(1\.11/)
   const fills = [], profileStrokes = []
   const target = { useMediaCoordinateSpace: draw => draw({ mediaSize: { width: 900, height: 420 }, context: {
     save() {}, restore() {}, setLineDash() {}, beginPath() {}, moveTo() {}, lineTo() {}, stroke() { profileStrokes.push(this.strokeStyle) }, strokeRect() {},
@@ -501,32 +508,47 @@ try {
     select.value = value
     select.dispatchEvent(new dom.Event('change', { bubbles: true }))
   })
-  await chooseProfile('Volume profile side', 'left')
+  await click(container.querySelector('[aria-label="Volume Profile settings"]'))
+  await click(button('Style'))
+  const histogramPlacement = container.querySelector('[role="dialog"] select')
+  await React.act(async () => {
+    histogramPlacement.value = 'left'
+    histogramPlacement.dispatchEvent(new dom.Event('change', { bubbles: true }))
+  })
+  await click(container.querySelector('[role="dialog"] button[type="submit"]'))
+  assert.equal(profileControls().querySelector('[aria-label="Volume profile side"]'), null)
   drawProfile()
   assert.ok(fills.every(x => x === 4), 'Left placement starts from the left chart edge')
   const beforeHistoric = requests.length
   for (const from of [737, 736, 735]) {
     await React.act(async () => scale.setVisibleLogicalRange({ from, to: 750 }))
     drawProfile()
-    assert.match(profileControls().textContent, /POC 1\.11.*Updating tick history/, 'Pan keeps the last profile through the loading debounce')
+    assert.match(profileControls().textContent, /POC \(1\.11.*Updating tick history/, 'Pan keeps the last profile through the loading debounce')
   }
   holdProfileRange = true
-  await tick('load', 175); await flush()
+  await cameraLoad()
   const historicalProfiles = requests.slice(beforeHistoric).filter(url => url.startsWith('/api/v1/volume-profile'))
   assert.equal(historicalProfiles.length, 1, 'Historical Follow Mode ranges use one streamed request')
   const historicalQuery = new URL(historicalProfiles[0], 'http://localhost').searchParams
   assert.equal(Number(historicalQuery.get('start')), movingEnd() - 6 * 3600)
   assert.equal(Number(historicalQuery.get('end')), movingEnd())
   drawProfile()
-  assert.match(profileControls().textContent, /POC 1\.11.*0\/2 days checked/, 'An empty progress frame preserves the previous histogram and POC')
+  assert.match(profileControls().textContent, /POC \(1\.11.*0\/2 days checked/, 'An empty progress frame preserves the previous histogram and POC')
   holdProfileRange = false
   await React.act(async () => finishProfileRange()); await flush()
-  assert.match(profileControls().textContent, /POC 1\.12/, 'The streamed profile updates the price pane')
+  assert.match(profileControls().textContent, /POC \(1\.12/, 'The streamed profile updates the price pane')
+  const beforeShift = requests.length
+  await React.act(async () => scale.setVisibleLogicalRange({ from: 736, to: 751 }))
+  await cameraLoad()
+  const edges = requests.slice(beforeShift).filter(url => url.startsWith('/api/v1/volume-profile/range?'))
+    .map(url => new URL(url, 'http://localhost').searchParams)
+  assert.equal(edges.length, 2, 'An overlapping pan reads only the entering and leaving edges')
+  assert.ok(edges.every(edge => Number(edge.get('end')) - Number(edge.get('start')) === 3600))
   await React.act(async () => scale.setVisibleLogicalRange({ from: 787, to: 795 }))
-  await tick('load', 175); await flush()
+  await cameraLoad()
   assert.ok(containsWindow(Math.max(chartDay, movingEnd() - 6 * 3600), movingEnd()), 'The moving window keeps its lookback while the chart moves')
   await chooseProfile('Volume profile range', 'fixed')
-  assert.doesNotMatch(profileControls().textContent, /POC/, 'Fixed mode waits for its own range')
+  assert.match(profileControls().textContent, /POC \(—\)/, 'Fixed mode waits for its own range')
   await click(button('Draw range'))
   const picker = container.querySelector('[aria-label="Draw volume profile range"]')
   for (const [type, x, y] of [['pointerdown', 80, 100], ['pointermove', 240, 160], ['pointerup', 240, 160]]) {
@@ -552,7 +574,7 @@ try {
   assert.equal(await rightClickPrice(20, 300), false, 'A right-click outside the box keeps the normal context menu')
   assert.match(profileControls().textContent, /POC/)
   assert.equal(await rightClickPrice(20, 130), true, 'A right-click inside the box clears the range')
-  assert.doesNotMatch(profileControls().textContent, /POC/)
+  assert.match(profileControls().textContent, /POC \(—\)/)
   assert.match(profileControls().textContent, /Draw a range to start/)
   await chooseProfile('Volume profile range', 'cutoff')
   assert.equal(profileControls().querySelector('select').selectedOptions[0].textContent, 'Vertical Line')
@@ -578,7 +600,7 @@ try {
   const beforeCalcSide = requests.length
   await chooseProfile('Volume profile calculation side', 'left')
   assert.equal(container.querySelector('[aria-label="Volume profile vertical line"]'), cutoffLine, 'Switching sides keeps the line in place')
-  assert.doesNotMatch(profileControls().textContent, /POC/, 'Switching sides clears levels from the other side')
+  assert.match(profileControls().textContent, /POC \(—\)/, 'Switching sides clears levels from the other side')
   await tick('load', 175); await flush()
   const leftQueries = requests.slice(beforeCalcSide).filter(url => url.startsWith('/api/v1/volume-profile')).map(url =>
     new URL(url, 'http://localhost').searchParams)
@@ -592,7 +614,7 @@ try {
   await tick('load', 175); await flush()
   await click(container.querySelector('button[aria-label="Volume Profile settings"]'))
   let profileDialog = container.querySelector('[role="dialog"]')
-  assert.equal(profileDialog.querySelector('option[value="visible"]').textContent, 'Follow Mode')
+  assert.equal(profileDialog.querySelector('option[value="visible"]').textContent, 'Follow Camera')
   await click(button('Preload EURUSD'))
   assert.equal(preloadCommands.at(-1).searchParams.get('symbol'), 'EURUSD')
   assert.equal(preloadCommands.at(-1).searchParams.has('start'), false)
@@ -624,7 +646,7 @@ try {
   assert.match(profileDialog.textContent, /Cached with history gaps for GBPX/)
   const profileTabs = [...profileDialog.querySelectorAll('[role="tab"]')]
   assert.deepEqual(profileTabs.map(tab => tab.textContent), ['Inputs', 'Style'])
-  assert.match(profileDialog.textContent, /Uses exact tick prices/)
+  assert.match(profileDialog.textContent, /Candle closeLive POC moves/)
   const profileRequestsBeforeSave = profileRequests().length
   await click(profileTabs[1])
   const pocColor = [...profileDialog.querySelectorAll('label')].find(label => label.textContent.trim() === 'Point of control').querySelector('input')
@@ -638,9 +660,9 @@ try {
   assert.equal(JSON.parse(localStorage.getItem('fyodor.indicators.volume-profile.v1')).cutoffSide, 'right')
   await chooseProfile('Volume profile range', 'visible')
   await React.act(async () => scale.setVisibleLogicalRange({ from: 735, to: 750 }))
-  await tick('load', 175); await flush()
+  await cameraLoad()
   assert.ok(requests.some(url => url.startsWith('/api/v1/volume-profile/range?') && !url.includes('method=')))
-  assert.match(profileControls().textContent, /POC 1\.12/)
+  assert.match(profileControls().textContent, /POC \(1\.12/)
   await click(container.querySelector('[aria-label="Hide Volume Profile"]')); await flush()
   await React.act(async () => scale.setVisibleLogicalRange(beforeProfileRange))
   assert.equal(profileControls(), null)
@@ -675,8 +697,8 @@ try {
   await click(replayDock.querySelector('[aria-label="Previous candle"]'))
   assert.equal(plotted.at(-1).time, bars[replayIndex - 1].time, 'Replay can step backward')
   await click(showProfile); await flush()
-  await chooseProfile('Follow Mode anchor', 'price')
-  assert.match(profileControls().textContent, /Box Size 360 min/)
+  await click(button('Automatic'))
+  assert.match(profileControls().textContent, /BOX SIZE \(360 min\)/)
   await tick('load', 175); await flush()
   assert.match(profileControls().textContent, /POC/)
   assert.deepEqual([...replayDock.querySelector('select').options].map(option => Number(option.value)), [.25, .5, .75, 1, 1.25, 1.5, 1.75, 2])
@@ -714,13 +736,12 @@ try {
   assert.deepEqual(logicalRange, beforeKeyboardJump, 'Replay arrows preserve the time viewport')
   assert.deepEqual(priceRange, beforeKeyboardPrice, 'Replay arrows preserve the price viewport')
   assert.ok(button('Play'), 'Arrow-key jumps pause playback')
-  assert.doesNotMatch(profileControls().textContent, /POC/, 'Rewinding clears the histogram from a later playhead')
+  assert.match(profileControls().textContent, /POC \(—\)/, 'Rewinding clears the histogram from a later playhead')
   await replayKey('ArrowRight')
   await replayKey(' ')
   assert.ok(button('Pause'), 'Space starts replay from the chart')
   await replayKey(' ')
   assert.ok(button('Play'), 'Space pauses replay from the chart')
-  await chooseProfile('Follow Mode anchor', 'camera')
   await click(container.querySelector('[aria-label="Hide Volume Profile"]'))
   await click(button('Inspector'))
   assert.equal(plotted.at(-1).time, bars[replayIndex].time, 'Inspector retains the replay position')
@@ -730,13 +751,41 @@ try {
   await click(container.querySelector('[aria-label="Hide MFDI"]'))
   await click(button('Replay'))
   await React.act(async () => scale.setVisibleLogicalRange(beforeProfileRange))
-  await click(button('VP Alerts'))
-  await click(button('Arm VP alert'))
-  const savedVp = JSON.parse(localStorage.getItem('fyodor.volume-profile-alerts.v1'))
-  assert.equal(savedVp[0].symbol, 'EURUSD')
-  assert.equal(savedVp[0].broker, broker)
-  await click(button('Disarm'))
-  assert.equal(JSON.parse(localStorage.getItem('fyodor.volume-profile-alerts.v1'))[0].armed, false)
+  await click(showProfile)
+  await click(button('Monitor this symbol'))
+  const savedVp = JSON.parse(localStorage.getItem('fyodor.volume-profile-monitors.v1'))
+  assert.deepEqual(savedVp, [{ symbol: 'EURUSD', broker, timeframe: 'H1', lookbackMinutes: 360, nodes: [], pocChanges: false }])
+  assert.match(container.querySelector('.vp-monitor-card').textContent, /EURUSD.*360 min/)
+  await click(button('Manual'))
+  assert.match(container.querySelector('.vp-monitor-card').textContent, /EURUSD.*360 min/, 'The Automatic monitor remains available in Manual')
+  await reply('ohlc'); await flush()
+  await tick('load', 175); await tick('load', 175); await flush()
+  assert.match(container.querySelector('.vp-monitor-card').textContent, /POC 1\.11/)
+  const pocAlerts = () => [...container.querySelectorAll('.vp-monitor-card label')].find(label => label.textContent.includes('POC changes')).querySelector('input')
+  await click(pocAlerts())
+  profileLivePeak = 113000
+  await tick('refresh', 5000); await flush()
+  assert.match(container.querySelector('.vp-monitor-card').textContent, /POC 1\.13/)
+  assert.equal(container.querySelector('.vp-alert-notice'), null, 'Live POC movement does not alert with candle-close timing')
+  await click(container.querySelector('[aria-label="Volume Profile settings"]'))
+  const timingSelect = [...container.querySelectorAll('[role="dialog"] select')].find(select => select.value === 'close')
+  await React.act(async () => {
+    timingSelect.value = 'live'
+    timingSelect.dispatchEvent(new dom.Event('change', { bubbles: true }))
+  })
+  await click(container.querySelector('[role="dialog"] button[type="submit"]'))
+  await reply('ohlc'); await flush(); await tick('load', 175); await flush()
+  assert.equal(container.querySelector('.vp-alert-notice'), null, 'Changing timing establishes a fresh baseline')
+  profileLivePeak = 111000
+  await tick('refresh', 5000); await flush()
+  assert.match(container.querySelector('.vp-alert-notice').textContent, /POC changed 1\.13\d+ → 1\.11/)
+  assert.match(container.querySelector('.vp-monitor-card').textContent, /1\.13\d+ → 1\.11/)
+  await click(container.querySelector('[aria-label="Dismiss VP alert"]'))
+  await click(button('Automatic'))
+  await click(container.querySelector('[aria-label="Stop monitoring EURUSD"]'))
+  assert.equal(JSON.parse(localStorage.getItem('fyodor.volume-profile-monitors.v1')).length, 0)
+  if (pending.get('ohlc')?.length) await reply('ohlc')
+  await click(container.querySelector('[aria-label="Hide Volume Profile"]'))
   await click(button('Market Watch'))
   const marketStructureSettings = container.querySelector('[aria-label="Market Structure settings"]')
   const swingSlider = () => container.querySelector('.market-structure-toolbar-slider input')
@@ -2230,7 +2279,7 @@ try {
   assert.equal(container.querySelector('.market-title-row h1').textContent, 'GBPX')
   assert.equal(container.querySelectorAll('.active-market p').length, 1, 'Synthetic symbols use the same compact header')
   await click(container.querySelector('[aria-label="Show Volume Profile"]'))
-  await chooseProfile('Volume profile range', 'visible')
+  await click(button('Automatic'))
   await React.act(async () => scale.setVisibleLogicalRange({ from: plotted.length - 6, to: plotted.length }))
   await tick('load', 175); await flush()
   assert.ok(profileRequests().some(url => url.includes('symbol=GBPX')), 'Custom indices request volume profiles')

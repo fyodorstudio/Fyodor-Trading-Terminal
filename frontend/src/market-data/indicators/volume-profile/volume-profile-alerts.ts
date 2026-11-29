@@ -1,4 +1,5 @@
 import type { ProfileRow, ProfileWindow } from './volume-profile'
+import type { ChartTimeframe } from '../../contracts/ChartTimeframe'
 
 export const profileNodes = ['POC', 'HVN', 'LVN'] as const
 export type ProfileNode = typeof profileNodes[number]
@@ -19,6 +20,46 @@ export type ProfileAlert = {
 }
 
 export const profileAlertStorageKey = 'fyodor.volume-profile-alerts.v1'
+export const monitorStorageKey = 'fyodor.volume-profile-monitors.v1'
+export const monitorTimeframes: ChartTimeframe[] = ['M1', 'M5', 'M15', 'M30', 'H1', 'H4', 'D1']
+export type ProfileMonitor = {
+  broker: string; symbol: string; timeframe: ChartTimeframe; lookbackMinutes: number; nodes: ProfileNode[]; pocChanges: boolean
+}
+export type ProfileMonitorReading = {
+  price?: string; priceLabel: string; node?: ProfileNode; position: string; poc?: string; previousPoc?: string; confirmedPoc?: string
+}
+
+export function readProfileMonitors(): ProfileMonitor[] {
+  try {
+    const raw = window.localStorage.getItem(monitorStorageKey)
+    if (raw !== null) {
+      const rows = JSON.parse(raw) as ProfileMonitor[]
+      return Array.isArray(rows) ? rows.filter(row => row && typeof row.symbol === 'string' && typeof row.broker === 'string'
+        && monitorTimeframes.includes(row.timeframe) && Number.isSafeInteger(row.lookbackMinutes) && row.lookbackMinutes > 0
+        && Array.isArray(row.nodes) && row.nodes.every(node => profileNodes.includes(node)) && typeof row.pocChanges === 'boolean') : []
+    }
+    const monitors = new Map<string, ProfileMonitor>()
+    for (const rule of readProfileAlerts().reverse()) {
+      if (rule.fixed || !rule.armed) continue
+      const key = `${rule.broker}:${rule.symbol}`
+      const monitor = monitors.get(key) ?? { broker: rule.broker, symbol: rule.symbol, timeframe: 'H1',
+        lookbackMinutes: rule.lookbackMinutes, nodes: [], pocChanges: false }
+      if (monitor.lookbackMinutes !== rule.lookbackMinutes) continue
+      if (rule.trigger !== 'new-level' && !monitor.nodes.includes(rule.node)) monitor.nodes.push(rule.node)
+      if (rule.node === 'POC' && rule.trigger !== 'touch') monitor.pocChanges = true
+      monitors.set(key, monitor)
+    }
+    return [...monitors.values()]
+  } catch { return [] }
+}
+
+export function profileBandAt(rows: readonly ProfileRow[], price: number | undefined) {
+  return price === undefined ? undefined : rows.find(row => price >= row.low && price < row.high)
+}
+
+export function crossesProfileBand(row: ProfileRow, before: number, after: number) {
+  return (before < row.low && after >= row.low) || (before >= row.high && after < row.high)
+}
 
 export function readProfileAlerts(): ProfileAlert[] {
   try {
@@ -29,27 +70,4 @@ export function readProfileAlerts(): ProfileAlert[] {
       alert.lookbackMinutes > 0 && ['new-level', 'touch', 'both'].includes(alert.trigger) &&
       typeof alert.armed === 'boolean' && typeof alert.repeat === 'boolean' && Array.isArray(alert.sent))
   } catch { return [] }
-}
-
-export function sameProfileLevel(first: Pick<ProfileRow, 'low' | 'high'>, second: Pick<ProfileRow, 'low' | 'high'>) {
-  const overlap = Math.min(first.high, second.high) - Math.max(first.low, second.low)
-  return overlap > 0 && overlap >= Math.min(first.high - first.low, second.high - second.low) * 0.5
-}
-
-export function profileAlertEvents(nodes: ProfileRow[], previousNodes: ProfileRow[],
-  previousPrice: number | undefined, price: number | undefined, alert: ProfileAlert) {
-  const events: ProfileAlertEvent[] = []
-  const add = (type: ProfileAlertEvent['type'], { low, high }: ProfileRow) => {
-    if (alert.repeat || !alert.sent.some(event => event.type === type && sameProfileLevel(event, { low, high })))
-      events.push({ type, low, high })
-  }
-  if (alert.trigger !== 'new-level' && price !== undefined && previousPrice !== undefined) {
-    for (const node of previousNodes) {
-      if ((previousPrice < node.low && price >= node.low) || (previousPrice > node.high && price <= node.high)) add('touch', node)
-    }
-  }
-  if (alert.trigger !== 'touch') {
-    for (const node of nodes) if (!previousNodes.some(previous => sameProfileLevel(previous, node))) add('new-level', node)
-  }
-  return events
 }

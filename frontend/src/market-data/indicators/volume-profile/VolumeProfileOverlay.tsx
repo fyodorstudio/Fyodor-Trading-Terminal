@@ -3,7 +3,7 @@ import type { IChartApi, ISeriesApi, LogicalRange, Time } from 'lightweight-char
 import { useDrawingViewport } from '../../chart-drawings/useDrawingViewport'
 import type { OhlcBar } from '../../contracts/OhlcBar'
 import { createVolumeProfileOverlay, type FixedProfileWindow } from './volume-profile-overlay'
-import { movingProfileWindow, profileCandleWindow, profileFromCutoff, type ProfileMode, type ProfileSide, type ProfileWindow } from './volume-profile'
+import { movingProfileWindow, profileCandleWindow, profileFromCutoff, type ProfileMode } from './volume-profile'
 import { useVolumeProfile } from './useVolumeProfile'
 import { VolumeProfileCutoff } from './VolumeProfileCutoff'
 import { VolumeProfileMovingRange } from './VolumeProfileMovingRange'
@@ -17,42 +17,45 @@ export type VolumeProfileOptions = {
   replaySeekRevision?: number | null
   drawingActive: boolean; onStartDrawing: () => void
   preferences: VolumeProfilePreferences; onChangePreferences: (patch: Partial<VolumeProfilePreferences>) => void
-  onArmProfile?: (fixed?: ProfileWindow) => void
+  onMonitor?: () => void
 }
 
 export function VolumeProfileOverlay({ chart, series, bars, step, symbol, scope, generation, precision, connected, brokerOffset, replayEnd, replaySeekRevision,
-  drawingActive, onStartDrawing, preferences, onChangePreferences, onArmProfile }: Chart & VolumeProfileOptions) {
-  const { mode, side, cutoffSide, lookbackMinutes, anchorRatio, follow = 'camera' } = preferences
+  drawingActive, onStartDrawing, preferences, onChangePreferences, onMonitor }: Chart & VolumeProfileOptions) {
+  const { mode, cutoffSide, anchorRatio, view } = preferences
+  const automatic = view === 'automatic'
+  const moving = automatic || mode === 'visible'
+  const lookbackMinutes = automatic ? preferences.autoLookbackMinutes : preferences.lookbackMinutes
   const [selected, setSelected] = useState<{ scope: string; window: FixedProfileWindow } | null>(null)
   const [line, setLine] = useState<{ scope: string; time: number } | null>(null)
   const [drawing, setDrawing] = useState<string | null>(null)
   const [visible, setVisible] = useState<LogicalRange | null>(null)
   const overlay = useRef<ReturnType<typeof createVolumeProfileOverlay> | null>(null)
-  const verticalLine = mode === 'cutoff'
-  const fixed = mode === 'fixed' && selected?.scope === scope ? selected.window : null
+  const verticalLine = !automatic && mode === 'cutoff'
+  const fixed = !automatic && mode === 'fixed' && selected?.scope === scope ? selected.window : null
   const cutoff = verticalLine && line?.scope === scope ? line.time : null
-  const drawingKey = `${scope}:${mode}`
-  const picking = drawing === drawingKey && !drawingActive && connected && mode !== 'visible'
-  const selectedRange = mode === 'fixed' ? fixed
+  const drawingKey = `${scope}:${view}:${mode}`
+  const picking = drawing === drawingKey && !drawingActive && connected && !automatic
+  const selectedRange = !automatic && mode === 'fixed' ? fixed
     : verticalLine ? cutoff === null ? null : profileFromCutoff(bars, cutoff, step, cutoffSide)
-    : visible && movingProfileWindow(bars, visible.from, visible.to, step, lookbackMinutes, anchorRatio, follow === 'price')
+    : visible && movingProfileWindow(bars, visible.from, visible.to, step, lookbackMinutes, anchorRatio, automatic)
   const range = selectedRange && replayEnd != null ? selectedRange.from < replayEnd
     ? { from: selectedRange.from, to: Math.min(selectedRange.to, replayEnd) } : null
     : selectedRange
-  const profileScope = `${scope}:${step}:${mode}:${replayEnd == null ? 'live' : `replay:${replaySeekRevision}`}${mode === 'visible' ? `:${follow}` : verticalLine ? `:${cutoffSide}` : ''}`
+  const profileScope = `${scope}:${step}:${automatic ? 'automatic' : mode}:${replayEnd == null ? 'live' : `replay:${replaySeekRevision}`}${verticalLine ? `:${cutoffSide}` : ''}`
   const { current, profile: loadedProfile, retry } = useVolumeProfile(symbol, profileScope,
-    generation, brokerOffset, connected ? range : null, replayEnd == null)
-  const profile = connected && (mode === 'visible' || range) ? loadedProfile : null
+    generation, brokerOffset, connected ? range : null, replayEnd == null, !automatic && moving)
+  const profile = connected && (moving || range) ? loadedProfile : null
   if (drawing !== null && (drawingActive || drawing !== drawingKey)) setDrawing(null)
 
   useLayoutEffect(() => {
-    if (mode !== 'visible') return
+    if (!moving) return
     const scale = chart.timeScale()
     const update = (range: LogicalRange | null) => setVisible(range)
     update(scale.getVisibleLogicalRange())
     scale.subscribeVisibleLogicalRangeChange(update)
     return () => scale.unsubscribeVisibleLogicalRangeChange(update)
-  }, [chart, mode])
+  }, [chart, moving])
   useLayoutEffect(() => {
     const pane = createVolumeProfileOverlay(chart, series)
     overlay.current = pane
@@ -81,7 +84,7 @@ export function VolumeProfileOverlay({ chart, series, bars, step, symbol, scope,
 
   const status = !connected ? 'Waiting for MT5.'
     : picking ? verticalLine ? 'Click a candle to place the line. Esc cancels.' : 'Drag across the candles. Esc cancels.'
-    : mode === 'fixed' && !fixed ? 'Draw a range to start.'
+    : !automatic && mode === 'fixed' && !fixed ? 'Draw a range to start.'
     : verticalLine && cutoff === null ? 'Place a line to set the boundary.'
     : !range ? verticalLine ? 'No candles on this side of the line.' : 'No visible candles.'
     : current?.failed && !current.loading ? 'Could not finish loading tick history.'
@@ -90,48 +93,46 @@ export function VolumeProfileOverlay({ chart, series, bars, step, symbol, scope,
       : `${profile ? 'Updating' : 'Reading'} tick history…`)
     : !profile ? 'No ticks in this range.' : null
   const poc = profile?.poc
+  const sizeText = moving ? `${lookbackMinutes} min` : range ? `${(range.to - range.from) / 60} min` : '—'
+  const pocText = poc ? ((poc.low + poc.high) / 2).toFixed(precision) : '—'
   return <>
     <div className="volume-profile-controls" role="group" aria-label="Tick Volume Profile">
       <div className="volume-profile-controls-row">
-        <select aria-label="Volume profile range" value={mode} onChange={event => {
+        <button type="button" className="volume-profile-view" aria-pressed={!automatic} onClick={() => onChangePreferences({ view: 'manual' })}>Manual</button>
+        <button type="button" className="volume-profile-view" aria-pressed={automatic} onClick={() => onChangePreferences({ view: 'automatic' })}>Automatic</button>
+        {!automatic && <select aria-label="Volume profile range" value={mode} onChange={event => {
           const mode = event.target.value as ProfileMode
           onChangePreferences({ mode }); setDrawing(null)
         }}>
           {profileModeOptions.map(([value, label]) => <option key={value} value={value}>{label}</option>)}
-        </select>
-        {mode === 'visible' && (
-          <select aria-label="Follow Mode anchor" value={follow} onChange={event => onChangePreferences({ follow: event.target.value === 'price' ? 'price' : 'camera' })}>
-            <option value="camera">Follow Camera</option><option value="price">Follow Last Price</option>
-          </select>
-        )}
-        <label className="volume-profile-side">{verticalLine ? 'Calculation side' : 'Histogram placement'}
-          <select aria-label={verticalLine ? 'Volume profile calculation side' : 'Volume profile side'}
-            title={verticalLine ? 'Side of the line to calculate' : undefined}
-            value={verticalLine ? cutoffSide : side}
-            onChange={event => {
-              const value = event.target.value as ProfileSide
-              onChangePreferences(verticalLine ? { cutoffSide: value } : { side: value })
-            }}>
+        </select>}
+        {verticalLine && <label className="volume-profile-side">Calculation side
+          <select aria-label="Volume profile calculation side" value={cutoffSide}
+            onChange={event => onChangePreferences({ cutoffSide: event.target.value === 'left' ? 'left' : 'right' })}>
             <option value="left">Left</option><option value="right">Right</option>
           </select>
-        </label>
-        {mode !== 'visible' && <button type="button" aria-pressed={picking} disabled={!connected || !bars.length}
+        </label>}
+        {!automatic && <button type="button" aria-pressed={picking} disabled={!connected || !bars.length}
           onClick={() => { if (!picking) onStartDrawing(); setDrawing(picking ? null : drawingKey) }}>
           {picking ? 'Cancel' : verticalLine ? 'Place line' : 'Draw range'}
         </button>}
-        {range && onArmProfile && <button type="button" onClick={() => onArmProfile(mode === 'visible' ? undefined : range)}>Arm alert</button>}
+        {automatic && onMonitor && <button type="button" onClick={onMonitor}>Monitor this symbol</button>}
         <div className="volume-profile-readout">
-          {mode === 'visible' && <span className="volume-profile-box-size" title={`Box Size ${lookbackMinutes} min`}>Box Size {lookbackMinutes} min</span>}
-          {poc && <span className="volume-profile-poc" title={`POC ${((poc.low + poc.high) / 2).toFixed(precision)}`}>POC {((poc.low + poc.high) / 2).toFixed(precision)}</span>}
+          <span className="volume-profile-value" title={`Box Size ${sizeText} | POC ${pocText}`}>| BOX SIZE <b>({sizeText})</b> | POC <b>({pocText})</b> |</span>
           {current?.incomplete && !current.loading && <button type="button" onClick={retry}>Retry</button>}
           <span role="status" title={status ?? undefined}>{status}</span>
         </div>
       </div>
     </div>
-    {picking && mode === 'fixed' && <FixedProfilePicker chart={chart} series={series} bars={bars} step={step} onCancel={() => setDrawing(null)}
-      onSelect={window => { setSelected({ scope, window }); setDrawing(null) }} />}
-    {mode === 'visible' && visible && <VolumeProfileMovingRange chart={chart} series={series} visible={visible} bars={bars} step={step}
-      settings={preferences} interactive={!drawingActive && connected} onChange={onChangePreferences} />}
+    {picking && !verticalLine && <FixedProfilePicker chart={chart} series={series} bars={bars} step={step} onCancel={() => setDrawing(null)}
+      onSelect={(window, box) => {
+        if (moving) onChangePreferences(box)
+        else setSelected({ scope, window })
+        setDrawing(null)
+      }} />}
+    {moving && visible && <VolumeProfileMovingRange chart={chart} series={series} visible={visible} bars={bars} step={step} automatic={automatic}
+      settings={{ lookbackMinutes, anchorRatio }} interactive={!picking && !drawingActive && connected}
+      onChange={changes => automatic ? onChangePreferences({ autoLookbackMinutes: changes.lookbackMinutes }) : onChangePreferences(changes)} />}
     {verticalLine && (picking || cutoff !== null) && <VolumeProfileCutoff chart={chart} series={series} bars={bars} step={step}
       cutoff={cutoff} placing={picking} interactive={connected && !drawingActive} onCancel={() => setDrawing(null)}
       onSelect={time => { setLine({ scope, time }); setDrawing(null) }} />}
@@ -140,7 +141,7 @@ export function VolumeProfileOverlay({ chart, series, bars, step, symbol, scope,
 
 type Point = { x: number; y: number }
 function FixedProfilePicker({ chart, series, bars, step, onSelect, onCancel }: Chart & {
-  onSelect: (window: FixedProfileWindow) => void; onCancel: () => void
+  onSelect: (window: FixedProfileWindow, box: { lookbackMinutes: number; anchorRatio: number }) => void; onCancel: () => void
 }) {
   const ref = useRef<SVGSVGElement>(null)
   const { width, height } = useDrawingViewport(chart, series, ref)
@@ -165,7 +166,11 @@ function FixedProfilePicker({ chart, series, bars, step, onSelect, onCancel }: C
     if (first === null || last === null) return
     const range = profileCandleWindow(bars, Math.round(first), Math.round(last), step)
     const price1 = series.coordinateToPrice(origin.point.y), price2 = series.coordinateToPrice(end.y)
-    if (range && price1 !== null && price2 !== null) onSelect({ ...range, price1, price2 })
+    const visible = scale.getVisibleLogicalRange()
+    if (range && price1 !== null && price2 !== null && visible) onSelect({ ...range, price1, price2 }, {
+      lookbackMinutes: (Math.abs(Math.round(last) - Math.round(first)) + 1) * step / 60,
+      anchorRatio: Math.min(1, Math.max(0, (Math.max(first, last) - visible.from) / Math.max(1, visible.to - visible.from))),
+    })
   }
   return <svg className="volume-profile-picker" aria-label="Draw volume profile range" tabIndex={0} ref={ref}
     style={{ width, height }} onKeyDown={event => { if (event.key === 'Escape') { event.stopPropagation(); onCancel() } }}

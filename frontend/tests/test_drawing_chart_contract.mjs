@@ -83,6 +83,12 @@ try {
   const props = { chartApi: chart, seriesApi: series, bars, timeframe: 'M1', activeTool: null, selectedDrawingId: 'drawing',
     onSelectDrawing() {}, onCreateDrawing: () => 'drawing', onUpdateDrawingPoint() {}, onUpdateDrawingPoints() {}, onUpdatePositionWidth() {}, onExitDrawingMode() {} }
   const handles = () => [...overlayHost.querySelectorAll('.drawing-resize-handle')]
+  const handleCenter = (handle, axis) => {
+    if (handle.hasAttribute(`c${axis}`)) return Number(handle.getAttribute(`c${axis}`))
+    const size = axis === 'x' ? 'width' : 'height'
+    assert.ok(handle.hasAttribute(axis) && handle.hasAttribute(size), 'A rectangular handle supplies its position and size')
+    return Number(handle.getAttribute(axis)) + Number(handle.getAttribute(size)) / 2
+  }
   const hoverEvents = []
   const hover = event => hoverEvents.push(event)
   chart.subscribeCrosshairMove(hover)
@@ -97,7 +103,7 @@ try {
     await React.act(async () => root.render(React.createElement(ChartDrawingOverlay, { ...props, drawings: [drawing] })))
     await paint()
     assert.ok(handles().length, `${tool}: the real chart projects visible editing handles`)
-    close(Number(handles()[0].getAttribute('cx')), isHorizontalDrawingTool(tool) ? chart.paneSize().width / 2 : xAt(3.25),
+    close(handleCenter(handles()[0], 'x'), isHorizontalDrawingTool(tool) ? chart.paneSize().width / 2 : xAt(3.25),
       `${tool}: fractional anchors render at their actual chart location`)
     // Hover on the SVG never reaches the chart canvas naturally. The bridge
     // must restore the native crosshair, including on blank future time slots.
@@ -119,7 +125,7 @@ try {
     chart.priceScale('right').applyOptions({ autoScale: false })
     chart.priceScale('right').setVisibleRange({ from: prices.from + .1, to: prices.to + .1 })
     await paint()
-    if (!tool.includes('position') && tool !== 'vertical-line') close(Number(handles()[0].getAttribute('cy')), series.priceToCoordinate(10), `${tool}: SVG follows the real price scale draw`)
+    if (!tool.includes('position') && tool !== 'vertical-line') close(handleCenter(handles()[0], 'y'), series.priceToCoordinate(10), `${tool}: SVG follows the real price scale draw`)
     assert.equal(JSON.stringify(drawing), snapshot, 'Chart movement never rewrites drawing anchors')
   }
   // Leaving the SVG for outside the chart must clear the native crosshair and
@@ -157,7 +163,7 @@ try {
         `${timeframe}: editing coordinates retain the original timestamp`)
     }
     assert.ok(handles().length, `${timeframe}: the shared position renders editing handles`)
-    close(Number(handles()[0].getAttribute('cx')), projected.timeToX(sharedDrawing.points[0].time), `${timeframe}: position entry remains anchored`)
+    close(handleCenter(handles()[0], 'x'), projected.timeToX(sharedDrawing.points[0].time), `${timeframe}: position entry remains anchored`)
     assert.equal(JSON.stringify(sharedDrawing), sharedSnapshot, 'Timeframe projection never rescales saved time or price anchors')
   }
   console.log('✓ Installed chart API: fractional projection, future/past round-trips, drawing tools, real primitive price-scale synchronization and live updates')

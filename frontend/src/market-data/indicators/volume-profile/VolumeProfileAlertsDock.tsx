@@ -1,50 +1,59 @@
 import { useState } from 'react'
-import type { ProfileWindow } from './volume-profile'
-import { profileNodes, type ProfileAlertTrigger, type ProfileNode } from './volume-profile-alerts'
+import type { ChartTimeframe } from '../../contracts/ChartTimeframe'
+import { monitorTimeframes, profileNodes, type ProfileMonitor, type ProfileMonitorReading } from './volume-profile-alerts'
 import type { useProfileAlerts } from './use-profile-alerts'
 import './volume-profile.css'
 
-export function VolumeProfileAlertsDock({ controller, symbol, lookback, fixed, canArm, onSelectSymbol }: {
-  controller: ReturnType<typeof useProfileAlerts>
-  symbol: string; lookback: number; fixed?: ProfileWindow; canArm: boolean
-  onSelectSymbol: (symbol: string) => void
+type Controller = ReturnType<typeof useProfileAlerts>
+
+function MonitorCard({ monitor, reading, timing, onUpdate, onRemove, onSelect }: {
+  monitor: ProfileMonitor; reading?: ProfileMonitorReading; timing: 'close' | 'live'
+  onUpdate: Controller['update']; onRemove: () => void; onSelect: () => void
 }) {
-  const [node, setNode] = useState<ProfileNode>('POC')
-  const [trigger, setTrigger] = useState<ProfileAlertTrigger>(fixed ? 'touch' : 'both')
-  const [repeat, setRepeat] = useState(false)
-  const [minutes, setMinutes] = useState(lookback)
-  return <section className="vp-alert-dock" aria-label="Volume profile alerts">
-    <form onSubmit={event => {
+  const [editing, setEditing] = useState(false)
+  return <li className="vp-monitor-card">
+    <div><button type="button" onClick={onSelect}>{monitor.symbol}</button> <strong>· {monitor.timeframe}</strong>
+      {' | '}{reading?.priceLabel ?? 'Current price'} <strong>{reading?.price ?? '—'}</strong></div>
+    <div>Box Size <strong>{monitor.lookbackMinutes} min</strong> · <strong>{reading?.position ?? 'Waiting for MT5'}</strong></div>
+    <div>POC <strong>{reading?.previousPoc && `${reading.previousPoc} → `}{reading?.confirmedPoc ?? reading?.poc ?? '—'}</strong>
+      {reading?.confirmedPoc && reading.poc && reading.confirmedPoc !== reading.poc && <small>Live POC {reading.poc}</small>}</div>
+    <fieldset><legend>Price reaches</legend>
+      {profileNodes.map(node => <label key={node}><input type="checkbox" checked={monitor.nodes.includes(node)} onChange={event =>
+        onUpdate({ ...monitor, nodes: event.target.checked ? [...monitor.nodes, node] : monitor.nodes.filter(value => value !== node) })} /> {node}</label>)}
+    </fieldset>
+    <label><input type="checkbox" checked={monitor.pocChanges}
+      onChange={event => onUpdate({ ...monitor, pocChanges: event.target.checked })} /> POC changes · {timing === 'close' ? 'Candle close' : 'Live'}</label>
+    <div><button type="button" aria-expanded={editing} onClick={() => setEditing(!editing)}>Edit window</button>{' '}
+      <button type="button" onClick={onRemove} aria-label={`Stop monitoring ${monitor.symbol}`}>Remove</button></div>
+    {editing && <form onSubmit={event => {
       event.preventDefault()
-      if (canArm && symbol && Number.isSafeInteger(minutes) && minutes > 0)
-        controller.add({ symbol, node, trigger: fixed ? 'touch' : trigger, repeat, lookbackMinutes: minutes, fixed })
+      const data = new FormData(event.currentTarget)
+      const lookbackMinutes = Number(data.get('minutes'))
+      const timeframe = data.get('timeframe') as ChartTimeframe
+      if (!Number.isSafeInteger(lookbackMinutes) || lookbackMinutes < 1 || !monitorTimeframes.includes(timeframe)) return
+      onUpdate({ ...monitor, lookbackMinutes, timeframe })
+      setEditing(false)
     }}>
-      <strong>{symbol || 'Select a symbol'}</strong>
-      <label>Level <select value={node} onChange={event => setNode(event.target.value as ProfileNode)}>
-        {profileNodes.map(value => <option key={value}>{value}</option>)}
+      <label>Box Size (minutes)<input name="minutes" type="number" required min="1" step="1" defaultValue={monitor.lookbackMinutes} /></label>
+      <label>Timeframe<select name="timeframe" defaultValue={monitor.timeframe}>
+        {monitorTimeframes.map(frame => <option key={frame}>{frame}</option>)}
       </select></label>
-      {fixed ? <span>Price reaches a level in the selected window</span> : <>
-        <label>Trigger <select value={trigger} onChange={event => setTrigger(event.target.value as ProfileAlertTrigger)}>
-          <option value="both">New level or price reaches level</option>
-          <option value="new-level">New level</option>
-          <option value="touch">Price reaches level</option>
-        </select></label>
-        <label>Live lookback in minutes <input type="number" min="1" step="1" required value={minutes || ''}
-          onChange={event => setMinutes(Number(event.target.value))} /></label>
-      </>}
-      <label><input type="checkbox" checked={repeat} onChange={event => setRepeat(event.target.checked)} /> Repeat for the same level</label>
-      <button type="submit" disabled={!canArm || !symbol}>Arm VP alert</button>
-    </form>
-    {controller.alerts.length ? <ul>
-      {controller.alerts.map(alert => <li key={alert.id}>
-        <div><button type="button" onClick={() => onSelectSymbol(alert.symbol)}>{alert.symbol}</button> <strong>{alert.node}</strong>
-          <small>{alert.fixed ? 'Fixed window' : `${alert.lookbackMinutes} min`} · {
-            alert.trigger === 'both' ? 'New level or price reach' : alert.trigger === 'touch' ? 'Price reach' : 'New level'
-          }</small></div>
-        <div><button type="button" onClick={() => controller.toggle(alert.id)}>{alert.armed ? 'Disarm' : 'Rearm'}</button>
-          <button type="button" onClick={() => controller.remove(alert.id)} aria-label={`Remove ${alert.symbol} ${alert.node} alert`}>×</button></div>
-        {alert.last && <small>{alert.last.message}</small>}
-      </li>)}
-    </ul> : <p>Arm a level to monitor it while the terminal is open.</p>}
+      <button type="submit">Save window</button>
+    </form>}
+  </li>
+}
+
+export function VolumeProfileAlertsDock({ controller, symbol, lookback, timeframe, timing, canMonitor, onSelectSymbol }: {
+  controller: Controller; symbol: string; lookback: number; timeframe: ChartTimeframe; timing: 'close' | 'live'
+  canMonitor: boolean; onSelectSymbol: (symbol: string) => void
+}) {
+  return <section className="vp-alert-dock" aria-label="Volume profile alerts">
+    {!controller.monitors.some(monitor => monitor.symbol === symbol) && <button type="button" disabled={!canMonitor || !symbol}
+      onClick={() => controller.monitor(symbol, timeframe, lookback)}>Monitor this symbol</button>}
+    {controller.monitors.length ? <ul>
+      {controller.monitors.map(monitor => <MonitorCard key={monitor.symbol} monitor={monitor} reading={controller.readings[`${monitor.broker}:${monitor.symbol}`]}
+        timing={timing} onUpdate={controller.update} onRemove={() => controller.remove(monitor.symbol)}
+        onSelect={() => onSelectSymbol(monitor.symbol)} />)}
+    </ul> : <p>Monitor a symbol to see its live Automatic profile and set alerts.</p>}
   </section>
 }

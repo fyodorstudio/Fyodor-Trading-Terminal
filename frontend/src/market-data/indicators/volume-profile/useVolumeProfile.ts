@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { bridgeRequest, bridgeResponse } from '../../../system-connectivity/bridge-status/bridge-client'
 import { buildTickProfile, type ProfileWindow, type TickProfile } from './volume-profile'
 
@@ -34,12 +34,36 @@ async function readHistory(query: URLSearchParams, signal: AbortSignal, onFrame:
   } finally { reader.releaseLock() }
 }
 
-export function useVolumeProfile(symbol: string, scope: string, generation: number, offset: number, range: ProfileWindow | null, refreshLive = true) {
+function subtractWindow(window: ProfileWindow, other: ProfileWindow) {
+  return [{ from: window.from, to: Math.min(window.to, other.from) },
+    { from: Math.max(window.from, other.to), to: window.to }].filter(edge => edge.from < edge.to)
+}
+
+export function useVolumeProfile(symbol: string, scope: string, generation: number, offset: number, range: ProfileWindow | null,
+  refreshLive = true, moving = false, refreshInterval = 20_000) {
   const [reading, setReading] = useState<Reading | null>(null)
   const [retry, setRetry] = useState({ window: '', version: 0 })
   const [rollover, setRollover] = useState(0)
-  const from = range?.from, to = range?.to
-  const windowKey = range ? `${scope}:${from}:${to}` : ''
+  const desiredFrom = range?.from, desiredTo = range?.to
+  const [sample, setSample] = useState<{ scope: string; from: number; to: number } | null>(null)
+  const desired = useRef(sample)
+  const sampleTimer = useRef<number | null>(null)
+  const movingRequest = useRef(false)
+  const aggregate = useRef<{ scope: string; from: number; to: number; digits: number; levels: Map<number, number> } | null>(null)
+  useEffect(() => {
+    if (!moving || desiredFrom === undefined || desiredTo === undefined) return
+    desired.current = { scope, from: desiredFrom, to: desiredTo }
+    function sampleViewport() {
+      if (movingRequest.current) { sampleTimer.current = window.setTimeout(sampleViewport, 90); return }
+      sampleTimer.current = null
+      setSample(desired.current)
+    }
+    if (sampleTimer.current === null) sampleTimer.current = window.setTimeout(sampleViewport, 90)
+  }, [moving, scope, desiredFrom, desiredTo])
+  useEffect(() => () => { if (sampleTimer.current !== null) window.clearTimeout(sampleTimer.current); sampleTimer.current = null }, [])
+  const sampled = moving && sample?.scope === scope && desiredFrom !== undefined && desiredTo !== undefined && (refreshLive || sample.to <= desiredTo) ? sample : range
+  const from = sampled?.from, to = sampled?.to
+  const windowKey = sampled ? `${scope}:${from}:${to}` : ''
   const attempt = windowKey === retry.window ? retry.version : 0
   const key = windowKey ? `${windowKey}:${attempt}:${rollover}` : ''
 
@@ -77,6 +101,8 @@ export function useVolumeProfile(symbol: string, scope: string, generation: numb
         incomplete: historyFailed || liveFailed || Boolean(history?.incomplete) || differentPrecision || (!!live && live.missing_minutes !== 0),
         checked: history?.checked ?? 0, total: history?.total ?? 0,
       }
+      if (moving && history?.done && !history.incomplete && history.digits !== null)
+        aggregate.current = { scope, from: from!, to: historyEnd, digits: history.digits, levels: new Map(history.levels) }
       setReading(previous => next.loading && previous?.scope === scope &&
         (refreshLive ? !next.profile : previous.to <= next.to)
         ? { ...next, profile: previous.profile, to: previous.to } : next)
@@ -116,19 +142,49 @@ export function useVolumeProfile(symbol: string, scope: string, generation: numb
         return
       }
       await loadLive()
-      if (!signal.aborted) timer = window.setTimeout(refresh, 20_000)
+      if (!signal.aborted) timer = window.setTimeout(refresh, refreshInterval)
+    }
+    async function loadMovingHistory() {
+      const previous = aggregate.current
+      if (moving && historyLoading && !attempt && previous?.scope === scope && from! < previous.to && previous.from < historyEnd) {
+        const next = { from: from!, to: historyEnd }
+        const edges = [...subtractWindow(previous, next).map(edge => ({ ...edge, sign: -1 })),
+          ...subtractWindow(next, previous).map(edge => ({ ...edge, sign: 1 }))]
+        try {
+          const levels = new Map(previous.levels)
+          for (const edge of edges) {
+            let result: HistoryFrame | undefined
+            await readHistory(new URLSearchParams({ symbol, start: String(edge.from), end: String(edge.to), broker_offset: String(offset) }), signal,
+              frame => { if (frame.done && frame.source_generation === generation) result = frame })
+            if (!result || result.incomplete || (result.digits !== null && result.digits !== previous.digits)) throw new Error('Incomplete tick slice')
+            for (const [price, count] of result.levels) {
+              const total = (levels.get(price) ?? 0) + edge.sign * count
+              if (total < 0) throw new Error('Tick history changed')
+              if (total === 0) levels.delete(price)
+              else levels.set(price, total)
+            }
+          }
+          history = { digits: previous.digits, levels: [...levels], checked: 0, total: 0, done: true, incomplete: false, source_generation: generation }
+          historyLoading = false
+          publish()
+          return
+        } catch { if (signal.aborted) return }
+      }
+      await loadHistory()
     }
     async function load() {
-      await Promise.all([loadHistory(), loadLive()])
+      if (moving) movingRequest.current = true
+      try { await Promise.all([loadMovingHistory(), loadLive()]) }
+      finally { if (moving && !signal.aborted) movingRequest.current = false }
       if (signal.aborted) return
       publish()
-      if (refreshLive && liveFrom < liveEnd) timer = window.setTimeout(refresh, 20_000)
+      if (refreshLive && liveFrom < liveEnd) timer = window.setTimeout(refresh, refreshInterval)
     }
-    timer = window.setTimeout(load, 175)
-    return () => { controller.abort(); window.clearTimeout(timer) }
-  }, [key, scope, from, to, symbol, generation, offset, attempt, refreshLive])
+    timer = window.setTimeout(load, moving ? 0 : 175)
+    return () => { controller.abort(); window.clearTimeout(timer); if (moving) movingRequest.current = false }
+  }, [key, scope, from, to, symbol, generation, offset, attempt, refreshLive, moving, refreshInterval])
 
-  return { current: key && reading?.key === key ? reading : null,
+  return { current: key && reading?.key === key && from === desiredFrom && to === desiredTo ? reading : null,
     profile: reading?.scope === scope && (refreshLive || (to !== undefined && reading.to <= to)) ? reading.profile : null,
     retry: () => setRetry({ window: windowKey, version: attempt + 1 }) }
 }

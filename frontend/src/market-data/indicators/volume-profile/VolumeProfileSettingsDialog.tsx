@@ -44,13 +44,23 @@ export function VolumeProfileSettingsDialog({ preferences, symbol, connected, br
           }}>{item === 'inputs' ? 'Inputs' : 'Style'}</button>)}
       </div>
       <div className="rsi-settings-body" role="tabpanel" id={`${id}-panel`} aria-labelledby={`${id}-${tab}`}>
-        {tab === 'inputs' ? <><fieldset><legend>Profile data</legend>
-          <label>Range<select value={draft.mode} onChange={event => patch({ mode: event.target.value as VolumeProfilePreferences['mode'] })}>
+        {tab === 'inputs' ? <><fieldset><legend>Manual</legend>
+          <label>Tool<select value={draft.mode} onChange={event => patch({ mode: event.target.value as VolumeProfilePreferences['mode'] })}>
             {profileModeOptions.map(([value, label]) => <option key={value} value={value}>{label}</option>)}
           </select></label>
-          {draft.mode === 'visible' && <label>Box Size (minutes)<input type="number" min="1" step="1" required
-            value={draft.lookbackMinutes || ''} onChange={event => patch({ lookbackMinutes: Number(event.target.value) })} /></label>}
-          <p>Uses exact tick prices where MT5 provides history.</p>
+          <label>Vertical Line calculation side<select value={draft.cutoffSide} onChange={event => patch({ cutoffSide: event.target.value === 'left' ? 'left' : 'right' })}>
+            <option value="left">Left</option><option value="right">Right</option>
+          </select></label>
+          <label>Follow Camera Box Size (minutes)<input type="number" min="1" step="1" required
+            value={draft.lookbackMinutes || ''} onChange={event => patch({ lookbackMinutes: Number(event.target.value) })} /></label>
+          <label>Follow Camera position (%)<input type="number" min="0" max="100" step="any" required
+            value={Math.round(draft.anchorRatio * 10000) / 100} onChange={event => patch({ anchorRatio: Number(event.target.value) / 100 })} /></label>
+        </fieldset><fieldset><legend>Automatic · Follow Last Price</legend>
+          <label>Box Size (minutes)<input type="number" min="1" step="1" required
+            value={draft.autoLookbackMinutes || ''} onChange={event => patch({ autoLookbackMinutes: Number(event.target.value) })} /></label>
+          <label>POC-change timing<select value={draft.pocTiming} onChange={event => patch({ pocTiming: event.target.value === 'live' ? 'live' : 'close' })}>
+            <option value="close">Candle close</option><option value="live">Live POC moves</option>
+          </select></label>
         </fieldset><VolumeProfilePreloadControls symbol={symbol} connected={connected} brokerOffset={brokerOffset} timeout={preloadTimeout} />
         </> : <fieldset><legend>Histogram</legend>
           <label>Placement<select value={draft.side} onChange={event => patch({ side: event.target.value as VolumeProfilePreferences['side'] })}>

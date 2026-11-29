@@ -12,10 +12,6 @@ export function profileCandleWindow(bars: readonly OhlcBar[], from: number, to: 
   return first && last && first.time <= last.time ? { from: first.time, to: last.time + step } : null
 }
 
-export function trailingProfileWindow(end: number, lookbackMinutes: number): ProfileWindow {
-  return { from: Math.max(0, end - lookbackMinutes * 60), to: end }
-}
-
 export function movingProfileWindow(bars: readonly OhlcBar[], from: number, to: number, step: number,
   lookbackMinutes: number, anchorRatio: number, followPrice = false): (ProfileWindow & { left: number; right: number }) | null {
   if (!followPrice && (from > bars.length - 1 || to < 0)) return null
