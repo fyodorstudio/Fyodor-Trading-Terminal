@@ -7,3 +7,15 @@ type AlertSound = { id: PriceAlertSoundId; label: string; interval: number; tone
 // Shared with the independent desktop alarm worker.
 import presets from '../../../config/alert-sounds.json'
 export const priceAlertSounds = presets as AlertSound[]
+
+export type AlertSoundSettings = { playSound: boolean; duration: number; soundId: PriceAlertSoundId; volume: number }
+export const alertSoundDurations = [1, 3, 5, 10]
+
+export function alertSoundSettings(value: Partial<AlertSoundSettings> | null, defaultDuration: number): AlertSoundSettings {
+  return {
+    playSound: value?.playSound !== false,
+    duration: value?.duration !== undefined && alertSoundDurations.includes(value.duration) ? value.duration : defaultDuration,
+    soundId: value?.soundId === 'custom' ? 'custom' : priceAlertSounds.find(sound => sound.id === value?.soundId)?.id ?? 'thin',
+    volume: typeof value?.volume === 'number' && Number.isFinite(value.volume) ? Math.max(0, Math.min(100, value.volume)) : 30,
+  }
+}

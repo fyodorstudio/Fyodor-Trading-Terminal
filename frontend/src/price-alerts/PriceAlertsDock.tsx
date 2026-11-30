@@ -3,7 +3,7 @@ import type { ChartTimeframe } from '../market-data/contracts/ChartTimeframe'
 import type { PriceAlert } from './price-alert-store'
 import { trendScaleCovers } from './trend-alert-scale'
 import type { PriceAlertsController } from './usePriceAlerts'
-import { priceAlertSounds, type PriceAlertSoundId } from './price-alert-tones'
+import { AlertSoundControls } from './AlertSoundControls'
 import './price-alerts.css'
 
 const triggerClock = new Intl.DateTimeFormat('en-GB', { timeZone: 'Asia/Jakarta', weekday: 'short',
@@ -100,7 +100,6 @@ function AlertRow({ alert, controller, onSelectSymbol, brokerId }: {
 export function PriceAlertsDock({ controller, onSelectSymbol, onCreate, brokerId }: {
   controller: PriceAlertsController; onSelectSymbol: (symbol: string, timeframe?: ChartTimeframe) => void; onCreate: () => void; brokerId: string | null
 }) {
-  const soundFileInput = useRef<HTMLInputElement>(null)
   const groups = useMemo(() => {
     const orderedAlerts = [...controller.alerts].reverse().sort((a, b) => {
       const aTriggered = a.status === 'triggered', bTriggered = b.status === 'triggered'
@@ -116,40 +115,10 @@ export function PriceAlertsDock({ controller, onSelectSymbol, onCreate, brokerId
     return [...byPair.values()]
   }, [controller.alerts])
   return <section className="price-alerts-dock" aria-label="Price Alerts">
-    <div className="price-alert-controls">
-      <div className="price-alert-create">
-        <button type="button" onClick={onCreate} disabled={!brokerId || !controller.live}>⏰ New price alert</button>
-        <label><input type="checkbox" checked={controller.playSound} onChange={event => controller.setSound(event.target.checked, controller.duration)} /> Play sound</label>
-        <button type="button" className="price-alert-upload" aria-label="Upload custom alert sound" disabled={controller.customSoundLoading}
-          title={controller.customSoundLoading ? 'Loading audio…' : 'Upload custom sound · MP3, WAV or OGG · up to 2 MB / 60 seconds'}
-          onClick={() => soundFileInput.current?.click()}>
-          <svg aria-hidden="true" width="14" height="14" viewBox="0 0 20 20" fill="none" stroke="currentColor" strokeWidth="1.5">
-            <path d="M10 13V2m-4 4 4-4 4 4M3 12v5h14v-5" />
-          </svg>
-        </button>
-        <input ref={soundFileInput} type="file" hidden aria-label="Custom alert audio file" accept=".mp3,.wav,.ogg,audio/mpeg,audio/wav,audio/ogg"
-          onChange={event => {
-            const file = event.currentTarget.files?.[0]
-            event.currentTarget.value = ''
-            if (file) void controller.uploadCustomSound(file)
-          }} />
-      </div>
-      <div className="price-alert-sound">
-        <select aria-label="Price alert sound" value={controller.soundId} onChange={event => controller.setSound(controller.playSound, controller.duration, event.target.value as PriceAlertSoundId)}>
-          {priceAlertSounds.map(sound => <option key={sound.id} value={sound.id}>{sound.label}</option>)}
-          {(controller.customSoundName || controller.soundId === 'custom') && <option value="custom">Custom · {controller.customSoundName || 'Upload audio'}</option>}
-        </select>
-        <select aria-label="Price alert sound duration" value={controller.duration} onChange={event => controller.setSound(controller.playSound, Number(event.target.value))}>
-          {[1, 3, 5, 10].map(seconds => <option key={seconds} value={seconds}>{seconds} seconds</option>)}
-        </select><button type="button" disabled={controller.customSoundLoading} onClick={() => controller.previewing ? controller.stopSound() : void controller.previewSound()}>{controller.previewing ? 'Stop' : 'Preview'}</button></div>
-      <label>Volume <input aria-label="Price alert volume" type="range" min="0" max="100" value={controller.volume}
-        onChange={event => controller.setVolume(Number(event.target.value))} /><output>{controller.volume}%</output></label>
-      {controller.customSoundError && <p role="alert">{controller.customSoundError}</p>}
+    <AlertSoundControls controller={controller} name="Price alert"
+      action={<button type="button" onClick={onCreate} disabled={!brokerId || !controller.live}>⏰ New price alert</button>}>
       {!controller.live && <p role="status">Monitoring paused · waiting for live broker quotes.</p>}
-      {controller.storageError && <p role="alert">Browser storage unavailable. Changes are kept for this session only.</p>}
-      {controller.soundBlocked && <p role="alert">Sound is blocked. <button type="button" onClick={() => void controller.enableSound()}>Enable sound</button></p>}
-      {controller.playSound && controller.volume === 0 && <p role="alert">Price alert volume is 0. Alerts will be silent.</p>}
-    </div>
+    </AlertSoundControls>
     <div className="price-alert-list" aria-live="polite">
       {groups.map(group => <section key={group.key} className="price-alert-group" aria-label={`${group.symbol} price alerts · ${group.brokerId}`}>
         <h3 className="price-alert-group-title"><span>{group.symbol}</span><span>{group.alerts.length}</span>

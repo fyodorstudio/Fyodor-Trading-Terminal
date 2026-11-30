@@ -1,5 +1,5 @@
 import type { SymbolQuote } from '../market-data/contracts/SymbolQuote'
-import { priceAlertSounds, type PriceAlertSoundId } from './price-alert-tones'
+import { alertSoundSettings, type AlertSoundSettings } from './price-alert-tones'
 import { maxTrendQuoteGapMs, reachesTrendAlert, trendAlertPoints, trendAlertSample, type TrendAlert, type TrendSample } from './trend-alert'
 import { trendScaleCovers, validTrendAlertScale, type TrendAlertScale } from './trend-alert-scale'
 
@@ -23,7 +23,7 @@ export type PriceAlert = {
   soundDeliveryId?: string
 }
 
-export type PriceAlertStore = { alerts: PriceAlert[]; playSound: boolean; duration: number; soundId: PriceAlertSoundId; volume: number }
+export type PriceAlertStore = AlertSoundSettings & { alerts: PriceAlert[] }
 export const priceAlertStorageKey = 'fyodor.price-alerts.v1'
 
 function validAlert(value: unknown): value is PriceAlert {
@@ -46,15 +46,13 @@ function validAlert(value: unknown): value is PriceAlert {
 }
 
 export function readPriceAlerts(): PriceAlertStore {
-  const empty: PriceAlertStore = { alerts: [], playSound: true, duration: 3, soundId: 'thin', volume: 30 }
+  const empty: PriceAlertStore = { alerts: [], ...alertSoundSettings(null, 3) }
   try {
     const value = JSON.parse(window.localStorage.getItem(priceAlertStorageKey) ?? 'null')
     if (!value || !Array.isArray(value.alerts)) return empty
     const alerts: PriceAlert[] = value.alerts.filter(validAlert)
-    return { volume: Number.isFinite(value.volume) ? Math.max(0, Math.min(100, value.volume)) : 30, alerts: alerts.map(alert => alert.trend
-      ? { ...alert, trend: trendAlertPoints(alert.trend) } : alert), playSound: value.playSound !== false,
-      duration: [1, 3, 5, 10].includes(value.duration) ? value.duration : 3,
-      soundId: value.soundId === 'custom' ? 'custom' : priceAlertSounds.find(sound => sound.id === value.soundId)?.id ?? 'thin' }
+    return { ...alertSoundSettings(value, 3), alerts: alerts.map(alert => alert.trend
+      ? { ...alert, trend: trendAlertPoints(alert.trend) } : alert) }
   } catch { return empty }
 }
 

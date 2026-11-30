@@ -35,7 +35,7 @@ globalThis.AudioContext = class {
       start(at) { source.started = at }, stop(at) { source.stops.push(at) }, stops: [] }
     sources.push(source); return source
   }
-  createGain() { return { gain: { setValueAtTime() {}, linearRampToValueAtTime() {}, exponentialRampToValueAtTime() {} }, connect() {}, disconnect() {} } }
+  createGain() { return { gain: { setValueAtTime: value => { this.volume = value }, linearRampToValueAtTime() {}, exponentialRampToValueAtTime() {} }, connect() {}, disconnect() {} } }
 }
 // Small, valid PCM WAV clips. Only the browser's audio device/decoder is mocked.
 function wav(seconds = .25) {
@@ -207,8 +207,75 @@ try {
   const last = latestFile()
   await React.act(async () => root.render(null))
   assert.ok(last.stops.includes(undefined), 'Unmount stops custom playback')
+
+  const { useProfileAlerts } = await server.ssrLoadModule('./src/market-data/indicators/volume-profile/use-profile-alerts.ts')
+  const { VolumeProfileAlertsDock } = await server.ssrLoadModule('./src/market-data/indicators/volume-profile/VolumeProfileAlertsDock.tsx')
+  const notices = [], recordNotice = message => notices.push(message)
+  let vp
+  function ProfileHarness() {
+    const controller = useProfileAlerts('Broker', recordNotice)
+    React.useEffect(() => { vp = controller })
+    return React.createElement(VolumeProfileAlertsDock, {
+      controller, symbol: 'EURUSD', lookback: 360, timeframe: 'H1', timing: 'close', canMonitor: true, onSelectSymbol() {},
+    })
+  }
+  const renderVp = key => command(() => root.render(React.createElement(ProfileHarness, { key })))
+  const soundSetting = suffix => host.querySelector(`[aria-label="VP alert ${suffix}"]`)
+  const profileControls = () => soundSetting('sound settings')
+  const profileButton = label => [...profileControls().querySelectorAll('button')].find(node => node.textContent === label)
+  const chooseVpSetting = (name, value) => command(() => {
+    const select = soundSetting(name)
+    select.value = value
+    select.dispatchEvent(new dom.Event('change', { bubbles: true }))
+  })
+  const vpEvent = (replay = false) => command(() => vp.onEvents('EURUSD', ['POC changed'], replay))
+  const priceSettings = saved()
+  const priceClip = readCustomAlertSound()
+  await renderVp('first')
+  await command(() => profileButton('Monitor this symbol').click())
+  await command(() => vp.update({ ...vp.monitors[0], pocChanges: true }))
+  assert.equal(soundSetting('sound duration').value, '1', 'Existing VP alerts keep their one-second default')
+  assert.equal(soundSetting('sound').value, 'thin')
+  await chooseVpSetting('sound', 'bell')
+  assert.equal(soundSetting('sound').value, 'bell')
+  await chooseVpSetting('sound duration', '5')
+  await command(() => {
+    const slider = soundSetting('volume')
+    Object.getOwnPropertyDescriptor(dom.HTMLInputElement.prototype, 'value').set.call(slider, '2')
+    slider.dispatchEvent(new dom.Event('input', { bubbles: true }))
+  })
+  await command(() => {
+    const fileInput = host.querySelector('[aria-label="Custom VP alert audio file"]')
+    Object.defineProperty(fileInput, 'files', { value: [file('VP chime.wav', wav(.5))] })
+    fileInput.dispatchEvent(new dom.Event('change', { bubbles: true }))
+  })
+  assert.match(soundSetting('sound').selectedOptions[0].textContent, /VP chime\.wav/)
+  await command(() => profileButton('Preview').click())
+  assert.deepEqual(latestFile().stops, [25])
+  await command(() => profileButton('Stop').click())
+  assert.deepEqual(latestFile().stops, [25, undefined])
+  await renderVp('restored')
+  assert.equal(soundSetting('volume').value, '2')
+  assert.equal(soundSetting('sound duration').value, '5')
+  assert.equal(soundSetting('sound').value, 'custom')
+  await vpEvent()
+  assert.equal(latestFile().buffer.duration, .5)
+  assert.deepEqual(latestFile().stops, [25], 'Live VP alerts use their configured file and duration')
+  assert.equal(contexts.at(-1).volume, .02, 'Live VP alerts use the restored volume')
+  const beforeReplay = sources.length
+  await vpEvent(true)
+  assert.equal(sources.length, beforeReplay + 1, 'VP replay test uses the same audio settings')
+  assert.match(notices.at(-1), /Replay test/)
+  await command(() => profileControls().querySelector('input[type="checkbox"]').click())
+  const beforeMuted = sources.length
+  await vpEvent()
+  assert.equal(sources.length, beforeMuted, 'VP sound is muted without suppressing the alert')
+  assert.match(notices.at(-1), /EURUSD.*POC changed/)
+  assert.deepEqual(saved(), priceSettings)
+  assert.deepEqual(readCustomAlertSound(), priceClip, 'VP settings and files are independent from Price Alerts')
+  await command(() => root.render(null))
   assert.ok(contexts.every(context => context.state === 'closed'), 'Every audio context is disposed')
-  console.log('✓ Custom alert audio: native picker, validation, local byte persistence, reload, preview/trigger timing, mute, replacement, quota failure, cross-tab sync, stale uploads and cleanup')
+  console.log('✓ Custom alert audio: native picker, validation, persistence, preview, live and replay alerts, independent VP settings, mute and cleanup')
 } finally {
   await React.act(async () => root.unmount())
   await server.close(); await dom.happyDOM.close()
