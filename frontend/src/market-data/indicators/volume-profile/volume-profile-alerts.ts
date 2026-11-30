@@ -26,8 +26,9 @@ export type ProfileMonitor = {
   broker: string; symbol: string; timeframe: ChartTimeframe; lookbackMinutes: number; nodes: ProfileNode[]; pocChanges: boolean
 }
 export type ProfileMonitorReading = {
-  price?: string; priceLabel: string; node?: ProfileNode; position: string; poc?: string; previousPoc?: string; confirmedPoc?: string
-  previousPocAge?: number
+  price?: string; priceLabel: string; position: string; poc?: string; previousPoc?: string; confirmedPoc?: string
+  previousPocAge?: number; pocDistance?: string; previousPocDistance?: string
+  levels?: ReturnType<typeof profileLevelContext>
 }
 
 export function bandPrice(row: Pick<ProfileRow, 'low' | 'high'>, precision: number) {
@@ -60,6 +61,44 @@ export function readProfileMonitors(): ProfileMonitor[] {
 
 export function profileBandAt(rows: readonly ProfileRow[], price: number | undefined) {
   return price === undefined ? undefined : rows.find(row => price >= row.low && price < row.high)
+}
+
+type BandBounds = Pick<ProfileRow, 'low' | 'high'>
+
+function bandDirection(row: BandBounds, price: number) {
+  return price < row.low ? 'above' : price >= row.high ? 'below' : 'inside'
+}
+
+function bandDistance(row: BandBounds, price: number) {
+  return Math.max(row.low - price, price - row.high, 0)
+}
+
+export function profileBandDistance(row: BandBounds | undefined, price: number | undefined, precision: number) {
+  if (!row || price === undefined) return undefined
+  if (bandDirection(row, price) === 'inside') return 'Inside'
+  const distance = bandDistance(row, price)
+  return distance === 0 ? 'At edge' : `${distance.toFixed(precision + 1)} away`
+}
+
+export function profileLevelContext(rows: readonly ProfileRow[], price: number | undefined, precision: number) {
+  if (price === undefined || !Number.isFinite(price) || !rows.length) return undefined
+  const inside = profileBandAt(rows, price)?.node
+  let nearest: ProfileRow | undefined
+  const closest: Partial<Record<'HVN' | 'LVN', ProfileRow>> = {}
+  const closer = (row: ProfileRow, other?: ProfileRow) => !other || bandDistance(row, price) < bandDistance(other, price)
+  for (const row of rows) {
+    const node = row.node
+    if (!node) continue
+    const atPrice = bandDirection(row, price) === 'inside'
+    if (!atPrice && closer(row, nearest)) nearest = row
+    if (node !== 'POC' && (atPrice || closer(row, closest[node]))) closest[node] = row
+  }
+  const describe = (row?: ProfileRow) => row && ({
+    price: bandPrice(row, precision), distance: profileBandDistance(row, price, precision),
+    range: `${row.low.toFixed(precision + 1)}–${row.high.toFixed(precision + 1)}`,
+  })
+  return { inside, nearest: nearest && { label: `${nearest.node} ${bandDirection(nearest, price)}`, ...describe(nearest) },
+    hvn: describe(closest.HVN), lvn: describe(closest.LVN) }
 }
 
 export function crossesProfileBand(row: ProfileRow, before: number, after: number) {

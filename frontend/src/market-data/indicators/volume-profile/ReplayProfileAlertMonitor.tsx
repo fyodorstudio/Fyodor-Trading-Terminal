@@ -1,12 +1,12 @@
 import { useEffect, useRef, useState } from 'react'
 import type { OhlcBar } from '../../contracts/OhlcBar'
 import { drawingTimeToLogical } from '../../chart-drawings/drawing-coordinates'
-import { movingProfileWindow, type TickProfile } from './volume-profile'
-import { bandPrice, crossesProfileBand, profileBandAt, type ProfileMonitor, type ProfileMonitorReading } from './volume-profile-alerts'
+import { movingProfileWindow, type ProfileRow, type TickProfile } from './volume-profile'
+import { bandPrice, crossesProfileBand, profileBandDistance, profileLevelContext, type ProfileMonitor, type ProfileMonitorReading } from './volume-profile-alerts'
 import { useVolumeProfile } from './useVolumeProfile'
 
 type Snapshot = { time: number; profile: TickProfile | null; position: string }
-type Previous = { time: number; poc: string }
+type Previous = { time: number; poc: ProfileRow }
 type Progress = {
   target: number; start: number; last: Snapshot | null; previous?: Previous
   searchBefore?: number; searchFinished?: boolean
@@ -50,8 +50,8 @@ export function ReplayProfileAlertMonitor({ monitor, bars, index, step, lookback
     const priorPoc = last?.profile ? bandPrice(last.profile.poc, precision) : undefined
     const events: string[] = []
     let newPrevious = previous
-    if (last && priorPoc !== undefined && nextPoc !== undefined && priorPoc !== nextPoc) {
-      newPrevious = { time: last.time, poc: priorPoc }
+    if (last?.profile && priorPoc !== undefined && nextPoc !== undefined && priorPoc !== nextPoc) {
+      newPrevious = { time: last.time, poc: last.profile.poc }
       if (monitor.pocChanges) events.push(`POC changed ${priorPoc} → ${nextPoc}`)
     }
     if (last?.profile && profile && bars[lastIndex]) {
@@ -68,21 +68,23 @@ export function ReplayProfileAlertMonitor({ monitor, bars, index, step, lookback
   }, [pending, current, range, last, previous, precision, monitor, bars, lastIndex, onEvents])
 
   if (searching && older && !older.loading) {
-    const earlier = older.profile && !older.incomplete ? bandPrice(older.profile.poc, precision) : undefined
+    const earlier = older.profile && !older.incomplete ? older.profile.poc : undefined
     const time = bars[searchIndex].time
     setProgress(state => earlier === undefined ? { ...state, searchFinished: true }
-      : earlier === currentPoc ? { ...state, searchBefore: time }
+      : bandPrice(earlier, precision) === currentPoc ? { ...state, searchBefore: time }
       : { ...state, previous: { time, poc: earlier } })
   }
 
   useEffect(() => {
     const candle = last && bars[lastIndex]
-    const node = profileBandAt(last?.profile?.rows ?? [], candle?.close)?.node
+    const levels = profileLevelContext(last?.profile?.rows ?? [], candle?.close, precision)
     const previousIndex = previous ? drawingTimeToLogical(previous.time, bars, step) : null
     onReading(key, {
-      price: candle ? candle.close.toFixed(precision) : undefined, priceLabel: 'Candle close',
-      position: pending ? 'Updating replay profile…' : node ? `Inside ${node}` : last?.profile ? 'Outside POC, HVN and LVN' : last?.position ?? 'Loading replay profile…',
-      node, confirmedPoc: currentPoc, previousPoc: previous?.poc,
+      price: candle ? candle.close.toFixed(precision) : undefined, priceLabel: 'Close',
+      position: pending ? 'Updating replay profile…' : levels ? '' : last?.position ?? 'Loading replay profile…',
+      levels, confirmedPoc: currentPoc, previousPoc: previous ? bandPrice(previous.poc, precision) : undefined,
+      pocDistance: profileBandDistance(last?.profile?.poc, candle?.close, precision),
+      previousPocDistance: profileBandDistance(previous?.poc, candle?.close, precision),
       previousPocAge: previousIndex !== null && Number.isInteger(previousIndex) && lastIndex > previousIndex ? lastIndex - previousIndex : undefined,
     })
   }, [last, lastIndex, previous, currentPoc, bars, step, precision, pending, key, onReading])

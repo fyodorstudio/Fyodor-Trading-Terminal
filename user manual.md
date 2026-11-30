@@ -343,9 +343,11 @@ If MT5 times out during preload, set **VP preload timeout** in the bottom-right
 **Settings** popover and resume the job. The value is in seconds per MT5 call.
 
 Choose **Monitor this symbol** in Automatic mode or open **VP Alerts** beside
-Market Watch and Price Alerts. Each card has its own timeframe and Box Size. It
-shows the current quote, its position relative to POC, HVN and LVN, and the
-previous and latest confirmed POC after a change. Price-reach alerts trigger
+Market Watch and Price Alerts. Each monitor table shows its timeframe, Box Size,
+current quote, confirmed POCs and nearest levels. Distances are measured to
+the band edge in price units. The header shows the time since the last alert
+in the current terminal session. Use the gear to open that symbol's alert
+settings. Price-reach alerts trigger
 when the live quote enters or crosses a selected band. POC-change alerts use
 candle close by default. **VP → Inputs → POC-change timing** can switch them to
 live POC moves. The terminal needs to stay open for monitors to run, and Manual

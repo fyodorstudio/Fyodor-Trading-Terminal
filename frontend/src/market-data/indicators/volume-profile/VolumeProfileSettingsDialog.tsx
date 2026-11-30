@@ -62,13 +62,16 @@ export function VolumeProfileSettingsDialog({ preferences, symbol, connected, br
             <option value="close">Candle close</option><option value="live">Live POC moves</option>
           </select></label>
         </fieldset><VolumeProfilePreloadControls symbol={symbol} connected={connected} brokerOffset={brokerOffset} timeout={preloadTimeout} />
-        </> : <fieldset><legend>Histogram</legend>
+        </> : <><fieldset><legend>Histogram</legend>
           <label>Placement<select value={draft.side} onChange={event => patch({ side: event.target.value as VolumeProfilePreferences['side'] })}>
             <option value="left">Left</option><option value="right">Right</option>
           </select></label>
           {colorOptions.map(([key, label]) => <label key={key}>{label}<input type="color" value={draft.colors[key]}
             onChange={event => patch({ colors: { ...draft.colors, [key]: event.target.value } })} /></label>)}
-        </fieldset>}
+        </fieldset><fieldset><legend>Horizontal lines</legend>
+          {(['POC', 'HVN', 'LVN'] as const).map(node => <label key={node}>Show {node} line<input type="checkbox" checked={draft.lines[node]}
+            onChange={event => patch({ lines: { ...draft.lines, [node]: event.target.checked } })} /></label>)}
+        </fieldset></>}
       </div>
       <footer><button type="button" onClick={() => setDraft(defaultVolumeProfilePreferences)}>Reset defaults</button>
         <button type="button" onClick={onClose}>Cancel</button><button type="submit">OK</button></footer>

@@ -5,6 +5,7 @@ import { monitorStorageKey, readProfileMonitors, type ProfileMonitor, type Profi
 export function useProfileAlerts(broker: string | null, onNotice: (message: string) => void) {
   const [monitors, setMonitors] = useState(readProfileMonitors)
   const [readings, setReadings] = useState<Record<string, ProfileMonitorReading>>({})
+  const [lastTriggered, setLastTriggered] = useState<Record<string, number>>({})
   const [notice, setNotice] = useState<string | null>(null)
   const current = useRef(monitors)
   const sound = useRef<ReturnType<typeof createPriceAlertSound> | null>(null)
@@ -50,13 +51,15 @@ export function useProfileAlerts(broker: string | null, onNotice: (message: stri
   const onEvents = useCallback((symbol: string, events: string[], replay = false) => {
     if (!current.current.some(item => item.broker === broker && item.symbol === symbol) || !events.length) return
     const messages = events.map(event => `${replay ? 'Replay test · ' : ''}${symbol} · ${event}`)
+    const now = Date.now()
+    setLastTriggered(previous => ({ ...previous, [`${replay ? 'replay:' : ''}${broker}:${symbol}`]: now }))
     for (const message of messages) onNotice(message)
     setNotice(messages.join(' · '))
     sound.current?.play(1)
   }, [broker, onNotice])
 
   return {
-    monitors: monitors.filter(item => item.broker === broker), readings, onReading, onEvents, enableSound,
+    monitors: monitors.filter(item => item.broker === broker), readings, lastTriggered, onReading, onEvents, enableSound,
     notice, dismissNotice: () => setNotice(null),
     monitor(symbol: string, timeframe: ProfileMonitor['timeframe'], lookbackMinutes: number) {
       if (!broker || !symbol || current.current.some(item => item.broker === broker && item.symbol === symbol)) return

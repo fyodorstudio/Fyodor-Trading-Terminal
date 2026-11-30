@@ -130,7 +130,10 @@ export function VolumeProfileOverlay({ chart, series, bars, step, symbol, scope,
         </button>}
         {automatic && onMonitor && <button type="button" onClick={onMonitor}>Monitor this symbol</button>}
         <div className="volume-profile-readout">
-          <span className="volume-profile-value" title={`Box Size ${sizeText} | POC ${pocText}`}>| BOX SIZE <b>({sizeText})</b> | POC <b>({pocText})</b> |</span>
+          <span className="volume-profile-value">| BOX SIZE <b>({moving
+            ? <BoxSizeEditor key={drawingKey} minutes={lookbackMinutes}
+              onChange={minutes => onChangePreferences(automatic ? { autoLookbackMinutes: minutes } : { lookbackMinutes: minutes })} />
+            : sizeText})</b> | POC <b>({pocText})</b> |</span>
           {current?.incomplete && !current.loading && <button type="button" onClick={retry}>Retry</button>}
           <span role="status" title={status ?? undefined}>{status}</span>
         </div>
@@ -149,6 +152,44 @@ export function VolumeProfileOverlay({ chart, series, bars, step, symbol, scope,
       cutoff={cutoff} placing={picking} interactive={connected && !drawingActive} onCancel={() => setDrawing(null)}
       onSelect={time => { setLine({ scope, time }); setDrawing(null) }} />}
   </>
+}
+
+function BoxSizeEditor({ minutes, onChange }: { minutes: number; onChange: (minutes: number) => void }) {
+  const [editing, setEditing] = useState(false)
+  const input = useRef<HTMLInputElement>(null)
+  const trigger = useRef<HTMLButtonElement>(null)
+  const restoreFocus = useRef(false)
+  useLayoutEffect(() => {
+    if (editing) {
+      input.current?.focus()
+      input.current?.select()
+    } else if (restoreFocus.current) {
+      restoreFocus.current = false
+      trigger.current?.focus()
+    }
+  }, [editing])
+
+  function finish(field: HTMLInputElement, keyboard: boolean, cancel = false) {
+    const value = field.valueAsNumber
+    if (!cancel && (!Number.isSafeInteger(value) || value < 1)) {
+      if (keyboard) { field.reportValidity(); return }
+    } else if (!cancel && value !== minutes) onChange(value)
+    restoreFocus.current = keyboard
+    setEditing(false)
+  }
+
+  return <>{editing ? <input ref={input} className="volume-profile-size-input" aria-label="Box Size in minutes" type="number"
+    min={1} max={Number.MAX_SAFE_INTEGER} step={1} required defaultValue={minutes} style={{ width: `${Math.max(5, String(minutes).length)}ch` }}
+    onBlur={event => finish(event.currentTarget, false)}
+    onKeyDown={event => {
+      event.stopPropagation()
+      if (event.key !== 'Enter' && event.key !== 'Escape') return
+      event.preventDefault()
+      finish(event.currentTarget, true, event.key === 'Escape')
+    }} />
+    : <button ref={trigger} type="button" className="volume-profile-size-trigger" aria-label={`Edit Box Size in minutes, currently ${minutes}`}
+      title="Double-click to edit Box Size" onDoubleClick={() => setEditing(true)}
+      onClick={event => { if (event.detail === 0) setEditing(true) }}>{minutes}</button>} min</>
 }
 
 type Point = { x: number; y: number }

@@ -63,21 +63,23 @@ export function createVolumeProfileOverlay(chart: IChartApi, series: ISeriesApi<
           }
         }
         if (profile) {
-          const { side, colors } = style
+          const { side, colors, lines } = style
           const inset = 4
           const edge = side === 'left' ? inset : width - inset
           const maxWidth = Math.min(168, width * 0.23)
-          const pocY = series.priceToCoordinate((profile.poc.low + profile.poc.high) / 2)
-          if (pocY !== null && pocY >= 0 && pocY <= height) {
-            context.strokeStyle = colors.POC
-            context.globalAlpha = 0.75
-            context.setLineDash([4, 4])
+          context.setLineDash([4, 4])
+          for (const row of profile.rows) {
+            if (!row.node || !lines[row.node]) continue
+            const y = series.priceToCoordinate((row.low + row.high) / 2)
+            if (y === null || y < 0 || y > height) continue
+            context.strokeStyle = colors[row.node]
+            context.globalAlpha = row.node === 'POC' ? 0.75 : 0.45
             context.beginPath()
-            context.moveTo(0, pocY)
-            context.lineTo(width, pocY)
+            context.moveTo(0, y)
+            context.lineTo(width, y)
             context.stroke()
-            context.setLineDash([])
           }
+          context.setLineDash([])
           const labels: { node: keyof typeof colors; x: number; y: number }[] = []
           for (const row of profile.rows) {
             if (!row.count && row.node !== 'LVN') continue

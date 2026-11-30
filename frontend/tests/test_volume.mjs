@@ -13,12 +13,24 @@ try {
   const { createVolumeCalculator } = await server.ssrLoadModule('./src/market-data/indicators/volume/volume-calculation.ts')
   const { defaultVolumePreferences, readVolumePreferences, saveVolumePreferences } = await server.ssrLoadModule('./src/market-data/indicators/volume/volume-preferences.ts')
   const { buildTickProfile, movingProfileWindow, profileCandleWindow } = await server.ssrLoadModule('./src/market-data/indicators/volume-profile/volume-profile.ts')
-  const { crossesProfileBand, profileBandAt, readProfileMonitors } = await server.ssrLoadModule('./src/market-data/indicators/volume-profile/volume-profile-alerts.ts')
+  const { crossesProfileBand, profileBandAt, profileLevelContext, readProfileMonitors } = await server.ssrLoadModule('./src/market-data/indicators/volume-profile/volume-profile-alerts.ts')
   const initial = { low: 1.101, high: 1.102, count: 100, node: 'POC' }
   assert.equal(crossesProfileBand(initial, 1.1, 1.1025), true)
   assert.equal(crossesProfileBand(initial, 1.101, 1.1015), false)
   assert.equal(profileBandAt([initial], 1.101), initial)
   assert.equal(profileBandAt([initial], 1.102), undefined)
+  const bands = [initial, { low: 1.103, high: 1.1049, count: 40, node: 'HVN' },
+    { low: 1.1052, high: 1.1053, count: 3, node: 'LVN' }, { low: 1.106, high: 1.107, count: 2, node: 'LVN' }]
+  const nearest = profileLevelContext(bands, 1.105, 5)
+  assert.equal(nearest.nearest.label, 'HVN below', 'The closest edge wins even when another band has a closer center')
+  assert.equal(nearest.hvn.distance, '0.000100 away')
+  assert.equal(nearest.lvn.range, '1.105200–1.105300')
+  const inside = profileLevelContext(bands, 1.104, 5)
+  assert.equal(inside.inside, 'HVN')
+  assert.equal(inside.nearest.label, 'LVN above', 'Nearest level excludes the band containing the bid')
+  assert.equal(inside.hvn.distance, 'Inside')
+  assert.equal(profileLevelContext(bands, 1.1049, 5).nearest.distance, 'At edge')
+  assert.equal(profileLevelContext(bands, undefined, 5), undefined)
   dom.localStorage.setItem('fyodor.volume-profile-alerts.v1', JSON.stringify([
     { id: 'auto', broker: 'Demo', symbol: 'EURUSD', node: 'POC', lookbackMinutes: 1500, trigger: 'both', armed: true, repeat: false, sent: [] },
     { id: 'fixed', broker: 'Demo', symbol: 'GBPUSD', node: 'POC', lookbackMinutes: 1500, trigger: 'touch', armed: true, repeat: false, sent: [], fixed: { from: 1, to: 2 } },
