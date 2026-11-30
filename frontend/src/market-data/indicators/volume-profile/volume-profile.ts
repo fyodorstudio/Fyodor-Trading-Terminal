@@ -3,7 +3,9 @@ import type { OhlcBar } from '../../contracts/OhlcBar'
 export type ProfileWindow = { from: number; to: number }
 export type ProfileMode = 'visible' | 'fixed' | 'cutoff'
 export type ProfileSide = 'left' | 'right'
-export type ProfileRow = { low: number; high: number; count: number; node?: 'POC' | 'HVN' | 'LVN' }
+export type TickLevel = [price: number, count: number, up?: number, down?: number]
+type TickCounts = [count: number, up: number, down: number]
+export type ProfileRow = { low: number; high: number; count: number; up: number; down: number; node?: 'POC' | 'HVN' | 'LVN' }
 export type TickProfile = { rows: ProfileRow[]; poc: ProfileRow; count: number }
 
 export function profileCandleWindow(bars: readonly OhlcBar[], from: number, to: number, step: number): ProfileWindow | null {
@@ -38,10 +40,23 @@ export function profileFromCutoff(bars: readonly OhlcBar[], cutoff: number, step
   return from < to ? { from, to } : null
 }
 
-export function buildTickProfile(levels: ReadonlyMap<number, number>, digits: number): TickProfile | null {
+export function mergeTickLevels(levels: Map<number, TickCounts>, entries: readonly TickLevel[], sign = 1) {
+  for (const [price, count, up = 0, down = 0] of entries) {
+    const [previousCount, previousUp, previousDown] = levels.get(price) ?? [0, 0, 0]
+    const total = previousCount + count * sign
+    const higher = previousUp + up * sign
+    const lower = previousDown + down * sign
+    if (total < 0 || higher < 0 || lower < 0 || higher + lower > total) throw new Error('Tick history changed')
+    if (total === 0) levels.delete(price)
+    else levels.set(price, [total, higher, lower])
+  }
+  return levels
+}
+
+export function buildTickProfile(levels: ReadonlyMap<number, TickCounts>, digits: number): TickProfile | null {
   if (!levels.size) return null
   let min = Infinity, max = -Infinity, count = 0
-  for (const [level, ticks] of levels) {
+  for (const [level, [ticks]] of levels) {
     min = Math.min(min, level)
     max = Math.max(max, level)
     count += ticks
@@ -50,12 +65,20 @@ export function buildTickProfile(levels: ReadonlyMap<number, number>, digits: nu
   const start = Math.floor(min / step) * step
   const size = Math.floor((max - start) / step) + 1
   const counts = new Array<number>(size).fill(0)
-  for (const [level, ticks] of levels) counts[Math.floor((level - start) / step)] += ticks
+  const ups = new Array<number>(size).fill(0)
+  const downs = new Array<number>(size).fill(0)
+  for (const [level, [ticks, up, down]] of levels) {
+    const bin = Math.floor((level - start) / step)
+    counts[bin] += ticks
+    ups[bin] += up
+    downs[bin] += down
+  }
   const peak = Math.max(...counts)
   const pocIndex = counts.indexOf(peak)
   const unit = 10 ** digits
   const rows = counts.map((ticks, i): ProfileRow => {
-    const row = { low: (start + i * step - 0.5) / unit, high: (start + (i + 1) * step - 0.5) / unit, count: ticks }
+    const row = { low: (start + i * step - 0.5) / unit, high: (start + (i + 1) * step - 0.5) / unit,
+      count: ticks, up: ups[i], down: downs[i] }
     if (i === pocIndex) return { ...row, node: 'POC' }
     if (i === 0 || i === counts.length - 1) return row
     if (ticks >= peak * 0.35 && ticks > Math.max(counts[i - 1], counts[i + 1])) return { ...row, node: 'HVN' }

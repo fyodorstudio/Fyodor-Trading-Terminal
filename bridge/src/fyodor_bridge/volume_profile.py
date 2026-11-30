@@ -5,7 +5,8 @@ from itertools import groupby
 
 import numpy as np
 
-from .candle_activity import account_identity, basket_moves, candle_time, quote_series, read_ticks
+from .candle_activity import (account_identity, basket_moves, candle_time, previous_minute_ticks,
+                              quote_prices, quote_series, read_ticks)
 from .currency_indices import INDEX_DIGITS, MEMBERS, SERVER, index_price
 
 MAX_PROFILE_PAGE_SECONDS = 86_400
@@ -46,22 +47,33 @@ def volume_profile_days(mt5, symbol, start, end):
     return {"days": sorted(set.union(*days)), "digits": digits}
 
 
-def price_profile(quotes, digits, missing, times=None):
+def grouped_counts(prices, moves, times=None, tolerance=0):
+    if not prices.size:
+        return []
+    minutes = None if times is None else times // 60_000 * 60
+    order = np.argsort(prices) if minutes is None else np.lexsort((prices, minutes))
+    prices = prices[order]
+    boundaries = np.diff(prices) != 0
+    if minutes is not None:
+        minutes = minutes[order]
+        boundaries |= np.diff(minutes) != 0
+    first = np.r_[0, np.flatnonzero(boundaries) + 1]
+    moves = moves[order]
+    columns = (prices[first], np.diff(np.r_[first, prices.size]),
+               np.add.reduceat(moves > tolerance, first), np.add.reduceat(moves < -tolerance, first))
+    if minutes is not None:
+        columns = (minutes[first], *columns)
+    return list(zip(*(column.tolist() for column in columns)))
+
+
+def price_profile(quotes, digits, missing, moves, times=None, tolerance=0):
     # Keep the full price resolution until all the requested pages are combined.
     prices = np.rint(quotes * 10 ** digits).astype(np.int64)
-    levels, counts = np.unique(prices, return_counts=True)
-    page = {"digits": digits, "levels": list(zip(levels.tolist(), counts.tolist())),
+    page = {"digits": digits, "levels": grouped_counts(prices, moves, tolerance=tolerance),
             "missing_minutes": len(missing) if missing is not None else None}
     if times is not None:
-        minutes = times // 60_000 * 60
-        order = np.lexsort((prices, minutes))
-        minutes, prices = minutes[order], prices[order]
-        entries = []
-        if prices.size:
-            first = np.r_[0, np.flatnonzero((np.diff(prices) != 0) | (np.diff(minutes) != 0)) + 1]
-            counts = np.diff(np.r_[first, prices.size])
-            entries = zip(minutes[first].tolist(), prices[first].tolist(), counts.tolist())
-        page["slices"] = [(minute, [(price, count) for _, price, count in group])
+        entries = grouped_counts(prices, moves, times, tolerance)
+        page["slices"] = [(minute, [row[1:] for row in group])
                           for minute, group in groupby(entries, key=lambda row: row[0])]
         page["missing_slices"] = missing
     return page
@@ -82,14 +94,32 @@ def read_volume_profile(mt5, symbol, start, end, slices=False):
     account = account_identity(mt5)
     info = profile_instrument(mt5, symbol)
     use_last = getattr(info, "chart_mode", 0) == CHART_MODE_LAST
-    ticks = read_ticks(mt5, symbol, start, end, mt5.COPY_TICKS_TRADE if use_last else None)
+    kind = mt5.COPY_TICKS_TRADE if use_last else None
+    ticks = read_ticks(mt5, symbol, start, end, kind)
     quotes = ticks["last" if use_last else "bid"]
     valid = np.isfinite(quotes) & (quotes > 0)
     times = ticks["time_msc"][valid]
     missing = missing_quote_minutes(mt5, symbol, start, end, times)
+    multiplier = 10 ** int(info.digits)
+
+    def direction_prices(entries):
+        if not use_last:
+            return quote_prices(entries, multiplier, midpoint=True)
+        last = entries["last"]
+        return np.where(np.isfinite(last) & (last > 0), np.rint(last * multiplier), np.nan)
+
+    previous = np.nan
+    if times.size:
+        try:
+            seed = previous_minute_ticks(mt5, symbol, start, kind)
+        except RuntimeError:
+            seed = None
+        if seed is not None and seed.size:
+            previous = direction_prices(seed)[-1]
+    moves = np.diff(np.r_[previous, direction_prices(ticks)])[valid]
     if account_identity(mt5) != account:
         raise RuntimeError("MT5 account changed during the volume profile read")
-    return price_profile(quotes[valid], int(info.digits), missing, times if slices else None)
+    return price_profile(quotes[valid], int(info.digits), missing, moves, times if slices else None)
 
 
 @dataclass
@@ -117,7 +147,8 @@ class VolumeProfileReader:
             latest = max((quote.time_msc for quote in quotes if quote), default=end * 1000 - 1)
             cutoff = min(end * 1000 - 1, latest)
             if cutoff < start * 1000:
-                return price_profile(np.array([]), INDEX_DIGITS, None, np.array([], dtype=np.int64) if slices else None)
+                return price_profile(np.array([]), INDEX_DIGITS, None, np.array([]),
+                                     np.array([], dtype=np.int64) if slices else None)
             state = IndexProfileRead(account, cutoff)
         if state is None or state.account != account:
             raise RuntimeError("The synthetic volume profile read was interrupted")
@@ -142,7 +173,8 @@ class VolumeProfileReader:
             # One missing leg invalidates the reconstructed prices for this
             # batch. A partial window must also report that loss of coverage.
             missing = sorted({minute for leg in state.coverage for minute in leg or []})
-            page = price_profile(np.array([]), INDEX_DIGITS, missing, np.array([], dtype=np.int64) if slices else None)
+            page = price_profile(np.array([]), INDEX_DIGITS, missing, np.array([]),
+                                 np.array([], dtype=np.int64) if slices else None)
             if slices:
                 page["missing_slices"] = list(range(start, end, 60))
             return page
@@ -154,4 +186,4 @@ class VolumeProfileReader:
         missing = None if None in state.coverage else []
         if account_identity(mt5) != account:
             raise RuntimeError("MT5 account changed during the volume profile read")
-        return price_profile(prices, INDEX_DIGITS, missing, times if slices else None)
+        return price_profile(prices, INDEX_DIGITS, missing, moves, times if slices else None, tolerance=1e-12)

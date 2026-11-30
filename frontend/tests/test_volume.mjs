@@ -12,7 +12,9 @@ const candle = (utc, ticks = 100, high = 2) => ({ time: utc / 1000, open: 1, hig
 try {
   const { createVolumeCalculator } = await server.ssrLoadModule('./src/market-data/indicators/volume/volume-calculation.ts')
   const { defaultVolumePreferences, readVolumePreferences, saveVolumePreferences } = await server.ssrLoadModule('./src/market-data/indicators/volume/volume-preferences.ts')
-  const { buildTickProfile, movingProfileWindow, profileCandleWindow } = await server.ssrLoadModule('./src/market-data/indicators/volume-profile/volume-profile.ts')
+  const { buildTickProfile, mergeTickLevels, movingProfileWindow, profileCandleWindow } = await server.ssrLoadModule('./src/market-data/indicators/volume-profile/volume-profile.ts')
+  const { defaultVolumeProfilePreferences, readVolumeProfilePreferences, saveVolumeProfilePreferences } = await server.ssrLoadModule('./src/market-data/indicators/volume-profile/volume-profile-preferences.ts')
+  const { createVolumeProfileOverlay } = await server.ssrLoadModule('./src/market-data/indicators/volume-profile/volume-profile-overlay.ts')
   const { crossesProfileBand, profileBandAt, profileLevelContext, readProfileMonitors } = await server.ssrLoadModule('./src/market-data/indicators/volume-profile/volume-profile-alerts.ts')
   const initial = { low: 1.101, high: 1.102, count: 100, node: 'POC' }
   assert.equal(crossesProfileBand(initial, 1.1, 1.1025), true)
@@ -166,11 +168,39 @@ try {
     from: weekendBars[0].time, to: weekendBars[1].time + 3600, left: -0.5, right: 1.5,
   }, 'The whole candle window stays within the available history at the left boundary')
   assert.equal(profileCandleWindow(bars, bars.length + 2, bars.length + 4, 3600), null, 'Future whitespace has no ticks')
-  const profile = buildTickProfile(new Map([[15000, 18], [15001, 2], [15002, 10], [15003, 1]]), 2)
+  const profile = buildTickProfile(mergeTickLevels(new Map(), [[15000, 18, 9, 6], [15001, 2], [15002, 10, 7, 3], [15003, 1]]), 2)
   assert.equal(profile.count, 31)
   close((profile.poc.low + profile.poc.high) / 2, 150)
   assert.deepEqual(profile.rows.map(row => row.node), ['POC', 'LVN', 'HVN', undefined])
-  const tiedProfile = buildTickProfile(new Map([[15002, 10], [15000, 10]]), 2)
+  const tiedProfile = buildTickProfile(mergeTickLevels(new Map(), [[15002, 10], [15000, 10]]), 2)
   assert.equal(tiedProfile.poc, tiedProfile.rows[0], 'Equal peaks use the lower band consistently')
+  const movedLevels = mergeTickLevels(new Map(), [[15000, 10, 6, 2], [15001, 6, 2, 4], [15100, 1, 0, 1]])
+  mergeTickLevels(movedLevels, [[15000, 4, 3, 0]], -1)
+  mergeTickLevels(movedLevels, [[15001, 2, 1, 1]])
+  const movedPOC = buildTickProfile(movedLevels, 2).poc
+  assert.deepEqual([movedPOC.count, movedPOC.up, movedPOC.down], [14, 6, 7], 'Moving windows add and remove directional ticks before grouping price levels')
+
+  assert.equal(readVolumeProfilePreferences().splitTicks, false)
+  saveVolumeProfilePreferences({ ...defaultVolumeProfilePreferences, splitTicks: true,
+    colors: { ...defaultVolumeProfilePreferences.colors, up: '#112233', down: '#445566' } })
+  const splitStyle = readVolumeProfilePreferences()
+  assert.equal(splitStyle.splitTicks, true)
+  const fills = [], noop = () => {}
+  let renderer
+  const overlay = createVolumeProfileOverlay({}, {
+    attachPrimitive(primitive) { renderer = primitive.paneViews()[0].renderer() },
+    priceToCoordinate: price => price, detachPrimitive: noop,
+  })
+  const context = { save: noop, restore: noop, setLineDash: noop, beginPath: noop, moveTo: noop, lineTo: noop, stroke: noop, fillText: noop,
+    fillRect(x, y, width) { if (y === profile.poc.low) fills.push([this.fillStyle, x, width]) } }
+  const draw = side => {
+    fills.length = 0
+    overlay.sync(profile, { ...splitStyle, side }, null, [], 60)
+    renderer.draw({ useMediaCoordinateSpace: paint => paint({ context, mediaSize: { width: 1000, height: 300 } }) })
+    return fills
+  }
+  assert.deepEqual(draw('left'), [['#112233', 4, 84], ['#445566', 88, 56], [splitStyle.colors.bars, 144, 28]])
+  assert.deepEqual(draw('right'), [['#112233', 912, 84], ['#445566', 856, 56], [splitStyle.colors.bars, 828, 28]])
+  overlay.destroy()
   console.log('✓ Volume: automatic sessions/overlaps/header parity, session-relative ratios, prior-only baselines, DST/historical clocks, missing/zero data, mutable tail, correction/prepend, 100,000-bar live work = 1')
 } finally { await server.close(); await dom.happyDOM.close(); globalThis.window = oldWindow }

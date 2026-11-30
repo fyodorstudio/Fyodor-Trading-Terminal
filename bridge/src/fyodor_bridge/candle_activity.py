@@ -39,6 +39,14 @@ def quote_prices(ticks, multiplier, midpoint):
     return np.where(valid, prices, np.nan)
 
 
+def previous_minute_ticks(mt5, symbol, start, kind=None):
+    previous_minute = mt5.copy_rates_from(symbol, mt5.TIMEFRAME_M1, candle_time(start - 1), 1)
+    if previous_minute is not None and len(previous_minute):
+        minute = int(previous_minute[-1]["time"])
+        if minute < start:
+            return read_ticks(mt5, symbol, minute, min(start, minute + 60), kind)
+
+
 def quote_series(mt5, symbol, start, end, midpoint, observed_at, *, normalize=False):
     info = mt5.symbol_info(symbol)
     if info is None or not mt5.symbol_select(symbol, True):
@@ -46,11 +54,10 @@ def quote_series(mt5, symbol, start, end, midpoint, observed_at, *, normalize=Fa
     multiplier = 10 ** info.digits
     ticks = read_ticks(mt5, symbol, start, end)
     prices = quote_prices(ticks, multiplier, midpoint)
-    previous_minute = mt5.copy_rates_from(symbol, mt5.TIMEFRAME_M1, candle_time(start - 1), 1)
     previous = np.nan
-    if previous_minute is not None and len(previous_minute):
-        minute = int(previous_minute[-1]["time"])
-        seed = quote_prices(read_ticks(mt5, symbol, minute, min(start, minute + 60)), multiplier, midpoint)
+    previous_ticks = previous_minute_ticks(mt5, symbol, start)
+    if previous_ticks is not None:
+        seed = quote_prices(previous_ticks, multiplier, midpoint)
         if seed.size:
             previous = seed[-1]
     # A live read can include newer ticks across later legs. Use one observation

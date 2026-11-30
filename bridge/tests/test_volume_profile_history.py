@@ -12,9 +12,10 @@ START = 20_000 * DAY
 
 
 class FakeWorker:
-    def __init__(self):
+    def __init__(self, directional=False):
         self.generation = 3
         self.calls = []
+        self.directional = directional
 
     def snapshot(self):
         return dict(account_server="Test-Demo", account_login=12, generation=self.generation, connected=True)
@@ -24,7 +25,13 @@ class FakeWorker:
         if operation == "volume-profile-days":
             return {"days": [START + day * DAY for day in (0, 1, 2, 5, 6, 7, 8)], "digits": 5}
         level = 150000 if arguments["symbol"] == "CADJPY" else 150100
-        return dict(digits=5, missing_minutes=0, levels=[(level, 10)])
+        levels = [(level, 10, 6, 3)] if self.directional else [(level, 10)]
+        if arguments.get("slices") and arguments["start"] % DAY != 0:
+            levels = []
+        page = dict(digits=5, missing_minutes=0, levels=levels)
+        if arguments.get("slices"):
+            page.update(slices=[(arguments["start"] + 60, levels)] if levels else [], missing_slices=[])
+        return page
 
 
 class Request:
@@ -38,9 +45,10 @@ class Request:
 
 
 class VolumeProfileHistoryTest(IsolatedAsyncioTestCase):
-    async def frames(self, cache, worker, symbol, start, end, request=None, method="ticks"):
+    async def frames(self, cache, worker, symbol, start, end, request=None, method="ticks", split_ticks=False):
         with patch.object(bridge, "volume_profile_cache", cache), patch.object(bridge, "mt5_worker", worker):
-            response = await bridge.get_volume_profile_range(request or Request(), symbol, start, end, 0, method=method)
+            response = await bridge.get_volume_profile_range(request or Request(), symbol, start, end, 0,
+                                                             method=method, split_ticks=split_ticks)
             return [json.loads(frame) async for frame in response.body_iterator]
 
     async def test_range_uses_trading_days_and_survives_pair_switch_and_restart(self):
@@ -95,6 +103,28 @@ class VolumeProfileHistoryTest(IsolatedAsyncioTestCase):
             self.assertEqual(worker.calls, [])
             self.assertEqual(len(frames), 1)
             self.assertEqual(frames[0]["levels"], [[110000, 8]])
+
+    async def test_split_profile_upgrades_legacy_daily_totals_and_minute_slices(self):
+        with TemporaryDirectory() as temp:
+            path = Path(temp) / "profile.sqlite3"
+            cache = VolumeProfileCache(path)
+            scope = ("Test-Demo", 12, "CADJPY")
+            legacy = dict(digits=5, levels=[(150000, 10)], missing_minutes=0)
+            cache.write_day(scope, START + DAY, START + 2 * DAY, legacy)
+            cache.write_slices(scope, START, START + DAY,
+                               dict(legacy, slices=[(START + 60, legacy["levels"])], missing_slices=[]))
+            worker = FakeWorker(directional=True)
+            total = await self.frames(cache, worker, "CADJPY", START + 60, START + 2 * DAY)
+            self.assertEqual(total[-1]["levels"], [[150000, 20]])
+            self.assertEqual(worker.calls, [])
+            split = await self.frames(cache, worker, "CADJPY", START + 60, START + 2 * DAY, split_ticks=True)
+            self.assertEqual(split[-1]["levels"], [[150000, 20, 12, 6]])
+            self.assertTrue(any(args.get("slices") for _, args in worker.calls))
+            worker.calls.clear()
+            warm = await self.frames(VolumeProfileCache(path), worker, "CADJPY", START + 60, START + 2 * DAY,
+                                     split_ticks=True)
+            self.assertEqual(warm, split[-1:])
+            self.assertEqual(worker.calls, [])
 
     async def test_exact_cache_reuses_legacy_gaps_and_allows_explicit_retry(self):
         with TemporaryDirectory() as temp:

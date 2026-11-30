@@ -63,7 +63,7 @@ export function createVolumeProfileOverlay(chart: IChartApi, series: ISeriesApi<
           }
         }
         if (profile) {
-          const { side, colors, lines } = style
+          const { side, colors, lines, splitTicks } = style
           const inset = 4
           const edge = side === 'left' ? inset : width - inset
           const maxWidth = Math.min(168, width * 0.23)
@@ -88,9 +88,23 @@ export function createVolumeProfileOverlay(chart: IChartApi, series: ISeriesApi<
             const span = Math.max(row.node ? 4 : 1, row.count / profile.poc.count * maxWidth)
             const x = side === 'left' ? edge : edge - span
             const y = (upper + lower) / 2
-            context.fillStyle = row.node ? colors[row.node] : colors.bars
-            context.globalAlpha = row.node ? 0.72 : 0.36
-            context.fillRect(x, Math.min(upper, lower), span, Math.max(1, Math.abs(lower - upper) - 1))
+            const top = Math.min(upper, lower), barHeight = Math.max(1, Math.abs(lower - upper) - 1)
+            if (splitTicks && row.count) {
+              const parts = [['up', row.up], ['down', row.down], ['bars', row.count - row.up - row.down]] as const
+              let start = edge
+              for (const [color, count] of parts) {
+                if (!count) continue
+                const length = span * count / row.count
+                context.fillStyle = colors[color]
+                context.globalAlpha = color === 'bars' ? 0.36 : 0.85
+                context.fillRect(side === 'left' ? start : start - length, top, length, barHeight)
+                start += side === 'left' ? length : -length
+              }
+            } else {
+              context.fillStyle = row.node ? colors[row.node] : colors.bars
+              context.globalAlpha = row.node ? 0.72 : 0.36
+              context.fillRect(x, top, span, barHeight)
+            }
             if (row.node && y > 8 && y < height - 8) labels.push({ node: row.node, x: side === 'left' ? x + span + 4 : x - 4, y })
           }
           labels.sort((a, b) => Number(b.node === 'POC') - Number(a.node === 'POC'))

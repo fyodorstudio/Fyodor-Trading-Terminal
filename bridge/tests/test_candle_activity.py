@@ -97,10 +97,15 @@ class CandleActivityTest(unittest.TestCase):
             def copy_rates_range(self, symbol, frame, start, end):
                 return np.array([(START, 3), (START + 60, 1), (START + 120, 2)], dtype=RATES)
 
-        result = read_volume_profile(ProfileMt5(), "EURUSD", START, START + 180)
-        self.assertEqual(result, {"digits": 5, "levels": [(110001, 2), (110002, 1), (120000, 1)], "missing_minutes": 1})
+        mt5 = ProfileMt5()
+        result = read_volume_profile(mt5, "EURUSD", START, START + 180)
+        self.assertEqual(result, {"digits": 5, "levels": [(110001, 2, 1, 1), (110002, 1, 0, 0), (120000, 1, 1, 0)],
+                                  "missing_minutes": 1})
         early = read_volume_profile(ProfileMt5(), "EURUSD", START, START + 60)
-        self.assertEqual(early["levels"], [(110001, 2), (110002, 1)])
+        self.assertEqual(early["levels"], [(110001, 2, 1, 1), (110002, 1, 0, 0)])
+        delta = CandleTickReader().read(mt5, "EURUSD", "M1", START, "profile-parity", True)
+        self.assertEqual(tuple(sum(row[column] for row in early["levels"]) for column in (2, 3)),
+                         (delta["up"], delta["down"]))
         self.assertEqual(early["missing_minutes"], 0)
 
     def test_profile_uses_trade_tick_prices_for_last_based_bars(self):
@@ -113,13 +118,14 @@ class CandleActivityTest(unittest.TestCase):
             def copy_ticks_range(self, symbol, start, end, kind):
                 if kind != self.COPY_TICKS_TRADE:
                     raise AssertionError("Last charts must read trade ticks")
-                return np.array([(START * 1000, 24.99, 25.01, 25.00)], dtype=TICKS + [("last", "f8")])
+                return np.array([(START * 1000, 24.99, 25.01, 25.00),
+                                 (START * 1000 + 1, 24.98, 25.00, 25.01)], dtype=TICKS + [("last", "f8")])
 
             def copy_rates_range(self, symbol, frame, start, end):
                 return None
 
         self.assertEqual(read_volume_profile(ExchangeMt5(), "EXCHANGE", START, START + 60),
-                         {"digits": 2, "levels": [(2500, 1)], "missing_minutes": None})
+                         {"digits": 2, "levels": [(2500, 1, 0, 0), (2501, 1, 1, 0)], "missing_minutes": None})
 
     def test_synthetic_profile_bins_synchronized_index_levels_one_leg_at_a_time(self):
         class ProfileMt5(FakeMt5):
@@ -137,7 +143,7 @@ class CandleActivityTest(unittest.TestCase):
         for leg in range(6):
             self.assertIsNone(reader.read(mt5, "GBPX", START, START + 60, "profile", leg == 0))
         page = reader.read(mt5, "GBPX", START, START + 60, "profile", False)
-        self.assertEqual(page, {"digits": 3, "levels": [(100001, 2)], "missing_minutes": 0})
+        self.assertEqual(page, {"digits": 3, "levels": [(100001, 2, 1, 0)], "missing_minutes": 0})
         self.assertEqual(reader.pending, {})
 
         class GappedMt5(ProfileMt5):
@@ -161,11 +167,12 @@ class CandleActivityTest(unittest.TestCase):
                 return np.array([(START, 3), (START + 60, 1)], dtype=RATES)
 
         page = read_volume_profile(ProfileMt5(), "EURUSD", START, START + 120, slices=True)
-        self.assertEqual(sum(count for _, count in page["levels"]),
-                         sum(count for _, levels in page["slices"] for _, count in levels))
+        for column in (1, 2, 3):
+            self.assertEqual(sum(row[column] for row in page["levels"]),
+                             sum(row[column] for _, levels in page["slices"] for row in levels))
         self.assertTrue(all(START <= minute < START + 120 and minute % 60 == 0 for minute, _ in page["slices"]))
         self.assertEqual(page["slices"],
-                         [(START, [(110001, 2), (110002, 1)]), (START + 60, [(120000, 1)])])
+                         [(START, [(110001, 2, 1, 1), (110002, 1, 0, 0)]), (START + 60, [(120000, 1, 1, 0)])])
 
 if __name__ == "__main__":
     unittest.main()

@@ -4,7 +4,8 @@ import { VolumeProfilePreloadControls } from './VolumeProfilePreloadControls'
 import './volume-profile.css'
 import '../rsi/rsi.css'
 
-const colorOptions = [['bars', 'Profile bars'], ['POC', 'Point of control'], ['HVN', 'High-volume nodes'], ['LVN', 'Low-volume nodes']] as const
+const directionColors = [['up', 'Upticks'], ['down', 'Downticks']] as const
+const nodeColors = [['POC', 'Point of control'], ['HVN', 'High-volume nodes'], ['LVN', 'Low-volume nodes']] as const
 
 export function VolumeProfileSettingsDialog({ preferences, symbol, connected, brokerOffset, preloadTimeout, onSave, onClose }: {
   preferences: VolumeProfilePreferences; onSave: (value: VolumeProfilePreferences) => void; onClose: () => void
@@ -66,7 +67,11 @@ export function VolumeProfileSettingsDialog({ preferences, symbol, connected, br
           <label>Placement<select value={draft.side} onChange={event => patch({ side: event.target.value as VolumeProfilePreferences['side'] })}>
             <option value="left">Left</option><option value="right">Right</option>
           </select></label>
-          {colorOptions.map(([key, label]) => <label key={key}>{label}<input type="color" value={draft.colors[key]}
+          <label>Bar style<select value={draft.splitTicks ? 'split' : 'total'} onChange={event => patch({ splitTicks: event.target.value === 'split' })}>
+            <option value="total">Total ticks</option><option value="split">Split ticks</option>
+          </select></label>
+          {[...(draft.splitTicks ? directionColors : []), ['bars', draft.splitTicks ? 'Neutral ticks' : 'Profile bars'] as const,
+            ...nodeColors].map(([key, label]) => <label key={key}>{label}<input type="color" value={draft.colors[key]}
             onChange={event => patch({ colors: { ...draft.colors, [key]: event.target.value } })} /></label>)}
         </fieldset><fieldset><legend>Horizontal lines</legend>
           {(['POC', 'HVN', 'LVN'] as const).map(node => <label key={node}>Show {node} line<input type="checkbox" checked={draft.lines[node]}

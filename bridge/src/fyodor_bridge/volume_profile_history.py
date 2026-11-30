@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-from collections import Counter
 from contextlib import closing, contextmanager
 from functools import lru_cache
 from pathlib import Path
@@ -27,24 +26,44 @@ def decode_slices(payload):
     return json.loads(zlib.decompress(payload))
 
 
+class ProfileLevels:
+    def __init__(self):
+        self.counts = {}
+        self.directional = True
+
+    def add(self, entries):
+        for price, count, *moves in entries:
+            row = self.counts.setdefault(price, [0, 0, 0])
+            row[0] += count
+            if moves:
+                row[1] += moves[0]
+                row[2] += moves[1]
+            else:
+                self.directional = False
+
+    def entries(self):
+        return [(price, *row) if self.directional or row[1] or row[2] else (price, row[0])
+                for price, row in self.counts.items()]
+
+
 def slice_profile(snapshot, start, stop):
     _, digits, minutes, gaps = snapshot
-    levels = Counter()
+    levels = ProfileLevels()
     for minute, entries in minutes:
         if start <= minute < stop:
-            for price, count in entries:
-                levels[price] += count
+            levels.add(entries)
     missing = None if gaps is None else sum(start <= minute < stop for minute in gaps)
-    return dict(digits=digits, levels=list(levels.items()), missing_minutes=missing)
+    return dict(digits=digits, levels=levels.entries(), missing_minutes=missing, directional=levels.directional)
 
 
-def fill_profile_slices(cache, scope, day, stop, load, *, empty_digits=None, retry=False, require_cache=False):
+def fill_profile_slices(cache, scope, day, stop, load, *, empty_digits=None, retry=False, require_cache=False,
+                        directional=False):
     with cache.slice_locks[hash((*scope, day)) % len(cache.slice_locks)]:
-        return _fill_profile_slices(cache, scope, day, stop, load, empty_digits, retry, require_cache)
+        return _fill_profile_slices(cache, scope, day, stop, load, empty_digits, retry, require_cache, directional)
 
 
-def _fill_profile_slices(cache, scope, day, stop, load, empty_digits, retry, require_cache):
-    snapshot = cache.read_slices(scope, day, retry)
+def _fill_profile_slices(cache, scope, day, stop, load, empty_digits, retry, require_cache, directional):
+    snapshot = cache.read_slices(scope, day, retry, directional=directional)
     if snapshot is not None and snapshot[0] >= stop:
         return snapshot
     previous, digits, minutes, gaps = snapshot or (day, empty_digits, [], [])
@@ -121,22 +140,28 @@ class VolumeProfileCache:
                                 PRIMARY KEY (broker, login)
                             ) WITHOUT ROWID
                         """)
-                        if db.execute("PRAGMA user_version").fetchone()[0] == 0:
+                        version = db.execute("PRAGMA user_version").fetchone()[0]
+                        if version == 0:
                             db.execute("""
                                 UPDATE profile_days_v1 SET expires = expires + ?
                                 WHERE expires > 0 AND missing_minutes > 0 AND levels = ?
                             """, (KNOWN_GAP_TTL - TEMPORARY_TTL, zlib.compress(b"[]", level=1)))
-                            db.execute("PRAGMA user_version = 1")
+                        if version < 2:
+                            for table in ("profile_days_v1", "profile_slices_v1"):
+                                columns = {row[1] for row in db.execute(f"PRAGMA table_info({table})")}
+                                if "directional" not in columns:
+                                    db.execute(f"ALTER TABLE {table} ADD COLUMN directional INTEGER NOT NULL DEFAULT 0")
+                            db.execute("PRAGMA user_version = 2")
                 self.ready = True
         with closing(sqlite3.connect(self.path)) as db:
             yield db
 
-    def read(self, scope, start, end, retry=False):
+    def read(self, scope, start, end, retry=False, *, directional=False):
         first = (start + DAY - 1) // DAY * DAY
         stop = end // DAY * DAY
         for edge in {(start, min(end, first)), (max(start, stop), end)}:
             if edge[0] < edge[1]:
-                page = self.read_window(scope, *edge, retry)
+                page = self.read_window(scope, *edge, retry, directional=directional)
                 if page is not None:
                     yield edge, page
         if first >= stop:
@@ -147,7 +172,8 @@ class VolumeProfileCache:
                     SELECT start, digits, missing_minutes, levels FROM profile_days_v1
                     WHERE broker = ? AND login = ? AND symbol = ? AND start >= ? AND start < ?
                     AND (expires = 0 OR (? = 0 AND expires > ?))
-                """, (*scope, first, stop, retry, int(time())))
+                    AND directional >= ?
+                """, (*scope, first, stop, retry, int(time()), directional))
                 for at, digits, missing, payload in rows:
                     try:
                         levels = json.loads(zlib.decompress(payload))
@@ -157,14 +183,15 @@ class VolumeProfileCache:
         except (OSError, sqlite3.Error):
             return
 
-    def read_slices(self, scope, day, retry=False):
+    def read_slices(self, scope, day, retry=False, *, directional=False):
         try:
             with self.database() as db:
                 row = db.execute("""
                     SELECT stop,digits,payload FROM profile_slices_v1
                     WHERE broker=? AND login=? AND symbol=? AND start=?
                     AND (expires=0 OR (?=0 AND expires>?))
-                """, (*scope, day, retry, int(time()))).fetchone()
+                    AND directional >= ?
+                """, (*scope, day, retry, int(time()), directional)).fetchone()
             if row is not None:
                 stop, digits, payload = row
                 minutes, gaps = decode_slices(payload)
@@ -172,8 +199,8 @@ class VolumeProfileCache:
         except (OSError, sqlite3.Error, ValueError, zlib.error):
             return None
 
-    def read_window(self, scope, start, end, retry=False):
-        snapshot = self.read_slices(scope, start // DAY * DAY, retry)
+    def read_window(self, scope, start, end, retry=False, *, directional=False):
+        snapshot = self.read_slices(scope, start // DAY * DAY, retry, directional=directional)
         if snapshot is not None and end <= snapshot[0]:
             return slice_profile(snapshot, start, end)
 
@@ -195,15 +222,19 @@ class VolumeProfileCache:
         now = int(time())
         expires = 0 if complete else ARCHIVED_GAP if stop <= now - KNOWN_GAP_TTL else now + ttl
         payload = encode((page["slices"], page["missing_slices"]))
+        directional = all(len(entry) == 4 for _, entries in page["slices"] for entry in entries)
         try:
             with self.database() as db, db:
                 db.execute("""
-                    INSERT INTO profile_slices_v1 VALUES (?,?,?,?,?,?,?,?)
+                    INSERT INTO profile_slices_v1 VALUES (?,?,?,?,?,?,?,?,?)
                     ON CONFLICT (broker, login, symbol, start) DO UPDATE SET
-                        stop=excluded.stop,digits=excluded.digits,payload=excluded.payload,expires=excluded.expires
-                    WHERE excluded.stop>profile_slices_v1.stop OR
-                        (excluded.stop=profile_slices_v1.stop AND profile_slices_v1.expires!=0)
-                """, (*scope, day, stop, page["digits"], payload, expires))
+                        stop=excluded.stop,digits=excluded.digits,payload=excluded.payload,expires=excluded.expires,
+                        directional=excluded.directional
+                    WHERE excluded.directional >= profile_slices_v1.directional AND (
+                        excluded.stop>profile_slices_v1.stop OR (excluded.stop=profile_slices_v1.stop AND (
+                            profile_slices_v1.expires!=0 OR
+                            (excluded.directional>profile_slices_v1.directional AND excluded.expires=0))))
+                """, (*scope, day, stop, page["digits"], payload, expires, directional))
         except (OSError, sqlite3.Error):
             return False
         return True
@@ -218,17 +249,20 @@ class VolumeProfileCache:
         now = int(time())
         expires = 0 if complete else ARCHIVED_GAP if "slices" in page and end <= now - KNOWN_GAP_TTL else now + ttl
         levels = encode(page["levels"])
+        directional = page.get("directional", confirmed_empty or bool(page["levels"]) and
+                               all(len(entry) == 4 for entry in page["levels"]))
         try:
             with self.database() as db, db:
                 db.execute("""
                     INSERT INTO profile_days_v1
-                    (broker, login, symbol, start, digits, missing_minutes, levels, expires)
-                    VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+                    (broker, login, symbol, start, digits, missing_minutes, levels, expires, directional)
+                    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
                     ON CONFLICT (broker, login, symbol, start) DO UPDATE SET
                         digits = excluded.digits, missing_minutes = excluded.missing_minutes,
-                        levels = excluded.levels, expires = excluded.expires
-                    WHERE profile_days_v1.expires != 0
-                """, (*scope, start, page["digits"], page["missing_minutes"], levels, expires))
+                        levels = excluded.levels, expires = excluded.expires, directional = excluded.directional
+                    WHERE excluded.directional >= profile_days_v1.directional AND (profile_days_v1.expires != 0 OR
+                        (excluded.directional > profile_days_v1.directional AND excluded.expires = 0))
+                """, (*scope, start, page["digits"], page["missing_minutes"], levels, expires, directional))
         except (OSError, sqlite3.Error):
             # The live profile can still use the page if the cache is unavailable.
             return False
@@ -240,7 +274,7 @@ class ProfileHistory:
         self.checked = 0
         self.incomplete = False
         self.digits = None
-        self.levels = Counter()
+        self.levels = ProfileLevels()
         available = set()
         for window, page in cached:
             self.add(page)
@@ -255,9 +289,8 @@ class ProfileHistory:
             return
         self.digits = page["digits"]
         self.incomplete |= page["missing_minutes"] != 0
-        for price, count in page["levels"]:
-            self.levels[price] += count
+        self.levels.add(page["levels"])
 
     def snapshot(self, generation, *, done):
         return dict(source_generation=generation, done=done, checked=self.checked, total=self.total,
-                    incomplete=self.incomplete, digits=self.digits, levels=list(self.levels.items()))
+                    incomplete=self.incomplete, digits=self.digits, levels=self.levels.entries())

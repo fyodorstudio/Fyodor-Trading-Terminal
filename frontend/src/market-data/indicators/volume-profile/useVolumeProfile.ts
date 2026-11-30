@@ -1,10 +1,10 @@
 import { useEffect, useRef, useState } from 'react'
 import { bridgeRequest, bridgeResponse } from '../../../system-connectivity/bridge-status/bridge-client'
-import { buildTickProfile, type ProfileWindow, type TickProfile } from './volume-profile'
+import { buildTickProfile, mergeTickLevels, type ProfileWindow, type TickLevel, type TickProfile } from './volume-profile'
 
-type TickPage = { digits: number; levels: [number, number][]; missing_minutes: number | null; source_generation: number }
+type TickPage = { digits: number; levels: TickLevel[]; missing_minutes: number | null; source_generation: number }
 type HistoryFrame = {
-  digits: number | null; levels: [number, number][]; source_generation: number
+  digits: number | null; levels: TickLevel[]; source_generation: number
   done: boolean; incomplete: boolean; checked: number; total: number
 }
 type Reading = { key: string; scope: string; to: number; profile: TickProfile | null; loading: boolean; incomplete: boolean; failed: boolean; checked: number; total: number }
@@ -40,7 +40,7 @@ function subtractWindow(window: ProfileWindow, other: ProfileWindow) {
 }
 
 export function useVolumeProfile(symbol: string, scope: string, generation: number, offset: number, range: ProfileWindow | null,
-  refreshLive = true, moving = false, refreshInterval = 20_000, keepPrevious = false) {
+  refreshLive = true, moving = false, refreshInterval = 20_000, keepPrevious = false, splitTicks = false) {
   const [reading, setReading] = useState<Reading | null>(null)
   const [retry, setRetry] = useState({ window: '', version: 0 })
   const [rollover, setRollover] = useState(0)
@@ -49,7 +49,7 @@ export function useVolumeProfile(symbol: string, scope: string, generation: numb
   const desired = useRef(sample)
   const sampleTimer = useRef<number | null>(null)
   const movingRequest = useRef(false)
-  const aggregate = useRef<{ scope: string; from: number; to: number; digits: number; levels: Map<number, number> } | null>(null)
+  const aggregate = useRef<{ scope: string; splitTicks: boolean; from: number; to: number; digits: number; levels: ReturnType<typeof mergeTickLevels> } | null>(null)
   useEffect(() => {
     if (!moving || desiredFrom === undefined || desiredTo === undefined) return
     desired.current = { scope, from: desiredFrom, to: desiredTo }
@@ -63,7 +63,7 @@ export function useVolumeProfile(symbol: string, scope: string, generation: numb
   useEffect(() => () => { if (sampleTimer.current !== null) window.clearTimeout(sampleTimer.current); sampleTimer.current = null }, [])
   const sampled = moving && sample?.scope === scope && desiredFrom !== undefined && desiredTo !== undefined && (refreshLive || sample.to <= desiredTo) ? sample : range
   const from = sampled?.from, to = sampled?.to
-  const windowKey = sampled ? `${scope}:${from}:${to}` : ''
+  const windowKey = sampled ? `${scope}:${from}:${to}:${splitTicks}` : ''
   const attempt = windowKey === retry.window ? retry.version : 0
   const key = windowKey ? `${windowKey}:${attempt}:${rollover}` : ''
 
@@ -86,14 +86,18 @@ export function useVolumeProfile(symbol: string, scope: string, generation: numb
     let retryLive = attempt > 0
     let timer = 0
 
+    function windowQuery(start: number, end: number) {
+      const query = new URLSearchParams({ symbol, start: String(start), end: String(end), broker_offset: String(offset) })
+      if (splitTicks) query.set('split_ticks', 'true')
+      return query
+    }
+
     function publish() {
       if (signal.aborted) return
       const digits = history?.digits ?? live?.digits
-      const levels = new Map(history?.levels)
+      const historicalLevels = mergeTickLevels(new Map(), history?.levels ?? [])
       const differentPrecision = !!live && live.digits !== digits
-      if (live && !differentPrecision) {
-        for (const [price, count] of live.levels) levels.set(price, (levels.get(price) ?? 0) + count)
-      }
+      const levels = live && !differentPrecision ? mergeTickLevels(new Map(historicalLevels), live.levels) : historicalLevels
       const next: Reading = {
         key, scope, to: requestedEnd, profile: digits === undefined ? null : buildTickProfile(levels, digits),
         loading: historyLoading || liveLoading,
@@ -102,14 +106,14 @@ export function useVolumeProfile(symbol: string, scope: string, generation: numb
         checked: history?.checked ?? 0, total: history?.total ?? 0,
       }
       if (moving && history?.done && !history.incomplete && history.digits !== null)
-        aggregate.current = { scope, from: from!, to: historyEnd, digits: history.digits, levels: new Map(history.levels) }
+        aggregate.current = { scope, splitTicks, from: from!, to: historyEnd, digits: history.digits, levels: historicalLevels }
       setReading(previous => next.loading && previous?.scope === scope &&
         (keepPrevious ? Boolean(previous.profile) : refreshLive ? !next.profile : previous.to <= next.to)
         ? { ...next, profile: previous.profile, to: previous.to } : next)
     }
     async function loadHistory() {
       if (!historyLoading) return
-      const query = new URLSearchParams({ symbol, start: String(from), end: String(historyEnd), broker_offset: String(offset) })
+      const query = windowQuery(from!, historyEnd)
       if (attempt) query.set('retry', 'true')
       try {
         await readHistory(query, signal, frame => {
@@ -126,7 +130,7 @@ export function useVolumeProfile(symbol: string, scope: string, generation: numb
     async function loadLive() {
       if (liveFrom >= liveEnd || liveFrom >= chartNow()) return
       try {
-        const query = new URLSearchParams({ symbol, start: String(liveFrom), end: String(liveEnd), broker_offset: String(offset) })
+        const query = windowQuery(liveFrom, liveEnd)
         if (retryLive) query.set('retry', 'true')
         retryLive = false
         const page = await bridgeRequest<TickPage>(`/volume-profile?${query}`, signal)
@@ -146,7 +150,7 @@ export function useVolumeProfile(symbol: string, scope: string, generation: numb
     }
     async function loadMovingHistory() {
       const previous = aggregate.current
-      if (moving && historyLoading && !attempt && previous?.scope === scope && from! < previous.to && previous.from < historyEnd) {
+      if (moving && historyLoading && !attempt && previous?.scope === scope && previous.splitTicks === splitTicks && from! < previous.to && previous.from < historyEnd) {
         const next = { from: from!, to: historyEnd }
         const edges = [...subtractWindow(previous, next).map(edge => ({ ...edge, sign: -1 })),
           ...subtractWindow(next, previous).map(edge => ({ ...edge, sign: 1 }))]
@@ -154,17 +158,13 @@ export function useVolumeProfile(symbol: string, scope: string, generation: numb
           const levels = new Map(previous.levels)
           for (const edge of edges) {
             let result: HistoryFrame | undefined
-            await readHistory(new URLSearchParams({ symbol, start: String(edge.from), end: String(edge.to), broker_offset: String(offset) }), signal,
+            await readHistory(windowQuery(edge.from, edge.to), signal,
               frame => { if (frame.done && frame.source_generation === generation) result = frame })
             if (!result || result.incomplete || (result.digits !== null && result.digits !== previous.digits)) throw new Error('Incomplete tick slice')
-            for (const [price, count] of result.levels) {
-              const total = (levels.get(price) ?? 0) + edge.sign * count
-              if (total < 0) throw new Error('Tick history changed')
-              if (total === 0) levels.delete(price)
-              else levels.set(price, total)
-            }
+            mergeTickLevels(levels, result.levels, edge.sign)
           }
-          history = { digits: previous.digits, levels: [...levels], checked: 0, total: 0, done: true, incomplete: false, source_generation: generation }
+          history = { digits: previous.digits, levels: [...levels].map(([price, counts]) => [price, ...counts]),
+            checked: 0, total: 0, done: true, incomplete: false, source_generation: generation }
           historyLoading = false
           publish()
           return
@@ -182,7 +182,7 @@ export function useVolumeProfile(symbol: string, scope: string, generation: numb
     }
     timer = window.setTimeout(load, moving ? 0 : 175)
     return () => { controller.abort(); window.clearTimeout(timer); if (moving) movingRequest.current = false }
-  }, [key, scope, from, to, symbol, generation, offset, attempt, refreshLive, moving, refreshInterval, keepPrevious])
+  }, [key, scope, from, to, symbol, generation, offset, attempt, refreshLive, moving, refreshInterval, keepPrevious, splitTicks])
 
   return { current: key && reading?.key === key && from === desiredFrom && to === desiredTo ? reading : null,
     profile: reading?.scope === scope && (refreshLive || (to !== undefined && (keepPrevious || reading.to <= to))) ? reading.profile : null,

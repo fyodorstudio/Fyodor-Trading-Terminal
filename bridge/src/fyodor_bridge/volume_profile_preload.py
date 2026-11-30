@@ -186,7 +186,7 @@ class VolumeProfilePreload:
                         missing = list(range(start, end, 60))
                         return dict(digits=digits, levels=[], missing_minutes=len(missing), slices=[], missing_slices=missing)
                 _, _, minutes, gaps = await run_in_threadpool(fill_profile_slices, self.cache, scope_for_symbol,
-                    day, stop, load, empty_digits=digits if closed else None, require_cache=True)
+                    day, stop, load, empty_digits=digits if closed else None, require_cache=True, directional=True)
                 if minutes:
                     earliest = minutes[0][0]
                     job.symbol_first_bar = earliest if job.symbol_first_bar is None else min(job.symbol_first_bar, earliest)

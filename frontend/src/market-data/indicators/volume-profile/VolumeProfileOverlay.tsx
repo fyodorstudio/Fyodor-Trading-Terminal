@@ -48,7 +48,8 @@ export function VolumeProfileOverlay({ chart, series, bars, step, symbol, scope,
   const replayScope = automatic ? `${replayFocusRevision}:${replayAnchorTime}:${lookbackMinutes}` : replaySeekRevision
   const profileScope = `${scope}:${step}:${automatic ? 'automatic' : mode}:${replayEnd == null ? 'live' : `replay:${replayScope}`}${verticalLine ? `:${cutoffSide}` : ''}`
   const { current, profile: loadedProfile, retry } = useVolumeProfile(symbol, profileScope,
-    generation, brokerOffset, connected ? range : null, replayEnd == null, !automatic && moving, undefined, automatic && replayEnd != null)
+    generation, brokerOffset, connected ? range : null, replayEnd == null, !automatic && moving, undefined,
+    automatic && replayEnd != null, preferences.splitTicks)
   const profile = connected && range ? loadedProfile : null
   if (drawing !== null && (drawingActive || drawing !== drawingKey)) setDrawing(null)
 

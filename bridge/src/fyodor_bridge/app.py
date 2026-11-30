@@ -222,8 +222,8 @@ def read_volume_profile_page(symbol, start, end, generation, *, priority=10, sli
 profile_preload = VolumeProfilePreload(volume_profile_cache, read_volume_profile_page)
 
 
-def read_exact_window(scope, symbol, start, end, generation, observed_until, retry):
-    cached = volume_profile_cache.read_window(scope, start, end, retry)
+def read_exact_window(scope, symbol, start, end, generation, observed_until, retry, split_ticks=False):
+    cached = volume_profile_cache.read_window(scope, start, end, retry, directional=split_ticks)
     if cached is not None:
         return cached
     day = start // DAY * DAY
@@ -237,12 +237,12 @@ def read_exact_window(scope, symbol, start, end, generation, observed_until, ret
     def load(first, stop):
         return read_volume_profile_page(symbol, first, stop, generation, slices=True)
 
-    snapshot = fill_profile_slices(volume_profile_cache, scope, day, closed, load, retry=retry)
+    snapshot = fill_profile_slices(volume_profile_cache, scope, day, closed, load, retry=retry, directional=split_ticks)
     if closed >= end:
         return slice_profile(snapshot, start, end)
     history = ProfileHistory(start, end, [((start, closed), slice_profile(snapshot, start, closed))])
     history.add(read_volume_profile_page(symbol, closed, end, generation))
-    return dict(digits=history.digits, levels=list(history.levels.items()),
+    return dict(digits=history.digits, levels=history.levels.entries(),
                 missing_minutes=None if history.incomplete else 0)
 
 
@@ -254,6 +254,7 @@ def get_volume_profile(
     method: Literal["ticks"] = "ticks",
     broker_offset: Annotated[int, Query(ge=-50_400, le=50_400)] = 0,
     retry: bool = False,
+    split_ticks: bool = False,
 ) -> dict[str, object]:
     if not 0 < end - start <= MAX_PROFILE_PAGE_SECONDS or start % 60 or end % 60:
         raise HTTPException(status_code=422, detail="Volume profile requires a minute-aligned window of at most one day")
@@ -263,7 +264,7 @@ def get_volume_profile(
         result = None
         if source["account_server"] and source["account_login"] is not None:
             scope = (source["account_server"], source["account_login"], symbol)
-            result = read_exact_window(scope, symbol, start, end, generation, int(time()) + broker_offset, retry)
+            result = read_exact_window(scope, symbol, start, end, generation, int(time()) + broker_offset, retry, split_ticks)
         if result is None:
             result = read_volume_profile_page(symbol, start, end, generation)
         if mt5_worker.snapshot()["generation"] != generation:
@@ -282,6 +283,7 @@ async def get_volume_profile_range(
     broker_offset: Annotated[int, Query(ge=-50_400, le=50_400)] = 0,
     retry: bool = False,
     method: Literal["ticks"] = "ticks",
+    split_ticks: bool = False,
 ) -> StreamingResponse:
     day = MAX_PROFILE_PAGE_SECONDS
     chart_now = int(time()) + broker_offset
@@ -295,7 +297,7 @@ async def get_volume_profile_range(
     scope = (source["account_server"], source["account_login"], symbol)
 
     def prepare():
-        cached = volume_profile_cache.read(scope, start, end, retry)
+        cached = volume_profile_cache.read(scope, start, end, retry, directional=split_ticks)
         return ProfileHistory(start, end, cached)
 
     def read_calendar():
@@ -304,11 +306,13 @@ async def get_volume_profile_range(
 
     def read_and_save(first, stop, known_day, empty_page):
         day_start = first // day * day
-        if retry and empty_page is None and volume_profile_cache.read_slices(scope, day_start) is not None:
+        slices = volume_profile_cache.read_slices(scope, day_start) if (retry or split_ticks) and empty_page is None else None
+        if slices is not None:
             def load(slice_start, slice_stop):
                 return read_volume_profile_page(symbol, slice_start, slice_stop, generation, slices=True)
 
-            snapshot = fill_profile_slices(volume_profile_cache, scope, day_start, day_start + day, load, retry=True)
+            snapshot = fill_profile_slices(volume_profile_cache, scope, day_start, day_start + day, load,
+                                           retry=retry, directional=split_ticks)
             return slice_profile(snapshot, first, stop)
         if empty_page is None:
             page = read_volume_profile_page(symbol, first, stop, generation)

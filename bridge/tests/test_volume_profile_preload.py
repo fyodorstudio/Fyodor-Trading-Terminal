@@ -37,8 +37,8 @@ class Worker:
             if not self.release.wait(5):
                 raise RuntimeError("The test did not release its batch")
         self.assert_slice_read(generation, slices)
-        return dict(digits=5, missing_minutes=0, levels=[(110000, 2), (120000, 9)],
-                    slices=[(start, [(110000, 2)]), (start + 60, [(120000, 9)])], missing_slices=[])
+        return dict(digits=5, missing_minutes=0, levels=[(110000, 2, 1, 0), (120000, 9, 3, 4)],
+                    slices=[(start, [(110000, 2, 1, 0)]), (start + 60, [(120000, 9, 3, 4)])], missing_slices=[])
 
     def assert_slice_read(self, generation, slices):
         assert generation == 2 and slices
@@ -71,9 +71,11 @@ class VolumeProfilePreloadTest(IsolatedAsyncioTestCase):
             worker.calls.clear()
             reopened = VolumeProfileCache(path)
             scope = (SERVER, 1, "EURUSD")
-            self.assertEqual(reopened.read_window(scope, START + 60, START + 120)["levels"], [(120000, 9)])
+            self.assertEqual(reopened.read_window(scope, START + 60, START + 120, directional=True)["levels"],
+                             [(120000, 9, 3, 4)])
             self.assertEqual(reopened.read_window(scope, START + DAY + 60, START + DAY + 120)["levels"], [])
-            self.assertEqual(reopened.read_window(scope, end - 180, end - 120)["levels"], [(110000, 2)])
+            self.assertEqual(reopened.read_window(scope, end - 180, end - 120, directional=True)["levels"],
+                             [(110000, 2, 1, 0)])
             self.assertEqual(worker.calls, [])
             self.assertEqual(VolumeProfilePreload(reopened, worker.ticks).status(source), result)
 
