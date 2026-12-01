@@ -354,7 +354,7 @@ globalThis.fetch = (url, options = {}) => {
   if (u.includes('/activity')) return Promise.resolve({ ok: true, json: async () => ({ events: [], latest_sequence: 0 }) })
   if (u.endsWith('/news-flow/notifications')) return Promise.resolve({ ok: true, json: async () => ({ mode: 'off', max_age_seconds: 86400, unified_alerts: true, connection: null, error: '', last_sent: null }) })
   if (u.includes('/news-flow/notifications/rules')) return Promise.resolve({ ok: true, json: async () => ({ mode: 'off' }) })
-  const name = u.includes('/market-watch') ? 'watch' : u.includes('/ohlc') ? 'ohlc' : 'health'
+  const name = u.includes('/market-watch') ? 'watch' : u.includes('/ohlc') ? 'ohlc' : u.includes('/chart/candles') ? 'pinned' : 'health'
   return new Promise((resolve, reject) => {
     const queue = pending.get(name) ?? []; queue.push({ url: u, resolve, reject, signal: options.signal }); pending.set(name, queue)
     options.signal?.addEventListener('abort', () => reject(new DOMException('Aborted', 'AbortError')), { once: true })
@@ -369,10 +369,10 @@ document.head.appendChild(layoutStyles)
 const container = document.createElement('div'); document.body.appendChild(container)
 const root = createRoot(container)
 function assertChartContainment() {
-  const row = container.querySelector('.chart-workspace-row'), frame = row.querySelector(':scope > .chart-frame')
+  const row = container.querySelector('.chart-workspace-row'), grid = row.querySelector(':scope > .chart-grid'), frame = grid.querySelector(':scope > .chart-frame')
   assert.equal(dom.getComputedStyle(row).display, 'flex', 'The chart row distributes its bounded height to the chart and side panels')
   assert.equal(parseFloat(dom.getComputedStyle(row).minHeight), 0)
-  assert.equal(dom.getComputedStyle(frame).flexGrow, '1', 'The chart frame fills the available row instead of collapsing around absolute children')
+  assert.equal(dom.getComputedStyle(grid).flexGrow, '1', 'The chart grid fills the row beside the side panels')
   assert.equal(parseFloat(dom.getComputedStyle(frame).minWidth), 0)
   assert.equal(dom.getComputedStyle(frame).position, 'relative', 'Chart canvases and calendar overlays stay anchored inside the chart frame')
   const host = frame.querySelector('.market-chart-host')
@@ -386,7 +386,7 @@ async function reply(name) {
     if (name === 'health' && failHealth) { request.reject(new Error('Bridge offline')); return }
     let body = health()
     if (name === 'watch') body = { symbols: quotes.map(quote => ({ ...quote })), observed_at: ++observed }
-    if (name === 'ohlc') {
+    if (name === 'ohlc' || name === 'pinned') {
       const params = new URL(request.url, 'http://localhost').searchParams, start = Number(params.get('start_pos')), count = Number(params.get('count'))
       const end = bars.length - start, next = start + count
       body = { symbol: params.get('symbol'), timeframe: params.get('timeframe'), bars: bars.slice(Math.max(0, end - count), end).map(bar => ({ ...bar })),
@@ -466,6 +466,8 @@ try {
   assert.equal(panes.length, 1, 'VP overlays the price pane')
   await tick('load', 175); await flush()
   const profileControls = () => container.querySelector('[aria-label="Tick Volume Profile"]')
+  assert.ok(profileControls().closest('.market-chart-vp-toolbar'), 'VP controls use the reserved row above the plot')
+  assert.ok(!profileControls().closest('.chart-frame-plot'))
   assert.equal(button('Automatic').getAttribute('aria-pressed'), 'true')
   assert.equal(profileControls().querySelector('[aria-label="Volume profile side"]'), null)
   await click(button('Manual'))
@@ -2463,6 +2465,34 @@ try {
   await click(container.querySelector('[aria-label="Show Volume"]')); await flush()
   assert.match(candleVolume().textContent, /Upticks62Downticks38/)
   assert.ok(requests.some(url => url.startsWith('/api/v1/candle-tick-history?symbol=GBPX')))
+  const primaryCanvas = container.querySelector('.market-chart-canvas')
+  const primaryTimeframe = container.querySelector('.timeframe-selector .active').textContent
+  const layoutButton = container.querySelector('[aria-label="Chart layout"]')
+  await click(layoutButton); await click(button('Double'))
+  assert.equal(container.querySelector('.chart-grid').dataset.layout, '2')
+  assert.equal(container.querySelectorAll('.chart-empty-pane').length, 1)
+  await click(container.querySelector('.chart-empty-pane button'))
+  await click([...container.querySelectorAll('.chart-symbol-options button')].find(node => node.querySelector('strong').textContent === 'EURUSD'))
+  assert.equal(container.querySelectorAll('.chart-frame').length, 2)
+  assert.equal(container.querySelector('.market-title-row h1').textContent, 'EURUSD')
+  assert.equal(container.querySelector('.market-chart-canvas'), primaryCanvas, 'Adding a second chart keeps the first chart instance')
+  assert.ok(requests.some(url => url.startsWith('/api/v1/chart/candles?symbol=EURUSD') && url.includes('pane=2')))
+  const alternateTimeframe = primaryTimeframe === 'M15' ? 'H1' : 'M15'
+  await click([...container.querySelectorAll('.timeframe-selector button')].find(node => node.textContent === alternateTimeframe))
+  while (pending.get('pinned')?.length) await reply('pinned')
+  const chartButtons = () => [...container.querySelectorAll('.chart-tab-focus')]
+  assert.deepEqual(chartButtons().map(node => node.querySelector('small').textContent), [primaryTimeframe, alternateTimeframe])
+  await click(chartButtons()[0]); await flush()
+  assert.equal(container.querySelectorAll('.timeframe-selector').length, 1)
+  assert.equal(container.querySelector('.timeframe-selector .active').textContent, primaryTimeframe)
+  assert.equal(container.querySelector('.market-title-row h1').textContent, 'GBPX')
+  await click(layoutButton); await click(button('Quad'))
+  assert.equal(container.querySelectorAll('.chart-empty-pane').length, 2)
+  await click(chartButtons()[1]); await click(layoutButton); await click(button('Single'))
+  assert.equal(container.querySelectorAll('.chart-frame').length, 1)
+  assert.equal(chartButtons().length, 2)
+  assert.equal(container.querySelector('.market-title-row h1').textContent, 'EURUSD')
+  assert.equal(container.querySelector('.timeframe-selector .active').textContent, alternateTimeframe)
   await React.act(async () => root.render(null))
   assert.equal(indicatorSeries.size, 0); assert.equal(panes.length, 1)
   assert.equal(rangeListeners.size, 0); assert.equal(clickListeners.size, 0)

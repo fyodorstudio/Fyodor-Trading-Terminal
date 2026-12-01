@@ -4,6 +4,7 @@ import { brokerClockProfile, chartClockToUtc } from '../../appearance/time-displ
 import { BridgeRequestError, bridgeRequest } from '../../system-connectivity/bridge-status/bridge-client'
 import { useActivityActions } from '../../system-observability/activity-log/use-activity-log'
 import { replaceRecentBars } from './market-snapshots'
+import type { ChartSlot, ChartTab, ChartTabsState } from '../candlestick-chart/chart-tabs'
 import type { ChartTimeframe } from '../contracts/ChartTimeframe'
 import type { OhlcBar } from '../contracts/OhlcBar'
 import type { SymbolQuote } from '../contracts/SymbolQuote'
@@ -65,22 +66,28 @@ type ChartHistoryState = {
   complete: boolean
 }
 const noSymbols: SymbolQuote[] = []
+const noBars: OhlcBar[] = []
 
 export type FeedStatus = 'waiting' | 'loading' | 'live' | 'stale' | 'unavailable'
 
-export type Mt5MarketData = {
+type ChartFeed = {
   activeSymbol: string
-  symbols: SymbolQuote[]
-  brokerSymbols: SymbolQuote[]
   bars: OhlcBar[]
-  marketWatchStatus: FeedStatus
   chartStatus: FeedStatus
-  marketWatchError: string | null
   chartError: string | null
   chartHistoryLoading: boolean
   chartHistoryComplete: boolean
   requestOlderBars: () => void
 }
+
+type MarketWatchFeed = {
+  symbols: SymbolQuote[]
+  brokerSymbols: SymbolQuote[]
+  marketWatchStatus: FeedStatus
+  marketWatchError: string | null
+}
+
+export type Mt5MarketData = MarketWatchFeed & ChartFeed & { chartFeeds: Record<ChartSlot, ChartFeed> }
 
 function toBars(response: OhlcResponse): OhlcBar[] {
   return response.bars.map((bar) => ({
@@ -101,34 +108,16 @@ function mergeBars(older: OhlcBar[], current: OhlcBar[]) {
   return [...byTime.values()].sort((left, right) => (left.time as number) - (right.time as number))
 }
 
-export function useMt5MarketData(
-  connected: boolean,
-  sourceGeneration: number,
-  selectedSymbol: string,
-  timeframe: ChartTimeframe,
-  brokerId: string | null = null,
-  brokerOffsetSeconds = 0,
-): Mt5MarketData {
+function useMarketWatchFeed(connected: boolean, sourceGeneration: number, selectedSymbol: string, brokerId: string | null,
+  brokerOffsetSeconds: number): MarketWatchFeed {
   const { appendActivity } = useActivityActions()
   const { symbols, updateQuotes } = useDailyMarketQuotes(connected, sourceGeneration, brokerId, selectedSymbol)
-  const [bars, setBars] = useState<OhlcBar[]>([])
   const [marketWatchStatus, setMarketWatchStatus] = useState<FeedStatus>('waiting')
-  const [chartStatus, setChartStatus] = useState<FeedStatus>('waiting')
   const [marketWatchError, setMarketWatchError] = useState<string | null>(null)
-  const [chartError, setChartError] = useState<string | null>(null)
   const [marketGeneration, setMarketGeneration] = useState<number | null>(null)
   const [marketAttemptGeneration, setMarketAttemptGeneration] = useState<number | null>(null)
-  const [chartDataKey, setChartDataKey] = useState<string | null>(null)
-  const [chartAttemptKey, setChartAttemptKey] = useState<string | null>(null)
-  const [historyState, setHistoryState] = useState<ChartHistoryState>({ key: null, loading: false, complete: false })
   const marketWasLive = useRef(false)
-  const chartWasLive = useRef(false)
   const marketGenerationRef = useRef<number | null>(null)
-  const chartDataKeyRef = useRef<string | null>(null)
-  const barsRef = useRef<OhlcBar[]>([])
-  const lastFullFetchAtRef = useRef(0)
-  const historyRequestRef = useRef<() => void>(() => undefined)
-  const requestOlderBars = useCallback(() => historyRequestRef.current(), [])
 
   useEffect(() => {
     if (!connected) return
@@ -195,34 +184,67 @@ export function useMt5MarketData(
   const symbolsAreCurrent = connected && marketGeneration === sourceGeneration
   const currentSymbols = symbolsAreCurrent ? symbols : noSymbols
   const brokerSymbols = useMemo(() => currentSymbols.filter(symbol => !symbol.synthetic), [currentSymbols])
-  const activeQuote = currentSymbols.find(symbol => symbol.symbol === selectedSymbol) ?? currentSymbols[0]
-  const activeSymbol = activeQuote?.symbol ?? selectedSymbol
+  const marketFailureIsCurrent = marketAttemptGeneration === sourceGeneration && marketWatchStatus === 'unavailable'
+  return {
+    symbols: currentSymbols,
+    brokerSymbols,
+    marketWatchStatus: !connected ? 'waiting' : symbolsAreCurrent ? marketWatchStatus : marketFailureIsCurrent ? 'unavailable' : 'loading',
+    marketWatchError: connected ? marketWatchError : null,
+  }
+}
+
+function useTabCandleFeed(connected: boolean, sourceGeneration: number, symbols: SymbolQuote[], tab: ChartTab | undefined,
+  visible: boolean, focused: boolean, fallback = false): ChartFeed {
+  const { appendActivity } = useActivityActions()
+  const [bars, setBars] = useState<OhlcBar[]>([])
+  const [chartStatus, setChartStatus] = useState<FeedStatus>('waiting')
+  const [chartError, setChartError] = useState<string | null>(null)
+  const [chartDataKey, setChartDataKey] = useState<string | null>(null)
+  const [chartAttemptKey, setChartAttemptKey] = useState<string | null>(null)
+  const [historyState, setHistoryState] = useState<ChartHistoryState>({ key: null, loading: false, complete: false })
+  const chartWasLive = useRef(false)
+  const chartDataKeyRef = useRef<string | null>(null)
+  const barsRef = useRef<OhlcBar[]>([])
+  const lastFullFetchAtRef = useRef(0)
+  const paging = useRef({ key: '', hasOlder: false, nextHistoryStart: 0, nextBefore: null as number | null })
+  const historyRequestRef = useRef<() => void>(() => undefined)
+  const requestOlderBars = useCallback(() => historyRequestRef.current(), [])
+  const focusedRef = useRef(focused)
+  useEffect(() => { focusedRef.current = focused }, [focused])
+
+  const activeQuote = symbols.find(quote => quote.symbol === tab?.symbol) ?? (fallback ? symbols[0] : undefined)
+  const activeSymbol = activeQuote?.symbol ?? tab?.symbol ?? ''
+  const timeframe = tab?.timeframe ?? 'H1'
+  const pane = tab?.id ?? 1
   const synthetic = activeQuote?.synthetic === true
   const requestedChartKey = `${sourceGeneration}:${activeSymbol}:${timeframe}${synthetic ? ':synthetic' : ''}`
+  const endpoint = pane === 1 ? '/ohlc' : '/chart/candles'
+  const paneParam = pane === 1 ? '' : `&pane=${pane}`
 
   useEffect(() => {
-    if (!connected || !activeSymbol) return
+    if (!connected || !visible || !activeSymbol) return
     let disposed = false
     let timer: number | undefined
     let controller: AbortController | null = null
     let olderController: AbortController | null = null
     let olderLoading = false
-    let hasOlder = false
-    let nextHistoryStart = 0
-    let nextBefore: number | null = null
-    chartWasLive.current = false
-    lastFullFetchAtRef.current = 0
+    if (paging.current.key !== requestedChartKey) {
+      paging.current = { key: requestedChartKey, hasOlder: false, nextHistoryStart: 0, nextBefore: null }
+      chartWasLive.current = false
+      lastFullFetchAtRef.current = 0
+    }
+    const page = paging.current
 
     const loadOlder = async () => {
-      if (disposed || olderLoading || !hasOlder || chartDataKeyRef.current !== requestedChartKey) return
+      if (disposed || olderLoading || !page.hasOlder || chartDataKeyRef.current !== requestedChartKey) return
       olderLoading = true
       setHistoryState({ key: requestedChartKey, loading: true, complete: false })
       olderController = new AbortController()
-      const requestedStart = nextHistoryStart
-      const pagination = synthetic ? `before=${nextBefore}&count=800` : `start_pos=${requestedStart}&count=5000`
+      const requestedStart = page.nextHistoryStart
+      const pagination = synthetic ? `before=${page.nextBefore}&count=800` : `start_pos=${requestedStart}&count=5000`
       try {
         const response = await bridgeRequest<OhlcResponse>(
-          `/ohlc?symbol=${encodeURIComponent(activeSymbol)}&timeframe=${timeframe}&${pagination}`,
+          `${endpoint}?symbol=${encodeURIComponent(activeSymbol)}&timeframe=${timeframe}${paneParam}&${pagination}`,
           olderController.signal,
         )
         if (disposed || chartDataKeyRef.current !== requestedChartKey) return
@@ -239,13 +261,13 @@ export function useMt5MarketData(
         const nextBars = mergeBars(receivedBars, barsRef.current)
         barsRef.current = nextBars
         setBars(nextBars)
-        nextHistoryStart = response.next_start_pos
-        nextBefore = response.next_before ?? null
-        hasOlder = response.has_older && (!synthetic || nextBefore != null)
-        setHistoryState({ key: requestedChartKey, loading: false, complete: !hasOlder })
+        page.nextHistoryStart = response.next_start_pos
+        page.nextBefore = response.next_before ?? null
+        page.hasOlder = response.has_older && (!synthetic || page.nextBefore != null)
+        setHistoryState({ key: requestedChartKey, loading: false, complete: !page.hasOlder })
         appendActivity(
           'Chart',
-          hasOlder ? 'Older chart history loaded' : 'Beginning of available chart history reached',
+          page.hasOlder ? 'Older chart history loaded' : 'Beginning of available chart history reached',
           `${activeSymbol} ${timeframe} · ${nextBars.length} bars`,
           { severity: 'success' },
         )
@@ -274,7 +296,7 @@ export function useMt5MarketData(
       const requestedBarCount = firstLoad ? 800 : reconciliation ? 800 : 3
       try {
         const response = await bridgeRequest<OhlcResponse>(
-          `/ohlc?symbol=${encodeURIComponent(activeSymbol)}&timeframe=${timeframe}&start_pos=0&count=${requestedBarCount}`,
+          `${endpoint}?symbol=${encodeURIComponent(activeSymbol)}&timeframe=${timeframe}${paneParam}&start_pos=0&count=${requestedBarCount}`,
           controller.signal,
         )
         if (disposed || response.symbol !== activeSymbol || response.timeframe !== timeframe || response.start_pos !== 0
@@ -286,10 +308,10 @@ export function useMt5MarketData(
           setBars(nextBars)
         }
         if (firstLoad) {
-          nextHistoryStart = response.next_start_pos
-          nextBefore = response.next_before ?? null
-          hasOlder = response.has_older && (!synthetic || nextBefore != null)
-          setHistoryState({ key: requestedChartKey, loading: false, complete: !hasOlder })
+          page.nextHistoryStart = response.next_start_pos
+          page.nextBefore = response.next_before ?? null
+          page.hasOlder = response.has_older && (!synthetic || page.nextBefore != null)
+          setHistoryState({ key: requestedChartKey, loading: false, complete: !page.hasOlder })
         }
         if (firstLoad || reconciliation) lastFullFetchAtRef.current = Date.now()
         setChartDataKey(requestedChartKey)
@@ -311,7 +333,7 @@ export function useMt5MarketData(
         }
         chartWasLive.current = false
       } finally {
-        if (!disposed) timer = window.setTimeout(poll, synthetic ? 10_000 : 2_000)
+        if (!disposed) timer = window.setTimeout(poll, focusedRef.current ? (synthetic ? 10_000 : 2_000) : (synthetic ? 15_000 : 5_000))
       }
     }
 
@@ -321,26 +343,43 @@ export function useMt5MarketData(
       historyRequestRef.current = () => undefined
       controller?.abort()
       olderController?.abort()
+      if (olderLoading) setHistoryState(current => current.key === requestedChartKey && current.loading ? { ...current, loading: false } : current)
       if (timer) window.clearTimeout(timer)
     }
-  }, [activeSymbol, appendActivity, connected, requestedChartKey, sourceGeneration, synthetic, timeframe])
+  }, [activeSymbol, appendActivity, connected, visible, requestedChartKey, sourceGeneration, synthetic, timeframe, endpoint, paneParam])
 
   const chartIsCurrent = connected && chartDataKey === requestedChartKey
-  const marketFailureIsCurrent = marketAttemptGeneration === sourceGeneration && marketWatchStatus === 'unavailable'
   const chartFailureIsCurrent = chartAttemptKey === requestedChartKey && chartStatus === 'unavailable'
   const historyIsCurrent = historyState.key === requestedChartKey
-
   return {
     activeSymbol,
-    symbols: currentSymbols,
-    brokerSymbols,
-    bars: chartIsCurrent ? bars : [],
-    marketWatchStatus: !connected ? 'waiting' : symbolsAreCurrent ? marketWatchStatus : marketFailureIsCurrent ? 'unavailable' : 'loading',
+    bars: chartIsCurrent ? bars : noBars,
     chartStatus: !connected ? 'waiting' : chartIsCurrent ? chartStatus : chartFailureIsCurrent ? 'unavailable' : 'loading',
-    marketWatchError: connected ? marketWatchError : null,
     chartError: chartIsCurrent || chartFailureIsCurrent ? chartError : null,
     chartHistoryLoading: chartIsCurrent && historyIsCurrent && historyState.loading,
     chartHistoryComplete: chartIsCurrent && historyIsCurrent && historyState.complete,
     requestOlderBars,
   }
+}
+
+export function useMt5MarketData(
+  connected: boolean,
+  sourceGeneration: number,
+  selectedSymbol: string,
+  timeframe: ChartTimeframe,
+  brokerId: string | null = null,
+  brokerOffsetSeconds = 0,
+  chartTabs?: ChartTabsState,
+): Mt5MarketData {
+  const marketWatch = useMarketWatchFeed(connected, sourceGeneration, selectedSymbol, brokerId, brokerOffsetSeconds)
+  const visible = chartTabs?.panes.slice(0, chartTabs.layout) ?? [1]
+  const focused = chartTabs?.focused ?? 1
+  const first = chartTabs ? chartTabs.tabs.find(tab => tab.id === 1) : { id: 1 as const, symbol: selectedSymbol, timeframe }
+  const fallback = !chartTabs || (chartTabs.tabs.length === 1 && first?.symbol === 'EURUSD')
+  const firstFeed = useTabCandleFeed(connected, sourceGeneration, marketWatch.symbols, first, visible.includes(1), focused === 1, fallback)
+  const secondFeed = useTabCandleFeed(connected, sourceGeneration, marketWatch.symbols, chartTabs?.tabs.find(tab => tab.id === 2), visible.includes(2), focused === 2)
+  const thirdFeed = useTabCandleFeed(connected, sourceGeneration, marketWatch.symbols, chartTabs?.tabs.find(tab => tab.id === 3), visible.includes(3), focused === 3)
+  const fourthFeed = useTabCandleFeed(connected, sourceGeneration, marketWatch.symbols, chartTabs?.tabs.find(tab => tab.id === 4), visible.includes(4), focused === 4)
+  const chartFeeds = { 1: firstFeed, 2: secondFeed, 3: thirdFeed, 4: fourthFeed }
+  return { ...marketWatch, ...chartFeeds[focused], chartFeeds }
 }

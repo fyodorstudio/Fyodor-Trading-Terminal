@@ -1,4 +1,5 @@
 import { useEffect, useLayoutEffect, useRef, useState, type PointerEvent } from 'react'
+import { createPortal } from 'react-dom'
 import type { IChartApi, ISeriesApi, LogicalRange, Time } from 'lightweight-charts'
 import { useDrawingViewport } from '../../chart-drawings/useDrawingViewport'
 import type { OhlcBar } from '../../contracts/OhlcBar'
@@ -22,8 +23,8 @@ export type VolumeProfileOptions = {
   onMonitor?: () => void
 }
 
-export function VolumeProfileOverlay({ chart, series, bars, step, symbol, scope, generation, precision, connected, brokerOffset, replayEnd, replaySeekRevision, replayFocusRevision, replayAnchorTime,
-  drawingActive, onStartDrawing, preferences, onChangePreferences, onMonitor }: Chart & VolumeProfileOptions) {
+export function VolumeProfileOverlay({ chart, series, bars, step, toolbar, symbol, scope, generation, precision, connected, brokerOffset, replayEnd, replaySeekRevision, replayFocusRevision, replayAnchorTime,
+  drawingActive, onStartDrawing, preferences, onChangePreferences, onMonitor }: Chart & VolumeProfileOptions & { toolbar: HTMLElement }) {
   const { mode, cutoffSide, anchorRatio, view } = preferences
   const automatic = view === 'automatic'
   const moving = automatic || mode === 'visible'
@@ -109,7 +110,7 @@ export function VolumeProfileOverlay({ chart, series, bars, step, symbol, scope,
   const sizeText = moving ? `${lookbackMinutes} min` : range ? `${(range.to - range.from) / 60} min` : '—'
   const pocText = poc ? ((poc.low + poc.high) / 2).toFixed(precision) : '—'
   return <>
-    <div className="volume-profile-controls" role="group" aria-label="Tick Volume Profile">
+    {createPortal(<div className="volume-profile-controls" role="group" aria-label="Tick Volume Profile">
       <div className="volume-profile-controls-row">
         <button type="button" className="volume-profile-view" aria-pressed={!automatic} onClick={() => onChangePreferences({ view: 'manual' })}>Manual</button>
         <button type="button" className="volume-profile-view" aria-pressed={automatic} onClick={() => onChangePreferences({ view: 'automatic' })}>Automatic</button>
@@ -139,7 +140,7 @@ export function VolumeProfileOverlay({ chart, series, bars, step, symbol, scope,
           <span role="status" title={status ?? undefined}>{status}</span>
         </div>
       </div>
-    </div>
+    </div>, toolbar)}
     {picking && !verticalLine && <FixedProfilePicker chart={chart} series={series} bars={bars} step={step}
       rangeBox={preferences.rangeBox} onCancel={() => setDrawing(null)}
       onSelect={(window, box) => {

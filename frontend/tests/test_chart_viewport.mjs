@@ -80,16 +80,16 @@ try {
   const { DisplayClockProvider } = await server.ssrLoadModule('./src/appearance/time-display/DisplayClock.tsx')
   const { defaultChartAppearance } = await server.ssrLoadModule('./src/market-data/chart-settings/chart-appearance-preference.ts')
   const appearance = defaultChartAppearance, display = { mode: 'utc', utcOffsetMinutes: 0 }, noop = () => {}
-  function Harness({ symbol, timeframe }) {
+  function Harness({ symbol, timeframe, viewportMemory }) {
     const feed = useMt5MarketData(true, 1, symbol, timeframe)
     return React.createElement(MarketCandlestickChart, { bars: feed.bars, fitContentKey: `${symbol}:${timeframe}`, precision: 5, theme: 'light', appearance,
       hasDailyCloseHistory: feed.bars.some(bar => bar.closeOnly),
-      timeDisplay: display, timeframe, activeDrawingTool: null, drawings: [], selectedDrawingId: null, onSelectDrawing: noop, onCreateDrawing: noop,
+      timeDisplay: display, timeframe, viewportMemory, activeDrawingTool: null, drawings: [], selectedDrawingId: null, onSelectDrawing: noop, onCreateDrawing: noop,
       onUpdateDrawingPoint: noop, onUpdatePositionWidth: noop, onExitDrawingMode: noop, onDataApplied: noop,
       hasOlderData: !feed.chartHistoryComplete, isLoadingOlderData: feed.chartHistoryLoading, onRequestOlderData: feed.requestOlderBars })
   }
-  const render = (symbol, timeframe = 'H1', broker = 'A') => React.act(async () => root.render(React.createElement(ActivityLogProvider, null,
-    React.createElement(DisplayClockProvider, { brokerId: broker, brokerOffsetSeconds: 0, preference: display }, React.createElement(Harness, { symbol, timeframe })))))
+  const render = (symbol, timeframe = 'H1', broker = 'A', viewportMemory) => React.act(async () => root.render(React.createElement(ActivityLogProvider, null,
+    React.createElement(DisplayClockProvider, { brokerId: broker, brokerOffsetSeconds: 0, preference: display }, React.createElement(Harness, { symbol, timeframe, viewportMemory })))))
   await render('EURUSD'); await reply(pending()[0], make(0, 1, 2, 3, 4, 5))
   assert.equal(fitted, 1)
   const futureEnd = Math.floor(plotted.at(-1).time / 86400) * 86400 + 91 * 86400
@@ -333,6 +333,16 @@ try {
   await pollQuotes()
   assert.equal(alerts.alerts[0].triggeredBid, 102, 'A fresh index level triggers the alert while a broker chart is selected')
   await React.act(async () => root.render(null))
+  watch = []
+  const viewportMemory = {}, firstBars = make(0, 1, 2, 3, 4, 5), inspectedRange = { from: .75, to: 3.5 }
+  await render('EURUSD', 'H1', 'A', viewportMemory)
+  await reply(pending()[0], firstBars)
+  await pan(inspectedRange)
+  await React.act(async () => root.render(null))
+  assert.deepEqual(viewportMemory.saved.dates, captureDateWindow(inspectedRange, firstBars, 3600))
+  await render('EURUSD', 'H1', 'A', viewportMemory)
+  await reply(pending()[0], firstBars)
+  assert.deepEqual(range, inspectedRange, 'A hidden pinned chart restores its previous view when shown again')
   console.log('✓ Shared dates, zoom and future space; serial MT5 backfill, stop/retry, missing history, stale replies, timeframe/broker scope and cleanup')
 } finally {
   await React.act(async () => root.unmount()); await server.close(); await dom.happyDOM.close()

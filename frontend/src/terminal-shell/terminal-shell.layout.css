@@ -22,7 +22,7 @@
   min-width: 0;
   min-height: 0;
   display: grid;
-  grid-template-rows: auto minmax(0, 1fr);
+  grid-template-rows: auto auto minmax(0, 1fr);
   container: chart-workspace / inline-size;
   background: var(--chart-background);
 }
@@ -180,8 +180,23 @@
 .market-instrument-badge { padding: 2px 4px; border: 1px solid var(--border-strong); border-radius: 3px; color: var(--text-strong); }
 
 .chart-workspace-row { display: flex; min-width: 0; min-height: 0; }
-.chart-workspace-row > .chart-frame { flex: 1; min-width: 0; }
-.chart-frame { min-height: 0; position: relative; }
+.chart-grid { flex: 1; min-width: 0; min-height: 0; display: grid; grid-template: minmax(0, 1fr) / minmax(0, 1fr); background: var(--border); }
+.chart-grid:not([data-layout='1']) { gap: 1px; }
+.chart-grid[data-layout='2'], .chart-grid[data-layout='4'] { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+.chart-grid[data-layout='3'] { grid-template-columns: minmax(0, 2fr) minmax(0, 1fr); }
+.chart-grid[data-layout='3'], .chart-grid[data-layout='4'] { grid-template-rows: repeat(2, minmax(0, 1fr)); }
+.chart-grid[data-layout='3'] > :first-child { grid-row: span 2; }
+.chart-frame, .chart-empty-pane { min-height: 0; min-width: 0; position: relative; background: var(--chart-background); }
+.chart-frame { display: flex; flex-direction: column; }
+.chart-frame-plot { position: relative; flex: 1; min-height: 0; min-width: 0; }
+.market-chart-vp-toolbar { flex: 0 0 35px; min-width: 0; padding-inline: 8px; border-bottom: 1px solid var(--border); background: var(--surface-panel); }
+.chart-grid:not([data-layout='1']) .chart-frame { overflow: hidden; }
+.chart-grid:not([data-layout='1']) .chart-frame[data-focused='true']::after {
+  content: ''; position: absolute; z-index: 19; inset: 0; border: 1px solid var(--accent); pointer-events: none;
+}
+.chart-empty-pane { display: grid; place-items: center; }
+.chart-empty-pane button { padding: 6px 10px; border: 1px dashed var(--border-strong); border-radius: 4px; color: var(--text-muted); background: var(--surface-panel); font: inherit; font-size: 11px; cursor: pointer; }
+.chart-empty-pane button:hover { color: var(--text-strong); background: var(--surface-hover); }
 
 .market-subtitle {
   margin: 3px 0 0;

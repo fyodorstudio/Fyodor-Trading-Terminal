@@ -82,7 +82,7 @@ export function ChartSettingsPopover({
             <input type="checkbox" checked={appearance.showSessionCursor === true} onChange={event => onChange({ ...appearance, showSessionCursor: event.target.checked })} />
           </label>
           <label className="toggle-setting">
-            <span><strong>Session breaks</strong><small>Show forex session opens and closes on intraday charts</small></span>
+            <span><strong>Session breaks</strong><small>Show past and upcoming forex session opens and closes on intraday charts</small></span>
             <input type="checkbox" checked={appearance.showSessionBreaks === true} onChange={event => onChange({ ...appearance, showSessionBreaks: event.target.checked })} />
           </label>
           <label className="range-setting">

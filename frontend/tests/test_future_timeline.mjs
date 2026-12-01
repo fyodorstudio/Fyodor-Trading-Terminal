@@ -33,9 +33,35 @@ const candle = time => ({ time, open: 1, high: 2, low: .5, close: 1.5 })
 let chart
 try {
   const { createFutureTimeline } = await server.ssrLoadModule('./src/market-data/candlestick-chart/future-timeline.ts')
+  const { createSessionBreaks } = await server.ssrLoadModule('./src/market-data/market-watch/session-breaks.ts')
   const { drawingCoordinates } = await server.ssrLoadModule('./src/market-data/chart-drawings/drawing-coordinates.ts')
   const { inspectorMarkerCoordinate } = await server.ssrLoadModule('./src/inspector/marker-position.ts')
   const { formatChartTick, formatChartCrosshairTime } = await server.ssrLoadModule('./src/appearance/time-display/time-display-preference.ts')
+  const brokerTime = hour => Date.UTC(2026, 11, 1, hour) / 1000
+  const sessionScale = { getVisibleRange: () => ({ from: brokerTime(6), to: brokerTime(16) }), logicalToCoordinate: index => index * 10 }
+  let sessionPrimitive
+  const guide = createSessionBreaks({ timeScale: () => sessionScale }, {
+    attachPrimitive: primitive => { sessionPrimitive = primitive }, detachPrimitive: () => { sessionPrimitive = null },
+  }, () => brokerTime(14))
+  const guides = [], grabGuides = (replayEnd) => {
+    guides.length = 0
+    let dash = [], lines = []
+    guide.update([candle(brokerTime(6)), candle(brokerTime(7))], 'H1', { brokerId: null, brokerOffsetSeconds: 0 }, replayEnd)
+    sessionPrimitive.paneViews()[0].renderer().draw({ useMediaCoordinateSpace: draw => draw({ mediaSize: { width: 140, height: 80 }, context: {
+      save() {}, restore() {}, setLineDash(value) { dash = value }, beginPath() { lines = [] },
+      moveTo(x) { lines.push(x) }, lineTo() {}, stroke() { guides.push({ dash, lines }) },
+    } }) })
+  }
+  const now = Date.now
+  try {
+    Date.now = () => brokerTime(10) * 1000
+    grabGuides(null)
+    assert.ok(guides[0].lines.includes(20.5), 'London open already elapsed in live time')
+    assert.deepEqual(guides[1], { dash: [4, 4], lines: [70.5] }, 'New York open appears in future whitespace')
+    grabGuides(brokerTime(8))
+    assert.ok(guides.find(group => group.dash.length).lines.includes(20.5), 'A boundary after the replay candle uses the upcoming style')
+  } finally { Date.now = now; guide.destroy() }
+  assert.equal(sessionPrimitive, null)
   for (const step of [60, 300, 900, 1800, 3600, 14400, 86400]) {
     let sets = 0, updates = 0, rows = []
     const timeline = createFutureTimeline({ setData: next => { sets++; rows = next }, update: () => updates++ })

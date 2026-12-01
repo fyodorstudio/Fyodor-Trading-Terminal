@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { useCallback, useEffect, useMemo, useReducer, useRef, useState } from 'react'
 import { applyColorTheme, readColorTheme, type ColorTheme } from '../../appearance/color-theme/color-theme-preference'
 import { readTimeDisplayPreference, saveTimeDisplayPreference, timeDisplayLabel, type TimeDisplayPreference } from '../../appearance/time-display/time-display-preference'
 import { useInspector } from '../../inspector'
@@ -10,6 +10,7 @@ import { isPriceAlertTool, type DrawingToolId } from '../../market-data/chart-dr
 import { useChartDrawings } from '../../market-data/chart-drawings/use-chart-drawings'
 import { readChartAppearance, saveChartAppearance, type ChartAppearance } from '../../market-data/chart-settings/chart-appearance-preference'
 import type { ChartTimeframe } from '../../market-data/contracts/ChartTimeframe'
+import { changeChartTabs, readChartTabs, saveChartTabs, type ChartSlot } from '../../market-data/candlestick-chart/chart-tabs'
 import { useMt5MarketData } from '../../market-data/mt5-feed/use-mt5-market-data'
 import { useBridgeConnection } from '../../system-connectivity/bridge-status/bridge-status-context'
 import { useActivityActions } from '../../system-observability/activity-log/use-activity-log'
@@ -41,8 +42,9 @@ export function useTerminalWorkspace() {
   const atrState = useAtrPreferences()
   const rsiState = useRsiPreferences()
   const volumeState = useVolumePreferences()
-  const [selectedSymbol, setSelectedSymbol] = useState('EURUSD')
-  const [timeframe, setTimeframe] = useState<ChartTimeframe>('H1')
+  const [chartTabs, changeTabs] = useReducer(changeChartTabs, undefined, readChartTabs)
+  const { symbol: selectedSymbol, timeframe } = chartTabs.tabs.find(tab => tab.id === chartTabs.focused)!
+  useEffect(() => saveChartTabs(chartTabs), [chartTabs])
   const [theme, setTheme] = useState<ColorTheme>(readColorTheme)
   const [chartAppearance, setChartAppearance] = useState<ChartAppearance>(readChartAppearance)
   const [timeDisplay, setTimeDisplay] = useState<TimeDisplayPreference>(readTimeDisplayPreference)
@@ -76,7 +78,7 @@ export function useTerminalWorkspace() {
 
   const bridge = useBridgeConnection()
   const mt5Connected = bridge.connected
-  const marketData = useMt5MarketData(mt5Connected, bridge.generation, selectedSymbol, timeframe, bridge.brokerId, bridge.brokerOffsetSeconds)
+  const marketData = useMt5MarketData(mt5Connected, bridge.generation, selectedSymbol, timeframe, bridge.brokerId, bridge.brokerOffsetSeconds, chartTabs)
   const activeSymbol = marketData.activeSymbol
   const bars = marketData.bars
   const brokerId = bridge.brokerId
@@ -196,18 +198,40 @@ export function useTerminalWorkspace() {
 
   const selectTimeframe = useCallback((nextTimeframe: ChartTimeframe) => {
     if (nextTimeframe === timeframe) return
-    setTimeframe(nextTimeframe)
+    changeTabs({ type: 'select', timeframe: nextTimeframe })
     setSelectedDrawingId(null)
     appendActivity('Chart', 'Timeframe selected', `${activeSymbol} ${nextTimeframe}`)
   }, [timeframe, activeSymbol, appendActivity])
 
   const selectSymbol = useCallback((symbol: string, alertTimeframe?: ChartTimeframe) => {
-    if (alertTimeframe) selectTimeframe(alertTimeframe)
-    if (symbol === selectedSymbol) return
-    setSelectedSymbol(symbol)
+    if (symbol === selectedSymbol && (!alertTimeframe || alertTimeframe === timeframe)) return
+    changeTabs({ type: 'select', symbol, timeframe: alertTimeframe })
     setSelectedDrawingId(null)
-    appendActivity('Market Watch', 'Symbol selected', symbol)
-  }, [selectedSymbol, appendActivity, selectTimeframe])
+    if (alertTimeframe && alertTimeframe !== timeframe) appendActivity('Chart', 'Timeframe selected', `${symbol} ${alertTimeframe}`)
+    if (symbol !== selectedSymbol) appendActivity('Market Watch', 'Symbol selected', symbol)
+  }, [selectedSymbol, timeframe, appendActivity])
+
+  const focusChart = useCallback((id: ChartSlot) => {
+    if (id === chartTabs.focused) return
+    changeTabs({ type: 'focus', id })
+    setSelectedDrawingId(null)
+    setActiveDrawingTool(null)
+  }, [chartTabs.focused])
+
+  const addChart = useCallback((symbol: string) => {
+    changeTabs({ type: 'add', symbol })
+    setSelectedDrawingId(null)
+    setActiveDrawingTool(null)
+  }, [])
+
+  const closeChart = useCallback((id: ChartSlot) => {
+    changeTabs({ type: 'close', id })
+    if (id !== chartTabs.focused) return
+    setSelectedDrawingId(null)
+    setActiveDrawingTool(null)
+  }, [chartTabs.focused])
+
+  const selectChartLayout = useCallback((layout: ChartSlot) => changeTabs({ type: 'layout', layout }), [])
 
   const recordChartData = useCallback(
     (barCount: number) => appendActivity('Chart', 'Candle data applied', `${activeSymbol} ${timeframe} · ${barCount} bars`),
@@ -395,7 +419,8 @@ export function useTerminalWorkspace() {
       : bridge.processRunning
         ? 'MT5 disconnected'
         : 'Waiting for MT5'
-  return { ...marketStructureState, ...atrState, ...volumeState, ...rsiState, ...macroState, timeframe, theme, chartAppearance, timeDisplay, activeDrawingTool, selectedDrawingId, setSelectedDrawingId,
+  return { ...marketStructureState, ...atrState, ...volumeState, ...rsiState, ...macroState, timeframe, chartTabs, focusChart, addChart, closeChart, selectChartLayout,
+    theme, chartAppearance, timeDisplay, activeDrawingTool, selectedDrawingId, setSelectedDrawingId,
     drawingToolbarVisible, eventIconMode, cycleEventIcons, bottomDockWindow, dockSize, settingsOpen, setSettingsOpen, marketWatch, appendActivity,
     bridge, marketData, activeSymbol, bars, brokerId, inspector, quote, drawings, pairDrawingCount, updateDrawingPoint,
     updateDrawingPoints, updateDrawingText, updatePositionWidth, handleDeleteDrawing, changeTrendDrag, selectSymbol, selectTimeframe,

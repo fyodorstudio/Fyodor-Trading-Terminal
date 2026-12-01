@@ -3,6 +3,11 @@
 ## Charts
 
 Select a symbol in Market Watch and choose a timeframe in the chart header.
+Use **+** in the chart tab strip to add a symbol. The **⋯** menu displays one,
+two, three, or four charts at once. Click a chart or its tab to focus it.
+Market Watch and the header timeframe selector update the focused chart.
+Each tab keeps its own symbol and timeframe, and tabs stay available when
+you switch to a smaller layout.
 
 With Pepperstone-Demo connected, **Currency indices** includes synthetic
 **GBPX**, **CHFX**, **CADX**, **AUDX**, and **NZDX** alongside the broker's
@@ -299,8 +304,8 @@ A pair's count contributes to both currencies. A currency with missing pair data
 shows **Unavailable**.
 
 Select **VP** beside **MS** to show the Tick Volume Profile on the price chart.
-Select **Manual** or **Automatic** in the VP toolbar. Automatic follows the
-latest candle shown, including during replay. Its Box Size is independent of
+Select **Manual** or **Automatic** in the VP toolbar above the focused chart.
+Automatic follows the latest candle shown, including during replay. Its Box Size is independent of
 Manual. In Manual, choose **Follow Camera** and draw a box to set its size and
 position. Its right edge follows the candle nearest the selected position.
 Zoom keeps the Box Size in chart minutes. At the ends of loaded history, the
@@ -384,7 +389,9 @@ The chart axis shows the year at its right edge. Hover a candle to see its
 abbreviated weekday, full date, and time in the display timezone. In the rightmost **Settings** popover,
 **Session cursor** adds a dashed line for the hovered candle to the header's
 Jakarta session timeline. The solid line marks the current time. **Session
-breaks** adds the regional opens and closes as vertical guides on intraday charts.
+breaks** adds regional opens and closes on intraday charts. Upcoming breaks
+appear dashed in the future space. During Replay, the replay position marks
+the boundary between elapsed and upcoming breaks.
 
 ## Currency profiles
 
