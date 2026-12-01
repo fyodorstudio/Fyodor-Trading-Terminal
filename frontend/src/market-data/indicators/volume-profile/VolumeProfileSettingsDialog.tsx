@@ -5,6 +5,7 @@ import './volume-profile.css'
 import '../rsi/rsi.css'
 
 const directionColors = [['up', 'Upticks'], ['down', 'Downticks']] as const
+const deltaColors = [['up', 'Positive delta'], ['down', 'Negative delta']] as const
 const nodeColors = [['POC', 'Point of control'], ['HVN', 'High-volume nodes'], ['LVN', 'Low-volume nodes']] as const
 
 export function VolumeProfileSettingsDialog({ preferences, symbol, connected, brokerOffset, preloadTimeout, onSave, onClose }: {
@@ -30,6 +31,8 @@ export function VolumeProfileSettingsDialog({ preferences, symbol, connected, br
     return () => { window.removeEventListener('keydown', keydown, true); focus?.focus() }
   }, [onClose])
   const patch = (values: Partial<VolumeProfilePreferences>) => setDraft(current => ({ ...current, ...values }))
+  const histogramColors = draft.barStyle === 'delta' ? deltaColors : draft.barStyle === 'split'
+    ? [...directionColors, ['bars', 'Neutral ticks'] as const] : [['bars', 'Profile bars'] as const]
   return <div className="rsi-dialog-backdrop" onPointerDown={event => { if (event.target === event.currentTarget) onClose() }}>
     <form ref={dialog} className="rsi-settings-dialog" role="dialog" aria-modal="true" aria-labelledby={`${id}-title`}
       onSubmit={event => { event.preventDefault(); onSave(draft); onClose() }}>
@@ -67,11 +70,10 @@ export function VolumeProfileSettingsDialog({ preferences, symbol, connected, br
           <label>Placement<select value={draft.side} onChange={event => patch({ side: event.target.value as VolumeProfilePreferences['side'] })}>
             <option value="left">Left</option><option value="right">Right</option>
           </select></label>
-          <label>Bar style<select value={draft.splitTicks ? 'split' : 'total'} onChange={event => patch({ splitTicks: event.target.value === 'split' })}>
-            <option value="total">Total ticks</option><option value="split">Split ticks</option>
+          <label>Bar style<select value={draft.barStyle} onChange={event => patch({ barStyle: event.target.value as VolumeProfilePreferences['barStyle'] })}>
+            <option value="total">Total ticks</option><option value="split">Split ticks</option><option value="delta">Delta</option>
           </select></label>
-          {[...(draft.splitTicks ? directionColors : []), ['bars', draft.splitTicks ? 'Neutral ticks' : 'Profile bars'] as const,
-            ...nodeColors].map(([key, label]) => <label key={key}>{label}<input type="color" value={draft.colors[key]}
+          {[...histogramColors, ...nodeColors].map(([key, label]) => <label key={key}>{label}<input type="color" value={draft.colors[key]}
             onChange={event => patch({ colors: { ...draft.colors, [key]: event.target.value } })} /></label>)}
         </fieldset><fieldset><legend>Range box</legend>
           <label>Box color <input type="color" value={draft.rangeBox.color}

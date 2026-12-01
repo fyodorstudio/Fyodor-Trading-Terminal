@@ -7,7 +7,7 @@ type HistoryFrame = {
   digits: number | null; levels: TickLevel[]; source_generation: number
   done: boolean; incomplete: boolean; checked: number; total: number
 }
-type Reading = { key: string; scope: string; to: number; profile: TickProfile | null; loading: boolean; incomplete: boolean; failed: boolean; checked: number; total: number }
+type Reading = { key: string; scope: string; to: number; splitTicks: boolean; profile: TickProfile | null; loading: boolean; incomplete: boolean; failed: boolean; checked: number; total: number }
 const secondsPerDay = 86_400
 
 async function readHistory(query: URLSearchParams, signal: AbortSignal, onFrame: (frame: HistoryFrame) => void) {
@@ -99,7 +99,7 @@ export function useVolumeProfile(symbol: string, scope: string, generation: numb
       const differentPrecision = !!live && live.digits !== digits
       const levels = live && !differentPrecision ? mergeTickLevels(new Map(historicalLevels), live.levels) : historicalLevels
       const next: Reading = {
-        key, scope, to: requestedEnd, profile: digits === undefined ? null : buildTickProfile(levels, digits),
+        key, scope, to: requestedEnd, splitTicks, profile: digits === undefined ? null : buildTickProfile(levels, digits),
         loading: historyLoading || liveLoading,
         failed: historyFailed || liveFailed,
         incomplete: historyFailed || liveFailed || Boolean(history?.incomplete) || differentPrecision || (!!live && live.missing_minutes !== 0),
@@ -107,7 +107,7 @@ export function useVolumeProfile(symbol: string, scope: string, generation: numb
       }
       if (moving && history?.done && !history.incomplete && history.digits !== null)
         aggregate.current = { scope, splitTicks, from: from!, to: historyEnd, digits: history.digits, levels: historicalLevels }
-      setReading(previous => next.loading && previous?.scope === scope &&
+      setReading(previous => next.loading && previous?.scope === scope && previous.splitTicks === splitTicks &&
         (keepPrevious ? Boolean(previous.profile) : refreshLive ? !next.profile : previous.to <= next.to)
         ? { ...next, profile: previous.profile, to: previous.to } : next)
     }
@@ -185,6 +185,7 @@ export function useVolumeProfile(symbol: string, scope: string, generation: numb
   }, [key, scope, from, to, symbol, generation, offset, attempt, refreshLive, moving, refreshInterval, keepPrevious, splitTicks])
 
   return { current: key && reading?.key === key && from === desiredFrom && to === desiredTo ? reading : null,
-    profile: reading?.scope === scope && (refreshLive || (to !== undefined && (keepPrevious || reading.to <= to))) ? reading.profile : null,
+    profile: reading?.scope === scope && reading.splitTicks === splitTicks &&
+      (refreshLive || (to !== undefined && (keepPrevious || reading.to <= to))) ? reading.profile : null,
     retry: () => setRetry({ window: windowKey, version: attempt + 1 }) }
 }

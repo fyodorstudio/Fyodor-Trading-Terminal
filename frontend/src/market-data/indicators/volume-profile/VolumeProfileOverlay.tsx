@@ -9,6 +9,7 @@ import { useVolumeProfile } from './useVolumeProfile'
 import { VolumeProfileCutoff } from './VolumeProfileCutoff'
 import { VolumeProfileMovingRange } from './VolumeProfileMovingRange'
 import { profileModeOptions, type VolumeProfilePreferences, type VolumeProfileStyle } from './volume-profile-preferences'
+import { createVolumeProfileTooltip } from './volume-profile-tooltip'
 import './volume-profile.css'
 
 type Chart = { chart: IChartApi; series: ISeriesApi<'Candlestick', Time>; bars: readonly OhlcBar[]; step: number }
@@ -34,11 +35,14 @@ export function VolumeProfileOverlay({ chart, series, bars, step, toolbar, symbo
   const [drawing, setDrawing] = useState<string | null>(null)
   const [visible, setVisible] = useState<LogicalRange | null>(null)
   const overlay = useRef<ReturnType<typeof createVolumeProfileOverlay> | null>(null)
+  const tooltip = useRef<ReturnType<typeof createVolumeProfileTooltip> | null>(null)
   const verticalLine = !automatic && mode === 'cutoff'
   const fixed = !automatic && mode === 'fixed' && selected?.scope === scope ? selected.window : null
   const cutoff = verticalLine && line?.scope === scope ? line.time : null
   const drawingKey = `${scope}:${view}:${mode}`
   const picking = drawing === drawingKey && !drawingActive && connected && !automatic
+  const directional = preferences.barStyle !== 'total'
+  const canInspect = directional && !picking && !drawingActive && connected
   const selectedRange = !automatic && mode === 'fixed' ? fixed
     : verticalLine ? cutoff === null ? null : profileFromCutoff(bars, cutoff, step, cutoffSide)
     : automatic ? movingProfileWindow(bars, step, lookbackMinutes)
@@ -50,7 +54,7 @@ export function VolumeProfileOverlay({ chart, series, bars, step, toolbar, symbo
   const profileScope = `${scope}:${step}:${automatic ? 'automatic' : mode}:${replayEnd == null ? 'live' : `replay:${replayScope}`}${verticalLine ? `:${cutoffSide}` : ''}`
   const { current, profile: loadedProfile, retry } = useVolumeProfile(symbol, profileScope,
     generation, brokerOffset, connected ? range : null, replayEnd == null, !automatic && moving, undefined,
-    automatic && replayEnd != null, preferences.splitTicks)
+    automatic && replayEnd != null, directional)
   const profile = connected && range ? loadedProfile : null
   if (drawing !== null && (drawingActive || drawing !== drawingKey)) setDrawing(null)
 
@@ -76,7 +80,15 @@ export function VolumeProfileOverlay({ chart, series, bars, step, toolbar, symbo
     return () => { overlay.current = null; pane.destroy() }
   }, [chart, series])
   useLayoutEffect(() => {
+    const getRow = overlay.current?.rowAt
+    if (!canInspect || !getRow) return
+    const inspector = createVolumeProfileTooltip(chart, getRow)
+    tooltip.current = inspector
+    return () => { tooltip.current = null; inspector.destroy() }
+  }, [chart, series, canInspect])
+  useLayoutEffect(() => {
     overlay.current?.sync(profile, preferences, fixed, bars, step)
+    tooltip.current?.refresh()
   }, [profile, preferences, fixed, bars, step])
   useEffect(() => {
     if (!fixed || picking || drawingActive) return

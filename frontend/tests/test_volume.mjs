@@ -15,6 +15,7 @@ try {
   const { buildTickProfile, mergeTickLevels, movingProfileWindow, profileCandleWindow } = await server.ssrLoadModule('./src/market-data/indicators/volume-profile/volume-profile.ts')
   const { defaultVolumeProfilePreferences, readVolumeProfilePreferences, saveVolumeProfilePreferences } = await server.ssrLoadModule('./src/market-data/indicators/volume-profile/volume-profile-preferences.ts')
   const { createVolumeProfileOverlay } = await server.ssrLoadModule('./src/market-data/indicators/volume-profile/volume-profile-overlay.ts')
+  const { createVolumeProfileTooltip } = await server.ssrLoadModule('./src/market-data/indicators/volume-profile/volume-profile-tooltip.ts')
   const { crossesProfileBand, profileBandAt, profileLevelContext, readProfileMonitors } = await server.ssrLoadModule('./src/market-data/indicators/volume-profile/volume-profile-alerts.ts')
   const initial = { low: 1.101, high: 1.102, count: 100, node: 'POC' }
   assert.equal(crossesProfileBand(initial, 1.1, 1.1025), true)
@@ -180,30 +181,68 @@ try {
   const movedPOC = buildTickProfile(movedLevels, 2).poc
   assert.deepEqual([movedPOC.count, movedPOC.up, movedPOC.down], [14, 6, 7], 'Moving windows add and remove directional ticks before grouping price levels')
 
-  assert.equal(readVolumeProfilePreferences().splitTicks, false)
+  assert.equal(readVolumeProfilePreferences().barStyle, 'total')
   assert.deepEqual(readVolumeProfilePreferences().rangeBox, { color: '#5e80df', opacity: 8 })
-  saveVolumeProfilePreferences({ ...defaultVolumeProfilePreferences, splitTicks: true,
+  dom.localStorage.setItem('fyodor.indicators.volume-profile.v1', JSON.stringify({ splitTicks: true }))
+  assert.equal(readVolumeProfilePreferences().barStyle, 'split', 'The old Split ticks preference survives the new style selector')
+  saveVolumeProfilePreferences({ ...defaultVolumeProfilePreferences, barStyle: 'split',
     rangeBox: { color: '#cc6677', opacity: 0 },
     colors: { ...defaultVolumeProfilePreferences.colors, up: '#112233', down: '#445566' } })
   const splitStyle = readVolumeProfilePreferences()
-  assert.equal(splitStyle.splitTicks, true)
+  assert.equal(splitStyle.barStyle, 'split')
   assert.deepEqual(splitStyle.rangeBox, { color: '#cc6677', opacity: 0 }, 'A fully transparent fill survives reload')
-  const fills = [], noop = () => {}
+  saveVolumeProfilePreferences({ ...splitStyle, barStyle: 'delta' })
+  const deltaStyle = readVolumeProfilePreferences()
+  assert.equal(deltaStyle.barStyle, 'delta')
+  const fills = [], strokes = [], noop = () => {}
+  const host = dom.document.createElement('div')
+  const chart = { chartElement: () => host, paneSize: () => ({ width: 1000, height: 300 }),
+    options: () => ({ layout: { textColor: '#555555' }, leftPriceScale: { visible: false } }) }
   let renderer
-  const overlay = createVolumeProfileOverlay({}, {
+  const overlay = createVolumeProfileOverlay(chart, {
     attachPrimitive(primitive) { renderer = primitive.paneViews()[0].renderer() },
-    priceToCoordinate: price => price, detachPrimitive: noop,
+    priceToCoordinate: price => price, coordinateToPrice: y => y, detachPrimitive: noop,
   })
-  const context = { save: noop, restore: noop, setLineDash: noop, beginPath: noop, moveTo: noop, lineTo: noop, stroke: noop, fillText: noop,
-    fillRect(x, y, width) { if (y === profile.poc.low) fills.push([this.fillStyle, x, width]) } }
-  const draw = side => {
+  let startX
+  const context = { save: noop, restore: noop, setLineDash: noop, beginPath: noop, fillText: noop,
+    moveTo(x) { startX = x }, lineTo(x) { strokes.push([startX, x]) }, stroke: noop,
+    fillRect(x, y, width) { fills.push([this.fillStyle, x, y, width]) } }
+  const draw = (side, style = splitStyle, rows = profile) => {
     fills.length = 0
-    overlay.sync(profile, { ...splitStyle, side }, null, [], 60)
+    strokes.length = 0
+    overlay.sync(rows, { ...style, side }, null, [], 60)
     renderer.draw({ useMediaCoordinateSpace: paint => paint({ context, mediaSize: { width: 1000, height: 300 } }) })
-    return fills
+    return fills.filter(([, , y]) => y === rows.poc.low).map(([color, x, , width]) => [color, x, width])
   }
   assert.deepEqual(draw('left'), [['#112233', 4, 84], ['#445566', 88, 56], [splitStyle.colors.bars, 144, 28]])
   assert.deepEqual(draw('right'), [['#112233', 912, 84], ['#445566', 856, 56], [splitStyle.colors.bars, 828, 28]])
+  assert.equal(overlay.rowAt(900, 150, 1000, 300).row, profile.poc)
+  assert.equal(overlay.rowAt(700, 150, 1000, 300), undefined)
+  const deltas = buildTickProfile(mergeTickLevels(new Map(), [[15000, 18, 9, 6], [15001, 2, 1, 1], [15002, 10, 7, 3], [15003, 9, 2, 6]]), 2)
+  for (const [side, zero] of [['left', 88], ['right', 912]]) {
+    draw(side, deltaStyle, deltas)
+    assert.ok(strokes.some(([from, to]) => from === zero && to === zero), 'Delta bars have a shared zero line')
+    assert.deepEqual(fills.map(([color, x, , width]) => [color, x - zero, width]),
+      [['#112233', 0, 63], ['#555555', -1, 2], ['#112233', 0, 84], ['#445566', -84, 84]],
+      'Both placements use one magnitude scale and keep positive delta to the right')
+    assert.equal(overlay.rowAt(zero - 20, 150.03, 1000, 300).row, deltas.rows[3])
+    assert.equal(overlay.rowAt(zero + 20, 150.03, 1000, 300), undefined)
+    assert.equal(overlay.rowAt(zero, 150.01, 1000, 300).row, deltas.rows[1], 'A balanced row can be hovered at zero')
+  }
+  const tooltip = createVolumeProfileTooltip(chart, overlay.rowAt)
+  const card = host.querySelector('[role="tooltip"]')
+  const move = (clientX, clientY) => host.dispatchEvent(new dom.PointerEvent('pointermove', { clientX, clientY, buttons: 0 }))
+  move(930, 150)
+  assert.equal(card.hidden, false)
+  assert.deepEqual([...card.children].map(item => item.textContent), ['150.00', '9 up · 6 down · 3 neutral', 'Tick delta +3'])
+  const widerBin = buildTickProfile(mergeTickLevels(new Map(), [[15000, 18, 9, 6], [15100, 9, 2, 6]]), 2)
+  overlay.sync(widerBin, deltaStyle, null, [], 60)
+  tooltip.refresh()
+  assert.equal(card.firstChild.textContent, '150.00–150.02', 'Hover shows the inclusive tick prices in a multi-price bin')
+  host.dispatchEvent(new dom.PointerEvent('pointerleave'))
+  assert.equal(card.hidden, true)
+  tooltip.destroy()
+  assert.equal(host.querySelector('[role="tooltip"]'), null)
   overlay.destroy()
   console.log('✓ Volume: automatic sessions/overlaps/header parity, session-relative ratios, prior-only baselines, DST/historical clocks, missing/zero data, mutable tail, correction/prepend, 100,000-bar live work = 1')
 } finally { await server.close(); await dom.happyDOM.close(); globalThis.window = oldWindow }

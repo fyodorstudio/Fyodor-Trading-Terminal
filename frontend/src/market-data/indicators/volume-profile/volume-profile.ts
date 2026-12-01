@@ -6,7 +6,7 @@ export type ProfileSide = 'left' | 'right'
 export type TickLevel = [price: number, count: number, up?: number, down?: number]
 type TickCounts = [count: number, up: number, down: number]
 export type ProfileRow = { low: number; high: number; count: number; up: number; down: number; node?: 'POC' | 'HVN' | 'LVN' }
-export type TickProfile = { rows: ProfileRow[]; poc: ProfileRow; count: number }
+export type TickProfile = { rows: ProfileRow[]; poc: ProfileRow; count: number; digits: number }
 
 export function profileCandleWindow(bars: readonly OhlcBar[], from: number, to: number, step: number): ProfileWindow | null {
   const first = bars[Math.max(0, Math.ceil(Math.min(from, to)))]
@@ -85,5 +85,5 @@ export function buildTickProfile(levels: ReadonlyMap<number, TickCounts>, digits
     if (ticks <= Math.min(counts[i - 1], counts[i + 1]) * 0.4 && ticks < Math.min(counts[i - 1], counts[i + 1])) return { ...row, node: 'LVN' }
     return row
   })
-  return { rows, poc: rows[pocIndex], count }
+  return { rows, poc: rows[pocIndex], count, digits }
 }

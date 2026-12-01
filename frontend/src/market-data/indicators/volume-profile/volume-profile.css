@@ -32,6 +32,27 @@
 .volume-profile-controls button[aria-pressed="true"] { border-color: var(--accent); }
 .volume-profile-view { text-transform: uppercase; }
 
+.volume-profile-tooltip:not([hidden]) {
+  position: absolute;
+  z-index: 7;
+  display: grid;
+  gap: 3px;
+  box-sizing: border-box;
+  width: max-content;
+  padding: 6px 8px;
+  border: 1px solid var(--border-strong);
+  border-radius: 4px;
+  background: var(--surface-panel);
+  color: var(--text-strong);
+  box-shadow: var(--shadow);
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+  pointer-events: none;
+}
+
+.volume-profile-tooltip [data-sign="positive"] { color: var(--positive); }
+.volume-profile-tooltip [data-sign="negative"] { color: var(--negative); }
+
 .volume-profile-controls select,
 .volume-profile-controls button {
   padding: 3px 5px;

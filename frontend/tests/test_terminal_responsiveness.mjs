@@ -713,6 +713,31 @@ try {
   await cameraLoad()
   assert.ok(requests.some(url => url.startsWith('/api/v1/volume-profile/range?') && !url.includes('method=')))
   assert.match(profileControls().textContent, /POC \(1\.12/)
+  const setProfileBarStyle = async value => {
+    await click(container.querySelector('[aria-label="Volume Profile settings"]'))
+    await click(button('Style'))
+    const dialog = container.querySelector('[role="dialog"]')
+    const style = dialog.querySelector('option[value="delta"]').parentElement
+    assert.deepEqual([...style.options].map(option => option.textContent), ['Total ticks', 'Split ticks', 'Delta'])
+    await React.act(async () => {
+      style.value = value
+      style.dispatchEvent(new dom.Event('change', { bubbles: true }))
+    })
+    await click(dialog.querySelector('button[type="submit"]'))
+  }
+  const vpRequests = () => requests.filter(url => url.startsWith('/api/v1/volume-profile?') || url.startsWith('/api/v1/volume-profile/range?'))
+  const beforeDelta = vpRequests().length
+  await setProfileBarStyle('delta')
+  assert.match(profileControls().textContent, /POC \(—\)/, 'Total-only data is not displayed as zero delta while directional counts load')
+  await cameraLoad()
+  const directionalRequests = vpRequests().slice(beforeDelta)
+  assert.ok(directionalRequests.length && directionalRequests.every(url => url.includes('split_ticks=true')),
+    'Delta asks for the same directional counts as Split ticks')
+  const loadedDirectional = vpRequests().length
+  await setProfileBarStyle('split')
+  assert.equal(vpRequests().length, loadedDirectional, 'Switching between directional styles reuses the loaded profile')
+  assert.ok(![...timers.values()].some(timer => timer.fn.name === 'load' && timer.ms === 0))
+  await setProfileBarStyle('total')
   await click(container.querySelector('[aria-label="Hide Volume Profile"]')); await flush()
   await React.act(async () => scale.setVisibleLogicalRange(beforeProfileRange))
   assert.equal(profileControls(), null)

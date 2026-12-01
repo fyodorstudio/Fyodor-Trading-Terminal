@@ -1,7 +1,7 @@
 import type { IChartApi, IPrimitivePaneRenderer, ISeriesApi, ISeriesPrimitive, Logical, Time } from 'lightweight-charts'
 import { drawingTimeToLogical, type DrawingTimeline } from '../../chart-drawings/drawing-coordinates'
 import type { OhlcBar } from '../../contracts/OhlcBar'
-import { movingProfileWindow, type ProfileWindow, type TickProfile } from './volume-profile'
+import { movingProfileWindow, type ProfileRow, type ProfileSide, type ProfileWindow, type TickProfile } from './volume-profile'
 import { defaultVolumeProfilePreferences, type VolumeProfileStyle } from './volume-profile-preferences'
 
 export type FixedProfileWindow = ProfileWindow & { price1: number; price2: number }
@@ -32,8 +32,24 @@ export function cameraProfileWindow(chart: IChartApi, bars: readonly OhlcBar[], 
   return right === null ? null : movingProfileWindow(bars, step, lookbackMinutes, right)
 }
 
+function histogramPlacement(width: number, side: ProfileSide) {
+  const maxWidth = Math.min(168, width * 0.23)
+  const direction = side === 'left' ? 1 : -1
+  const edge = side === 'left' ? 4 : width - 4
+  return { maxWidth, edge, direction, zero: edge + direction * maxWidth / 2 }
+}
+
+function volumeWidth(row: ProfileRow, peak: number, maxWidth: number) {
+  return Math.max(row.node ? 4 : 1, row.count / peak * maxWidth)
+}
+
+function deltaWidth(delta: number, peak: number, maxWidth: number) {
+  return delta === 0 ? 0 : Math.sign(delta) * Math.max(1, Math.abs(delta) / peak * maxWidth / 2)
+}
+
 export function createVolumeProfileOverlay(chart: IChartApi, series: ISeriesApi<'Candlestick', Time>) {
   let profile: TickProfile | null = null
+  let peakDelta = 0
   let style: VolumeProfileStyle = defaultVolumeProfilePreferences
   let fixed: FixedProfileWindow | null = null
   let bars: DrawingTimeline = []
@@ -65,10 +81,9 @@ export function createVolumeProfileOverlay(chart: IChartApi, series: ISeriesApi<
           }
         }
         if (profile) {
-          const { side, colors, lines, splitTicks } = style
-          const inset = 4
-          const edge = side === 'left' ? inset : width - inset
-          const maxWidth = Math.min(168, width * 0.23)
+          const { side, colors, lines, barStyle } = style
+          const { maxWidth, edge, direction, zero } = histogramPlacement(width, side)
+          const deltaMode = barStyle === 'delta'
           context.setLineDash([4, 4])
           for (const row of profile.rows) {
             if (!row.node || !lines[row.node]) continue
@@ -82,16 +97,34 @@ export function createVolumeProfileOverlay(chart: IChartApi, series: ISeriesApi<
             context.stroke()
           }
           context.setLineDash([])
+          if (deltaMode) {
+            const top = series.priceToCoordinate(profile.rows[profile.rows.length - 1].high)
+            const bottom = series.priceToCoordinate(profile.rows[0].low)
+            if (top !== null && bottom !== null) {
+              context.strokeStyle = chart.options().layout.textColor
+              context.globalAlpha = 0.45
+              context.beginPath()
+              context.moveTo(zero, top)
+              context.lineTo(zero, bottom)
+              context.stroke()
+            }
+          }
           const labels: { node: keyof typeof colors; x: number; y: number }[] = []
           for (const row of profile.rows) {
             if (!row.count && row.node !== 'LVN') continue
             const upper = series.priceToCoordinate(row.high), lower = series.priceToCoordinate(row.low)
             if (upper === null || lower === null || Math.max(upper, lower) < 0 || Math.min(upper, lower) > height) continue
-            const span = Math.max(row.node ? 4 : 1, row.count / profile.poc.count * maxWidth)
+            const span = deltaMode ? deltaWidth(row.up - row.down, peakDelta, maxWidth) : volumeWidth(row, profile.poc.count, maxWidth)
             const x = side === 'left' ? edge : edge - span
             const y = (upper + lower) / 2
             const top = Math.min(upper, lower), barHeight = Math.max(1, Math.abs(lower - upper) - 1)
-            if (splitTicks && row.count) {
+            if (deltaMode) {
+              if (row.count) {
+                context.fillStyle = span > 0 ? colors.up : span < 0 ? colors.down : chart.options().layout.textColor
+                context.globalAlpha = span === 0 ? 0.6 : 0.85
+                context.fillRect(span === 0 ? zero - 1 : zero + Math.min(0, span), top, Math.abs(span) || 2, barHeight)
+              }
+            } else if (barStyle === 'split' && row.count) {
               const parts = [['up', row.up], ['down', row.down], ['bars', row.count - row.up - row.down]] as const
               let start = edge
               for (const [color, count] of parts) {
@@ -100,14 +133,16 @@ export function createVolumeProfileOverlay(chart: IChartApi, series: ISeriesApi<
                 context.fillStyle = colors[color]
                 context.globalAlpha = color === 'bars' ? 0.36 : 0.85
                 context.fillRect(side === 'left' ? start : start - length, top, length, barHeight)
-                start += side === 'left' ? length : -length
+                start += direction * length
               }
             } else {
               context.fillStyle = row.node ? colors[row.node] : colors.bars
               context.globalAlpha = row.node ? 0.72 : 0.36
               context.fillRect(x, top, span, barHeight)
             }
-            if (row.node && y > 8 && y < height - 8) labels.push({ node: row.node, x: side === 'left' ? x + span + 4 : x - 4, y })
+            if (row.node && y > 8 && y < height - 8) {
+              labels.push({ node: row.node, x: edge + direction * ((deltaMode ? maxWidth : span) + 4), y })
+            }
           }
           labels.sort((a, b) => Number(b.node === 'POC') - Number(a.node === 'POC'))
           const printed: number[] = []
@@ -131,8 +166,26 @@ export function createVolumeProfileOverlay(chart: IChartApi, series: ISeriesApi<
   series.attachPrimitive(primitive)
   return {
     sync(next: TickProfile | null, appearance: VolumeProfileStyle, selection: FixedProfileWindow | null, timeline: DrawingTimeline, interval: number) {
+      if (next !== profile) peakDelta = next?.rows.reduce((peak, row) => Math.max(peak, Math.abs(row.up - row.down)), 0) ?? 0
       profile = next; style = appearance; fixed = selection; bars = timeline; step = interval
       requestUpdate?.()
+    },
+    rowAt(x: number, y: number, width: number, height: number) {
+      if (!profile || style.barStyle === 'total' || x < 0 || x >= width || y < 0 || y >= height) return
+      const { maxWidth, edge, direction, zero } = histogramPlacement(width, style.side)
+      const inward = (x - edge) * direction
+      if (inward < 0 || inward > maxWidth) return
+      const price = series.coordinateToPrice(y)
+      if (price === null) return
+      const row = profile.rows.find(row => price >= row.low && price < row.high)
+      if (!row?.count) return
+      if (style.barStyle === 'split') {
+        if (inward > Math.max(6, volumeWidth(row, profile.poc.count, maxWidth))) return
+      } else {
+        const span = deltaWidth(row.up - row.down, peakDelta, maxWidth)
+        if (x < zero + Math.min(-3, span) || x > zero + Math.max(3, span)) return
+      }
+      return { row, digits: profile.digits }
     },
     containsFixed(x: number, y: number) {
       const bounds = fixedBounds()

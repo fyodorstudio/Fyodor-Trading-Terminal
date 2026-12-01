@@ -1,7 +1,7 @@
 import type { ProfileMode, ProfileSide } from './volume-profile'
 
 export type VolumeProfileStyle = {
-  side: ProfileSide; splitTicks: boolean; colors: Record<'bars' | 'up' | 'down' | 'POC' | 'HVN' | 'LVN', string>
+  side: ProfileSide; barStyle: 'total' | 'split' | 'delta'; colors: Record<'bars' | 'up' | 'down' | 'POC' | 'HVN' | 'LVN', string>
   lines: Record<'POC' | 'HVN' | 'LVN', boolean>
   rangeBox: { color: string; opacity: number }
 }
@@ -16,7 +16,7 @@ export const profileModeOptions = [
 export const defaultVolumeProfilePreferences: VolumeProfilePreferences = {
   mode: 'visible', side: 'right', cutoffSide: 'right', lookbackMinutes: 360, anchorRatio: 0.94,
   view: 'automatic', autoLookbackMinutes: 360, pocTiming: 'close',
-  splitTicks: false,
+  barStyle: 'total',
   colors: { bars: '#5c82cc', up: '#089981', down: '#f23645', POC: '#d49b2d', HVN: '#25a596', LVN: '#8897a9' },
   lines: { POC: true, HVN: true, LVN: true },
   rangeBox: { color: '#5e80df', opacity: 8 },
@@ -43,7 +43,8 @@ export function readVolumeProfilePreferences(): VolumeProfilePreferences {
         ? saved.lookbackMinutes : defaults.lookbackMinutes,
       anchorRatio: Number.isFinite(saved?.anchorRatio) && saved.anchorRatio >= 0 && saved.anchorRatio <= 1
         ? saved.anchorRatio : defaults.anchorRatio,
-      splitTicks: saved?.splitTicks === true,
+      barStyle: saved?.barStyle === 'total' || saved?.barStyle === 'split' || saved?.barStyle === 'delta'
+        ? saved.barStyle : saved?.splitTicks === true ? 'split' : defaults.barStyle,
       colors: { bars: color('bars'), up: color('up'), down: color('down'), POC: color('POC'), HVN: color('HVN'), LVN: color('LVN') },
       lines: { POC: saved?.lines?.POC !== false, HVN: saved?.lines?.HVN !== false, LVN: saved?.lines?.LVN !== false },
       rangeBox: {
