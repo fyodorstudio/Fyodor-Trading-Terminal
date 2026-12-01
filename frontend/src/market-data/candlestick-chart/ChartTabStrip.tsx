@@ -1,23 +1,32 @@
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import type { SymbolQuote } from '../contracts/SymbolQuote'
-import { chartSlots, type ChartSlot, type ChartTabsState } from './chart-tabs'
+import { chartGroupNameLimit, chartSlots, type ChartGroup, type ChartGroupsState, type ChartSlot, type ChartTabsState } from './chart-tabs'
 import './chart-tabs.css'
 
 const layouts = ['Single', 'Double', 'Triple', 'Quad']
-export type ChartTabPopup = 'add' | 'layout' | null
+export type ChartTabPopup = 'add' | 'layout' | 'charts' | null
 
-export function ChartTabStrip({ state, symbols, popup, setPopup, onFocus, onClose, onLayout, onAdd }: {
-  state: ChartTabsState; symbols: SymbolQuote[]; popup: ChartTabPopup; setPopup: (popup: ChartTabPopup) => void;
-  onFocus: (id: ChartSlot) => void; onClose: (id: ChartSlot) => void; onLayout: (layout: ChartSlot) => void; onAdd: (symbol: string) => void
+export function ChartTabStrip({ state, chartGroups, paneFocused, symbols, popup, setPopup, onFocus, onClose, onLayout,
+  onAddChart, onCancelAdd, onAddGroup, onSelectGroup, onRenameGroup, onMoveGroup }: {
+  state: ChartTabsState; chartGroups: ChartGroupsState; paneFocused: boolean; symbols: SymbolQuote[];
+  popup: ChartTabPopup; setPopup: (popup: ChartTabPopup) => void;
+  onFocus: (id: ChartSlot) => void; onClose: (id: ChartSlot) => void; onLayout: (layout: ChartSlot) => void;
+  onAddChart: (symbol: string) => void; onCancelAdd: () => void;
+  onAddGroup: () => void; onSelectGroup: (id: number) => void; onRenameGroup: (id: number, name: string) => void;
+  onMoveGroup: (id: number, before: number | null) => void;
 }) {
-  const [query, setQuery] = useState('')
+  const [editing, setEditing] = useState<{ id: number; name: string } | null>(null)
   const strip = useRef<HTMLDivElement>(null)
-  const addButton = useRef<HTMLButtonElement>(null)
+  const list = useRef<HTMLDivElement>(null)
+  const groupMenu = useRef<HTMLDivElement>(null)
   const layoutButton = useRef<HTMLButtonElement>(null)
+  const draggedGroup = useRef<number | null>(null)
+  const [dropBefore, setDropBefore] = useState<number | 'end' | null>(null)
   const full = state.tabs.length === chartSlots.length
-  const term = query.trim().toUpperCase()
-  const matches = popup === 'add' ? symbols.filter(quote => !term || quote.symbol.toUpperCase().includes(term)
-    || quote.description.toUpperCase().includes(term)).slice(0, 40) : []
+
+  useEffect(() => {
+    strip.current?.querySelector('.chart-tab[data-selected="true"]')?.scrollIntoView?.({ block: 'nearest', inline: 'nearest' })
+  }, [chartGroups.activeGroupId])
 
   useEffect(() => {
     if (!popup) return
@@ -28,48 +37,151 @@ export function ChartTabStrip({ state, symbols, popup, setPopup, onFocus, onClos
     return () => window.removeEventListener('pointerdown', outside)
   }, [popup, setPopup])
 
-  function add(symbol: string) {
-    onAdd(symbol)
-    setQuery('')
-    setPopup(null)
+  useLayoutEffect(() => {
+    const bar = strip.current, tabList = list.current, menu = groupMenu.current
+    const tab = tabList?.querySelector('.chart-tab[data-selected="true"]')
+    if (!bar || !tabList || !menu || !tab) return
+    const align = () => {
+      const left = tab.getBoundingClientRect().left - bar.getBoundingClientRect().left
+      menu.style.left = `${Math.max(8, Math.min(left, bar.clientWidth - menu.offsetWidth - 8))}px`
+    }
+    align()
+    tabList.addEventListener('scroll', align, { passive: true })
+    window.addEventListener('resize', align)
+    return () => { tabList.removeEventListener('scroll', align); window.removeEventListener('resize', align) }
+  }, [popup, chartGroups.activeGroupId])
+
+  function dropTarget(x: number) {
+    for (const tab of list.current?.querySelectorAll<HTMLElement>('.chart-tab') ?? []) {
+      const id = Number(tab.dataset.groupId)
+      if (id === draggedGroup.current) continue
+      const bounds = tab.getBoundingClientRect()
+      if (x < bounds.left + bounds.width / 2) return id
+    }
+    return null
   }
 
-  return <div className="chart-tab-strip" ref={strip} onKeyDown={event => {
+  function stopDragging() {
+    draggedGroup.current = null
+    setDropBefore(null)
+  }
+
+  function startRename(group: ChartGroup) {
+    onSelectGroup(group.id)
+    setPopup(null)
+    setEditing({ id: group.id, name: group.name })
+  }
+
+  const openChart = (id: ChartSlot) => { onFocus(id); setPopup(null) }
+  return <div className="chart-tab-strip" ref={strip} onDragOver={event => {
+    if (draggedGroup.current === null) return
+    event.preventDefault()
+    event.dataTransfer.dropEffect = 'move'
+    const tabs = list.current
+    if (tabs && tabs.scrollWidth > tabs.clientWidth) {
+      const { left, right } = tabs.getBoundingClientRect()
+      if (event.clientX < left + 20) tabs.scrollLeft -= 16
+      else if (event.clientX > right - 20) tabs.scrollLeft += 16
+    }
+    setDropBefore(dropTarget(event.clientX) ?? 'end')
+  }} onDrop={event => {
+    if (draggedGroup.current === null) return
+    event.preventDefault()
+    onMoveGroup(draggedGroup.current, dropTarget(event.clientX))
+    stopDragging()
+  }} onKeyDown={event => {
     if (event.key !== 'Escape' || !popup) return
     event.stopPropagation()
     setPopup(null)
-    const trigger = popup === 'add' ? addButton : layoutButton
-    trigger.current?.focus()
+    if (popup === 'add') onCancelAdd()
+    else if (popup === 'charts') list.current?.querySelector<HTMLButtonElement>('.chart-tab[data-selected="true"] button')?.focus()
+    else layoutButton.current?.focus()
   }}>
-    <div className="chart-tab-list" role="group" aria-label="Pinned charts">
-      {state.tabs.map(tab => <div className="chart-tab" key={tab.id} data-focused={state.focused === tab.id}>
-        <button className="chart-tab-focus" type="button" aria-pressed={state.focused === tab.id} onClick={() => onFocus(tab.id)}>
-          <strong>{tab.symbol}</strong> <small>{tab.timeframe}</small>
-        </button>
-        {state.tabs.length > 1 && <button className="chart-tab-close" type="button" aria-label={`Close ${tab.symbol} ${tab.timeframe} chart`}
-          onClick={() => onClose(tab.id)}>×</button>}
-      </div>)}
+    <div className="chart-tab-list" ref={list} role="group" aria-label="Chart groups">
+      {chartGroups.groups.map((group, index) => {
+        const selected = group.id === chartGroups.activeGroupId
+        return <div className="chart-tab" key={group.id} data-group-id={group.id} data-selected={selected}
+          data-focused={selected && paneFocused && state.tabs.length > 0}
+          data-drop-before={dropBefore === group.id || undefined} data-drop-after={(dropBefore === 'end' && index === chartGroups.groups.length - 1) || undefined}>
+          {editing?.id === group.id ? <input className="chart-group-name" aria-label="Group name" autoFocus maxLength={chartGroupNameLimit}
+            value={editing.name} onChange={event => setEditing({ id: group.id, name: event.target.value })}
+            onFocus={event => event.currentTarget.select()}
+            onBlur={() => { onRenameGroup(group.id, editing.name); setEditing(null) }}
+            onKeyDown={event => {
+              if (event.key !== 'Enter' && event.key !== 'Escape') return
+              event.preventDefault()
+              event.stopPropagation()
+              if (event.key === 'Enter') event.currentTarget.blur()
+              else setEditing(null)
+            }} /> : <button className="chart-tab-focus" type="button" aria-pressed={selected} aria-expanded={selected && popup === 'charts'}
+            title={`${group.name} · Double-click to rename`} draggable={chartGroups.groups.length > 1}
+            onDragStart={event => {
+              draggedGroup.current = group.id
+              event.dataTransfer.effectAllowed = 'move'
+              event.dataTransfer.setData('text/plain', group.name)
+              setPopup(null)
+            }} onDragEnd={stopDragging}
+            onClick={() => { onSelectGroup(group.id); setPopup(selected && popup === 'charts' ? null : 'charts') }}
+            onDoubleClick={() => startRename(group)}
+            onKeyDown={event => {
+              if (event.key !== 'F2') return
+              event.preventDefault()
+              event.stopPropagation()
+              startRename(group)
+            }}>
+            {group.name}
+          </button>}
+        </div>
+      })}
     </div>
-    <button className="chart-tab-action" type="button" ref={addButton} aria-label="Add chart" title={full ? 'Four charts are already pinned' : 'Add chart'}
-      disabled={full} aria-expanded={popup === 'add'} onClick={() => { setQuery(''); setPopup(popup === 'add' ? null : 'add') }}>+</button>
+    <button className="chart-tab-action" type="button" aria-label="Add chart group" title="Add chart group" onClick={onAddGroup}>+</button>
     <button className="chart-tab-action chart-layout-action" type="button" ref={layoutButton} aria-label="Chart layout" title="Chart layout"
       aria-expanded={popup === 'layout'} onClick={() => setPopup(popup === 'layout' ? null : 'layout')}>⋯</button>
-    {popup === 'layout' && <div className="chart-tab-popover chart-layout-popover" role="group" aria-label="Visible charts">
-      {chartSlots.map((layout, index) => <button type="button" key={layout} aria-pressed={layout === state.layout} onClick={() => {
-        onLayout(layout)
-        setPopup(null)
-        layoutButton.current?.focus()
-      }}>{layouts[index]}</button>)}
-    </div>}
-    {popup === 'add' && !full && <div className="chart-tab-popover chart-symbol-popover" role="group" aria-label="Pin symbol">
-      <input aria-label="Find a symbol to pin" autoFocus placeholder="Search symbols…" value={query} onChange={event => setQuery(event.target.value)}
-        onKeyDown={event => { if (event.key === 'Enter' && matches[0]) add(matches[0].symbol) }} />
-      <div className="chart-symbol-options">
-        {matches.map(quote => <button type="button" key={quote.symbol} onClick={() => add(quote.symbol)}>
-          <strong>{quote.symbol}</strong><small>{quote.description}</small>
-        </button>)}
-        {!matches.length && <p role="status">{symbols.length ? 'No matching symbols.' : 'Waiting for MT5 symbols.'}</p>}
+    {popup === 'layout' && <div className="chart-tab-popover chart-layout-popover">
+      <div className="chart-layout-options" role="group" aria-label="Visible charts">
+        {chartSlots.map((layout, index) => <button type="button" key={layout} aria-pressed={layout === state.layout} onClick={() => {
+          onLayout(layout)
+          setPopup(null)
+          layoutButton.current?.focus()
+        }}>{layouts[index]}</button>)}
       </div>
+      {state.tabs.length > 0 && <GroupCharts state={state} onFocus={openChart} onClose={onClose} />}
     </div>}
+    {popup === 'charts' && <div ref={groupMenu} className="chart-tab-popover chart-group-popover">
+      <GroupCharts state={state} onFocus={openChart} onClose={onClose} />
+    </div>}
+    {popup === 'add' && !full && <ChartSymbolPicker symbols={symbols} onAdd={symbol => { onAddChart(symbol); setPopup(null) }} />}
+  </div>
+}
+
+function GroupCharts({ state, onFocus, onClose }: { state: ChartTabsState; onFocus: (id: ChartSlot) => void; onClose: (id: ChartSlot) => void }) {
+  return <div className="chart-layout-panes" role="group" aria-label="Charts in this group">
+    {state.panes.map(id => {
+      const chart = state.tabs.find(item => item.id === id)!
+      return <div className="chart-layout-pane" key={id}>
+        <button type="button" aria-pressed={id === state.focused} onClick={() => onFocus(id)}>
+          {chart.symbol} <small>{chart.timeframe}</small>
+        </button>
+        <button type="button" aria-label={`Close ${chart.symbol} ${chart.timeframe} chart`} onClick={() => onClose(id)}>×</button>
+      </div>
+    })}
+    {!state.panes.length && <p>No charts in this group.</p>}
+  </div>
+}
+
+function ChartSymbolPicker({ symbols, onAdd }: { symbols: SymbolQuote[]; onAdd: (symbol: string) => void }) {
+  const [query, setQuery] = useState('')
+  const term = query.trim().toUpperCase()
+  const matches = symbols.filter(quote => !term || quote.symbol.toUpperCase().includes(term)
+    || quote.description.toUpperCase().includes(term)).slice(0, 40)
+  return <div className="chart-tab-popover chart-symbol-popover" role="group" aria-label="Pin symbol">
+    <input aria-label="Find a symbol to pin" autoFocus placeholder="Search symbols…" value={query} onChange={event => setQuery(event.target.value)}
+      onKeyDown={event => { if (event.key === 'Enter' && matches[0]) onAdd(matches[0].symbol) }} />
+    <div className="chart-symbol-options">
+      {matches.map(quote => <button type="button" key={quote.symbol} onClick={() => onAdd(quote.symbol)}>
+        <strong>{quote.symbol}</strong><small>{quote.description}</small>
+      </button>)}
+      {!matches.length && <p role="status">{symbols.length ? 'No matching symbols.' : 'Waiting for MT5 symbols.'}</p>}
+    </div>
   </div>
 }

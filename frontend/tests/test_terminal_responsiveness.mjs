@@ -31,6 +31,8 @@ dom.requestAnimationFrame = fn => { frames.set(++sequence, fn); return sequence 
 dom.cancelAnimationFrame = id => frames.delete(id)
 dom.HTMLElement.prototype.scrollTo = function(options) { count('alertScroll'); this.scrollTop = options.top }
 localStorage.setItem('fyodor.time-display.v1', JSON.stringify({ mode: 'utc', utcOffsetMinutes: 0 }))
+const legacyCharts = { tabs: [{ id: 1, symbol: 'EURUSD', timeframe: 'H1' }], panes: [1], focused: 1, layout: 1 }
+localStorage.setItem('fyodor.chart-tabs.v1', JSON.stringify(legacyCharts))
 // This regression exercises a user's intentionally empty MFDI setup after initial population.
 localStorage.setItem('fyodor.indicators.macro.v2', JSON.stringify({ eventsByCurrency: { USD: [] }, styles: {}, symbols: {},
   global: { enabled: false, currencies: [], axisTarget: 'rate', essentialsVersion: 1, workspaceVersion: 2, activeCurrency: 'USD' } }))
@@ -419,6 +421,8 @@ try {
   }
   await React.act(async () => root.render(React.createElement(ActivityLogProvider, null,
     React.createElement(FyodorTerminalShell), React.createElement(CommandOnly))))
+  const savedGroups = () => JSON.parse(localStorage.getItem('fyodor.chart-groups.v1'))
+  assert.deepEqual(savedGroups().groups, [{ id: 1, name: 'Group 1', charts: legacyCharts }], 'Existing charts migrate into the first group')
   assertChartContainment()
   await reply('health'); await reply('watch')
   while (pending.get('ohlc')?.length) await reply('ohlc')
@@ -1385,7 +1389,10 @@ try {
   const refocusButton = container.querySelector('[aria-label="Refocus chart"]')
   assert.equal(refocusButton.textContent.trim(), '⛶')
   assert.equal(container.querySelector('.timeframe-selector').nextElementSibling, refocusButton)
-  assert.equal(refocusButton.nextElementSibling.className, 'chart-header-actions')
+  const syncTimeButton = container.querySelector('[aria-label="Sync chart time axes"]')
+  assert.equal(refocusButton.nextElementSibling, syncTimeButton)
+  assert.equal(syncTimeButton.nextElementSibling.className, 'chart-header-actions')
+  assert.equal(syncTimeButton.disabled, true, 'A single chart has no peer to synchronize')
   const visibleWindow = { ...logicalRange }, beforeIconToggle = counters.setData ?? 0
   const assertEventIconMode = (mode, label, wildcards, inspector) => {
     assert.equal(container.querySelector('.chart-event-toggle').getAttribute('aria-label'), `Event icons: ${label}`)
@@ -1483,6 +1490,17 @@ try {
   const grid = container.querySelector('.toggle-setting input')
   await React.act(async () => props(grid).onChange({ target: { checked: false } }))
   assert.equal(JSON.parse(localStorage.getItem('fyodor.chart-appearance.v1')).showGrid, false)
+  const labelPosition = () => {
+    const { style } = container.querySelector('.chart-workspace')
+    return [style.getPropertyValue('--chart-watermark-left'), style.getPropertyValue('--chart-watermark-top')]
+  }
+  assert.deepEqual(labelPosition(), ['24px', '60px'])
+  const chartOptionsBeforeLabel = counters.chartOptions ?? 0
+  await React.act(async () => props(container.querySelector('[aria-label="Symbol label from left"]')).onChange({ target: { valueAsNumber: 108 } }))
+  await React.act(async () => props(container.querySelector('[aria-label="Symbol label from top"]')).onChange({ target: { valueAsNumber: 14 } }))
+  assert.deepEqual(labelPosition(), ['108px', '14px'], 'The settings reposition the label immediately')
+  assert.deepEqual(JSON.parse(localStorage.getItem('fyodor.chart-symbol-label.v1')), { x: 108, y: 14 })
+  assert.equal(counters.chartOptions ?? 0, chartOptionsBeforeLabel, 'Moving symbol labels does not reconfigure the charts')
   await click(container.querySelector('[aria-label="Close chart settings"]'))
   // Polling/activity/viewport work never creates workers or resubmits unchanged data.
   reset()
@@ -2476,8 +2494,32 @@ try {
   const alternateTimeframe = primaryTimeframe === 'M15' ? 'H1' : 'M15'
   await click([...container.querySelectorAll('.timeframe-selector button')].find(node => node.textContent === alternateTimeframe))
   while (pending.get('pinned')?.length) await reply('pinned')
-  const chartButtons = () => [...container.querySelectorAll('.chart-tab-focus')]
-  assert.deepEqual(chartButtons().map(node => node.querySelector('small').textContent), [primaryTimeframe, alternateTimeframe])
+  const groupButtons = () => [...container.querySelectorAll('.chart-tab-focus')]
+  const groupCharts = () => [...container.querySelectorAll('.chart-layout-pane button:first-child')]
+  assert.equal(groupButtons().length, 1, 'The top strip shows groups rather than their individual charts')
+  await click(layoutButton)
+  assert.deepEqual(groupCharts().map(node => node.querySelector('small').textContent), [primaryTimeframe, alternateTimeframe])
+  await click(layoutButton)
+  const focusedFrame = () => container.querySelector('.chart-frame[data-focused="true"]')
+  const pinnedFrame = focusedFrame()
+  assert.ok(pinnedFrame)
+  assert.equal(syncTimeButton.disabled, false)
+  await pointer(container.querySelector('.market-title-row h1'), 'pointerdown', 0, 0)
+  assert.equal(focusedFrame(), null, 'Clicking outside clears all pane outlines')
+  assert.equal(container.querySelector('.chart-tab[data-focused="true"]'), null, 'Clicking outside clears the tab focus outline as well')
+  assert.equal(syncTimeButton.disabled, true, 'Sync needs a focused source chart')
+  assert.equal(container.querySelector('.timeframe-selector .active').textContent, alternateTimeframe, 'The selected chart still owns the header controls')
+  await pointer(pinnedFrame, 'pointerdown', 0, 0)
+  assert.equal(focusedFrame(), pinnedFrame, 'Clicking the selected pane restores its outline')
+  const setVisibleRange = scale.setVisibleLogicalRange
+  const syncedRanges = []
+  scale.setVisibleLogicalRange = next => { syncedRanges.push(next); setVisibleRange(next) }
+  try {
+    await pointer(syncTimeButton.querySelector('path'), 'pointerdown', 0, 0)
+    await click(syncTimeButton)
+    assert.equal(syncedRanges.length, 1, 'The one-shot action updates only the other visible chart')
+    assert.equal(focusedFrame(), pinnedFrame, 'The sync control keeps the source pane selected')
+  } finally { scale.setVisibleLogicalRange = setVisibleRange }
   await click(container.querySelector('[aria-label="Horizontal Price Alert"]'))
   const pinnedDrawingSvg = container.querySelector('.chart-frame[data-focused="true"] .chart-drawing-overlay')
   await pointer(pinnedDrawingSvg, 'pointerdown', 320, pinnedDrawingSvg.getBoundingClientRect().top + 1.31 * 100 + priceShift)
@@ -2485,7 +2527,7 @@ try {
   const pinnedAlertLine = [...tradeLines].find(line => line.options.price === 1.31 && line.options.title.includes('Price alert'))
   assert.equal(pinnedAlertLine?.options.lineStyle, 2, 'Focused pinned chart draws the native dashed alert line')
   assert.ok(container.querySelector('.price-alert-handle'))
-  await click(chartButtons()[0]); await flush()
+  await pointer(container.querySelector('.chart-frame'), 'pointerdown', 0, 0); await flush()
   assert.equal(container.querySelectorAll('.timeframe-selector').length, 1)
   assert.equal(container.querySelector('.timeframe-selector .active').textContent, primaryTimeframe)
   assert.equal(container.querySelector('.market-title-row h1').textContent, 'GBPX')
@@ -2494,11 +2536,83 @@ try {
   assert.ok(container.querySelector('.chart-drawing-overlay[data-readonly="true"] [data-drawing-id="drawing"]'), 'Passive quad pane keeps saved drawings')
   assert.ok(tradeLines.has(pinnedAlertLine), 'The dashed line survives focus changes on the same chart')
   assert.equal(container.querySelector('.price-alert-handle'), null, 'Passive price alerts have no editing handles')
-  await click(chartButtons()[1]); await click(layoutButton); await click(button('Single'))
+  await pointer(pinnedFrame, 'pointerdown', 0, 0); await click(layoutButton); await click(button('Single'))
   assert.equal(container.querySelectorAll('.chart-frame').length, 1)
-  assert.equal(chartButtons().length, 2)
   assert.equal(container.querySelector('.market-title-row h1').textContent, 'EURUSD')
   assert.equal(container.querySelector('.timeframe-selector .active').textContent, alternateTimeframe)
+  await click(layoutButton)
+  assert.equal(groupCharts().length, 2, 'A hidden chart remains available from the layout menu')
+  await click(groupCharts().find(node => node.textContent.startsWith('GBPX')))
+  assert.equal(container.querySelector('.market-title-row h1').textContent, 'GBPX')
+  await click(layoutButton)
+  await click(groupCharts().find(node => node.textContent.startsWith('EURUSD')))
+
+  const firstGroupCharts = savedGroups().groups[0].charts
+  await click(container.querySelector('[aria-label="Add chart group"]'))
+  assert.equal(groupButtons().length, 2)
+  assert.equal(container.querySelector('.chart-grid').dataset.layout, '4')
+  assert.equal(container.querySelectorAll('.chart-empty-pane').length, 4)
+  assert.equal(container.querySelector('.chart-frame, .chart-symbol-popover'), null, 'Adding a group opens four empty panes')
+  assert.equal(container.querySelector('.market-title-row h1').textContent, 'No chart selected')
+  assert.deepEqual(savedGroups().groups[0].charts, firstGroupCharts)
+
+  const editGroupName = () => React.act(async () => groupButtons()[1].dispatchEvent(new dom.MouseEvent('dblclick', { bubbles: true })))
+  const groupName = () => container.querySelector('[aria-label="Group name"]')
+  const pressGroupKey = key => React.act(async () => groupName().dispatchEvent(new dom.KeyboardEvent('keydown', { key, bubbles: true })))
+  await editGroupName()
+  await change(groupName(), '  Yen crosses  ')
+  await pressGroupKey('Enter')
+  assert.equal(groupButtons()[1].textContent.trim(), 'Yen crosses')
+  await editGroupName()
+  await change(groupName(), 'Discard this')
+  await pressGroupKey('Escape')
+  assert.equal(groupButtons()[1].textContent.trim(), 'Yen crosses')
+
+  await click(container.querySelector('.chart-empty-pane button'))
+  await click([...container.querySelectorAll('.chart-symbol-options button')].find(node => node.querySelector('strong').textContent === 'TEST1'))
+  while (pending.get('ohlc')?.length) await reply('ohlc')
+  assert.equal(container.querySelector('.market-title-row h1').textContent, 'TEST1')
+  assert.equal(container.querySelectorAll('.chart-empty-pane').length, 3)
+  assert.deepEqual(savedGroups().groups[0].charts, firstGroupCharts, 'Adding to the second group leaves the first group intact')
+  await click(groupButtons()[0])
+  while (pending.get('pinned')?.length) await reply('pinned')
+  assert.equal(container.querySelector('.chart-grid').dataset.layout, '1')
+  assert.equal(container.querySelector('.market-title-row h1').textContent, 'EURUSD')
+  assert.equal(container.querySelector('.timeframe-selector .active').textContent, alternateTimeframe)
+  assert.equal(container.querySelectorAll('.chart-group-popover .chart-layout-pane').length, 2, 'One click opens all charts in the group, including a hidden pane')
+  await click(groupButtons()[0])
+  assert.equal(container.querySelector('.chart-group-popover'), null, 'Clicking the open group collapses its chart list')
+
+  const dragGroup = async (index, clientX) => {
+    const tabs = groupButtons()
+    tabs.forEach((tab, i) => { tab.parentElement.getBoundingClientRect = () => ({ left: i * 100, width: 80 }) })
+    const data = new dom.DataTransfer()
+    const drag = type => {
+      const event = new dom.DragEvent(type, { bubbles: true, cancelable: true })
+      Object.defineProperties(event, { dataTransfer: { value: data }, clientX: { value: clientX } })
+      return event
+    }
+    await React.act(async () => {
+      tabs[index].dispatchEvent(drag('dragstart'))
+      const strip = container.querySelector('.chart-tab-strip')
+      strip.dispatchEvent(drag('dragover'))
+      strip.dispatchEvent(drag('drop'))
+      tabs[index].dispatchEvent(drag('dragend'))
+    })
+  }
+  await dragGroup(0, 190)
+  assert.deepEqual(groupButtons().map(node => node.textContent.trim()), ['Yen crosses', 'Group 1'], 'Dragging right moves the first group to the end')
+  await dragGroup(1, 10)
+  assert.deepEqual(groupButtons().map(node => node.textContent.trim()), ['Group 1', 'Yen crosses'], 'Dragging left moves the last group to the front')
+  await dragGroup(0, 190)
+  assert.equal(savedGroups().activeGroupId, 1, 'Reordering leaves the active group selected')
+  assert.deepEqual(savedGroups().groups.find(group => group.id === 1).charts, firstGroupCharts)
+  const { changeChartGroups } = await server.ssrLoadModule('./src/market-data/candlestick-chart/chart-tabs.ts')
+  const groupWithFour = ['EURUSD', 'GBPUSD', 'USDJPY'].reduce((state, symbol) => changeChartGroups(state, { type: 'add', symbol }),
+    changeChartGroups(savedGroups(), { type: 'select-group', id: 2 }))
+  assert.equal(groupWithFour.groups.find(group => group.id === 2).charts.tabs.length, 4)
+  assert.equal(changeChartGroups(groupWithFour, { type: 'add', symbol: 'AUDUSD' }), groupWithFour, 'A group holds at most four charts')
+  assert.equal(changeChartGroups(groupWithFour, { type: 'add-group' }).groups.length, 3, 'A full group can still open another group')
   await React.act(async () => root.render(null))
   assert.equal(indicatorSeries.size, 0); assert.equal(panes.length, 1)
   assert.equal(rangeListeners.size, 0); assert.equal(clickListeners.size, 0)
@@ -2508,6 +2622,15 @@ try {
       React.createElement(ActivityLogProvider, null, React.createElement(FyodorTerminalShell)))))
     assert.equal(container.querySelector('.chart-event-toggle').getAttribute('aria-label'), 'Event icons: Off', 'The saved mode is restored after remount')
     assert.equal(container.querySelector('[aria-label="Hide RSI"]').getAttribute('aria-pressed'), 'true', 'Shared RSI visibility is restored after StrictMode remount')
+    assert.deepEqual(groupButtons().map(node => node.textContent.trim()), ['Yen crosses', 'Group 1'], 'Group names and order survive remount')
+    assert.deepEqual(labelPosition(), ['108px', '14px'], 'Label offsets survive remount')
+    await click(groupButtons()[0])
+    assert.equal(container.querySelector('.market-title-row h1').textContent, 'TEST1')
+    assert.equal(container.querySelector('.chart-grid').dataset.layout, '4')
+    await click(container.querySelector('.chart-group-popover [aria-label="Close TEST1 H1 chart"]'))
+    assert.equal(container.querySelectorAll('.chart-empty-pane').length, 4, 'Closing the last chart leaves the group available')
+    assert.match(container.querySelector('.chart-group-popover').textContent, /No charts in this group/)
+    assert.deepEqual(savedGroups().groups.find(group => group.id === 1).charts, firstGroupCharts)
   } finally { await React.act(async () => root.render(null)) }
   console.log('✓ Assembled Lite: shared RSI controls/pane/persistence and bounded tick work, navigation, filters/raw tables, dates, future axis, drawings, Entry Trade plans/pins/journal, Alert/Activity, viewport/corrections, zero polling/pan work and StrictMode cleanup')
 } finally {

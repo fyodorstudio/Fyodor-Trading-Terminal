@@ -5,29 +5,19 @@ export type ChartSlot = typeof chartSlots[number]
 export type ChartTab = { id: ChartSlot; symbol: string; timeframe: ChartTimeframe }
 export type ChartTabsState = { tabs: ChartTab[]; panes: ChartSlot[]; focused: ChartSlot; layout: ChartSlot }
 
-const storageKey = 'fyodor.chart-tabs.v1'
+const legacyStorageKey = 'fyodor.chart-tabs.v1'
+const storageKey = 'fyodor.chart-groups.v1'
 const defaultTabs: ChartTabsState = { tabs: [{ id: 1, symbol: 'EURUSD', timeframe: 'H1' }], panes: [1], focused: 1, layout: 1 }
 const timeframes = new Set(['M1', 'M5', 'M15', 'M30', 'H1', 'H4', 'D1'])
 
-export function readChartTabs(): ChartTabsState {
-  try {
-    const saved = JSON.parse(localStorage.getItem(storageKey) ?? 'null') as ChartTabsState | null
-    if (!saved || !Array.isArray(saved.tabs) || !Array.isArray(saved.panes)
-      || !chartSlots.includes(saved.layout) || !saved.tabs.length || saved.tabs.length > chartSlots.length) return defaultTabs
-    const ids = new Set(saved.tabs.map(tab => tab?.id))
-    if (ids.size !== saved.tabs.length || saved.panes.length !== ids.size || new Set(saved.panes).size !== ids.size
-      || !saved.panes.every(id => ids.has(id)) || !saved.panes.slice(0, saved.layout).includes(saved.focused)
-      || !saved.tabs.every(tab => tab && chartSlots.includes(tab.id) && typeof tab.symbol === 'string'
-        && /^[A-Za-z0-9._#-]{1,64}$/.test(tab.symbol) && timeframes.has(tab.timeframe))) return defaultTabs
-    return saved
-  } catch {
-    return defaultTabs
-  }
-}
-
-export function saveChartTabs(state: ChartTabsState) {
-  try { localStorage.setItem(storageKey, JSON.stringify(state)) }
-  catch { /* Charts remain usable with browser storage disabled. */ }
+function validChartTabs(saved: ChartTabsState | null | undefined): saved is ChartTabsState {
+  if (!saved || !Array.isArray(saved.tabs) || !Array.isArray(saved.panes)
+    || !chartSlots.includes(saved.layout) || saved.tabs.length > chartSlots.length) return false
+  const ids = new Set(saved.tabs.map(tab => tab?.id))
+  return ids.size === saved.tabs.length && saved.panes.length === ids.size && new Set(saved.panes).size === ids.size
+    && saved.panes.every(id => ids.has(id)) && (ids.size ? saved.panes.slice(0, saved.layout).includes(saved.focused) : saved.focused === 1)
+    && saved.tabs.every(tab => tab && chartSlots.includes(tab.id) && typeof tab.symbol === 'string'
+      && /^[A-Za-z0-9._#-]{1,64}$/.test(tab.symbol) && timeframes.has(tab.timeframe))
 }
 
 type ChartTabsAction = { type: 'focus' | 'close'; id: ChartSlot }
@@ -35,29 +25,31 @@ type ChartTabsAction = { type: 'focus' | 'close'; id: ChartSlot }
   | { type: 'add'; symbol: string }
   | { type: 'select'; symbol?: string; timeframe?: ChartTimeframe }
 
-export function changeChartTabs(state: ChartTabsState, action: ChartTabsAction): ChartTabsState {
+function changeChartTabs(state: ChartTabsState, action: ChartTabsAction): ChartTabsState {
   if (action.type === 'select') {
+    if (!state.tabs.length) return state
     return { ...state, tabs: state.tabs.map(tab => tab.id === state.focused ? {
       ...tab, symbol: action.symbol ?? tab.symbol, timeframe: action.timeframe ?? tab.timeframe,
     } : tab) }
   }
 
   if (action.type === 'close') {
-    if (state.tabs.length <= 1 || !state.panes.includes(action.id)) return state
+    if (!state.panes.includes(action.id)) return state
     const panes = state.panes.filter(id => id !== action.id)
-    const focused = action.id === state.focused ? panes[Math.min(panes.length - 1, state.panes.indexOf(action.id))] : state.focused
+    const focused = action.id === state.focused ? panes[Math.min(panes.length - 1, state.panes.indexOf(action.id))] ?? 1 : state.focused
     return { ...state, tabs: state.tabs.filter(tab => tab.id !== action.id), panes, focused }
   }
 
   if (action.type === 'add') {
     const id = chartSlots.find(id => !state.panes.includes(id))
     if (!id) return state
-    const timeframe = state.tabs.find(tab => tab.id === state.focused)!.timeframe
+    const timeframe = state.tabs.find(tab => tab.id === state.focused)?.timeframe ?? 'H1'
     const added = { ...state, tabs: [...state.tabs, { id, symbol: action.symbol, timeframe }], panes: [...state.panes, id] }
-    return changeChartTabs(added, { type: 'focus', id })
+    return state.tabs.length ? changeChartTabs(added, { type: 'focus', id }) : added
   }
 
   const layout = action.type === 'layout' ? action.layout : state.layout
+  if (!state.tabs.length) return layout === state.layout ? state : { ...state, layout }
   const focused = action.type === 'focus' ? action.id : state.focused
   const nextIndex = state.panes.indexOf(focused)
   if (nextIndex < 0 || (layout === state.layout && focused === state.focused)) return state
@@ -68,4 +60,67 @@ export function changeChartTabs(state: ChartTabsState, action: ChartTabsAction):
     panes[replace] = focused
   }
   return { ...state, panes, focused, layout }
+}
+
+export type ChartGroup = { id: number; name: string; charts: ChartTabsState }
+export type ChartGroupsState = { groups: ChartGroup[]; activeGroupId: number }
+export const chartGroupNameLimit = 64
+
+export function readChartGroups(): ChartGroupsState {
+  function read(key: string): unknown {
+    try { return JSON.parse(localStorage.getItem(key) ?? 'null') }
+    catch { return null }
+  }
+  const saved = read(storageKey) as ChartGroupsState | null
+  if (Array.isArray(saved?.groups)) {
+    const ids = new Set<number>()
+    const groups = saved.groups.filter(group => {
+      if (!group || !Number.isSafeInteger(group.id) || group.id < 1 || ids.has(group.id)
+        || typeof group.name !== 'string' || !group.name.trim() || group.name.length > chartGroupNameLimit
+        || !validChartTabs(group.charts)) return false
+      ids.add(group.id)
+      return true
+    })
+    if (groups.length) return { groups, activeGroupId: ids.has(saved.activeGroupId) ? saved.activeGroupId : groups[0].id }
+  }
+  const legacy = read(legacyStorageKey) as ChartTabsState | null
+  return { groups: [{ id: 1, name: 'Group 1', charts: validChartTabs(legacy) ? legacy : defaultTabs }], activeGroupId: 1 }
+}
+
+export function saveChartGroups(state: ChartGroupsState) {
+  try { localStorage.setItem(storageKey, JSON.stringify(state)) }
+  catch { /* Charts remain usable with browser storage disabled. */ }
+}
+
+type ChartGroupsAction = ChartTabsAction | { type: 'add-group' } | { type: 'select-group'; id: number }
+  | { type: 'rename-group'; id: number; name: string } | { type: 'move-group'; id: number; before: number | null }
+
+export function changeChartGroups(state: ChartGroupsState, action: ChartGroupsAction): ChartGroupsState {
+  if (action.type === 'add-group') {
+    const id = Math.max(...state.groups.map(group => group.id)) + 1
+    const charts: ChartTabsState = { tabs: [], panes: [], focused: 1, layout: 4 }
+    return { groups: [...state.groups, { id, name: `Group ${id}`, charts }], activeGroupId: id }
+  }
+  if (action.type === 'select-group') {
+    return action.id !== state.activeGroupId && state.groups.some(group => group.id === action.id)
+      ? { ...state, activeGroupId: action.id } : state
+  }
+  if (action.type === 'rename-group') {
+    const name = action.name.trim().slice(0, chartGroupNameLimit)
+    if (!name || !state.groups.some(group => group.id === action.id && group.name !== name)) return state
+    return { ...state, groups: state.groups.map(group => group.id === action.id ? { ...group, name } : group) }
+  }
+  if (action.type === 'move-group') {
+    const from = state.groups.findIndex(group => group.id === action.id)
+    const to = action.before === null ? state.groups.length : state.groups.findIndex(group => group.id === action.before)
+    if (from < 0 || to < 0 || to === from || to === from + 1) return state
+    const groups = [...state.groups]
+    const [group] = groups.splice(from, 1)
+    groups.splice(to > from ? to - 1 : to, 0, group)
+    return { ...state, groups }
+  }
+  const selected = state.groups.find(group => group.id === state.activeGroupId)!
+  const charts = changeChartTabs(selected.charts, action)
+  return charts === selected.charts ? state : { ...state,
+    groups: state.groups.map(group => group === selected ? { ...group, charts } : group) }
 }

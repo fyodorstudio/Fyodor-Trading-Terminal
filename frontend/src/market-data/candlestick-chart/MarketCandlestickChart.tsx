@@ -1,4 +1,4 @@
-import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ComponentProps, type ReactNode } from 'react'
+import { memo, useCallback, useEffect, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState, type ComponentProps, type ReactNode, type Ref } from 'react'
 import { useDisplayClock } from '../../appearance/time-display/useDisplayClock'
 import {
   CandlestickSeries,
@@ -55,6 +55,11 @@ export type ChartViewportMemory = { saved?: {
   prices: { from: number; to: number } | null
 } }
 
+export type ChartTimeViewport = {
+  readDateWindow: () => ChartDateWindow | null
+  showDateWindow: (dates: ChartDateWindow) => void
+}
+
 type MarketCandlestickChartProps = {
   symbol?: string
   bars: OhlcBar[]
@@ -79,6 +84,7 @@ type MarketCandlestickChartProps = {
   volumeProfile?: VolumeProfileOptions
   volumeProfileToolbar?: HTMLDivElement | null
   viewportMemory?: ChartViewportMemory
+  timeViewportRef?: Ref<ChartTimeViewport>
   onChangeVolumeAxis?: (target: VolumePreferences['axisTarget']) => void
   onToggleVolumeLayer?: (layer: VolumeLayer) => void
   rsi?: RsiPreferences
@@ -142,6 +148,7 @@ function MarketCandlestickChartComponent({
   volumeProfile,
   volumeProfileToolbar,
   viewportMemory,
+  timeViewportRef,
   onChangeVolumeAxis,
   onToggleVolumeLayer,
   rsi,
@@ -271,6 +278,16 @@ function MarketCandlestickChartComponent({
     setMissingViewportHistory(false)
     const history = historyStateRef.current
     if (range.from < 100 && history.hasOlderData && !history.isLoadingOlderData) requestOlderDataRef.current()
+  }, [])
+  const requestViewportHistory = useCallback(() => {
+    const first = prevBarsRef.current[0]
+    const history = historyStateRef.current
+    if (!pendingWindowRef.current || !first || !history.hasOlderData || history.isLoadingOlderData) return
+    const attempt = `${fittedKeyRef.current}:${first.time}`
+    // No-progress/failed replies must not create an automatic retry loop.
+    if (lastHistoryAttemptRef.current === attempt) return
+    lastHistoryAttemptRef.current = attempt
+    requestOlderDataRef.current()
   }, [])
 
   useEffect(() => {
@@ -610,7 +627,7 @@ function MarketCandlestickChartComponent({
         const saved = restoreViewport.current
         restoreViewport.current = undefined
         const restored = saved?.key === fitContentKey && saved.broker === clock.brokerId && !replayRefocused ? saved : undefined
-        if (restored) {
+        if (restored && !pendingWindowRef.current) {
           const advance = restored.following ? Math.max(0, last.time - restored.last) : 0
           dateWindowRef.current = restored.dates && { from: restored.dates.from + advance, to: restored.dates.to + advance }
           liveFollowingRef.current = restored.following
@@ -768,13 +785,8 @@ function MarketCandlestickChartComponent({
   }, [macroEnabled, macro, bars, fitContentKey, timeframe, formatUtc, replayEnd, onToggleMacroMetric, onToggleMacroForecast, onToggleMacroNumbers, onChangeMacroPreferences, onSelectMacroMetric, onInspectMacroRelease, readLogicalRange, setLogicalRange])
 
   useEffect(() => {
-    if (!pendingWindowRef.current || !bars.length || !hasOlderData || isLoadingOlderData) return
-    const attempt = `${fitContentKey}:${bars[0].time}`
-    // No-progress/failed replies must not create an automatic retry loop.
-    if (lastHistoryAttemptRef.current === attempt) return
-    lastHistoryAttemptRef.current = attempt
-    onRequestOlderData()
-  }, [bars, fitContentKey, hasOlderData, isLoadingOlderData, onRequestOlderData])
+    requestViewportHistory()
+  }, [bars, fitContentKey, hasOlderData, isLoadingOlderData, onRequestOlderData, requestViewportHistory])
 
   useEffect(() => {
     if (!bars.length) { tracedScopeRef.current = null; return }
@@ -909,6 +921,25 @@ function MarketCandlestickChartComponent({
       setLogicalRange({ from: to - span, to })
     } finally { applyingDataRef.current = false }
   }, [refocusRequest, bars.length, readLogicalRange, setLogicalRange])
+
+  useImperativeHandle(timeViewportRef, () => ({
+    readDateWindow: () => captureDateWindow(readLogicalRange(), prevBarsRef.current, previousStepRef.current),
+    showDateWindow(dates) {
+      const candles = prevBarsRef.current
+      const step = previousStepRef.current
+      const range = projectDateWindow(dates, candles, step)
+      stopPanRef.current?.()
+      historyPagingArmedRef.current = false
+      liveFollowingRef.current = false
+      dateWindowRef.current = dates
+      const missing = Boolean(candles.length && dates.from < candles[0].time - step / 2)
+      pendingWindowRef.current = !range || missing
+      lastHistoryAttemptRef.current = null
+      setMissingViewportHistory(missing)
+      if (range) setLogicalRange(range)
+      requestViewportHistory()
+    },
+  }), [readLogicalRange, requestViewportHistory, setLogicalRange])
 
   return (
     <div className="market-chart-host" data-replay-picking={replayAnchor?.onPick ? true : undefined} onPointerDownCapture={(event) => {

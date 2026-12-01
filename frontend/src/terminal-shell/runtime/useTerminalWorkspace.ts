@@ -10,7 +10,7 @@ import { isPriceAlertTool, type DrawingToolId } from '../../market-data/chart-dr
 import { useChartDrawings } from '../../market-data/chart-drawings/use-chart-drawings'
 import { readChartAppearance, saveChartAppearance, type ChartAppearance } from '../../market-data/chart-settings/chart-appearance-preference'
 import type { ChartTimeframe } from '../../market-data/contracts/ChartTimeframe'
-import { changeChartTabs, readChartTabs, saveChartTabs, type ChartSlot } from '../../market-data/candlestick-chart/chart-tabs'
+import { changeChartGroups, readChartGroups, saveChartGroups, type ChartSlot } from '../../market-data/candlestick-chart/chart-tabs'
 import { useMt5MarketData } from '../../market-data/mt5-feed/use-mt5-market-data'
 import { useBridgeConnection } from '../../system-connectivity/bridge-status/bridge-status-context'
 import { useActivityActions } from '../../system-observability/activity-log/use-activity-log'
@@ -43,9 +43,12 @@ export function useTerminalWorkspace() {
   const atrState = useAtrPreferences()
   const rsiState = useRsiPreferences()
   const volumeState = useVolumePreferences()
-  const [chartTabs, changeTabs] = useReducer(changeChartTabs, undefined, readChartTabs)
-  const { symbol: selectedSymbol, timeframe } = chartTabs.tabs.find(tab => tab.id === chartTabs.focused)!
-  useEffect(() => saveChartTabs(chartTabs), [chartTabs])
+  const [chartGroups, changeTabs] = useReducer(changeChartGroups, undefined, readChartGroups)
+  const chartTabs = chartGroups.groups.find(group => group.id === chartGroups.activeGroupId)!.charts
+  const selectedTab = chartTabs.tabs.find(tab => tab.id === chartTabs.focused)
+  const selectedSymbol = selectedTab?.symbol ?? ''
+  const timeframe = selectedTab?.timeframe ?? 'H1'
+  useEffect(() => saveChartGroups(chartGroups), [chartGroups])
   const [theme, setTheme] = useState<ColorTheme>(readColorTheme)
   const [chartAppearance, setChartAppearance] = useState<ChartAppearance>(readChartAppearance)
   const [timeDisplay, setTimeDisplay] = useState<TimeDisplayPreference>(readTimeDisplayPreference)
@@ -194,14 +197,14 @@ export function useTerminalWorkspace() {
   }, [activeSymbol, appendActivity, deleteDrawing, deleteAlert, selectedDrawingId, timeframe, trendDrawings])
 
   const selectTimeframe = useCallback((nextTimeframe: ChartTimeframe) => {
-    if (nextTimeframe === timeframe) return
+    if (!selectedSymbol || nextTimeframe === timeframe) return
     changeTabs({ type: 'select', timeframe: nextTimeframe })
     setSelectedDrawingId(null)
     appendActivity('Chart', 'Timeframe selected', `${activeSymbol} ${nextTimeframe}`)
-  }, [timeframe, activeSymbol, appendActivity])
+  }, [timeframe, activeSymbol, selectedSymbol, appendActivity])
 
   const selectSymbol = useCallback((symbol: string, alertTimeframe?: ChartTimeframe) => {
-    if (symbol === selectedSymbol && (!alertTimeframe || alertTimeframe === timeframe)) return
+    if (!selectedSymbol || (symbol === selectedSymbol && (!alertTimeframe || alertTimeframe === timeframe))) return
     changeTabs({ type: 'select', symbol, timeframe: alertTimeframe })
     setSelectedDrawingId(null)
     if (alertTimeframe && alertTimeframe !== timeframe) appendActivity('Chart', 'Timeframe selected', `${symbol} ${alertTimeframe}`)
@@ -229,6 +232,22 @@ export function useTerminalWorkspace() {
   }, [chartTabs.focused])
 
   const selectChartLayout = useCallback((layout: ChartSlot) => changeTabs({ type: 'layout', layout }), [])
+
+  const addChartGroup = useCallback(() => {
+    changeTabs({ type: 'add-group' })
+    setSelectedDrawingId(null)
+    setActiveDrawingTool(null)
+  }, [])
+
+  const selectChartGroup = useCallback((id: number) => {
+    if (id === chartGroups.activeGroupId) return
+    changeTabs({ type: 'select-group', id })
+    setSelectedDrawingId(null)
+    setActiveDrawingTool(null)
+  }, [chartGroups.activeGroupId])
+
+  const renameChartGroup = useCallback((id: number, name: string) => changeTabs({ type: 'rename-group', id, name }), [])
+  const moveChartGroup = useCallback((id: number, before: number | null) => changeTabs({ type: 'move-group', id, before }), [])
 
   const recordChartData = useCallback(
     (barCount: number) => appendActivity('Chart', 'Candle data applied', `${activeSymbol} ${timeframe} · ${barCount} bars`),
@@ -415,7 +434,8 @@ export function useTerminalWorkspace() {
       : bridge.processRunning
         ? 'MT5 disconnected'
         : 'Waiting for MT5'
-  return { ...marketStructureState, ...atrState, ...volumeState, ...rsiState, ...macroState, timeframe, chartTabs, focusChart, addChart, closeChart, selectChartLayout,
+  return { ...marketStructureState, ...atrState, ...volumeState, ...rsiState, ...macroState, timeframe, chartTabs, chartGroups,
+    focusChart, addChart, closeChart, selectChartLayout, addChartGroup, selectChartGroup, renameChartGroup, moveChartGroup,
     theme, chartAppearance, timeDisplay, activeDrawingTool, selectedDrawingId, setSelectedDrawingId,
     drawingToolbarVisible, eventIconMode, cycleEventIcons, bottomDockWindow, dockSize, settingsOpen, setSettingsOpen, marketWatch, appendActivity,
     bridge, marketData, activeSymbol, bars, brokerId, inspector, quote, drawings, drawingsBySymbol, pairDrawingCount, updateDrawingPoint,

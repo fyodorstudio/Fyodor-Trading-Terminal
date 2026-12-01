@@ -11,8 +11,11 @@ import {
 } from '../../appearance/time-display/time-display-preference'
 import {
   defaultChartAppearance,
+  defaultSymbolLabelPosition,
+  symbolLabelOffsetLimit,
   type ChartAppearance,
   type ScrollbarStyle,
+  type SymbolLabelPosition,
 } from './chart-appearance-preference'
 import './chart-settings-popover.css'
 
@@ -20,6 +23,8 @@ type ChartSettingsPopoverProps = {
   appearance: ChartAppearance
   timeDisplay: TimeDisplayPreference
   onChange: (appearance: ChartAppearance) => void
+  symbolLabelPosition: SymbolLabelPosition
+  onSymbolLabelPositionChange: (position: SymbolLabelPosition) => void
   onTimeDisplayChange: (preference: TimeDisplayPreference) => void
   onThemeChanged: (theme: ColorTheme) => void
   onClose: () => void
@@ -31,6 +36,8 @@ export function ChartSettingsPopover({
   appearance,
   timeDisplay,
   onChange,
+  symbolLabelPosition,
+  onSymbolLabelPositionChange,
   onTimeDisplayChange,
   onThemeChanged,
   onClose,
@@ -69,6 +76,19 @@ export function ChartSettingsPopover({
             <span><strong>Current price line</strong><small>Latest candle guide</small></span>
             <input type="color" value={appearance.priceLineColor} onChange={(event) => onChange({ ...appearance, priceLineColor: event.target.value })} />
           </label>
+          <div className="symbol-label-settings" role="group" aria-label="Symbol label position">
+            <h2>Symbol label position</h2>
+            <label className="range-setting">
+              <span><strong>From left</strong><small>{symbolLabelPosition.x}px</small></span>
+              <input type="range" aria-label="Symbol label from left" min="0" max={symbolLabelOffsetLimit.x} step="1"
+                value={symbolLabelPosition.x} onChange={event => onSymbolLabelPositionChange({ ...symbolLabelPosition, x: event.target.valueAsNumber })} />
+            </label>
+            <label className="range-setting">
+              <span><strong>From top</strong><small>{symbolLabelPosition.y}px</small></span>
+              <input type="range" aria-label="Symbol label from top" min="0" max={symbolLabelOffsetLimit.y} step="1"
+                value={symbolLabelPosition.y} onChange={event => onSymbolLabelPositionChange({ ...symbolLabelPosition, y: event.target.valueAsNumber })} />
+            </label>
+          </div>
         </div>
 
         <div className="chart-settings-section">
@@ -153,6 +173,7 @@ export function ChartSettingsPopover({
       <footer>
         <button type="button" onClick={() => {
           onChange(defaultChartAppearance)
+          onSymbolLabelPositionChange(defaultSymbolLabelPosition)
           onTimeDisplayChange(defaultTimeDisplayPreference)
         }}>Reset chart settings</button>
       </footer>

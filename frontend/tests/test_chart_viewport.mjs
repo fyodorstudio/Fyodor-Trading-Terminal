@@ -80,16 +80,16 @@ try {
   const { DisplayClockProvider } = await server.ssrLoadModule('./src/appearance/time-display/DisplayClock.tsx')
   const { defaultChartAppearance } = await server.ssrLoadModule('./src/market-data/chart-settings/chart-appearance-preference.ts')
   const appearance = defaultChartAppearance, display = { mode: 'utc', utcOffsetMinutes: 0 }, noop = () => {}
-  function Harness({ symbol, timeframe, viewportMemory }) {
+  function Harness({ symbol, timeframe, viewportMemory, timeViewportRef }) {
     const feed = useMt5MarketData(true, 1, symbol, timeframe)
     return React.createElement(MarketCandlestickChart, { bars: feed.bars, fitContentKey: `${symbol}:${timeframe}`, precision: 5, theme: 'light', appearance,
       hasDailyCloseHistory: feed.bars.some(bar => bar.closeOnly),
-      timeDisplay: display, timeframe, viewportMemory, activeDrawingTool: null, drawings: [], selectedDrawingId: null, onSelectDrawing: noop, onCreateDrawing: noop,
+      timeDisplay: display, timeframe, viewportMemory, timeViewportRef, activeDrawingTool: null, drawings: [], selectedDrawingId: null, onSelectDrawing: noop, onCreateDrawing: noop,
       onUpdateDrawingPoint: noop, onUpdatePositionWidth: noop, onExitDrawingMode: noop, onDataApplied: noop,
       hasOlderData: !feed.chartHistoryComplete, isLoadingOlderData: feed.chartHistoryLoading, onRequestOlderData: feed.requestOlderBars })
   }
-  const render = (symbol, timeframe = 'H1', broker = 'A', viewportMemory) => React.act(async () => root.render(React.createElement(ActivityLogProvider, null,
-    React.createElement(DisplayClockProvider, { brokerId: broker, brokerOffsetSeconds: 0, preference: display }, React.createElement(Harness, { symbol, timeframe, viewportMemory })))))
+  const render = (symbol, timeframe = 'H1', broker = 'A', viewportMemory, timeViewportRef) => React.act(async () => root.render(React.createElement(ActivityLogProvider, null,
+    React.createElement(DisplayClockProvider, { brokerId: broker, brokerOffsetSeconds: 0, preference: display }, React.createElement(Harness, { symbol, timeframe, viewportMemory, timeViewportRef })))))
   await render('EURUSD'); await reply(pending()[0], make(0, 1, 2, 3, 4, 5))
   assert.equal(fitted, 1)
   const futureEnd = Math.floor(plotted.at(-1).time / 86400) * 86400 + 91 * 86400
@@ -343,6 +343,25 @@ try {
   await render('EURUSD', 'H1', 'A', viewportMemory)
   await reply(pending()[0], firstBars)
   assert.deepEqual(range, inspectedRange, 'A hidden pinned chart restores its previous view when shown again')
+
+  await React.act(async () => root.render(null))
+  const timeViewport = React.createRef()
+  await render('EURUSD', 'H1', 'A', undefined, timeViewport)
+  const source = make(0, 1, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13)
+  await reply(pending()[0], source)
+  await pan({ from: 1, to: 12.5 })
+  const syncedDates = timeViewport.current.readDateWindow()
+  assert.deepEqual(syncedDates, { from: base + 1800, to: base + 15 * 3600 }, 'Read fractional boundaries and future space from the source chart')
+  await React.act(async () => root.render(null))
+  await render('USDJPY', 'H4', 'A', undefined, timeViewport)
+  await React.act(async () => timeViewport.current.showDateWindow(syncedDates))
+  await reply(pending()[0], make(8, 12, 16, 20), true)
+  assert.ok(pending()[0], 'A loading peer requests older bars for the copied window')
+  await reply(pending()[0], make(-4, 0, 4))
+  assert.deepEqual(timeViewport.current.readDateWindow(), syncedDates, 'Different symbols and timeframes match both copied dates after backfill')
+  const prices = { from: 1, to: 4 }; priceRange = prices
+  await React.act(async () => timeViewport.current.showDateWindow({ from: syncedDates.from + 3600, to: syncedDates.to + 3600 }))
+  assert.equal(priceRange, prices, 'Time synchronization preserves the target price viewport')
   console.log('✓ Shared dates, zoom and future space; serial MT5 backfill, stop/retry, missing history, stale replies, timeframe/broker scope and cleanup')
 } finally {
   await React.act(async () => root.unmount()); await server.close(); await dom.happyDOM.close()

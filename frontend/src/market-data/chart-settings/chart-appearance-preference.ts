@@ -59,3 +59,25 @@ export function saveChartAppearance(appearance: ChartAppearance) {
     // The live setting still applies when storage is unavailable.
   }
 }
+
+export type SymbolLabelPosition = { x: number; y: number }
+export const defaultSymbolLabelPosition: SymbolLabelPosition = { x: 24, y: 60 }
+export const symbolLabelOffsetLimit = { x: 400, y: 240 }
+const symbolLabelStorageKey = 'fyodor.chart-symbol-label.v1'
+
+export function readSymbolLabelPosition(): SymbolLabelPosition {
+  try {
+    const saved = JSON.parse(window.localStorage.getItem(symbolLabelStorageKey) ?? 'null') as Partial<SymbolLabelPosition> | null
+    const valid = (value: unknown, max: number): value is number =>
+      typeof value === 'number' && Number.isInteger(value) && value >= 0 && value <= max
+    return {
+      x: valid(saved?.x, symbolLabelOffsetLimit.x) ? saved.x : defaultSymbolLabelPosition.x,
+      y: valid(saved?.y, symbolLabelOffsetLimit.y) ? saved.y : defaultSymbolLabelPosition.y,
+    }
+  } catch { return defaultSymbolLabelPosition }
+}
+
+export function saveSymbolLabelPosition(position: SymbolLabelPosition) {
+  try { window.localStorage.setItem(symbolLabelStorageKey, JSON.stringify(position)) }
+  catch { /* The live setting still applies when storage is unavailable. */ }
+}

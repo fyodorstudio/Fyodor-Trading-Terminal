@@ -1,6 +1,6 @@
 import { DisplayClockProvider } from '../appearance/time-display/DisplayClock'
-import { useCallback, useEffect, useMemo, useState, type ComponentProps, type CSSProperties, type ReactNode } from 'react'
-import { MarketCandlestickChart, type ChartViewportMemory } from '../market-data/candlestick-chart/MarketCandlestickChart'
+import { createRef, useCallback, useEffect, useMemo, useRef, useState, type ComponentProps, type CSSProperties, type ReactNode } from 'react'
+import { MarketCandlestickChart, type ChartTimeViewport, type ChartViewportMemory } from '../market-data/candlestick-chart/MarketCandlestickChart'
 import { ChartTabStrip, type ChartTabPopup } from '../market-data/candlestick-chart/ChartTabStrip'
 import type { ChartSlot } from '../market-data/candlestick-chart/chart-tabs'
 import type { ChartTimeframe } from '../market-data/contracts/ChartTimeframe'
@@ -9,6 +9,7 @@ import { useChartReplay } from '../market-data/candlestick-chart/use-chart-repla
 import { MarketChartErrorBoundary } from '../market-data/candlestick-chart/MarketChartErrorBoundary'
 import { FloatingDrawingToolbar } from '../market-data/chart-drawings/FloatingDrawingToolbar'
 import { ChartSettingsPopover } from '../market-data/chart-settings/ChartSettingsPopover'
+import { readSymbolLabelPosition, saveSymbolLabelPosition, type SymbolLabelPosition } from '../market-data/chart-settings/chart-appearance-preference'
 import { CandleHistoryLoadingNotice, MarketDataNotice } from '../market-data/mt5-feed/MarketDataNotice'
 import { BottomDockPanel } from '../workspace-docking/bottom-dock/BottomDockPanel'
 import { LeftDockPanel } from '../workspace-docking/left-dock/LeftDockPanel'
@@ -84,9 +85,19 @@ export function TerminalWorkspace() {
 
 function TerminalWorkspaceContent() {
   const wildcards = useWildcards()
+  // Keep the selected tab as the header's target after its pane loses focus.
+  const [paneFocused, setPaneFocused] = useState(true)
+  const [timeViewports] = useState(() => ({ 1: createRef<ChartTimeViewport>(), 2: createRef<ChartTimeViewport>(),
+    3: createRef<ChartTimeViewport>(), 4: createRef<ChartTimeViewport>() }))
   const [refocusRequests, setRefocusRequests] = useState<Partial<Record<ChartSlot, number>>>({})
-  const [chartViewports, setChartViewports] = useState<Record<ChartSlot, ChartViewportMemory>>(() => ({ 1: {}, 2: {}, 3: {}, 4: {} }))
+  const [viewportsByGroup, setViewportsByGroup] = useState<Record<number, Record<ChartSlot, ChartViewportMemory>>>({})
   const [chartPopup, setChartPopup] = useState<ChartTabPopup>(null)
+  const [symbolLabelPosition, setSymbolLabelPosition] = useState(readSymbolLabelPosition)
+  const changeSymbolLabelPosition = (position: SymbolLabelPosition) => {
+    setSymbolLabelPosition(position)
+    saveSymbolLabelPosition(position)
+  }
+  const addChartTrigger = useRef<HTMLButtonElement>(null)
   const [volumeProfileEnabled, setVolumeProfileEnabled] = useState(false)
   const [volumeProfileSettingsOpen, setVolumeProfileSettingsOpen] = useState(false)
   const [volumeProfile, setVolumeProfile] = useState(readVolumeProfilePreferences)
@@ -98,7 +109,8 @@ function TerminalWorkspaceContent() {
   const { marketStructure, changeMarketStructure, toggleMarketStructure, marketStructureSettingsOpen, setMarketStructureSettingsOpen,
     atr, changeAtr, toggleAtr, atrSettingsOpen, setAtrSettingsOpen, volume, changeVolume, changeTickDeltaView, toggleTickDeltaLine, changeTickDeltaAxis, toggleVolume, volumeSettingsOpen, setVolumeSettingsOpen, rsi, changeRsi, toggleRsi, rsiSettingsOpen, setRsiSettingsOpen,
     macro, toggleMacro, macroPreferences, changeMacro, macroSettingsOpen, setMacroSettingsOpen,
-    timeframe, chartTabs, focusChart, addChart, closeChart, selectChartLayout, theme, chartAppearance, timeDisplay, activeDrawingTool, selectedDrawingId, setSelectedDrawingId,
+    timeframe, chartTabs, chartGroups, focusChart, addChart, closeChart, selectChartLayout, addChartGroup, selectChartGroup, renameChartGroup, moveChartGroup,
+    theme, chartAppearance, timeDisplay, activeDrawingTool, selectedDrawingId, setSelectedDrawingId,
     drawingToolbarVisible, eventIconMode, cycleEventIcons, bottomDockWindow, dockSize, settingsOpen, setSettingsOpen, marketWatch, appendActivity,
     bridge, marketData, activeSymbol, bars, brokerId, inspector, quote, drawings, drawingsBySymbol, pairDrawingCount,
     updateDrawingPoint, updateDrawingPoints, updateDrawingText, updatePositionWidth, handleDeleteDrawing, changeTrendDrag,
@@ -108,6 +120,31 @@ function TerminalWorkspaceContent() {
     recentEventsOpen, toggleRecentEvents, closeRecentEvents, alertFocus, viewReleaseInAlert,
     rankingOpen, toggleRanking, closeRanking, newsOpen, toggleNews, closeNews, openNews, detailOpen, toggleDetail, closeDetail, openDetail, viewLedgerEvent, viewMacroRelease, returnToLedger,
     plannedTrade, handlePlanChange, latestBarTime, registeredArrows, selectPinnedArrow, priceAlerts, leftDockTab, setLeftDockTab } = useTerminalWorkspace()
+  const groupId = chartGroups.activeGroupId
+  const chartViewports = viewportsByGroup[groupId]
+  if (!chartViewports) setViewportsByGroup(current => ({ ...current, [groupId]: { 1: {}, 2: {}, 3: {}, 4: {} } }))
+  const visiblePanes = chartTabs.panes.slice(0, chartTabs.layout)
+  const focusPane = (id: ChartSlot) => { focusChart(id); setPaneFocused(true) }
+  const syncChartTime = () => {
+    if (!paneFocused) return
+    const dates = timeViewports[chartTabs.focused].current?.readDateWindow()
+    if (!dates) return
+    for (const id of visiblePanes) {
+      if (id !== chartTabs.focused) timeViewports[id].current?.showDateWindow(dates)
+    }
+  }
+  useEffect(() => {
+    if (!paneFocused) return
+    const clearOutsideFocus = (event: PointerEvent) => {
+      const target = event.target as Element | null
+      if (target?.closest?.('.chart-frame, .chart-sync-time-button')) return
+      setPaneFocused(false)
+      const active = document.activeElement as HTMLElement | null
+      if (active?.closest('.chart-frame, .chart-tab')) active.blur()
+    }
+    window.addEventListener('pointerdown', clearOutsideFocus, true)
+    return () => window.removeEventListener('pointerdown', clearOutsideFocus, true)
+  }, [paneFocused])
   const brokerOffsetSeconds = bridge.brokerOffsetSeconds
   const passiveDrawings = useMemo(() => new Map(chartTabs.tabs.map(tab => [tab.id, [
     ...(drawingsBySymbol.get(tab.symbol) ?? []), ...priceAlertDrawings(priceAlerts.brokerAlerts, tab.symbol, tab.timeframe),
@@ -117,7 +154,7 @@ function TerminalWorkspaceContent() {
   }), [priceAlerts.brokerAlerts, priceAlerts.moveAlert, priceAlerts.setDraggingAlertId, priceAlerts.deleteAlert])
   const focusedPriceLines = useMemo(() => ({ ...passivePriceLines, dragEnabled: !activeDrawingTool, selectedAlertId: priceAlerts.selectedAlertId }),
     [passivePriceLines, activeDrawingTool, priceAlerts.selectedAlertId])
-  const replay = useChartReplay(bottomDockWindow === 'replay', `${brokerId}:${bridge.generation}:${chartTabs.focused}:${activeSymbol}:${timeframe}`,
+  const replay = useChartReplay(bottomDockWindow === 'replay', `${brokerId}:${bridge.generation}:${groupId}:${chartTabs.focused}:${activeSymbol}:${timeframe}`,
     bars, timeframeToSeconds(timeframe), brokerOffsetSeconds)
   const replaying = replay.end !== null
   const pauseReplay = replay.pause
@@ -128,7 +165,7 @@ function TerminalWorkspaceContent() {
   const recordVpAlert = useCallback((message: string) => appendActivity('Chart', 'Volume Profile alert', message), [appendActivity])
   const vpAlerts = useProfileAlerts(brokerId, recordVpAlert)
   const [vpReplayTestScope, setVpReplayTestScope] = useState<string | null>(null)
-  const vpReplayScope = `${brokerId}:${bridge.generation}:${activeSymbol}:${timeframe}`
+  const vpReplayScope = `${brokerId}:${bridge.generation}:${groupId}:${activeSymbol}:${timeframe}`
   if (vpReplayTestScope !== null && (!replaying || vpReplayTestScope !== vpReplayScope)) setVpReplayTestScope(null)
   const vpReplayMonitor = vpAlerts.monitors.find(monitor => monitor.symbol === activeSymbol)
   const vpReplayTesting = replaying && bridge.connected && vpReplayTestScope === vpReplayScope && Boolean(vpReplayMonitor)
@@ -139,6 +176,12 @@ function TerminalWorkspaceContent() {
   }
   const tickActivityOpen = volume.enabled && (quote?.synthetic === true || volume.mode === 'tick-delta')
   const [sessionCursorTime, setSessionCursorTime] = useState<number | null>(null)
+  const switchGroup = (id: number) => {
+    if (id === groupId) return
+    setSessionCursorTime(null)
+    setPaneFocused(true)
+    selectChartGroup(id)
+  }
   const [heatmapStarted, setHeatmapStarted] = useState(false)
   if ((bottomDockWindow === 'heatmap' || rankingOpen) && !heatmapStarted) setHeatmapStarted(true)
   const showHeatmapNews = useCallback((date: string) => {
@@ -218,7 +261,8 @@ function TerminalWorkspaceContent() {
             } } : undefined} />}
         />
 
-        <section className="chart-workspace" aria-label={`${activeSymbol} chart workspace`}>
+        <section className="chart-workspace" aria-label={activeSymbol ? `${activeSymbol} chart workspace` : 'Chart workspace'}
+          style={{ '--chart-watermark-left': `${symbolLabelPosition.x}px`, '--chart-watermark-top': `${symbolLabelPosition.y}px` } as CSSProperties}>
           <ChartWorkspaceHeader
             sessionCursorTime={chartAppearance.showSessionCursor ? sessionCursorTime : null}
             marketWatch={marketWatch}
@@ -228,6 +272,8 @@ function TerminalWorkspaceContent() {
             onSelectTimeframe={selectTimeframe}
             onRefocus={() => setRefocusRequests(current => ({ ...current, [chartTabs.focused]: (current[chartTabs.focused] ?? 0) + 1 }))}
             refocusDisabled={!bars.length}
+            onSyncChartTime={syncChartTime}
+            syncChartTimeDisabled={!paneFocused || !bars.length || visiblePanes.length < 2}
             volumeProfileEnabled={volumeProfileEnabled}
             onToggleVolumeProfile={() => setVolumeProfileEnabled(value => !value)}
             onOpenVolumeProfileSettings={() => setVolumeProfileSettingsOpen(true)}
@@ -260,14 +306,17 @@ function TerminalWorkspaceContent() {
             detailOpen={detailOpen}
             onToggleDetail={toggleDetail}
           />
-          <ChartTabStrip state={chartTabs} symbols={marketData.symbols} popup={chartPopup} setPopup={setChartPopup}
-            onFocus={focusChart} onAdd={addChart} onLayout={selectChartLayout} onClose={id => {
-              setChartViewports(current => ({ ...current, [id]: {} }))
+          <ChartTabStrip state={chartTabs} chartGroups={chartGroups} paneFocused={paneFocused} symbols={marketData.symbols}
+            popup={chartPopup} setPopup={setChartPopup} onFocus={focusPane} onLayout={selectChartLayout}
+            onAddChart={symbol => { addChart(symbol); setPaneFocused(true) }} onCancelAdd={() => addChartTrigger.current?.focus()}
+            onAddGroup={() => { setChartPopup(null); setPaneFocused(false); setSessionCursorTime(null); addChartGroup() }}
+            onSelectGroup={switchGroup} onRenameGroup={renameChartGroup} onMoveGroup={moveChartGroup} onClose={id => {
+              setViewportsByGroup(current => ({ ...current, [groupId]: { ...current[groupId], [id]: {} } }))
               closeChart(id)
             }} />
           <div className="chart-workspace-row">
             <div className="chart-grid" data-layout={chartTabs.layout}>
-              {chartTabs.panes.slice(0, chartTabs.layout).map((id) => {
+              {visiblePanes.map((id) => {
                 const tab = chartTabs.tabs.find(tab => tab.id === id)!
                 const focused = id === chartTabs.focused
                 const feed = marketData.chartFeeds[id]
@@ -298,7 +347,7 @@ function TerminalWorkspaceContent() {
                     tickDeltaDotsVisible: volume.tickDeltaDotsVisible, totalTicksDotsVisible: volume.totalTicksDotsVisible,
                   } : undefined,
                   volumeProfile: volumeProfileEnabled ? {
-                    symbol: activeSymbol, scope: `${brokerId}:${bridge.generation}:${id}:${activeSymbol}`, generation: bridge.generation, precision: quote?.precision ?? 5,
+                    symbol: activeSymbol, scope: `${brokerId}:${bridge.generation}:${groupId}:${id}:${activeSymbol}`, generation: bridge.generation, precision: quote?.precision ?? 5,
                     connected: bridge.connected, brokerOffset: brokerOffsetSeconds, replayEnd: replay.end, replaySeekRevision: replay.seekRevision,
                     replayFocusRevision: replay.focusRevision, replayAnchorTime: replay.anchor,
                     drawingActive: Boolean(activeDrawingTool || wildcards.placing || wildcards.editor || replay.picking),
@@ -317,10 +366,10 @@ function TerminalWorkspaceContent() {
                   renderChartOverlay: replay.picking ? undefined : renderChartWithLedger,
                 } : inactiveChartControls
 
-                return <ChartFrame key={id} focused={focused} onFocus={() => focusChart(id)}
+                return <ChartFrame key={`${groupId}:${id}`} focused={focused && paneFocused} onFocus={() => focusPane(id)}
                   onError={error => appendActivity('Chart', 'Chart error caught', error.message, { severity: 'error' })}
                   chart={{ ...focusedControls, symbol, bars: paneBars, timeframe: paneTimeframe,
-                    fitContentKey: `${symbol}:${paneTimeframe}`, viewportMemory: chartViewports[id],
+                    fitContentKey: `${symbol}:${paneTimeframe}`, viewportMemory: chartViewports?.[id], timeViewportRef: timeViewports[id],
                     precision: paneQuote?.precision ?? 5, theme, appearance: chartAppearance, timeDisplay,
                     refocusRequest: refocusRequests[id] ?? 0,
                     hasDailyCloseHistory: paneQuote?.synthetic === true && paneTimeframe === 'D1' && paneBars.some(bar => bar.closeOnly),
@@ -356,7 +405,7 @@ function TerminalWorkspaceContent() {
               })}
               {Array.from({ length: Math.max(0, chartTabs.layout - chartTabs.tabs.length) }, (_, index) =>
                 <div className="chart-empty-pane" key={`empty-${index}`}>
-                  <button type="button" onClick={() => setChartPopup('add')}>+ Add chart</button>
+                  <button type="button" onClick={event => { addChartTrigger.current = event.currentTarget; setChartPopup('add') }}>+ Add chart</button>
                 </div>)}
             </div>
             {recentEventsOpen && <RecentEventsPanel brokerId={brokerId} symbol={activeSymbol} onClose={closeRecentEvents} />}
@@ -421,6 +470,8 @@ function TerminalWorkspaceContent() {
           appearance={chartAppearance}
           timeDisplay={timeDisplay}
           onChange={changeChartAppearance}
+          symbolLabelPosition={symbolLabelPosition}
+          onSymbolLabelPositionChange={changeSymbolLabelPosition}
           onTimeDisplayChange={changeTimeDisplay}
           onThemeChanged={changeTheme}
           onClose={() => setSettingsOpen(false)}

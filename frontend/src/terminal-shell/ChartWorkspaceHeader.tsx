@@ -23,6 +23,8 @@ type ChartWorkspaceHeaderProps = {
   onSelectTimeframe: (timeframe: ChartTimeframe) => void
   onRefocus?: () => void
   refocusDisabled?: boolean
+  onSyncChartTime?: () => void
+  syncChartTimeDisabled?: boolean
   drawingToolbarVisible?: boolean
   onToggleDrawingToolbar?: () => void
   volumeProfileEnabled?: boolean
@@ -93,6 +95,8 @@ export function ChartWorkspaceHeader({
   onSelectTimeframe,
   onRefocus,
   refocusDisabled = false,
+  onSyncChartTime,
+  syncChartTimeDisabled = false,
   drawingToolbarVisible = true,
   onToggleDrawingToolbar,
   volumeProfileEnabled = false,
@@ -135,10 +139,10 @@ export function ChartWorkspaceHeader({
   return (
     <div className="chart-toolbar">
       <div className="active-market">
-        <div className="market-icon">{symbol.slice(0, 2)}</div>
+        {symbol && <div className="market-icon">{symbol.slice(0, 2)}</div>}
         <div className="market-heading">
           <div className="market-title-row">
-            <h1>{symbol}</h1>
+            <h1>{symbol || 'No chart selected'}</h1>
             {isNdfSymbol(symbol) && <span className="market-instrument-badge" title="Non-deliverable forward">NDF</span>}
             {quote?.dailyChange != null && (
               <span className={quote.dailyChange >= 0 ? 'positive' : 'negative'}>
@@ -148,7 +152,7 @@ export function ChartWorkspaceHeader({
           </div>
           <p className="market-subtitle" title={quote?.synthetic
             ? 'Equal-weight index against seven currencies. Based at 100 on 6 Jan 2025.' : undefined}>
-            {quote?.description ?? 'Waiting for MT5 broker data'}
+            {quote?.description ?? (symbol ? 'Waiting for MT5 broker data' : 'Add a chart to this group')}
           </p>
         </div>
         {marketWatch && (
@@ -170,8 +174,9 @@ export function ChartWorkspaceHeader({
             <button
               key={item}
               type="button"
-              className={item === timeframe ? 'active' : ''}
-              aria-pressed={item === timeframe}
+              className={symbol && item === timeframe ? 'active' : ''}
+              aria-pressed={Boolean(symbol && item === timeframe)}
+              disabled={!symbol}
               onClick={() => onSelectTimeframe(item)}
             >
               {item}
@@ -181,6 +186,13 @@ export function ChartWorkspaceHeader({
         {onRefocus && <button type="button" className="chart-refocus-button" aria-label="Refocus chart" title="Refocus on latest candles"
           disabled={refocusDisabled} onClick={onRefocus}>
           <span aria-hidden="true">⛶</span>
+        </button>}
+        {onSyncChartTime && <button type="button" className="chart-sync-time-button" aria-label="Sync chart time axes"
+          title="Match visible charts to the focused chart’s time range" disabled={syncChartTimeDisabled} onClick={onSyncChartTime}>
+          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8"
+            strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+            <path d="M4 5v14M20 5v14M7 12h10m-7-3-3 3 3 3m4-6 3 3-3 3" />
+          </svg>
         </button>}
         <div className="chart-header-actions">
         {onToggleVolumeProfile && <div className="rsi-header-controls" role="group" aria-label="Volume Profile indicator">
