@@ -7,7 +7,7 @@ import { movingProfileWindow, profileCandleWindow, profileFromCutoff, type Profi
 import { useVolumeProfile } from './useVolumeProfile'
 import { VolumeProfileCutoff } from './VolumeProfileCutoff'
 import { VolumeProfileMovingRange } from './VolumeProfileMovingRange'
-import { profileModeOptions, type VolumeProfilePreferences } from './volume-profile-preferences'
+import { profileModeOptions, type VolumeProfilePreferences, type VolumeProfileStyle } from './volume-profile-preferences'
 import './volume-profile.css'
 
 type Chart = { chart: IChartApi; series: ISeriesApi<'Candlestick', Time>; bars: readonly OhlcBar[]; step: number }
@@ -140,14 +140,15 @@ export function VolumeProfileOverlay({ chart, series, bars, step, symbol, scope,
         </div>
       </div>
     </div>
-    {picking && !verticalLine && <FixedProfilePicker chart={chart} series={series} bars={bars} step={step} onCancel={() => setDrawing(null)}
+    {picking && !verticalLine && <FixedProfilePicker chart={chart} series={series} bars={bars} step={step}
+      rangeBox={preferences.rangeBox} onCancel={() => setDrawing(null)}
       onSelect={(window, box) => {
         if (moving) onChangePreferences(box)
         else setSelected({ scope, window })
         setDrawing(null)
       }} />}
     {moving && visible && bars.length > 0 && <VolumeProfileMovingRange chart={chart} series={series} bars={bars} step={step} automatic={automatic}
-      settings={{ lookbackMinutes, anchorRatio }} interactive={!picking && !drawingActive && connected}
+      settings={{ lookbackMinutes, anchorRatio }} rangeBox={preferences.rangeBox} interactive={!picking && !drawingActive && connected}
       onChange={changes => automatic ? onChangePreferences({ autoLookbackMinutes: changes.lookbackMinutes }) : onChangePreferences(changes)} />}
     {verticalLine && (picking || cutoff !== null) && <VolumeProfileCutoff chart={chart} series={series} bars={bars} step={step}
       cutoff={cutoff} placing={picking} interactive={connected && !drawingActive} onCancel={() => setDrawing(null)}
@@ -194,7 +195,8 @@ function BoxSizeEditor({ minutes, onChange }: { minutes: number; onChange: (minu
 }
 
 type Point = { x: number; y: number }
-function FixedProfilePicker({ chart, series, bars, step, onSelect, onCancel }: Chart & {
+function FixedProfilePicker({ chart, series, bars, step, rangeBox, onSelect, onCancel }: Chart & {
+  rangeBox: VolumeProfileStyle['rangeBox']
   onSelect: (window: FixedProfileWindow, box: { lookbackMinutes: number; anchorRatio: number }) => void; onCancel: () => void
 }) {
   const ref = useRef<SVGSVGElement>(null)
@@ -245,6 +247,7 @@ function FixedProfilePicker({ chart, series, bars, step, onSelect, onCancel }: C
     onLostPointerCapture={() => { start.current = null; setPreview(null) }}
     onPointerCancel={() => { start.current = null; setPreview(null) }}>
     {preview && <rect x={Math.min(preview.from.x, preview.to.x)} y={Math.min(preview.from.y, preview.to.y)}
+      fill={rangeBox.color} fillOpacity={rangeBox.opacity / 100} stroke={rangeBox.color} strokeOpacity={0.85}
       width={Math.abs(preview.from.x - preview.to.x)} height={Math.abs(preview.from.y - preview.to.y)} />}
   </svg>
 }

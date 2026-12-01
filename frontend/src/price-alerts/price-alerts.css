@@ -1,11 +1,13 @@
 .price-alerts-dock { --price-alert-active: #007f73; --price-alert-stopped: #a94d00; height: 100%; min-height: 0; overflow: auto; display: flex; flex-direction: column; color: var(--text-strong); font-size: 11px; }
 :root[data-theme='dark'] .price-alerts-dock { --price-alert-active: #2dd4bf; --price-alert-stopped: #ffad42; }
-.price-alert-controls { padding: 6px 10px; border-bottom: 1px solid var(--border); display: grid; gap: 4px; }
-.price-alert-create { display: flex; align-items: center; gap: 8px; }
-.price-alert-create > :first-child { flex: 1; min-width: 0; }
-.price-alert-create .price-alert-upload { display: grid; place-items: center; flex: 0 0 24px; padding: 2px; }
-.price-alert-create label { white-space: nowrap; }
-.price-alert-create input { margin: 0; }
+.price-alerts-header { display: grid; gap: 6px; padding: 8px 10px; border-bottom: 1px solid var(--border); }
+.alert-sound-settings { min-width: 0; }
+.alert-sound-settings summary { padding: 3px 0; cursor: pointer; }
+.price-alert-controls { padding-top: 4px; display: grid; gap: 4px; }
+.alert-sound-options { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.alert-sound-options .price-alert-upload { display: grid; place-items: center; flex: 0 0 24px; padding: 2px; }
+.alert-sound-options label { white-space: nowrap; }
+.alert-sound-options input { margin: 0; }
 .price-alerts-dock button, .price-alerts-dock select, .price-alerts-dock input[type="text"], .price-alert-controls button, .price-alert-controls select { color: var(--text-strong); background: var(--surface-inset); border: 1px solid var(--border-strong); border-radius: 4px; padding: 5px 7px; font: inherit; }
 .price-alert-controls button, .price-alert-controls select { min-height: 24px; padding: 2px 6px; }
 .price-alert-controls input[type='range'] { flex: 1; min-width: 0; accent-color: var(--accent); }

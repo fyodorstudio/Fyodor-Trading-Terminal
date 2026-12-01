@@ -56,9 +56,11 @@ export function createVolumeProfileOverlay(chart: IChartApi, series: ISeriesApi<
         if (bounds) {
           const left = Math.max(0, bounds.left), right = Math.min(width, bounds.right)
           if (right > left) {
-            context.fillStyle = 'rgba(94, 128, 223, 0.08)'
-            context.strokeStyle = 'rgba(94, 128, 223, 0.50)'
+            const { color, opacity } = style.rangeBox
+            context.fillStyle = context.strokeStyle = color
+            context.globalAlpha = opacity / 100
             context.fillRect(left, bounds.top, right - left, bounds.bottom - bounds.top)
+            context.globalAlpha = 0.50
             context.strokeRect(left, bounds.top, right - left, bounds.bottom - bounds.top)
           }
         }

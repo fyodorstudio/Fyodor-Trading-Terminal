@@ -503,14 +503,16 @@ try {
   }
   await React.act(async () => scale.setVisibleLogicalRange(beforeProfileRange))
   assert.match(profileControls().textContent, /POC \(1\.11/)
-  const fills = [], profileStrokes = []
+  const fills = [], profileStrokes = [], paintedBoxes = [], fillStyles = []
   const target = { useMediaCoordinateSpace: draw => draw({ mediaSize: { width: 900, height: 420 }, context: {
-    save() {}, restore() {}, setLineDash() {}, beginPath() {}, moveTo() {}, lineTo() {}, stroke() { profileStrokes.push(this.strokeStyle) }, strokeRect() {},
-    fillRect(x) { fills.push(x) }, fillText() {},
+    save() {}, restore() {}, setLineDash() {}, beginPath() {}, moveTo() {}, lineTo() {}, stroke() { profileStrokes.push(this.strokeStyle) },
+    strokeRect() { paintedBoxes.push(this.strokeStyle) }, fillRect(x) { fills.push(x); fillStyles.push([this.fillStyle, this.globalAlpha]) }, fillText() {},
   } }) }
   const drawProfile = () => React.act(() => {
     fills.length = 0
     profileStrokes.length = 0
+    paintedBoxes.length = 0
+    fillStyles.length = 0
     for (const primitive of primitives) if (!beforeProfilePrimitives.has(primitive)) {
       for (const view of primitive.paneViews()) view.renderer().draw(target)
     }
@@ -525,12 +527,22 @@ try {
   })
   await click(container.querySelector('[aria-label="Volume Profile settings"]'))
   await click(button('Style'))
+  const rangeStyles = [...container.querySelectorAll('[role="dialog"] fieldset')].find(fieldset => fieldset.querySelector('legend').textContent === 'Range box')
+  const rangeColor = '#b73d69', rangeOpacity = '47'
+  await React.act(async () => props(rangeStyles.querySelector('input[type="color"]')).onChange({ target: { value: rangeColor } }))
+  await React.act(async () => props(rangeStyles.querySelector('input[type="range"]')).onChange({ target: { value: rangeOpacity } }))
+  assert.equal(rangeStyles.querySelector('output').textContent, '47%')
+  assert.equal(movingBox().getAttribute('fill-opacity'), '0.08', 'Draft box settings wait for confirmation')
   const histogramPlacement = container.querySelector('[role="dialog"] select')
   await React.act(async () => {
     histogramPlacement.value = 'left'
     histogramPlacement.dispatchEvent(new dom.Event('change', { bubbles: true }))
   })
   await click(container.querySelector('[role="dialog"] button[type="submit"]'))
+  assert.equal(movingBox().getAttribute('fill'), rangeColor)
+  assert.equal(movingBox().getAttribute('stroke'), rangeColor)
+  assert.equal(movingBox().getAttribute('fill-opacity'), '0.47')
+  assert.deepEqual(JSON.parse(localStorage.getItem('fyodor.indicators.volume-profile.v1')).rangeBox, { color: rangeColor, opacity: 47 })
   assert.equal(profileControls().querySelector('[aria-label="Volume profile side"]'), null)
   drawProfile()
   assert.ok(fills.every(x => x === 4), 'Left placement starts from the left chart edge')
@@ -568,10 +580,17 @@ try {
   const picker = container.querySelector('[aria-label="Draw volume profile range"]')
   for (const [type, x, y] of [['pointerdown', 80, 100], ['pointermove', 240, 160], ['pointerup', 240, 160]]) {
     await React.act(async () => picker.dispatchEvent(new dom.PointerEvent(type, { bubbles: true, button: 0, pointerId: 17, clientX: x, clientY: y })))
+    if (type === 'pointermove') {
+      assert.equal(picker.querySelector('rect').getAttribute('fill'), rangeColor)
+      assert.equal(picker.querySelector('rect').getAttribute('fill-opacity'), '0.47')
+    }
   }
   assert.equal(container.querySelector('[aria-label="Draw volume profile range"]'), null)
   await tick('load', 175); await flush()
   assert.ok(containsWindow(plotted[788].time, plotted[790].time + 3600), 'Fixed mode reads every candle selected by the box')
+  drawProfile()
+  assert.ok(paintedBoxes.includes(rangeColor) && fillStyles.some(([color, alpha]) => color === rangeColor && alpha === 0.47),
+    'The fixed range uses the saved fill and outline color')
   const fixedRequests = profileRequests().length
   await React.act(async () => scale.setVisibleLogicalRange(beforeProfileRange))
   await flush()
@@ -727,6 +746,8 @@ try {
   await click(showProfile); await flush()
   await click(button('Automatic'))
   assert.match(profileControls().textContent, /BOX SIZE \(360 min\)/)
+  assert.equal(movingBox().getAttribute('fill'), rangeColor)
+  assert.equal(movingBox().getAttribute('fill-opacity'), '0.47', 'Automatic uses the saved range style in replay')
   await tick('load', 175); await flush()
   assert.match(profileControls().textContent, /POC/)
   assert.deepEqual([...replayDock.querySelector('select').options].map(option => Number(option.value)), [.25, .5, .75, 1, 1.25, 1.5, 1.75, 2])
@@ -1842,6 +1863,10 @@ try {
   const alertWindow = { ...logicalRange }
   await click(container.querySelector('[aria-label="Horizontal Price Alert"]'))
   assert.equal(button('Price Alerts').getAttribute('aria-pressed'), 'true')
+  const soundSettings = () => container.querySelector('.price-alerts-dock .alert-sound-settings')
+  assert.equal(soundSettings().open, false, 'Price alert sound controls start collapsed')
+  await click(soundSettings().querySelector('summary'))
+  assert.equal(soundSettings().open, true)
   const soundCheckbox = container.querySelector('.price-alert-controls input[type="checkbox"]')
   await click(soundCheckbox) // Audio scheduling is verified separately with a Web Audio fixture.
   await pointer(drawingSvg(), 'pointerdown', 320, drawingSvg().getBoundingClientRect().top + 1.3 * 100 + priceShift)
@@ -1901,7 +1926,8 @@ try {
   assert.equal(container.querySelector('.price-alert-details'), null, 'Clicking alert rows never expands controls')
   await click(container.querySelector('.price-alert-row.triggered [aria-label^="Delete "]'))
   assert.deepEqual(JSON.parse(localStorage.getItem(priceAlertKey)).alerts, [])
-  await click([...container.querySelectorAll('.price-alert-controls button')].find(node => node.textContent.includes('New price alert')))
+  assert.equal(soundSettings().open, false, 'Switching back to Price Alerts starts with sound controls collapsed')
+  await click(container.querySelector('.price-alerts-header > button'))
   await pointer(drawingSvg(), 'pointerdown', 320, drawingSvg().getBoundingClientRect().top + 1.5 * 100 + priceShift)
   await flush()
   assert.equal(container.querySelectorAll('.price-alert-row').length, 1)

@@ -97,8 +97,9 @@ function AlertRow({ alert, controller, onSelectSymbol, brokerId }: {
   </article>
 }
 
-export function PriceAlertsDock({ controller, onSelectSymbol, onCreate, brokerId }: {
+export function PriceAlertsDock({ controller, onSelectSymbol, onCreate, brokerId, active = true }: {
   controller: PriceAlertsController; onSelectSymbol: (symbol: string, timeframe?: ChartTimeframe) => void; onCreate: () => void; brokerId: string | null
+  active?: boolean
 }) {
   const groups = useMemo(() => {
     const orderedAlerts = [...controller.alerts].reverse().sort((a, b) => {
@@ -115,10 +116,12 @@ export function PriceAlertsDock({ controller, onSelectSymbol, onCreate, brokerId
     return [...byPair.values()]
   }, [controller.alerts])
   return <section className="price-alerts-dock" aria-label="Price Alerts">
-    <AlertSoundControls controller={controller} name="Price alert"
-      action={<button type="button" onClick={onCreate} disabled={!brokerId || !controller.live}>⏰ New price alert</button>}>
+    <div className="price-alerts-header">
+      <button type="button" onClick={onCreate} disabled={!brokerId || !controller.live}>⏰ New price alert</button>
+      {active && <AlertSoundControls controller={controller} name="Price alert" />}
       {!controller.live && <p role="status">Monitoring paused · waiting for live broker quotes.</p>}
-    </AlertSoundControls>
+      {controller.storageError && <p role="alert">Browser storage unavailable. Changes are kept for this session only.</p>}
+    </div>
     <div className="price-alert-list" aria-live="polite">
       {groups.map(group => <section key={group.key} className="price-alert-group" aria-label={`${group.symbol} price alerts · ${group.brokerId}`}>
         <h3 className="price-alert-group-title"><span>{group.symbol}</span><span>{group.alerts.length}</span>

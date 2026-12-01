@@ -101,10 +101,9 @@ export function VolumeProfileAlertsDock({ controller, symbol, lookback, timefram
     return () => window.clearInterval(timer)
   }, [hasTriggers])
   return <section className="vp-alert-dock" aria-label="Volume profile alerts">
-    <h2>VP Alert Monitor</h2>
-    <AlertSoundControls name="VP alert" controller={controller.sound}
-      action={!controller.monitors.some(monitor => monitor.symbol === symbol) && <button type="button" disabled={!canMonitor || !symbol}
-        onClick={() => controller.monitor(symbol, timeframe, lookback)}>Monitor this symbol</button>} />
+    {!controller.monitors.some(monitor => monitor.symbol === symbol) && <button type="button" disabled={!canMonitor || !symbol}
+      onClick={() => controller.monitor(symbol, timeframe, lookback)}>Monitor this symbol</button>}
+    <AlertSoundControls name="VP alert" controller={controller.sound} storageError={controller.sound.storageError} />
     {replayTest && <label className="vp-replay-toggle"><input type="checkbox" checked={replayTest.enabled} disabled={!replayTest.available}
       onChange={event => replayTest.change(event.target.checked)} /> Test alerts in replay</label>}
     {controller.monitors.length ? <ul>

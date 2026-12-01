@@ -1,17 +1,18 @@
-import { useRef, type ReactNode } from 'react'
+import { useRef } from 'react'
 import { alertSoundDurations, priceAlertSounds, type AlertSoundSettings, type PriceAlertSoundId } from './price-alert-tones'
 import type { useAlertSound } from './useAlertSound'
 import './price-alerts.css'
 
-type Controls = Omit<ReturnType<typeof useAlertSound>, 'playAlert'> & AlertSoundSettings & { storageError: boolean }
+type Controls = Omit<ReturnType<typeof useAlertSound>, 'playAlert'> & AlertSoundSettings
 
-export function AlertSoundControls({ controller, name, action, children }: {
-  controller: Controls; name: 'Price alert' | 'VP alert'; action?: ReactNode; children?: ReactNode
+export function AlertSoundControls({ controller, name, storageError }: {
+  controller: Controls; name: 'Price alert' | 'VP alert'; storageError?: boolean
 }) {
   const soundFileInput = useRef<HTMLInputElement>(null)
-  return <div className="price-alert-controls" role="group" aria-label={name + ' sound settings'}>
-      <div className="price-alert-create">
-        {action}
+  return <details className="alert-sound-settings">
+    <summary>Sound settings</summary>
+    <div className="price-alert-controls" role="group" aria-label={name + ' sound settings'}>
+      <div className="alert-sound-options">
         <label><input type="checkbox" checked={controller.playSound} onChange={event => controller.setSound(event.target.checked, controller.duration)} /> Play sound</label>
         <button type="button" className="price-alert-upload" aria-label={name === 'Price alert' ? 'Upload custom alert sound' : 'Upload custom VP alert sound'} disabled={controller.customSoundLoading}
           title={controller.customSoundLoading ? 'Loading audio…' : 'Upload custom sound · MP3, WAV or OGG · up to 2 MB / 60 seconds'}
@@ -38,9 +39,9 @@ export function AlertSoundControls({ controller, name, action, children }: {
       <label>Volume <input aria-label={name + ' volume'} type="range" min="0" max="100" value={controller.volume}
         onChange={event => controller.setVolume(Number(event.target.value))} /><output>{controller.volume}%</output></label>
       {controller.customSoundError && <p role="alert">{controller.customSoundError}</p>}
-      {children}
-      {controller.storageError && <p role="alert">Browser storage unavailable. Changes are kept for this session only.</p>}
+      {storageError && <p role="alert">Browser storage unavailable. Changes are kept for this session only.</p>}
       {controller.soundBlocked && <p role="alert">Sound is blocked. <button type="button" onClick={() => void controller.enableSound()}>Enable sound</button></p>}
       {controller.playSound && controller.volume === 0 && <p role="alert">{name} volume is 0. Alerts will be silent.</p>}
     </div>
+  </details>
 }

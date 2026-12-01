@@ -73,6 +73,13 @@ export function VolumeProfileSettingsDialog({ preferences, symbol, connected, br
           {[...(draft.splitTicks ? directionColors : []), ['bars', draft.splitTicks ? 'Neutral ticks' : 'Profile bars'] as const,
             ...nodeColors].map(([key, label]) => <label key={key}>{label}<input type="color" value={draft.colors[key]}
             onChange={event => patch({ colors: { ...draft.colors, [key]: event.target.value } })} /></label>)}
+        </fieldset><fieldset><legend>Range box</legend>
+          <label>Box color <input type="color" value={draft.rangeBox.color}
+            onChange={event => patch({ rangeBox: { ...draft.rangeBox, color: event.target.value } })} /></label>
+          <label>Fill opacity <span className="vp-range-opacity"><input type="range" min="0" max="100" step="1"
+            value={draft.rangeBox.opacity} aria-valuetext={`${draft.rangeBox.opacity}%`}
+            onChange={event => patch({ rangeBox: { ...draft.rangeBox, opacity: Number(event.target.value) } })} />
+            <output aria-hidden="true">{draft.rangeBox.opacity}%</output></span></label>
         </fieldset><fieldset><legend>Horizontal lines</legend>
           {(['POC', 'HVN', 'LVN'] as const).map(node => <label key={node}>Show {node} line<input type="checkbox" checked={draft.lines[node]}
             onChange={event => patch({ lines: { ...draft.lines, [node]: event.target.checked } })} /></label>)}

@@ -181,10 +181,13 @@ try {
   assert.deepEqual([movedPOC.count, movedPOC.up, movedPOC.down], [14, 6, 7], 'Moving windows add and remove directional ticks before grouping price levels')
 
   assert.equal(readVolumeProfilePreferences().splitTicks, false)
+  assert.deepEqual(readVolumeProfilePreferences().rangeBox, { color: '#5e80df', opacity: 8 })
   saveVolumeProfilePreferences({ ...defaultVolumeProfilePreferences, splitTicks: true,
+    rangeBox: { color: '#cc6677', opacity: 0 },
     colors: { ...defaultVolumeProfilePreferences.colors, up: '#112233', down: '#445566' } })
   const splitStyle = readVolumeProfilePreferences()
   assert.equal(splitStyle.splitTicks, true)
+  assert.deepEqual(splitStyle.rangeBox, { color: '#cc6677', opacity: 0 }, 'A fully transparent fill survives reload')
   const fills = [], noop = () => {}
   let renderer
   const overlay = createVolumeProfileOverlay({}, {

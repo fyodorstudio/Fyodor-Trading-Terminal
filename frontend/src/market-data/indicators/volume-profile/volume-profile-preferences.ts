@@ -3,6 +3,7 @@ import type { ProfileMode, ProfileSide } from './volume-profile'
 export type VolumeProfileStyle = {
   side: ProfileSide; splitTicks: boolean; colors: Record<'bars' | 'up' | 'down' | 'POC' | 'HVN' | 'LVN', string>
   lines: Record<'POC' | 'HVN' | 'LVN', boolean>
+  rangeBox: { color: string; opacity: number }
 }
 export type VolumeProfilePreferences = VolumeProfileStyle & {
   mode: ProfileMode; cutoffSide: ProfileSide; lookbackMinutes: number; anchorRatio: number
@@ -18,6 +19,7 @@ export const defaultVolumeProfilePreferences: VolumeProfilePreferences = {
   splitTicks: false,
   colors: { bars: '#5c82cc', up: '#089981', down: '#f23645', POC: '#d49b2d', HVN: '#25a596', LVN: '#8897a9' },
   lines: { POC: true, HVN: true, LVN: true },
+  rangeBox: { color: '#5e80df', opacity: 8 },
 }
 const storageKey = 'fyodor.indicators.volume-profile.v1'
 
@@ -25,10 +27,9 @@ export function readVolumeProfilePreferences(): VolumeProfilePreferences {
   const defaults = defaultVolumeProfilePreferences
   try {
     const saved = JSON.parse(window.localStorage.getItem(storageKey) ?? '{}')
-    const color = (key: keyof VolumeProfileStyle['colors']) => {
-      const value: unknown = saved?.colors?.[key]
-      return typeof value === 'string' && /^#[a-f\d]{6}$/i.test(value) ? value : defaults.colors[key]
-    }
+    const readColor = (value: unknown, fallback: string) => typeof value === 'string' && /^#[a-f\d]{6}$/i.test(value) ? value : fallback
+    const color = (key: keyof VolumeProfileStyle['colors']) => readColor(saved?.colors?.[key], defaults.colors[key])
+    const opacity = saved?.rangeBox?.opacity
     return {
       mode: saved?.mode === 'fixed' || saved?.mode === 'cutoff' ? saved.mode : defaults.mode,
       side: saved?.side === 'left' ? 'left' : defaults.side,
@@ -45,6 +46,10 @@ export function readVolumeProfilePreferences(): VolumeProfilePreferences {
       splitTicks: saved?.splitTicks === true,
       colors: { bars: color('bars'), up: color('up'), down: color('down'), POC: color('POC'), HVN: color('HVN'), LVN: color('LVN') },
       lines: { POC: saved?.lines?.POC !== false, HVN: saved?.lines?.HVN !== false, LVN: saved?.lines?.LVN !== false },
+      rangeBox: {
+        color: readColor(saved?.rangeBox?.color, defaults.rangeBox.color),
+        opacity: Number.isInteger(opacity) && opacity >= 0 && opacity <= 100 ? opacity : defaults.rangeBox.opacity,
+      },
     }
   } catch { return defaults }
 }

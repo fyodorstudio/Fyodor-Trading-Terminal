@@ -4,14 +4,15 @@ import { useDrawingViewport } from '../../chart-drawings/useDrawingViewport'
 import type { OhlcBar } from '../../contracts/OhlcBar'
 import { movingProfileWindow } from './volume-profile'
 import { cameraProfileWindow, profileLogicalAt, profileLogicalCoordinate } from './volume-profile-overlay'
-import type { VolumeProfilePreferences } from './volume-profile-preferences'
+import type { VolumeProfilePreferences, VolumeProfileStyle } from './volume-profile-preferences'
 
 type WindowSettings = Pick<VolumeProfilePreferences, 'lookbackMinutes' | 'anchorRatio'>
 type Edge = 'lookbackMinutes' | 'anchorRatio'
 
-export function VolumeProfileMovingRange({ chart, series, bars, step, settings, automatic, interactive, onChange }: {
+export function VolumeProfileMovingRange({ chart, series, bars, step, settings, rangeBox, automatic, interactive, onChange }: {
   chart: IChartApi; series: ISeriesApi<'Candlestick', Time>; bars: readonly OhlcBar[]; step: number
   settings: WindowSettings; automatic: boolean; interactive: boolean
+  rangeBox: VolumeProfileStyle['rangeBox']
   onChange: (changes: Partial<WindowSettings>) => void
 }) {
   const svg = useRef<SVGSVGElement>(null)
@@ -55,6 +56,7 @@ export function VolumeProfileMovingRange({ chart, series, bars, step, settings, 
     }}
     onPointerCancel={clear} onLostPointerCapture={clear}>
     {left !== null && right !== null && right > left && <rect className="volume-profile-moving-box"
+      fill={rangeBox.color} fillOpacity={rangeBox.opacity / 100} stroke={rangeBox.color} strokeOpacity={0.55}
       x={left} y={0} width={right - left} height={height} />}
     {interactive && ([['lookbackMinutes', left, 'Resize Volume Profile window'],
       ['anchorRatio', right, 'Set Volume Profile window position']] as const).map(([edge, x, name]) =>

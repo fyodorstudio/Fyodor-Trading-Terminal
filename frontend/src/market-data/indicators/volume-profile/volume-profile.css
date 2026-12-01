@@ -63,18 +63,20 @@
 .volume-profile-size-input::-webkit-outer-spin-button { appearance: none; margin: 0; }
 .volume-profile-side { display: inline-flex; align-items: center; gap: 4px; }
 .volume-profile-picker { position: absolute; z-index: 8; inset: 0 auto auto 0; pointer-events: auto; cursor: crosshair; touch-action: none; }
-.volume-profile-picker rect { fill: rgba(94, 128, 223, 0.17); stroke: rgba(94, 128, 223, 0.85); pointer-events: none; }
+.volume-profile-picker rect { pointer-events: none; }
 .volume-profile-cutoff { position: absolute; z-index: 8; inset: 0 auto auto 0; touch-action: none; }
 .volume-profile-cutoff:not(.volume-profile-picker) { pointer-events: none; }
 .volume-profile-cutoff-stroke { stroke: #6689df; stroke-width: 1.5; pointer-events: none; }
 .volume-profile-cutoff-handle { fill: transparent; pointer-events: auto; cursor: ew-resize; }
 .volume-profile-cutoff-handle:focus-visible { outline: none; fill: rgb(102 137 223 / 18%); }
-.volume-profile-moving-box { fill: rgb(94 128 223 / 8%); stroke: rgb(94 128 223 / 55%); pointer-events: none; }
+.volume-profile-moving-box { pointer-events: none; }
+.vp-range-opacity { display: flex; align-items: center; gap: 8px; }
+.vp-range-opacity input[type="range"] { width: 95px; padding: 0; accent-color: var(--accent); }
+.vp-range-opacity output { min-width: 29px; text-align: right; font-variant-numeric: tabular-nums; }
 .volume-profile-preload-actions { display: flex; flex-wrap: wrap; gap: 8px; }
 .volume-profile-preload-actions button:disabled { opacity: 0.55; cursor: default; }
 .vp-alert-dock { display: grid; gap: 10px; padding: 10px; font-size: 12px; }
-.vp-alert-dock h2 { margin: 0; font-size: 13px; font-weight: 650; }
-.vp-alert-dock .price-alert-controls { min-width: 0; padding: 0 0 8px; font-size: 11px; }
+.vp-alert-dock .price-alert-controls { padding-bottom: 8px; border-bottom: 1px solid var(--border); font-size: 11px; }
 .vp-alert-dock form { display: grid; gap: 6px; }
 .vp-alert-dock form label { display: flex; justify-content: space-between; gap: 4px; align-items: center; }
 .vp-alert-dock input[type="number"] { width: 64px; }

@@ -273,6 +273,7 @@ try {
   await command(() => api.enableSound())
   assert.equal(api.soundBlocked, false)
   await command(() => api.setSound(true, 5))
+  await click(host.querySelector('.alert-sound-settings summary'))
   const previewStarts = soundStarts
   await command(() => api.previewSound())
   assert.equal(soundStarts - previewStarts, 10)
