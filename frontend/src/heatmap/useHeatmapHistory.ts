@@ -2,7 +2,7 @@ import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { validHeatmapHistory, type HeatmapHistory } from './heatmap-model'
 import { mergeHeatmapHistory } from './heatmap-history'
 
-export function useHeatmapHistory(broker: string | null, generation: number, names: string, year: number, attempt: number, connected = true) {
+export function useHeatmapHistory(broker: string | null, generation: number, names: string, year: number, attempt: number, connected = true, visible = true) {
   const key = `${broker}:${generation}:${year}`
   const cache = useRef(new Map<string, HeatmapHistory>())
   const [state, setState] = useState<{ key: string; data: HeatmapHistory | null; error: string | null }>({ key: '', data: null, error: null })
@@ -11,7 +11,7 @@ export function useHeatmapHistory(broker: string | null, generation: number, nam
     setState(old => old.key === key ? old : { key, data: cache.current.get(key) ?? null, error: null })
   }, [key])
   useEffect(() => {
-    if (broker !== 'Pepperstone-Demo' || !names || !connected) return
+    if (broker !== 'Pepperstone-Demo' || !names || !connected || !visible) return
     let disposed = false, timer = 0, timeout = 0, controller: AbortController | undefined
     let force = retry.current !== attempt
     retry.current = attempt
@@ -48,7 +48,7 @@ export function useHeatmapHistory(broker: string | null, generation: number, nam
       timer = window.setTimeout(pollHeatmap, 20_000)
     } else void pollHeatmap()
     return () => { disposed = true; controller?.abort(); window.clearTimeout(timer); window.clearTimeout(timeout) }
-  }, [broker, generation, names, year, key, attempt, connected])
+  }, [broker, generation, names, year, key, attempt, connected, visible])
   const active = state.key === key ? state : null
   return { data: active?.data ?? null, error: !connected && broker ? 'Broker disconnected. Retained history may be stale.' : broker && broker !== 'Pepperstone-Demo'
     ? 'Heatmap history currently supports the connected Pepperstone-Demo source.' : active?.error ?? null }

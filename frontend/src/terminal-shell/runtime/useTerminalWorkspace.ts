@@ -4,7 +4,7 @@ import { readTimeDisplayPreference, saveTimeDisplayPreference, timeDisplayLabel,
 import { useInspector } from '../../inspector'
 import { nextEventIconMode, readEventIconMode, saveEventIconMode } from '../../appearance/event-icons-visibility'
 import { readDrawingToolbarVisible, saveDrawingToolbarVisible } from '../../market-data/chart-drawings/drawing-toolbar-visibility'
-import type { ChartDrawingPoint, ChartDrawingRecord } from '../../market-data/chart-drawings/chart-drawing-record'
+import type { ChartDrawingPoint } from '../../market-data/chart-drawings/chart-drawing-record'
 import type { DrawingTimeline } from '../../market-data/chart-drawings/drawing-coordinates'
 import { isPriceAlertTool, type DrawingToolId } from '../../market-data/chart-drawings/drawing-tool'
 import { useChartDrawings } from '../../market-data/chart-drawings/use-chart-drawings'
@@ -26,6 +26,7 @@ import { usePriceAlerts } from '../../price-alerts/usePriceAlerts'
 import { createTrendAlertScale, extendTrendAlertScale, type TrendAlertScale } from '../../price-alerts/trend-alert-scale'
 import { trendAlertPoints } from '../../price-alerts/trend-alert'
 import { readTrendCandles } from '../../price-alerts/useTrendAlertCandles'
+import { priceAlertDrawings } from '../../price-alerts/price-alert-drawings'
 import { alertDateForRelease, type AlertFocus } from '../../alert/model/alert-focus'
 import { useVolumePreferences } from '../../market-data/indicators/volume/useVolumePreferences'
 import { useRsiPreferences } from '../../market-data/indicators/rsi/useRsiPreferences'
@@ -78,7 +79,8 @@ export function useTerminalWorkspace() {
 
   const bridge = useBridgeConnection()
   const mt5Connected = bridge.connected
-  const marketData = useMt5MarketData(mt5Connected, bridge.generation, selectedSymbol, timeframe, bridge.brokerId, bridge.brokerOffsetSeconds, chartTabs)
+  const marketData = useMt5MarketData(mt5Connected, bridge.generation, selectedSymbol, timeframe, bridge.brokerId, bridge.brokerOffsetSeconds,
+    chartTabs, !marketWatch.collapsed && leftDockTab === 'market-watch')
   const activeSymbol = marketData.activeSymbol
   const bars = marketData.bars
   const brokerId = bridge.brokerId
@@ -103,6 +105,7 @@ export function useTerminalWorkspace() {
   }, [activeSymbol])
   const {
     drawings: savedDrawings,
+    drawingsBySymbol,
     pairDrawingCount,
     addDrawing,
     updateDrawingPoint: updateSavedPoint,
@@ -115,14 +118,8 @@ export function useTerminalWorkspace() {
 
   const [trendPreview, setTrendPreview] = useState<{ id: string; points: ChartDrawingPoint[]; scale?: TrendAlertScale } | null>(null)
   const pendingTrendEdit = useRef<AbortController | null>(null)
-  const trendDrawings = useMemo(() => priceAlerts.brokerAlerts.flatMap((alert): ChartDrawingRecord[] => {
-    if (alert.symbol !== activeSymbol || !alert.trend) return []
-    const text = [alert.name || 'Trend Price Alert', alert.label === 'supply' ? 'Supply' : alert.label === 'demand' ? 'Demand' : ''].filter(Boolean).join(' · ')
-    const preview = trendPreview?.id === alert.id && alert.status !== 'triggered' ? trendPreview : null
-    return [{ id: alert.id, tool: 'trend-price-alert', symbol: activeSymbol, timeframe: alert.trendScale?.timeframe ?? timeframe,
-      points: preview?.points ?? [...alert.trend], trendScale: preview?.scale ?? alert.trendScale,
-      createdAt: alert.createdAt, text, alertStatus: alert.status }]
-  }), [activeSymbol, priceAlerts.brokerAlerts, timeframe, trendPreview])
+  const trendDrawings = useMemo(() => priceAlertDrawings(priceAlerts.brokerAlerts, activeSymbol, timeframe, trendPreview),
+    [activeSymbol, priceAlerts.brokerAlerts, timeframe, trendPreview])
   const drawings = useMemo(() => trendDrawings.length ? [...savedDrawings, ...trendDrawings] : savedDrawings, [savedDrawings, trendDrawings])
   const { moveTrendAlert, setDraggingAlertId, deleteAlert } = priceAlerts
   const changeTrendDrag = useCallback((id: string | null) => {
@@ -405,8 +402,7 @@ export function useTerminalWorkspace() {
     currencyColors: inspector.preferences.currencyColors, timeDisplay, onSelectRelease: selectChartRelease,
     onClearInspection: !activeDrawingTool && inspector.selectedRelease ? clearChartInspection : undefined,
     bars, timeframe,
-    symbol: activeSymbol, inspectorIconsVisible, priceAlerts: priceAlerts.brokerAlerts, selectedAlertId: priceAlerts.selectedAlertId,
-    onAlertPriceChange: priceAlerts.moveAlert, onAlertDragChange: priceAlerts.setDraggingAlertId, onDeleteAlert: priceAlerts.deleteAlert })
+    inspectorIconsVisible })
   const sourceState: 'error' | 'live' | 'waiting' = !bridge.reachable || marketData.marketWatchStatus === 'unavailable'
     ? 'error'
     : mt5Connected && marketData.marketWatchStatus === 'live'
@@ -422,7 +418,7 @@ export function useTerminalWorkspace() {
   return { ...marketStructureState, ...atrState, ...volumeState, ...rsiState, ...macroState, timeframe, chartTabs, focusChart, addChart, closeChart, selectChartLayout,
     theme, chartAppearance, timeDisplay, activeDrawingTool, selectedDrawingId, setSelectedDrawingId,
     drawingToolbarVisible, eventIconMode, cycleEventIcons, bottomDockWindow, dockSize, settingsOpen, setSettingsOpen, marketWatch, appendActivity,
-    bridge, marketData, activeSymbol, bars, brokerId, inspector, quote, drawings, pairDrawingCount, updateDrawingPoint,
+    bridge, marketData, activeSymbol, bars, brokerId, inspector, quote, drawings, drawingsBySymbol, pairDrawingCount, updateDrawingPoint,
     updateDrawingPoints, updateDrawingText, updatePositionWidth, handleDeleteDrawing, changeTrendDrag, selectSymbol, selectTimeframe,
     recordChartData, changeTheme, changeChartAppearance, changeTimeDisplay, createDrawing, chooseDrawingTool,
     selectCrosshair, deletePairDrawings, toggleBottomDock, exitDrawingMode, toggleDrawingToolbar,

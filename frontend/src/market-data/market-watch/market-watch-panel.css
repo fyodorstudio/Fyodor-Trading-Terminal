@@ -196,7 +196,11 @@
 
 .market-watch-row:hover { background: var(--surface-hover); }
 
-.market-watch-row-container { position: relative; }
+.market-watch-row-container {
+  position: relative;
+  content-visibility: auto;
+  contain-intrinsic-block-size: auto 50px;
+}
 .market-watch-favourite {
   position: absolute;
   left: 5px;

@@ -42,7 +42,12 @@ def index_price(prices, reference):
 
 
 def synchronized_prices(legs, reference):
-    common = set.intersection(*(set(leg) for leg in legs))
+    # Start with the shortest leg and intersect against its peers' dictionaries
+    # without building a full timestamp set for every constituent.
+    first, *rest = sorted(legs, key=len)
+    common = set(first)
+    for leg in rest:
+        common.intersection_update(leg)
     for at in sorted(common):
         observations = [leg[at] for leg in legs]
         if not all(isfinite(value) and value > 0 for prices in observations for value in prices):

@@ -1,4 +1,4 @@
-import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react'
+import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ComponentProps, type ReactNode } from 'react'
 import { useDisplayClock } from '../../appearance/time-display/useDisplayClock'
 import {
   CandlestickSeries,
@@ -47,6 +47,7 @@ import type { MacroMetric } from '../indicators/macro/macro-preferences'
 import { PricePaneOverlays } from './PricePaneOverlays'
 import { ChartReplayAnchor, type ReplayAnchorSelection } from './ChartReplayAnchor'
 import { chartDataTrace } from './chart-data-trace'
+import { PriceAlertLines } from '../../price-alerts/PriceAlertLines'
 import './market-candlestick-chart.css'
 
 export type ChartViewportMemory = { saved?: {
@@ -93,6 +94,8 @@ type MarketCandlestickChartProps = {
   refocusRequest?: number
   activeDrawingTool: DrawingToolId | null
   drawings: ChartDrawingRecord[]
+  readOnlyDrawings?: boolean
+  priceAlertLines?: Omit<ComponentProps<typeof PriceAlertLines>, 'chartApi' | 'seriesApi' | 'symbol'>
   selectedDrawingId: string | null
   onSelectDrawing: (drawingId: string | null) => void
   onDrawingDragChange?: (drawingId: string | null) => void
@@ -154,6 +157,8 @@ function MarketCandlestickChartComponent({
   refocusRequest = 0,
   activeDrawingTool,
   drawings,
+  readOnlyDrawings,
+  priceAlertLines,
   selectedDrawingId,
   onSelectDrawing,
   onDrawingDragChange,
@@ -247,6 +252,7 @@ function MarketCandlestickChartComponent({
     const scale = chartRef.current?.timeScale()
     if (!scale) return
     requestedLogicalRangeRef.current = range
+    futureTimelineRef.current?.ensureAhead(range.to - (prevBarsRef.current.length - 1))
     const width = scale.width?.() || containerRef.current?.clientWidth || 0
     if (width > 0) {
       // Dense intraday views must not hit the native minimum pixel spacing.
@@ -302,7 +308,7 @@ function MarketCandlestickChartComponent({
     const paneResize = createChartPaneResize(chart, series)
     paneResizeRef.current = paneResize
     priceSpaceRef.current = priceSpace
-    futureTimelineRef.current = createFutureTimeline(timeSeries)
+    futureTimelineRef.current = createFutureTimeline(timeSeries, 2048)
 
     chartRef.current = chart
     seriesRef.current = priceSpace.overlaySeries
@@ -336,6 +342,8 @@ function MarketCandlestickChartComponent({
     // Capture Shift before the library's time-axis wheel listener.
     container.addEventListener('wheel', handleWheel, { capture: true, passive: false })
 
+    let futureFrame = 0
+    const futureSlots = (range: { from: number; to: number }) => range.to - (prevBarsRef.current.length - 1) + Math.max(64, (range.to - range.from) / 2)
     const handleLogicalRangeChange = (range: { from: number; to: number } | null) => {
       const requested = requestedLogicalRangeRef.current
       if (requested) {
@@ -347,11 +355,26 @@ function MarketCandlestickChartComponent({
         return
       }
       updateAxisYear(range)
-      if (range && !applyingDataRef.current && historyPagingArmedRef.current) rememberUserRange(range)
+      if (range && !applyingDataRef.current && historyPagingArmedRef.current) {
+        rememberUserRange(range)
+        if (!futureFrame && futureTimelineRef.current?.needsMore(futureSlots(range))) {
+          futureFrame = window.requestAnimationFrame(() => {
+            futureFrame = 0
+            const current = readLogicalRange()
+            if (!current || !futureTimelineRef.current?.needsMore(futureSlots(current))) return
+            applyingDataRef.current = true
+            try {
+              futureTimelineRef.current.ensureAhead(futureSlots(current))
+              setLogicalRange(current)
+            } finally { applyingDataRef.current = false }
+          })
+        }
+      }
     }
     chart.timeScale().subscribeVisibleLogicalRangeChange(handleLogicalRangeChange)
 
     return () => {
+      if (futureFrame) window.cancelAnimationFrame(futureFrame)
       const last = prevBarsRef.current.at(-1)?.time
       const key = fittedKeyRef.current
       if (viewportMemory && key && last !== undefined && lastReplaySeek.current === null) {
@@ -392,7 +415,7 @@ function MarketCandlestickChartComponent({
       setSeriesApi(null)
       chart.remove()
     }
-  }, [rememberUserRange, updateAxisYear, readLogicalRange, viewportMemory])
+  }, [rememberUserRange, updateAxisYear, readLogicalRange, setLogicalRange, viewportMemory])
 
   useEffect(() => {
     if (!chartApi || !seriesApi || !onSessionCursor) return
@@ -527,6 +550,7 @@ function MarketCandlestickChartComponent({
       if (prices) scale.setVisibleRange(prices)
     }
     const isNewKey = fittedKeyRef.current !== fitContentKey
+    const priceDataChanged = isNewKey || bars !== prevBars || Boolean(dailyCloseSeriesRef.current) !== hasDailyCloseHistory
     if (isNewKey) paneResizeRef.current?.cancel()
     // Ignore programmatic range notifications during replacement/restoration.
     applyingDataRef.current = true
@@ -536,7 +560,7 @@ function MarketCandlestickChartComponent({
           color: '#788aa5', lineWidth: 2, lastValueVisible: false, priceLineVisible: false,
         })
         dailyCloseSeriesRef.current.applyOptions({ priceFormat: { type: 'price', precision, minMove: 10 ** -precision } })
-        dailyCloseSeriesRef.current.setData(bars.map((bar, index) => bar.closeOnly || bars[index - 1]?.closeOnly
+        if (priceDataChanged) dailyCloseSeriesRef.current.setData(bars.map((bar, index) => bar.closeOnly || bars[index - 1]?.closeOnly
           ? { time: bar.time, value: bar.close } : { time: bar.time }))
       } else if (dailyCloseSeriesRef.current) {
         chart.removeSeries(dailyCloseSeriesRef.current)
@@ -556,7 +580,7 @@ function MarketCandlestickChartComponent({
         return
       }
       let replaced = false
-      const priceData = hasDailyCloseHistory ? bars.map(bar => bar.closeOnly ? { time: bar.time } : bar) : bars
+      const priceData = priceDataChanged && hasDailyCloseHistory ? bars.map(bar => bar.closeOnly ? { time: bar.time } : bar) : bars
       if (isNewKey) {
         macroPaneRef.current?.clearData()
         volumePaneRef.current?.clearData()
@@ -568,16 +592,19 @@ function MarketCandlestickChartComponent({
         series.setData(priceData)
         chart.priceScale('right').applyOptions({ autoScale: true })
         onDataApplied(bars.length)
-      } else if (prevBars.length && bars[0]?.time === prevBars[0]?.time &&
+      } else if (priceDataChanged && prevBars.length && bars[0]?.time === prevBars[0]?.time &&
         (bars.length === prevBars.length || bars.length === prevBars.length + 1) &&
         (changedRecentBarStart(bars, prevBars) ?? -1) >= bars.length - 1) {
         series.update(priceData[priceData.length - 1])
-      } else {
+      } else if (priceDataChanged) {
         replaced = true
         series.setData(priceData)
       }
       priceSpaceRef.current?.sync(bars, isNewKey, precision)
       const futureReplaced = futureTimelineRef.current?.sync(bars, step, isNewKey, replaced)
+      fittedKeyRef.current = fitContentKey
+      prevBarsRef.current = bars
+      previousStepRef.current = step
       if (isNewKey) {
         const last = bars.at(-1)!
         const saved = restoreViewport.current
@@ -607,9 +634,6 @@ function MarketCandlestickChartComponent({
         chart.priceScale('right').applyOptions({ autoScale: true })
         setLogicalRange({ from: to - span, to })
       }
-      fittedKeyRef.current = fitContentKey
-      prevBarsRef.current = bars
-      previousStepRef.current = step
       const window = dateWindowRef.current
       if (replaySeeked && !replayRefocused && previousRange) setLogicalRange(previousRange)
       else if (window && (replaced || futureReplaced || pendingWindowRef.current)) {
@@ -776,7 +800,7 @@ function MarketCandlestickChartComponent({
     const range = readLogicalRange()
     const last = bars.at(-1)
     if (!range || !last) return
-    const horizon = futureTimelineRef.current?.endTime() ?? last.time
+    const horizon = futureTimelineRef.current?.limitTime() ?? last.time
     const lastSlot = bars.length - 1 + (horizon - last.time) / previousStepRef.current
     // Match the native scroll bounds, which keep two timeline slots in view.
     const minRight = Math.min(range.to, 1)
@@ -925,6 +949,8 @@ function MarketCandlestickChartComponent({
         legend={tickDeltaEnabled ? tickLegend : null} labelDisplay={tickLabelDisplay} key={tickKey} />}
       {chartApi && seriesApi && <PricePaneOverlays chartApi={chartApi} seriesApi={seriesApi} constrained={Boolean(atr?.enabled || rsi?.enabled || volume?.enabled || tickDeltaEnabled || macroEnabled)}>
       {replayAnchor && <ChartReplayAnchor {...replayAnchor} chart={chartApi} series={seriesApi} bars={bars} />}
+      {priceAlertLines && symbol && <PriceAlertLines key={`${clock.brokerId}:${fitContentKey}`} {...priceAlertLines}
+        chartApi={chartApi} seriesApi={seriesApi} symbol={symbol} />}
       {renderChartOverlay?.(chartApi, seriesApi)}
       {volumeProfile && volumeProfileToolbar && <VolumeProfileOverlay {...volumeProfile} chart={chartApi} series={seriesApi} toolbar={volumeProfileToolbar}
         bars={volumeProfile.preferences.mode === 'visible' ? bars : candles} step={timeframeToSeconds(timeframe)} />}
@@ -935,6 +961,7 @@ function MarketCandlestickChartComponent({
           seriesApi={seriesApi}
           activeTool={activeDrawingTool}
           drawings={drawings}
+          readOnly={readOnlyDrawings}
           bars={bars}
           selectedDrawingId={selectedDrawingId}
           timeframe={timeframe}

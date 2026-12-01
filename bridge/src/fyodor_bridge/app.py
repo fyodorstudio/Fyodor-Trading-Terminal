@@ -119,8 +119,9 @@ def get_ohlc(
     count: int = Query(default=800, ge=2, le=5000),
     before: int | None = Query(default=None, ge=1, le=253402300799),
     trend_alert: bool = False,
+    focused: bool = True,
 ) -> dict[str, object]:
-    return _read_ohlc(symbol, timeframe, start_pos, count, before, trend_alert=trend_alert)
+    return _read_ohlc(symbol, timeframe, start_pos, count, before, trend_alert=trend_alert, focused=focused)
 
 
 @app.get("/api/v1/chart/candles")
@@ -131,8 +132,9 @@ def get_pinned_chart_candles(
     start_pos: int = Query(default=0, ge=0, le=10_000_000),
     count: int = Query(default=800, ge=2, le=5000),
     before: int | None = Query(default=None, ge=1, le=253402300799),
+    focused: bool = False,
 ) -> dict[str, object]:
-    return _read_ohlc(symbol, timeframe, start_pos, count, before, pane=pane)
+    return _read_ohlc(symbol, timeframe, start_pos, count, before, pane=pane, focused=focused)
 
 
 @app.get("/api/v1/profile/candles")
@@ -149,10 +151,11 @@ def _read_ohlc(
     trend_alert: bool = False,
     background: bool = False,
     pane: int | None = None,
+    focused: bool = True,
 ) -> dict[str, object]:
     if timeframe not in TIMEFRAME_NAMES:
         raise HTTPException(status_code=422, detail={"code": "invalid-timeframe", "message": timeframe})
-    component = "ohlc_background" if background else "ohlc_pinned" if pane is not None else "ohlc"
+    component = "ohlc_background" if background else "ohlc" if focused else "ohlc_pinned"
     operation_name = f"Reading {symbol} {timeframe}"
     token = heartbeat.begin(component, operation_name)
     started = perf_counter()
@@ -162,9 +165,11 @@ def _read_ohlc(
     elif background:
         category, priority = "ohlc-background", 9
     elif pane is not None:
-        category, priority = (f"ohlc-pane-history:{pane}", 9) if older else (f"ohlc-pane-live:{pane}", 7)
+        category = f"ohlc-pane-{'history' if older else 'live'}:{pane}"
+        priority = (8 if older else 1) if focused else (9 if older else 7)
     else:
-        category, priority = ("ohlc-history", 8) if older else ("ohlc-live", 1)
+        category = "ohlc-history" if older else "ohlc-live"
+        priority = (8 if older else 1) if focused else (9 if older else 7)
     try:
         page = mt5_worker.submit(
             category,

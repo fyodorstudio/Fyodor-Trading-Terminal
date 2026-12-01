@@ -4,12 +4,20 @@ import type { ChartDrawingPoint, ChartDrawingRecord } from './chart-drawing-reco
 import { readChartDrawings, saveChartDrawings } from './chart-drawing-storage'
 import { isSupplyDemandTool, type DrawingToolId } from './drawing-tool'
 
+const noDrawings: ChartDrawingRecord[] = []
+
 export function useChartDrawings(symbol: string, timeframe: ChartTimeframe) {
   const [allDrawings, setAllDrawings] = useState<ChartDrawingRecord[]>(readChartDrawings)
-  const drawings = useMemo(
-    () => allDrawings.filter((drawing) => drawing.symbol === symbol),
-    [allDrawings, symbol],
-  )
+  const drawingsBySymbol = useMemo(() => {
+    const groups = new Map<string, ChartDrawingRecord[]>()
+    for (const drawing of allDrawings) {
+      const group = groups.get(drawing.symbol)
+      if (group) group.push(drawing)
+      else groups.set(drawing.symbol, [drawing])
+    }
+    return groups
+  }, [allDrawings])
+  const drawings = drawingsBySymbol.get(symbol) ?? noDrawings
 
   const addDrawing = useCallback(
     (tool: DrawingToolId, points: ChartDrawingPoint[]) => {
@@ -111,6 +119,7 @@ export function useChartDrawings(symbol: string, timeframe: ChartTimeframe) {
 
   return {
     drawings,
+    drawingsBySymbol,
     pairDrawingCount: drawings.length,
     addDrawing,
     updateDrawingPoint,

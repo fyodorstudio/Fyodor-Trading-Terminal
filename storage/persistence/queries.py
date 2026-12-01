@@ -3,7 +3,7 @@ from __future__ import annotations
 import json
 from ..calendar_clock import PROFILES, project
 from ..currencies import CURRENCIES
-from ..current_calendar import current_events, occurrence_key
+from ..current_calendar import current_events, occurrence_key, reading_rank
 from .support import canonical, DAY, HISTORY_START, missing_intervals
 
 
@@ -37,21 +37,36 @@ class StoreQueries:
             return [dict(row) for row in self.db.execute("SELECT * FROM sources WHERE instance_id IS NOT NULL")]
 
     def current_values(self, source_id, value_ids):
+        return self.current_value_groups(source_id, [value_ids])[0][1]
+
+    def current_value_groups(self, source_id, groups):
         with self.lock:
-            selected = self.values(source_id, value_ids)
-            candidates = {}
-            for day in {event['server_time_seconds'] // DAY for event in selected}:
-                rows = self.db.execute('''SELECT e.* FROM calendar_readings e
-                    WHERE e.source_id=? AND e.server_time>=? AND e.server_time<? AND e.displayed''',
-                    (source_id, (day - 1) * DAY, (day + 2) * DAY)).fetchall()
-                for event in self.event_rows(rows):
-                    candidates[event['value_id']] = event
-            current = {occurrence_key(event): event for event in current_events(candidates.values())}
-            result = {}
-            for event in selected:
-                replacement = current.get(occurrence_key(event), event)
-                result[replacement['value_id']] = replacement
-            return list(result.values())
+            selected = {event['value_id']: event for event in self.values(source_id, [identity for group in groups for identity in group])}
+            days = {}
+
+            def current_day(day):
+                if day not in days:
+                    rows = self.db.execute('''SELECT e.* FROM calendar_readings e
+                        WHERE e.source_id=? AND e.server_time>=? AND e.server_time<? AND e.displayed''',
+                        (source_id, day * DAY, (day + 1) * DAY)).fetchall()
+                    days[day] = {occurrence_key(event): event for event in current_events(self.event_rows(rows))}
+                return days[day]
+
+            results = []
+            for group in groups:
+                originals = sorted((selected[identity] for identity in dict.fromkeys(group) if identity in selected),
+                                   key=lambda event: (event['server_time_seconds'], event['value_id']))
+                # Use the original three-day search around each selected date,
+                # decoding any shared day's rows only once for the batch.
+                candidate_days = {event['server_time_seconds'] // DAY + offset for event in originals for offset in (-1, 0, 1)}
+                candidates = [current_day(day) for day in candidate_days]
+                result = {}
+                for event in originals:
+                    key = occurrence_key(event)
+                    replacement = max((values[key] for values in candidates if key in values), key=reading_rank, default=event)
+                    result[replacement['value_id']] = replacement
+                results.append((len(originals) == len(group), list(result.values())))
+            return results
 
     def status(self):
         with self.lock:
@@ -63,8 +78,10 @@ class StoreQueries:
                 source["events"] = self.db.execute("SELECT count(*) FROM events WHERE source_id=?", (row["id"],)).fetchone()[0]
                 source["completed_batches"] = self.db.execute("SELECT count(*) FROM jobs WHERE source_id=? AND state='complete'", (row["id"],)).fetchone()[0]
                 end = ((row["server_now"] // DAY) + 1 + 60) * DAY
-                source["coverage"] = {currency: {"covered": self._covered(row["id"], currency, row["server_now"]),
-                    "missing": missing_intervals(HISTORY_START, end, self._covered(row["id"], currency, row["server_now"]))} for currency in CURRENCIES}
+                source["coverage"] = {}
+                for currency in CURRENCIES:
+                    covered = self._covered(row["id"], currency, row["server_now"])
+                    source["coverage"][currency] = {"covered": covered, "missing": missing_intervals(HISTORY_START, end, covered)}
                 sources.append(source)
             jobs = [dict(row) for row in self.db.execute("SELECT id,source_id,currency,start,end,state,attempts,error_code FROM jobs WHERE state!='complete'")]
             return {"service_version": "1.1.0", "schema_version": 2, "timestamp_convention": "trade_server_time",

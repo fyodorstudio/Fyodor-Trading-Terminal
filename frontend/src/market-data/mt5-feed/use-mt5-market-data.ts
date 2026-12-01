@@ -109,9 +109,9 @@ function mergeBars(older: OhlcBar[], current: OhlcBar[]) {
 }
 
 function useMarketWatchFeed(connected: boolean, sourceGeneration: number, selectedSymbol: string, brokerId: string | null,
-  brokerOffsetSeconds: number): MarketWatchFeed {
+  brokerOffsetSeconds: number, enrichCatalog: boolean): MarketWatchFeed {
   const { appendActivity } = useActivityActions()
-  const { symbols, updateQuotes } = useDailyMarketQuotes(connected, sourceGeneration, brokerId, selectedSymbol)
+  const { symbols, updateQuotes } = useDailyMarketQuotes(connected, sourceGeneration, brokerId, selectedSymbol, enrichCatalog)
   const [marketWatchStatus, setMarketWatchStatus] = useState<FeedStatus>('waiting')
   const [marketWatchError, setMarketWatchError] = useState<string | null>(null)
   const [marketGeneration, setMarketGeneration] = useState<number | null>(null)
@@ -234,6 +234,7 @@ function useTabCandleFeed(connected: boolean, sourceGeneration: number, symbols:
       lastFullFetchAtRef.current = 0
     }
     const page = paging.current
+    const priority = () => focusedRef.current === (pane === 1) ? '' : `&focused=${focusedRef.current}`
 
     const loadOlder = async () => {
       if (disposed || olderLoading || !page.hasOlder || chartDataKeyRef.current !== requestedChartKey) return
@@ -244,7 +245,7 @@ function useTabCandleFeed(connected: boolean, sourceGeneration: number, symbols:
       const pagination = synthetic ? `before=${page.nextBefore}&count=800` : `start_pos=${requestedStart}&count=5000`
       try {
         const response = await bridgeRequest<OhlcResponse>(
-          `${endpoint}?symbol=${encodeURIComponent(activeSymbol)}&timeframe=${timeframe}${paneParam}&${pagination}`,
+          `${endpoint}?symbol=${encodeURIComponent(activeSymbol)}&timeframe=${timeframe}${paneParam}&${pagination}${priority()}`,
           olderController.signal,
         )
         if (disposed || chartDataKeyRef.current !== requestedChartKey) return
@@ -296,7 +297,7 @@ function useTabCandleFeed(connected: boolean, sourceGeneration: number, symbols:
       const requestedBarCount = firstLoad ? 800 : reconciliation ? 800 : 3
       try {
         const response = await bridgeRequest<OhlcResponse>(
-          `${endpoint}?symbol=${encodeURIComponent(activeSymbol)}&timeframe=${timeframe}${paneParam}&start_pos=0&count=${requestedBarCount}`,
+          `${endpoint}?symbol=${encodeURIComponent(activeSymbol)}&timeframe=${timeframe}${paneParam}&start_pos=0&count=${requestedBarCount}${priority()}`,
           controller.signal,
         )
         if (disposed || response.symbol !== activeSymbol || response.timeframe !== timeframe || response.start_pos !== 0
@@ -346,7 +347,7 @@ function useTabCandleFeed(connected: boolean, sourceGeneration: number, symbols:
       if (olderLoading) setHistoryState(current => current.key === requestedChartKey && current.loading ? { ...current, loading: false } : current)
       if (timer) window.clearTimeout(timer)
     }
-  }, [activeSymbol, appendActivity, connected, visible, requestedChartKey, sourceGeneration, synthetic, timeframe, endpoint, paneParam])
+  }, [activeSymbol, appendActivity, connected, visible, requestedChartKey, sourceGeneration, synthetic, timeframe, endpoint, paneParam, pane])
 
   const chartIsCurrent = connected && chartDataKey === requestedChartKey
   const chartFailureIsCurrent = chartAttemptKey === requestedChartKey && chartStatus === 'unavailable'
@@ -370,8 +371,9 @@ export function useMt5MarketData(
   brokerId: string | null = null,
   brokerOffsetSeconds = 0,
   chartTabs?: ChartTabsState,
+  enrichCatalog = true,
 ): Mt5MarketData {
-  const marketWatch = useMarketWatchFeed(connected, sourceGeneration, selectedSymbol, brokerId, brokerOffsetSeconds)
+  const marketWatch = useMarketWatchFeed(connected, sourceGeneration, selectedSymbol, brokerId, brokerOffsetSeconds, enrichCatalog)
   const visible = chartTabs?.panes.slice(0, chartTabs.layout) ?? [1]
   const focused = chartTabs?.focused ?? 1
   const first = chartTabs ? chartTabs.tabs.find(tab => tab.id === 1) : { id: 1 as const, symbol: selectedSymbol, timeframe }

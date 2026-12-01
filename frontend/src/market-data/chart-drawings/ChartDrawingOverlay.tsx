@@ -5,12 +5,13 @@ import { useDrawingInteraction } from './interaction/useDrawingInteraction'
 import { InlineTextEditor } from './interaction/InlineTextEditor'
 import './chart-drawing-overlay.css'
 
-export function ChartDrawingOverlay(props: ChartDrawingOverlayProps) {
+export function ChartDrawingOverlay({ readOnly, ...props }: ChartDrawingOverlayProps & { readOnly?: boolean }) {
   const { activeTool, cancelInteraction, clipId, continueInteraction, crosshair, draft, draftDrawing, drawings, editingTextId, finishInteraction, handleContextMenu, onDeleteDrawing, onDeleteSelectedDrawing, onSelectDrawing, onUpdateDrawingText, overlayRef, precision, selectedDrawingId, setEditingTextId, startHandleEdit, startInteraction, toScreenPoints, toTrendPath, viewport } = useDrawingInteraction(props)
   return (
     <svg
       ref={overlayRef}
       className={`chart-drawing-overlay${activeTool ? ' drawing-active' : ''}`}
+      data-readonly={readOnly || undefined}
       onPointerDown={startInteraction}
       onPointerEnter={crosshair.move}
       onPointerMove={event => { crosshair.move(event); continueInteraction(event) }}
@@ -77,7 +78,7 @@ export function ChartDrawingOverlay(props: ChartDrawingOverlayProps) {
         )
       })}
       {(() => {
-        if (!editingTextId) return null
+        if (readOnly || !editingTextId) return null
         const drawing = drawings.find((d) => d.id === editingTextId)
         if (!drawing || drawing.tool !== 'text') return null
         const screenPoints = toScreenPoints(drawing)
@@ -105,7 +106,7 @@ export function ChartDrawingOverlay(props: ChartDrawingOverlayProps) {
           </foreignObject>
         )
       })()}
-      {draftDrawing && (
+      {!readOnly && draftDrawing && (
         <g className="drawing-draft">
           <ChartDrawingShape drawing={draftDrawing} points={toScreenPoints(draftDrawing)} width={viewport.width} height={viewport.height} precision={precision} />
           {activeTool === 'path' && draft.length > 0 && (() => {

@@ -32,8 +32,8 @@ try {
   const { useDailyMarketQuotes, pepperstoneDay } = await server.ssrLoadModule('./src/market-data/mt5-feed/use-daily-market-quotes.ts')
   const { ChartWorkspaceHeader } = await server.ssrLoadModule('./src/terminal-shell/ChartWorkspaceHeader.tsx')
   const { forexSessions } = await server.ssrLoadModule('./src/market-data/market-watch/forex-sessions.ts')
-  function Probe({ generation = 1, connected = true, selected = 'EURUSD' }) {
-    const data = useDailyMarketQuotes(connected, generation, 'Pepperstone-Demo', selected)
+  function Probe({ generation = 1, connected = true, selected = 'EURUSD', enrichCatalog = true }) {
+    const data = useDailyMarketQuotes(connected, generation, 'Pepperstone-Demo', selected, enrichCatalog)
     React.useEffect(() => { latest = data })
     renderCount++
     return React.createElement(ChartWorkspaceHeader, { symbol: selected,
@@ -94,6 +94,12 @@ try {
   now += 86400000
   await update(raw)
   assert.equal(latest.symbols[0].dailyChange, null, 'Broker midnight invalidates the previous anchor immediately')
+  await render({ generation: 2, selected: 'USDIDR', enrichCatalog: false })
+  assert.deepEqual((await reply({ generation: 2 })).body.symbols, ['USDIDR'], 'Hidden Market Watch enriches only the focused instrument')
+  assert.deepEqual(latest.symbols.map(quote => quote.symbol), raw.map(quote => quote.symbol), 'Cross-symbol alerts keep the full quote catalog')
+  assert.ok(latest.symbols.find(quote => quote.symbol === 'USDIDR').dailyChange > 0, 'The chart header keeps the selected daily move')
+  await render({ generation: 2, selected: 'USDIDR' })
+  assert.deepEqual((await reply({ generation: 2 })).body.symbols, raw.map(quote => quote.symbol), 'Opening Market Watch restores full daily enrichment')
   await render({ connected: false, generation: 2 })
   assert.deepEqual(latest.symbols, [])
   assert.equal(timers.size, 0, 'Disconnect aborts daily requests and clears their timers')

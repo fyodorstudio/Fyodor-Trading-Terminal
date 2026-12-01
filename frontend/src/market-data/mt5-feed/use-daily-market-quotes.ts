@@ -10,7 +10,7 @@ export function pepperstoneDay(now: number) {
 }
 
 const noQuotes: SymbolQuote[] = []
-export function useDailyMarketQuotes(connected: boolean, generation: number, brokerId: string | null, selectedSymbol: string) {
+export function useDailyMarketQuotes(connected: boolean, generation: number, brokerId: string | null, selectedSymbol: string, enrichCatalog = true) {
   const key = `${brokerId}:${generation}`
   const cache = useRef<{ key: string; publishedKey: string; day: number | null; raw: SymbolQuote[]; quotes: SymbolQuote[];
     snapshot: DailySnapshot | null; rangeChecks: Map<string, number> }>(
@@ -47,8 +47,8 @@ export function useDailyMarketQuotes(connected: boolean, generation: number, bro
   const updateQuotes = useCallback((raw: SymbolQuote[]) => publish(raw), [publish])
   const symbols = connected && result.key === key ? result.quotes : noQuotes
   const brokerNames = symbols.filter(quote => !quote.synthetic).map(quote => quote.symbol)
-  const names = brokerNames.join('\0')
   const selected = brokerNames.includes(selectedSymbol) ? selectedSymbol : brokerNames[0] ?? ''
+  const names = enrichCatalog ? brokerNames.join('\0') : selected
   useEffect(() => {
     if (!connected || brokerId !== 'Pepperstone-Demo' || !names) return
     let disposed = false, timer: number | undefined

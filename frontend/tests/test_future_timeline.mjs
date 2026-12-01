@@ -161,6 +161,23 @@ try {
   paint()
   assert.equal(price.data().length, 40001)
   assert.equal(scale.timeToIndex(newBar.time + horizon), 40000 + 129600)
+
+  future.clear()
+  price.setData([candle(at - 60), candle(at)])
+  const onDemand = createFutureTimeline(timeSeries, 2048)
+  const onDemandStart = performance.now()
+  onDemand.sync([candle(at - 60), candle(at)], 60)
+  const onDemandInitialMs = performance.now() - onDemandStart
+  assert.equal(onDemand.endTime(), at + 2048 * 60, 'M1 allocates only the initial future slots')
+  assert.equal(scale.timeToIndex(at + horizon), null)
+  assert.equal(onDemand.ensureAhead(2880), true)
+  assert.equal(scale.timeToIndex(futureTime), 2881)
+  assert.equal(onDemand.ensureAhead(2880), false, 'Panning in the loaded region reuses its axis')
+  assert.equal(onDemand.ensureAhead(200000), true)
+  assert.equal(onDemand.limitTime(), onDemand.endTime(), 'Extension stops at the original calendar horizon')
+  assert.equal(scale.timeToIndex(at + horizon), 129601)
+  assert.equal(price.data().length, 2)
+  console.log(`✓ M1 future axis on demand: 2048 initial slots in ${onDemandInitialMs.toFixed(1)}ms, with exact native coordinates through day 90`)
   console.log(`✓ Real chart future ticks/crosshair, 90-day horizon on seven timeframes, cached M1 work, prices, icons/drawings, corrections/session gaps; M1 setup/new candle ${initialMs.toFixed(1)}/${advanceMs.toFixed(1)}ms; with 40,000 candles ${largeInitialMs.toFixed(1)}/${largeAdvanceMs.toFixed(1)}ms (price ${priceAdvanceMs.toFixed(1)}ms, horizon reuse ${syncMs.toFixed(1)}ms; no-op canvas)`)
 } finally {
   chart?.remove(); await server.close(); await dom.happyDOM.close()

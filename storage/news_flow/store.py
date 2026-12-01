@@ -129,6 +129,11 @@ class NewsStore:
         with self.database() as db:
             return [dict(row) for row in db.execute('SELECT * FROM sources ORDER BY rowid')]
 
+    def source(self, identity):
+        with self.database() as db:
+            row = db.execute('SELECT * FROM sources WHERE id=?', (identity,)).fetchone()
+            return dict(row) if row is not None else None
+
     def save_source(self, name, url, identity=None, poll_seconds=None, collect_enabled=None):
         with self.database() as db:
             if identity is None:

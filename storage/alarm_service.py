@@ -1,6 +1,7 @@
 """Independent loopback alarm worker, reusing the installed bridge Python runtime."""
 import asyncio
 from contextlib import asynccontextmanager
+from copy import deepcopy
 import json
 import os
 from pathlib import Path
@@ -11,7 +12,7 @@ import uuid
 from fastapi import FastAPI, HTTPException, Request
 
 from .alarms import AlarmEngine
-from .alert_subscriptions import calendar_subscription, load_selected_schedule
+from .alert_subscriptions import calendar_subscription, SelectedSchedule
 from .calendar_store import CalendarStore
 from .data_lock import data_lock
 from .alarm_audio import audio_path
@@ -75,19 +76,28 @@ def create_alarm_app(directory=ALARM_DIRECTORY, loader=None, notify=None, clock=
             if isinstance(delivery, DesktopDelivery):
                 delivery.engine = engine
             app.state.engine = engine
-            load = loader or (lambda: load_selected_schedule(database, engine))
-            async def worker():
-                count = 0
+            load = SelectedSchedule(database)
+            stopped = False
+
+            def refresh_schedule():
+                with engine.lock:
+                    subscriptions = deepcopy(engine.state.get('calendar_subscriptions', {}))
+                events = loader() if loader is not None else load(subscriptions)
+                with engine.lock:
+                    if not stopped and subscriptions == engine.state.get('calendar_subscriptions', {}):
+                        engine.reconcile(events)
+
+            async def refresh():
                 while True:
-                    if count % 5 == 0:
-                        try:
-                            def refresh_schedule():
-                                with engine.lock:
-                                    engine.reconcile(load())
-                            await asyncio.to_thread(refresh_schedule)
-                        except Exception as error:
-                            with engine.lock:
-                                engine.error = str(error)
+                    try:
+                        await asyncio.to_thread(refresh_schedule)
+                    except Exception as error:
+                        with engine.lock:
+                            engine.error = str(error)
+                    await asyncio.sleep(5)
+
+            async def worker():
+                while True:
                     try:
                         engine.tick()
                         if isinstance(delivery, DesktopDelivery):
@@ -95,17 +105,16 @@ def create_alarm_app(directory=ALARM_DIRECTORY, loader=None, notify=None, clock=
                     except Exception as error:
                         with engine.lock:
                             engine.error = str(error)
-                    count += 1
                     await asyncio.sleep(1)
-            task = asyncio.create_task(worker())
+            tasks = [asyncio.create_task(refresh()), asyncio.create_task(worker())]
             try:
                 yield
             finally:
-                task.cancel()
-                try:
-                    await task
-                except asyncio.CancelledError:
-                    pass
+                with engine.lock:
+                    stopped = True
+                for task in tasks:
+                    task.cancel()
+                await asyncio.gather(*tasks, return_exceptions=True)
     app = FastAPI(title='Fyodor Events & Alarms', lifespan=lifespan)
 
     @app.middleware('http')

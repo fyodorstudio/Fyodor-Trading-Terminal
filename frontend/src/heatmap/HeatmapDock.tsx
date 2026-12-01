@@ -81,7 +81,7 @@ const HeatmapContent = memo(function HeatmapContent({ catalogJson, currencyChart
     setSelection(cells.length ? { ...currentSelection, cells } : null)
   }
   const names = useMemo(() => heatmapRequests(ids, catalog).join('\0'), [ids, catalog])
-  const { data, error: dailyError } = useHeatmapHistory(broker, generation, names, year, attempt, connected)
+  const { data, error: dailyError } = useHeatmapHistory(broker, generation, names, year, attempt, connected, active)
   const today = data?.today ?? brokerToday(), maxMonth = today.slice(0, 7)
   const intraday = useIntradayHistory(broker, generation, names, eventWindow, attempt, eventMode && active && connected)
   const eventClock = eventMode ? clock : 0

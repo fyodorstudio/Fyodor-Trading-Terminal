@@ -108,8 +108,8 @@ class NewsCollector:
 
     def _fetch(self, source, failures):
         with self.source_lock(source['id']):
-            current = next((row for row in self.store.sources() if row['id'] == source['id'] and row['url'] == source['url']), None)
-            if current is None or not current.get('collect_enabled', 1) or current['retry_at'] > time.time() * 1000:
+            current = self.store.source(source['id'])
+            if current is None or current['url'] != source['url'] or not current.get('collect_enabled', 1) or current['retry_at'] > time.time() * 1000:
                 return
             started = time.time() * 1000
             queued = started - max(current['next_fetch_at'], current['retry_at']) if current['next_fetch_at'] else 0

@@ -8,7 +8,6 @@ import re
 from .calendar_store import CalendarStore
 
 
-
 def calendar_subscription(store, broker, ids, title, enabled):
     if not isinstance(broker, str) or not broker.startswith('Pepperstone-'):
         raise ValueError('Choose a Pepperstone calendar source')
@@ -27,14 +26,40 @@ def calendar_subscription(store, broker, ids, title, enabled):
 
 
 def load_selected_schedule(database, engine):
+    with engine.lock:
+        subscriptions = deepcopy(engine.state.get('calendar_subscriptions', {}))
+    return selected_schedule(database, subscriptions)
+
+
+class SelectedSchedule:
+    def __init__(self, database):
+        self.database = Path(database)
+        self.cached_key = None
+        self.cached_events = []
+
+    def __call__(self, subscriptions):
+        return selected_schedule(self.database, subscriptions, self)
+
+
+def selected_schedule(database, subscriptions, cache=None):
     store = CalendarStore(Path(database), readonly=True)
     try:
-        with engine.lock:
-            subscriptions = deepcopy(engine.state.get('calendar_subscriptions', {}))
+        if cache is not None:
+            identity = store.path.stat()
+            revision = store.db.execute('SELECT value FROM data_revision WHERE id=1').fetchone()[0]
+            cache_key = (identity.st_dev, identity.st_ino, revision, store.calendar_revision, subscriptions)
+            if cache_key == cache.cached_key:
+                return cache.cached_events
+        brokers = defaultdict(list)
+        for key, subscription in subscriptions.items():
+            brokers[subscription['broker']].append(key)
+        resolved = {}
+        for broker, keys in brokers.items():
+            groups = store.current_value_groups(broker, [subscriptions[key]['value_ids'] for key in keys])
+            resolved.update(zip(keys, groups))
         result = []
         for key, subscription in subscriptions.items():
-            complete = len(store.values(subscription['broker'], subscription['value_ids'])) == len(subscription['value_ids'])
-            rows = store.current_values(subscription['broker'], subscription['value_ids'])
+            complete, rows = resolved[key]
             stages = defaultdict(list)
             for row in rows:
                 stages[row['release_at']].append(row)
@@ -45,6 +70,8 @@ def load_selected_schedule(database, engine):
                     'at': at, 'date': None, 'eligible': at is not None and complete
                         and all(r['time_mode'] == 0 and r['availability'] == 'observed' for r in members),
                     'default_enabled': subscription['enabled'], 'note': 'Verified publication time. Alarm choice is independent of date and filters.'})
+        if cache is not None:
+            cache.cached_key, cache.cached_events = cache_key, result
         return result
     finally:
         store.close()

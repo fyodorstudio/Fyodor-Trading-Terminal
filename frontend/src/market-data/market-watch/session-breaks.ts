@@ -12,6 +12,7 @@ export function createSessionBreaks(chart: IChartApi, series: ISeriesApi<'Candle
   let replayEnd: number | null = null
   let refresh: (() => void) | undefined
   const days = new Map<number, number[]>()
+  let visibleBreaks: { from: number; to: number; clock: ChartClockScope; times: { utc: number; chart: UTCTimestamp }[] } | undefined
   function breaks(day: number) {
     let values = days.get(day)
     if (!values) {
@@ -22,6 +23,19 @@ export function createSessionBreaks(chart: IChartApi, series: ISeriesApi<'Candle
       if (days.size > 512) days.delete(days.keys().next().value!)
     }
     return values
+  }
+  function breaksInRange(from: number, to: number) {
+    if (visibleBreaks?.from === from && visibleBreaks.to === to && visibleBreaks.clock === clock) return visibleBreaks.times
+    const times: NonNullable<typeof visibleBreaks>['times'] = []
+    for (let day = forexSessionDayStart(from); day <= to; day += forexSessionDay) {
+      for (const utc of breaks(day)) {
+        if (utc < from || utc > to) continue
+        const at = utcToChartClock(utc, clock)
+        if (at !== null) times.push({ utc, chart: (at / 1000) as UTCTimestamp })
+      }
+    }
+    visibleBreaks = { from, to, clock, times }
+    return times
   }
   const renderer: IPrimitivePaneRenderer = {
     draw(target) {
@@ -34,23 +48,19 @@ export function createSessionBreaks(chart: IChartApi, series: ISeriesApi<'Candle
       if (elapsedThrough === null) return
       const coordinates = drawingCoordinates(chart, series, timeline, timeframe)
       target.useMediaCoordinateSpace(({ context, mediaSize }) => {
-        const elapsed: number[] = [], upcoming: number[] = []
-        for (let day = forexSessionDayStart(from); day <= to; day += forexSessionDay) {
-          for (const time of breaks(day)) {
-            if (time < from || time > to) continue
-            const at = utcToChartClock(time, clock)
-            if (at === null) continue
-            const x = coordinates.timeToX((at / 1000) as UTCTimestamp)
-            if (x === null || x < 0 || x > mediaSize.width) continue
-            const positions = time < elapsedThrough ? elapsed : upcoming
-            positions.push(Math.round(x) + 0.5)
-          }
+        const elapsed = new Set<number>(), upcoming = new Set<number>()
+        for (const time of breaksInRange(from, to)) {
+          const x = coordinates.timeToX(time.chart)
+          if (x === null || x < 0 || x > mediaSize.width) continue
+          const positions = time.utc < elapsedThrough ? elapsed : upcoming
+          positions.add(Math.round(x) + 0.5)
         }
+        if (!elapsed.size && !upcoming.size) return
         context.save()
         context.strokeStyle = getComputedStyle(document.documentElement).getPropertyValue('--text-muted').trim()
         context.lineWidth = 1
         for (const [index, positions] of [elapsed, upcoming].entries()) {
-          if (!positions.length) continue
+          if (!positions.size) continue
           context.globalAlpha = index ? 0.46 : 0.28
           context.setLineDash(index ? [4, 4] : [])
           context.beginPath()

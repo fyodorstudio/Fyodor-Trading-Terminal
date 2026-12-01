@@ -11,6 +11,7 @@
 .chart-drawing-overlay.drawing-active { pointer-events: auto; cursor: crosshair; }
 .drawing-object { pointer-events: visiblePainted; cursor: pointer; }
 .chart-drawing-overlay.drawing-active .drawing-object { pointer-events: none; }
+.chart-drawing-overlay[data-readonly='true'] * { pointer-events: none; }
 .drawing-object.selected .drawing-stroke { stroke-width: 2; }
 .drawing-object.selected { cursor: move; }
 .drawing-hit-area { fill: none; stroke: transparent; stroke-width: 16; pointer-events: stroke; }

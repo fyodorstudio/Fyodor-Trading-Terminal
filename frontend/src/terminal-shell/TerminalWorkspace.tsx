@@ -1,5 +1,5 @@
 import { DisplayClockProvider } from '../appearance/time-display/DisplayClock'
-import { useCallback, useEffect, useState, type ComponentProps, type CSSProperties, type ReactNode } from 'react'
+import { useCallback, useEffect, useMemo, useState, type ComponentProps, type CSSProperties, type ReactNode } from 'react'
 import { MarketCandlestickChart, type ChartViewportMemory } from '../market-data/candlestick-chart/MarketCandlestickChart'
 import { ChartTabStrip, type ChartTabPopup } from '../market-data/candlestick-chart/ChartTabStrip'
 import type { ChartSlot } from '../market-data/candlestick-chart/chart-tabs'
@@ -24,6 +24,7 @@ import { WildcardsDock } from '../wildcards/WildcardsDock'
 import { NewsFlowPanel } from '../news-flow/NewsFlowPanel'
 import { NewsSoundAlerts } from '../news-flow/NewsSoundAlerts'
 import { PriceAlertDeliveryNotice } from '../price-alerts/PriceAlertDeliveryNotice'
+import { priceAlertDrawings } from '../price-alerts/price-alert-drawings'
 import { heatmapNewsSelection } from '../news-flow/date-range'
 import { selectNewsDate } from '../news-flow/settings'
 import { VolumeSettingsDialog } from '../market-data/indicators/volume/VolumeSettingsDialog'
@@ -99,7 +100,7 @@ function TerminalWorkspaceContent() {
     macro, toggleMacro, macroPreferences, changeMacro, macroSettingsOpen, setMacroSettingsOpen,
     timeframe, chartTabs, focusChart, addChart, closeChart, selectChartLayout, theme, chartAppearance, timeDisplay, activeDrawingTool, selectedDrawingId, setSelectedDrawingId,
     drawingToolbarVisible, eventIconMode, cycleEventIcons, bottomDockWindow, dockSize, settingsOpen, setSettingsOpen, marketWatch, appendActivity,
-    bridge, marketData, activeSymbol, bars, brokerId, inspector, quote, drawings, pairDrawingCount,
+    bridge, marketData, activeSymbol, bars, brokerId, inspector, quote, drawings, drawingsBySymbol, pairDrawingCount,
     updateDrawingPoint, updateDrawingPoints, updateDrawingText, updatePositionWidth, handleDeleteDrawing, changeTrendDrag,
     selectSymbol, selectTimeframe, recordChartData, changeTheme, changeChartAppearance, changeTimeDisplay,
     createDrawing, chooseDrawingTool, selectCrosshair, deletePairDrawings, toggleBottomDock, exitDrawingMode,
@@ -108,6 +109,14 @@ function TerminalWorkspaceContent() {
     rankingOpen, toggleRanking, closeRanking, newsOpen, toggleNews, closeNews, openNews, detailOpen, toggleDetail, closeDetail, openDetail, viewLedgerEvent, viewMacroRelease, returnToLedger,
     plannedTrade, handlePlanChange, latestBarTime, registeredArrows, selectPinnedArrow, priceAlerts, leftDockTab, setLeftDockTab } = useTerminalWorkspace()
   const brokerOffsetSeconds = bridge.brokerOffsetSeconds
+  const passiveDrawings = useMemo(() => new Map(chartTabs.tabs.map(tab => [tab.id, [
+    ...(drawingsBySymbol.get(tab.symbol) ?? []), ...priceAlertDrawings(priceAlerts.brokerAlerts, tab.symbol, tab.timeframe),
+  ]])), [chartTabs.tabs, drawingsBySymbol, priceAlerts.brokerAlerts])
+  const passivePriceLines = useMemo(() => ({ alerts: priceAlerts.brokerAlerts, dragEnabled: false, selectedAlertId: null,
+    onPriceChange: priceAlerts.moveAlert, onDragChange: priceAlerts.setDraggingAlertId, onDeleteAlert: priceAlerts.deleteAlert,
+  }), [priceAlerts.brokerAlerts, priceAlerts.moveAlert, priceAlerts.setDraggingAlertId, priceAlerts.deleteAlert])
+  const focusedPriceLines = useMemo(() => ({ ...passivePriceLines, dragEnabled: !activeDrawingTool, selectedAlertId: priceAlerts.selectedAlertId }),
+    [passivePriceLines, activeDrawingTool, priceAlerts.selectedAlertId])
   const replay = useChartReplay(bottomDockWindow === 'replay', `${brokerId}:${bridge.generation}:${chartTabs.focused}:${activeSymbol}:${timeframe}`,
     bars, timeframeToSeconds(timeframe), brokerOffsetSeconds)
   const replaying = replay.end !== null
@@ -315,6 +324,9 @@ function TerminalWorkspaceContent() {
                     precision: paneQuote?.precision ?? 5, theme, appearance: chartAppearance, timeDisplay,
                     refocusRequest: refocusRequests[id] ?? 0,
                     hasDailyCloseHistory: paneQuote?.synthetic === true && paneTimeframe === 'D1' && paneBars.some(bar => bar.closeOnly),
+                    drawings: focused ? drawings : passiveDrawings.get(id) ?? inactiveChartControls.drawings,
+                    readOnlyDrawings: !focused,
+                    priceAlertLines: focused ? replay.picking ? undefined : focusedPriceLines : passivePriceLines,
                     hasOlderData: !feed.chartHistoryComplete, isLoadingOlderData: feed.chartHistoryLoading,
                     onRequestOlderData: feed.requestOlderBars,
                   }}>
