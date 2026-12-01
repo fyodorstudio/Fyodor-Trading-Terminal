@@ -38,3 +38,9 @@ export function profileCandleStrip(bars: ProfileClose[], timeframe: ProfileTimef
   const live = latest && profilePeriodStart(timeframe, latest.time) === period ? changes.shift() ?? null : null
   return { period, previousClose: series.at(live ? -2 : -1)?.[1], live, closed: changes.slice(0, profileClosedCount) }
 }
+
+export function alignProfileCandles(left: ProfileChange[], right: ProfileChange[], timeframe: ProfileTimeframe) {
+  const byPeriod = [left, right].map(candles => new Map(candles.map(({ time, value }) => [profilePeriodStart(timeframe, time), value])))
+  const periods = [...new Set(byPeriod.flatMap(values => [...values.keys()]))].sort((a, b) => b - a).slice(0, profileClosedCount)
+  return byPeriod.map(values => periods.map(time => ({ time, value: values.get(time) ?? null })))
+}

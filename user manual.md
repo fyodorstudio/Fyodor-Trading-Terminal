@@ -394,6 +394,10 @@ D1, or W1 to see each index’s percentage change from the previous close.
 The first tile shows the in-progress candle when available, followed by eight
 closed candles, newest first. W1 uses Monday–Sunday broker weeks.
 
+Choose **Compare** to read both profiles for AUD/JPY, EUR/USD, AUD/NZD, or
+USD/CHF. Both histories use the selected timeframe and share candle columns.
+A dash marks a period with no available reading for that currency.
+
 ## Heatmap
 
 Open **Heatmap** in the bottom dock. Daily/Weekly shows one month at a time;
