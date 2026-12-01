@@ -1313,7 +1313,7 @@ try {
     scale.setVisibleLogicalRange(beforeNumbersLogical)
   })
   assert.deepEqual([...container.querySelectorAll('[aria-label="App features"] button')].map(node => node.textContent.trim().replace(/\s+\d+$/, '')),
-    ['Alert', 'Wildcards', 'Ledger', 'Heatmap', 'Inspector', 'Entry Trade', 'Activity', 'Replay', '⚙ Settings'])
+    ['Profile', 'Alert', 'Wildcards', 'Ledger', 'Heatmap', 'Inspector', 'Entry Trade', 'Activity', 'Replay', '⚙ Settings'])
   await click(button('Settings'))
   const sessionSetting = title => [...container.querySelectorAll('.chart-settings-popover label')]
     .find(label => label.querySelector('strong')?.textContent === title)?.querySelector('input')

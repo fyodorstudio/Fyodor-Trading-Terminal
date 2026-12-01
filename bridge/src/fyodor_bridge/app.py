@@ -120,16 +120,39 @@ def get_ohlc(
     before: int | None = Query(default=None, ge=1, le=253402300799),
     trend_alert: bool = False,
 ) -> dict[str, object]:
+    return _read_ohlc(symbol, timeframe, start_pos, count, before, trend_alert=trend_alert)
+
+
+@app.get("/api/v1/profile/candles")
+def get_profile_candles(
+    symbol: Literal["USDX", "EURX", "GBPX", "JPYX", "CHFX", "AUDX", "CADX", "NZDX"],
+    timeframe: Literal["M15", "M30", "H1", "H4", "D1"],
+    count: int = Query(default=10, ge=2, le=64),
+) -> dict[str, object]:
+    return _read_ohlc(symbol, timeframe, 0, count, None, background=True)
+
+
+def _read_ohlc(
+    symbol: str, timeframe: str, start_pos: int, count: int, before: int | None, *,
+    trend_alert: bool = False,
+    background: bool = False,
+) -> dict[str, object]:
     if timeframe not in TIMEFRAME_NAMES:
         raise HTTPException(status_code=422, detail={"code": "invalid-timeframe", "message": timeframe})
-    component = "ohlc"
+    component = "ohlc_background" if background else "ohlc"
     operation_name = f"Reading {symbol} {timeframe}"
     token = heartbeat.begin(component, operation_name)
     started = perf_counter()
     older = start_pos > 0 or before is not None
+    if trend_alert:
+        category, priority = f"ohlc-trend:{symbol}:{timeframe}", 6
+    elif background:
+        category, priority = "ohlc-background", 9
+    else:
+        category, priority = ("ohlc-history", 8) if older else ("ohlc-live", 1)
     try:
         page = mt5_worker.submit(
-            f"ohlc-trend:{symbol}:{timeframe}" if trend_alert else "ohlc-history" if older else "ohlc-live",
+            category,
             "ohlc",
             {
                 "symbol": symbol,
@@ -138,8 +161,8 @@ def get_ohlc(
                 "count": count,
                 "before": before,
             },
-            priority=6 if trend_alert else 8 if older else 1,
-            supersede=not trend_alert,
+            priority=priority,
+            supersede=not (trend_alert or background),
         )
     except Exception as error:
         heartbeat.fail(component, token, str(error))

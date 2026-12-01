@@ -40,6 +40,7 @@ import { chartEventCurrencies } from '../economic-calendar/forex/chart-event-sco
 import { LedgerProvider } from '../currency-ledger/LedgerProvider'
 import { LedgerDock } from '../currency-ledger/LedgerDock'
 import { HeatmapDock } from '../heatmap/HeatmapDock'
+import { ProfileDock } from '../currency-profile/ProfileDock'
 import { LedgerCandlePicker } from '../currency-ledger/LedgerCandlePicker'
 import { brokerClockProfile } from '../appearance/time-display/chart-clock'
 import { WildcardsProvider } from '../wildcards/WildcardsProvider'
@@ -359,6 +360,7 @@ function TerminalWorkspaceContent() {
           {bottomDockWindow === 'activity' && (
             <ActivityDock timeDisplay={timeDisplay} />
           )}
+          {bottomDockWindow === 'profile' && <ProfileDock brokerId={brokerId} generation={bridge.generation} connected={bridge.connected} quotes={marketData.symbols} />}
           {bottomDockWindow === 'alert' && <EventsDock brokerId={brokerId} focus={alertFocus} />}
           {bottomDockWindow === 'entry-trade' && <EntryTradePanel selectedSymbol={activeSymbol} quote={quote} quotes={marketData.symbols}
             saveStatus={registeredArrows.saveStatus} onArchiveArrow={registeredArrows.archiveArrow} importError={registeredArrows.importError} latestBarTime={latestBarTime} plan={plannedTrade} registeredArrows={registeredArrows.allArrows}

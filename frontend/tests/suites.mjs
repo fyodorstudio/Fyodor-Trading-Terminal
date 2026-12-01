@@ -6,6 +6,7 @@ export const suites = [
   "tests/test_market_watch_favourites.mjs",
   "tests/test_daily_market_watch.mjs",
   "tests/test_market_watch_history.mjs",
+  "tests/test_currency_profile.mjs",
   "tests/test_heatmap.mjs",
   "tests/test_heatmap_baskets.mjs",
   "tests/test_heatmap_motion.mjs",

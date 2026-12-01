@@ -386,6 +386,14 @@ abbreviated weekday, full date, and time in the display timezone. In the rightmo
 Jakarta session timeline. The solid line marks the current time. **Session
 breaks** adds the regional opens and closes as vertical guides on intraday charts.
 
+## Currency profiles
+
+Open **Profile** just left of **Alert** in the bottom bar for the eight major
+currency profiles. With Pepperstone-Demo connected, choose M15, M30, H1, H4,
+D1, or W1 to see each index’s percentage change from the previous close.
+The first tile shows the in-progress candle when available, followed by eight
+closed candles, newest first. W1 uses Monday–Sunday broker weeks.
+
 ## Heatmap
 
 Open **Heatmap** in the bottom dock. Daily/Weekly shows one month at a time;
