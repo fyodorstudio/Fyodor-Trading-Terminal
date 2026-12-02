@@ -71,4 +71,10 @@ pnpm storage:restore -- "C:\backups\fyodor-calendar" --destination "C:\restored\
 
 Backup/restore commands require storage to be stopped. Destinations must be new or empty.
 
+## Chart attribution
+
+TradingView Lightweight Charts™
+
+Copyright (с) 2025 TradingView, Inc. <https://www.tradingview.com/>
+
 [User manual](user%20manual.md) · [Architecture](docs/ARCHITECTURE.md) · [MT5 bridge](bridge/README.md)

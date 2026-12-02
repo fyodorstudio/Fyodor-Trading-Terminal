@@ -115,6 +115,14 @@ try {
   assert.equal(chart.panes().length, 1)
   chart.timeScale().setVisibleLogicalRange({ from: 65, to: 110 }); await paint()
   const viewport = chart.timeScale().getVisibleLogicalRange()
+  const tradingViewLogo = () => host.querySelector('a[title="Charting by TradingView"]')
+  assert.ok(tradingViewLogo(), 'The installed chart library shows its logo by default')
+  await render({ appearance: { ...defaultChartAppearance, showTradingViewLogo: false } })
+  assert.equal(tradingViewLogo(), null, 'The installed chart library hides the logo after applying the option')
+  await render({ appearance: defaultChartAppearance })
+  assert.ok(tradingViewLogo(), 'The logo can be restored on the same chart')
+  assert.equal(creates, 1, 'Toggling the logo does not recreate the chart')
+  closeRange(chart.timeScale().getVisibleLogicalRange(), viewport)
   const candles = chart.panes()[0].getSeries()[0]
   const priceSnapshot = candles.data()
   let atr = { ...defaultAtrPreferences, enabled: true }

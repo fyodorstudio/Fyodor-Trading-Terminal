@@ -21,9 +21,9 @@ export function projectDateWindow(window: ChartDateWindow, bars: DrawingTimeline
 
 // Follow an appended candle without adopting a higher timeframe's temporary
 // minimum zoom. Resolve each original edge through the actual session timeline.
-export function advanceDateWindow(window: ChartDateWindow, previous: DrawingTimeline, bars: DrawingTimeline, step: number): ChartDateWindow | null {
+export function advanceDateWindow(window: ChartDateWindow, previous: DrawingTimeline, bars: DrawingTimeline, step: number, slots = 1): ChartDateWindow | null {
   const from = drawingTimeToLogical(window.from, previous, step), to = drawingTimeToLogical(window.to, previous, step)
   if (from === null || to === null) return null
-  const nextFrom = drawingLogicalToTime(from + 1, bars, step), nextTo = drawingLogicalToTime(to + 1, bars, step)
+  const nextFrom = drawingLogicalToTime(from + slots, bars, step), nextTo = drawingLogicalToTime(to + slots, bars, step)
   return nextFrom !== null && nextTo !== null ? { from: nextFrom, to: nextTo } : null
 }

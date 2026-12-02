@@ -1,6 +1,6 @@
 import { DisplayClockProvider } from '../appearance/time-display/DisplayClock'
 import { createRef, useCallback, useEffect, useMemo, useRef, useState, type ComponentProps, type CSSProperties, type ReactNode } from 'react'
-import { MarketCandlestickChart, type ChartTimeViewport, type ChartViewportMemory } from '../market-data/candlestick-chart/MarketCandlestickChart'
+import { MarketCandlestickChart, type ChartViewport, type ChartViewportMemory } from '../market-data/candlestick-chart/MarketCandlestickChart'
 import { ChartTabStrip, type ChartTabPopup } from '../market-data/candlestick-chart/ChartTabStrip'
 import type { ChartSlot } from '../market-data/candlestick-chart/chart-tabs'
 import type { ChartTimeframe } from '../market-data/contracts/ChartTimeframe'
@@ -87,8 +87,8 @@ function TerminalWorkspaceContent() {
   const wildcards = useWildcards()
   // Keep the selected tab as the header's target after its pane loses focus.
   const [paneFocused, setPaneFocused] = useState(true)
-  const [timeViewports] = useState(() => ({ 1: createRef<ChartTimeViewport>(), 2: createRef<ChartTimeViewport>(),
-    3: createRef<ChartTimeViewport>(), 4: createRef<ChartTimeViewport>(), 5: createRef<ChartTimeViewport>(), 6: createRef<ChartTimeViewport>() }))
+  const [chartViewportRefs] = useState(() => ({ 1: createRef<ChartViewport>(), 2: createRef<ChartViewport>(),
+    3: createRef<ChartViewport>(), 4: createRef<ChartViewport>(), 5: createRef<ChartViewport>(), 6: createRef<ChartViewport>() }))
   const [refocusRequests, setRefocusRequests] = useState<Partial<Record<ChartSlot, number>>>({})
   const [viewportsByGroup, setViewportsByGroup] = useState<Record<number, Record<ChartSlot, ChartViewportMemory>>>({})
   const [chartPopup, setChartPopup] = useState<ChartTabPopup>(null)
@@ -111,7 +111,7 @@ function TerminalWorkspaceContent() {
     atr, changeAtr, toggleAtr, atrSettingsOpen, setAtrSettingsOpen, volume, changeVolume, changeTickDeltaView, toggleTickDeltaLine, changeTickDeltaAxis, toggleVolume, volumeSettingsOpen, setVolumeSettingsOpen, rsi, changeRsi, toggleRsi, rsiSettingsOpen, setRsiSettingsOpen,
     macro, toggleMacro, macroPreferences, changeMacro, macroSettingsOpen, setMacroSettingsOpen,
     timeframe, chartTabs, chartGroups, selectedTab, focusChart, addChart, closeChart, selectChartLayout, addChartGroup, selectChartGroup, deleteChartGroup,
-    renameChartGroup, moveChartGroup, changeChartLabelSuffix,
+    renameChartGroup, moveChartGroup, changeChartLabelSuffix, matchVisibleTimeframes, setScrollOnNewCandle,
     theme, chartAppearance, timeDisplay, activeDrawingTool, selectedDrawingId, setSelectedDrawingId,
     drawingToolbarVisible, eventIconMode, cycleEventIcons, bottomDockWindow, dockSize, settingsOpen, setSettingsOpen, marketWatch, appendActivity,
     bridge, marketData, activeSymbol, bars, brokerId, inspector, quote, drawings, drawingsBySymbol, pairDrawingCount,
@@ -127,19 +127,20 @@ function TerminalWorkspaceContent() {
   if (!chartViewports) setViewportsByGroup(current => ({ ...current, [groupId]: { 1: {}, 2: {}, 3: {}, 4: {}, 5: {}, 6: {} } }))
   const visiblePanes = chartTabs.panes.slice(0, chartTabs.layout)
   const focusPane = (id: ChartSlot) => { focusChart(id); setPaneFocused(true) }
-  const syncChartTime = () => {
+  const matchVisibleCharts = () => {
     if (!paneFocused) return
-    const dates = timeViewports[chartTabs.focused].current?.readDateWindow()
-    if (!dates) return
+    const view = chartViewportRefs[chartTabs.focused].current?.readView()
+    if (!view) return
     for (const id of visiblePanes) {
-      if (id !== chartTabs.focused) timeViewports[id].current?.showDateWindow(dates)
+      if (id !== chartTabs.focused) chartViewportRefs[id].current?.matchView(view, timeframe)
     }
+    matchVisibleTimeframes()
   }
   useEffect(() => {
     if (!paneFocused) return
     const clearOutsideFocus = (event: PointerEvent) => {
       const target = event.target as Element | null
-      if (target?.closest?.('.chart-frame, .chart-sync-time-button')) return
+      if (target?.closest?.('.chart-frame, .chart-sync-time-button, .chart-scroll-tick-button')) return
       setPaneFocused(false)
       const active = document.activeElement as HTMLElement | null
       const scope = active?.closest('.chart-frame, .chart-tab')
@@ -288,8 +289,11 @@ function TerminalWorkspaceContent() {
             onSelectTimeframe={selectTimeframe}
             onRefocus={() => setRefocusRequests(current => ({ ...current, [chartTabs.focused]: (current[chartTabs.focused] ?? 0) + 1 }))}
             refocusDisabled={!bars.length}
-            onSyncChartTime={syncChartTime}
-            syncChartTimeDisabled={!paneFocused || !bars.length || visiblePanes.length < 2}
+            onMatchVisibleCharts={matchVisibleCharts}
+            matchVisibleChartsDisabled={!paneFocused || !bars.length || visiblePanes.length < 2}
+            scrollOnNewCandle={selectedTab?.scrollOnNewCandle === true}
+            scrollOnNewCandleDisabled={!selectedTab || replaying || replay.picking}
+            onToggleScrollOnNewCandle={() => setScrollOnNewCandle(!selectedTab?.scrollOnNewCandle)}
             volumeProfileEnabled={volumeProfileEnabled}
             onToggleVolumeProfile={() => setVolumeProfileEnabled(value => !value)}
             onOpenVolumeProfileSettings={() => setVolumeProfileSettingsOpen(true)}
@@ -385,7 +389,8 @@ function TerminalWorkspaceContent() {
                 return <ChartFrame key={`${groupId}:${id}`} focused={focused && paneFocused} onFocus={() => focusPane(id)}
                   onError={error => appendActivity('Chart', 'Chart error caught', error.message, { severity: 'error' })}
                   chart={{ ...focusedControls, symbol, bars: paneBars, timeframe: paneTimeframe,
-                    fitContentKey: `${symbol}:${paneTimeframe}`, viewportMemory: chartViewports?.[id], timeViewportRef: timeViewports[id],
+                    fitContentKey: `${symbol}:${paneTimeframe}`, viewportMemory: chartViewports?.[id], timeViewportRef: chartViewportRefs[id],
+                    scrollOnNewCandle: tab.scrollOnNewCandle,
                     precision: paneQuote?.precision ?? 5, theme, appearance: chartAppearance, timeDisplay,
                     refocusRequest: refocusRequests[id] ?? 0,
                     hasDailyCloseHistory: paneQuote?.synthetic === true && paneTimeframe === 'D1' && paneBars.some(bar => bar.closeOnly),

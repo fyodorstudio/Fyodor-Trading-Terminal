@@ -256,6 +256,8 @@ export function useTerminalWorkspace() {
   const renameChartGroup = useCallback((id: number, name: string) => changeTabs({ type: 'rename-group', id, name }), [])
   const moveChartGroup = useCallback((id: number, before: number | null) => changeTabs({ type: 'move-group', id, before }), [])
   const changeChartLabelSuffix = useCallback((suffix: string) => changeTabs({ type: 'set-label-suffix', suffix }), [])
+  const matchVisibleTimeframes = useCallback(() => changeTabs({ type: 'match-visible-timeframes' }), [])
+  const setScrollOnNewCandle = useCallback((enabled: boolean) => changeTabs({ type: 'set-scroll-on-new-candle', enabled }), [])
 
   const recordChartData = useCallback(
     (barCount: number) => appendActivity('Chart', 'Candle data applied', `${activeSymbol} ${timeframe} · ${barCount} bars`),
@@ -443,6 +445,7 @@ export function useTerminalWorkspace() {
         ? 'MT5 disconnected'
         : 'Waiting for MT5'
   return { ...marketStructureState, ...atrState, ...volumeState, ...rsiState, ...macroState, timeframe, chartTabs, chartGroups, selectedTab,
+    matchVisibleTimeframes, setScrollOnNewCandle,
     focusChart, addChart, closeChart, selectChartLayout, addChartGroup, selectChartGroup, deleteChartGroup, renameChartGroup, moveChartGroup, changeChartLabelSuffix,
     theme, chartAppearance, timeDisplay, activeDrawingTool, selectedDrawingId, setSelectedDrawingId,
     drawingToolbarVisible, eventIconMode, cycleEventIcons, bottomDockWindow, dockSize, settingsOpen, setSettingsOpen, marketWatch, appendActivity,

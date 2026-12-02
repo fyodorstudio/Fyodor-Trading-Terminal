@@ -1,3 +1,8 @@
+import readme from '../../../../README.md?raw'
+
+const notice = readme.match(/^## Chart attribution\r?\n\r?\n([^\r\n]+)\r?\n\r?\n([^\r\n]+) <(https:\/\/www\.tradingview\.com\/)>/m)
+export const chartAttribution = notice ? { name: notice[1], copyright: notice[2], url: notice[3] } : null
+
 export type ScrollbarStyle = 'adaptive' | 'charcoal' | 'blue' | 'red'
 
 export type ChartAppearance = {
@@ -5,6 +10,7 @@ export type ChartAppearance = {
   downCandleColor: string
   priceLineColor: string
   showGrid: boolean
+  showTradingViewLogo: boolean
   showSessionCursor?: boolean
   showSessionBreaks?: boolean
   vpPreloadTimeout?: number
@@ -17,6 +23,7 @@ export const defaultChartAppearance: ChartAppearance = {
   downCandleColor: '#e45462',
   priceLineColor: '#6478ef',
   showGrid: true,
+  showTradingViewLogo: true,
   showSessionCursor: false,
   showSessionBreaks: false,
   barSpacing: 7,
@@ -38,6 +45,7 @@ export function readChartAppearance(): ChartAppearance {
       downCandleColor: colorPattern.test(parsed.downCandleColor ?? '') ? parsed.downCandleColor! : defaultChartAppearance.downCandleColor,
       priceLineColor: colorPattern.test(parsed.priceLineColor ?? '') ? parsed.priceLineColor! : defaultChartAppearance.priceLineColor,
       showGrid: typeof parsed.showGrid === 'boolean' ? parsed.showGrid : defaultChartAppearance.showGrid,
+      showTradingViewLogo: parsed.showTradingViewLogo !== false || chartAttribution === null,
       showSessionCursor: parsed.showSessionCursor === true,
       showSessionBreaks: parsed.showSessionBreaks === true,
       vpPreloadTimeout: Number.isInteger(parsed.vpPreloadTimeout) && parsed.vpPreloadTimeout! >= 1 && parsed.vpPreloadTimeout! <= 600

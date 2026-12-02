@@ -11,6 +11,7 @@ import {
 } from '../../appearance/time-display/time-display-preference'
 import { symbolLabelSuffixLimit } from '../candlestick-chart/chart-tabs'
 import {
+  chartAttribution,
   defaultChartAppearance,
   defaultSymbolLabelPosition,
   type ChartAppearance,
@@ -179,6 +180,19 @@ export function ChartSettingsPopover({
             <span>Color theme</span>
             <ColorThemeButton onThemeChanged={onThemeChanged} />
           </div>
+          {chartAttribution && <>
+            <label className="toggle-setting">
+              <span><strong>Show TradingView logo</strong></span>
+              <input type="checkbox" checked={appearance.showTradingViewLogo}
+                onChange={event => onChange({ ...appearance, showTradingViewLogo: event.target.checked })} />
+            </label>
+            <details className="chart-attribution-readme">
+              <summary>README · Chart attribution</summary>
+              <p>{chartAttribution.name}<br />{chartAttribution.copyright}{' '}
+                <a href={chartAttribution.url} target="_blank" rel="noopener noreferrer">TradingView</a>
+              </p>
+            </details>
+          </>}
         </div>
 
         <div className="chart-settings-section time-display-section">

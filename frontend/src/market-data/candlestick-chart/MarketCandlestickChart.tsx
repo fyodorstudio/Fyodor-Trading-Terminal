@@ -42,7 +42,7 @@ import type { MarketStructurePreferences } from '../indicators/market-structure/
 import type { RsiPreferences } from '../indicators/rsi/rsi-preferences'
 import { createMacroPane } from '../indicators/macro/macro-pane'
 import { supportsMacro, type MacroIndicator, type MacroReading } from '../indicators/macro/macro-data'
-import { createPriceViewportMemory } from './chart-price-viewport'
+import { closedCandleInWindow, createPriceViewportMemory, projectRelativePriceRange, type RelativePriceView } from './chart-price-viewport'
 import type { MacroMetric } from '../indicators/macro/macro-preferences'
 import { PricePaneOverlays } from './PricePaneOverlays'
 import { ChartReplayAnchor, type ReplayAnchorSelection } from './ChartReplayAnchor'
@@ -55,9 +55,11 @@ export type ChartViewportMemory = { saved?: {
   prices: { from: number; to: number } | null
 } }
 
-export type ChartTimeViewport = {
-  readDateWindow: () => ChartDateWindow | null
-  showDateWindow: (dates: ChartDateWindow) => void
+type ChartView = { dates: ChartDateWindow; price?: RelativePriceView & { closedAt: number } }
+type MatchedPrice = { price: NonNullable<ChartView['price']>; from: number; key: string; previousKey: string; broker: string | null }
+export type ChartViewport = {
+  readView: () => ChartView | null
+  matchView: (view: ChartView, targetTimeframe: ChartTimeframe) => void
 }
 
 type MarketCandlestickChartProps = {
@@ -69,6 +71,7 @@ type MarketCandlestickChartProps = {
   onReplayStep?: (direction: -1 | 1) => void
   onReplayTogglePlay?: () => void
   liveCandleJump?: number
+  scrollOnNewCandle?: boolean
   replayAnchor?: ReplayAnchorSelection
   fitContentKey: string
   precision: number
@@ -84,7 +87,7 @@ type MarketCandlestickChartProps = {
   volumeProfile?: VolumeProfileOptions
   volumeProfileToolbar?: HTMLDivElement | null
   viewportMemory?: ChartViewportMemory
-  timeViewportRef?: Ref<ChartTimeViewport>
+  timeViewportRef?: Ref<ChartViewport>
   onChangeVolumeAxis?: (target: VolumePreferences['axisTarget']) => void
   onToggleVolumeLayer?: (layer: VolumeLayer) => void
   rsi?: RsiPreferences
@@ -133,6 +136,7 @@ function MarketCandlestickChartComponent({
   onReplayStep,
   onReplayTogglePlay,
   liveCandleJump,
+  scrollOnNewCandle = false,
   replayAnchor,
   fitContentKey,
   precision,
@@ -233,6 +237,7 @@ function MarketCandlestickChartComponent({
   const historyStateRef = useRef({ hasOlderData, isLoadingOlderData })
   const requestOlderDataRef = useRef(onRequestOlderData)
   const dateWindowRef = useRef<ChartDateWindow | null>(null)
+  const matchedPriceRef = useRef<MatchedPrice | null>(null)
   const previousStepRef = useRef(timeframeToSeconds(timeframe))
   const viewportBrokerRef = useRef(clock.brokerId)
   const applyingDataRef = useRef(false)
@@ -273,6 +278,7 @@ function MarketCandlestickChartComponent({
     scale.setVisibleLogicalRange(range)
   }, [])
   const rememberUserRange = useCallback((range: { from: number; to: number }) => {
+    matchedPriceRef.current = null
     dateWindowRef.current = captureDateWindow(range, prevBarsRef.current, previousStepRef.current)
     pendingWindowRef.current = false
     setMissingViewportHistory(false)
@@ -289,6 +295,16 @@ function MarketCandlestickChartComponent({
     lastHistoryAttemptRef.current = attempt
     requestOlderDataRef.current()
   }, [])
+  const applyMatchedPrice = useCallback(() => {
+    const match = matchedPriceRef.current, chart = chartRef.current, candles = prevBarsRef.current
+    if (!match || !chart || fittedKeyRef.current !== match.key || !candles.length) return
+    const step = previousStepRef.current
+    if (candles[0].time + step > match.price.closedAt) return
+    matchedPriceRef.current = null
+    const anchor = closedCandleInWindow(candles, step, match.from, match.price.closedAt)
+    const prices = anchor && projectRelativePriceRange(match.price, anchor.close, precision)
+    if (prices) chart.priceScale('right').setVisibleRange(prices)
+  }, [precision])
 
   useEffect(() => {
     historyStateRef.current = { hasOlderData, isLoadingOlderData }
@@ -333,6 +349,7 @@ function MarketCandlestickChartComponent({
     setSeriesApi(priceSpace.overlaySeries)
 
     const handleWheel = (event: WheelEvent) => {
+      matchedPriceRef.current = null
       const priceOnly = event.shiftKey && !event.ctrlKey
       if (priceOnly) event.stopPropagation()
       else {
@@ -531,6 +548,12 @@ function MarketCandlestickChartComponent({
     })
 
     const previousRange = readLogicalRange()
+    const queuedMatch = matchedPriceRef.current
+    if (queuedMatch) {
+      if (queuedMatch.broker !== clock.brokerId || (fitContentKey !== queuedMatch.key && fitContentKey !== queuedMatch.previousKey))
+        matchedPriceRef.current = null
+      else if (fitContentKey === queuedMatch.key) queuedMatch.previousKey = fitContentKey
+    }
     const instrument = symbol ?? fitContentKey.slice(0, fitContentKey.lastIndexOf(':'))
     priceViewsRef.current?.switchScope(`${clock.brokerId}:${fitContentKey}`, `${clock.brokerId}:${instrument}`, clock.brokerId,
       chart.priceScale('right').getVisibleRange())
@@ -652,7 +675,18 @@ function MarketCandlestickChartComponent({
         setLogicalRange({ from: to - span, to })
       }
       const window = dateWindowRef.current
-      if (replaySeeked && !replayRefocused && previousRange) setLogicalRange(previousRange)
+      const previousLast = prevBars.at(-1)
+      const scrollLive = scrollOnNewCandle && replayEnd == null && !replaySeeked && !replayRefocused && !isNewKey &&
+        !pendingWindowRef.current && previousLast && bars[bars.length - 1].time > previousLast.time
+      if (scrollLive && previousRange) {
+        // A response can include backfill or multiple new candles. Translate by
+        // the latest candle's change in logical index so it keeps its screen position.
+        const shift = bars.length - prevBars.length
+        const range = { from: previousRange.from + shift, to: previousRange.to + shift }
+        liveFollowingRef.current = false
+        dateWindowRef.current = window ? advanceDateWindow(window, prevBars, bars, step, shift) : captureDateWindow(range, bars, step)
+        setLogicalRange(range)
+      } else if (replaySeeked && !replayRefocused && previousRange) setLogicalRange(previousRange)
       else if (window && (replaced || futureReplaced || pendingWindowRef.current)) {
         const range = projectDateWindow(window, bars, step)
         if (range) setLogicalRange(range)
@@ -661,17 +695,19 @@ function MarketCandlestickChartComponent({
       }
       // The hidden horizon is the library's last point. Follow new live or
       // replay candles while the latest candle is in view and the user has not panned.
-      if (!replaySeeked && liveFollowingRef.current && !isNewKey && !replaced && bars.length === prevBars.length + 1 && previousRange &&
+      if (!scrollLive && !replaySeeked && liveFollowingRef.current && !isNewKey && !replaced && bars.length === prevBars.length + 1 && previousRange &&
         previousRange.from <= prevBars.length - 1 && previousRange.to >= prevBars.length - 1) {
         const followingRange = { from: previousRange.from + 1, to: previousRange.to + 1 }
         dateWindowRef.current = window ? advanceDateWindow(window, prevBars, bars, step) : captureDateWindow(followingRange, bars, step)
         setLogicalRange(followingRange)
       }
+      applyMatchedPrice()
     } finally {
       applyingDataRef.current = false
       updateAxisYear(readLogicalRange())
     }
-  }, [bars, hasDailyCloseHistory, fitContentKey, symbol, onDataApplied, precision, timeframe, clock.brokerId, readLogicalRange, setLogicalRange, replaySeekRevision, replayFocusRevision, updateAxisYear])
+  }, [bars, hasDailyCloseHistory, fitContentKey, symbol, onDataApplied, precision, timeframe, clock.brokerId, readLogicalRange, setLogicalRange,
+    replaySeekRevision, replayFocusRevision, replayEnd, scrollOnNewCandle, applyMatchedPrice, updateAxisYear])
 
   useLayoutEffect(() => {
     const chart = chartRef.current
@@ -830,7 +866,7 @@ function MarketCandlestickChartComponent({
     if (chartRef.current && isChartPaneDivider(chartRef.current, event.target)) return
     if (event.button === 0 && (onReplayStep || liveCandleJump) && (event.target as Element).matches('canvas, .market-chart-canvas'))
       event.currentTarget.focus({ preventScroll: true })
-    if (event.button === 0) liveFollowingRef.current = false
+    if (event.button === 0) { liveFollowingRef.current = false; matchedPriceRef.current = null }
     requestedLogicalRangeRef.current = null
     historyPagingArmedRef.current = true
     if (event.button !== 0 || activeDrawingTool) return
@@ -895,6 +931,7 @@ function MarketCandlestickChartComponent({
     const paneHeight = (atr?.enabled || rsi?.enabled || volume?.enabled || tickDeltaEnabled || macroEnabled) ? chartRef.current?.paneSize(0).height : undefined
     const top = containerRef.current?.getBoundingClientRect().top ?? 0
     if (paneHeight !== undefined && event.clientY - top >= paneHeight) return
+    matchedPriceRef.current = null
     pendingWindowRef.current = false
     dateWindowRef.current = null
     setMissingViewportHistory(false)
@@ -913,6 +950,7 @@ function MarketCandlestickChartComponent({
     const to = bars.length - 1 + 8
     applyingDataRef.current = true
     try {
+      matchedPriceRef.current = null
       pendingWindowRef.current = false; dateWindowRef.current = null
       historyPagingArmedRef.current = false
       liveFollowingRef.current = true
@@ -923,23 +961,38 @@ function MarketCandlestickChartComponent({
   }, [refocusRequest, bars.length, readLogicalRange, setLogicalRange])
 
   useImperativeHandle(timeViewportRef, () => ({
-    readDateWindow: () => captureDateWindow(readLogicalRange(), prevBarsRef.current, previousStepRef.current),
-    showDateWindow(dates) {
-      const candles = prevBarsRef.current
+    readView() {
+      const candles = prevBarsRef.current, step = previousStepRef.current
+      const dates = captureDateWindow(readLogicalRange(), candles, step)
+      if (!dates) return null
+      const through = Math.min(dates.to, replayEnd ?? Date.now() / 1000 + clock.brokerOffsetSeconds)
+      const anchor = closedCandleInWindow(candles, step, dates.from, through)
+      const range = chartRef.current?.priceScale('right').getVisibleRange()
+      return { dates, price: anchor && range ? { range, reference: anchor.close, closedAt: anchor.time + step } : undefined }
+    },
+    matchView({ dates, price }, targetTimeframe) {
+      const instrument = symbol ?? fitContentKey.slice(0, fitContentKey.lastIndexOf(':'))
+      const key = `${instrument}:${targetTimeframe}`
+      const ready = fitContentKey === key && fittedKeyRef.current === key
+      const candles = ready ? prevBarsRef.current : []
       const step = previousStepRef.current
       const range = projectDateWindow(dates, candles, step)
       stopPanRef.current?.()
       historyPagingArmedRef.current = false
       liveFollowingRef.current = false
       dateWindowRef.current = dates
+      matchedPriceRef.current = price ? { price, from: dates.from, key, previousKey: fitContentKey, broker: clock.brokerId } : null
       const missing = Boolean(candles.length && dates.from < candles[0].time - step / 2)
       pendingWindowRef.current = !range || missing
       lastHistoryAttemptRef.current = null
       setMissingViewportHistory(missing)
       if (range) setLogicalRange(range)
-      requestViewportHistory()
+      if (ready) {
+        applyMatchedPrice()
+        requestViewportHistory()
+      }
     },
-  }), [readLogicalRange, requestViewportHistory, setLogicalRange])
+  }), [fitContentKey, symbol, clock.brokerId, clock.brokerOffsetSeconds, replayEnd, readLogicalRange, applyMatchedPrice, requestViewportHistory, setLogicalRange])
 
   return (
     <div className="market-chart-host" data-replay-picking={replayAnchor?.onPick ? true : undefined} onPointerDownCapture={(event) => {

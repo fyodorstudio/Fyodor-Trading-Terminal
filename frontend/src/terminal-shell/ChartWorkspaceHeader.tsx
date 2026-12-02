@@ -23,8 +23,11 @@ type ChartWorkspaceHeaderProps = {
   onSelectTimeframe: (timeframe: ChartTimeframe) => void
   onRefocus?: () => void
   refocusDisabled?: boolean
-  onSyncChartTime?: () => void
-  syncChartTimeDisabled?: boolean
+  onMatchVisibleCharts?: () => void
+  matchVisibleChartsDisabled?: boolean
+  scrollOnNewCandle?: boolean
+  scrollOnNewCandleDisabled?: boolean
+  onToggleScrollOnNewCandle?: () => void
   drawingToolbarVisible?: boolean
   onToggleDrawingToolbar?: () => void
   volumeProfileEnabled?: boolean
@@ -95,8 +98,11 @@ export function ChartWorkspaceHeader({
   onSelectTimeframe,
   onRefocus,
   refocusDisabled = false,
-  onSyncChartTime,
-  syncChartTimeDisabled = false,
+  onMatchVisibleCharts,
+  matchVisibleChartsDisabled = false,
+  scrollOnNewCandle = false,
+  scrollOnNewCandleDisabled = false,
+  onToggleScrollOnNewCandle,
   drawingToolbarVisible = true,
   onToggleDrawingToolbar,
   volumeProfileEnabled = false,
@@ -187,11 +193,19 @@ export function ChartWorkspaceHeader({
           disabled={refocusDisabled} onClick={onRefocus}>
           <span aria-hidden="true">⛶</span>
         </button>}
-        {onSyncChartTime && <button type="button" className="chart-sync-time-button" aria-label="Sync chart time axes"
-          title="Match visible charts to the focused chart’s time range" disabled={syncChartTimeDisabled} onClick={onSyncChartTime}>
+        {onMatchVisibleCharts && <button type="button" className="chart-sync-time-button" aria-label="Match visible charts"
+          title="Match visible charts to the focused chart’s timeframe, dates and price zoom" disabled={matchVisibleChartsDisabled} onClick={onMatchVisibleCharts}>
           <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8"
             strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
             <path d="M4 5v14M20 5v14M7 12h10m-7-3-3 3 3 3m4-6 3 3-3 3" />
+          </svg>
+        </button>}
+        {onToggleScrollOnNewCandle && <button type="button" className="chart-scroll-tick-button" aria-label="Scroll chart to end of tick"
+          title="Scroll chart to end of tick · Keep new candles in the same screen position" aria-pressed={scrollOnNewCandle}
+          disabled={scrollOnNewCandleDisabled} onClick={onToggleScrollOnNewCandle}>
+          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8"
+            strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+            <path d="M4 12h12m-5-5 5 5-5 5m8-12v14" />
           </svg>
         </button>}
         <div className="chart-header-actions">

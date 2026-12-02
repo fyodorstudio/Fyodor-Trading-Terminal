@@ -2,7 +2,7 @@ import type { ChartTimeframe } from '../contracts/ChartTimeframe'
 
 export const chartSlots = [1, 2, 3, 4, 5, 6] as const
 export type ChartSlot = typeof chartSlots[number]
-export type ChartTab = { id: ChartSlot; symbol: string; timeframe: ChartTimeframe; labelSuffix?: string }
+export type ChartTab = { id: ChartSlot; symbol: string; timeframe: ChartTimeframe; labelSuffix?: string; scrollOnNewCandle?: boolean }
 export type ChartTabsState = { tabs: ChartTab[]; panes: ChartSlot[]; focused: ChartSlot; layout: ChartSlot }
 export const symbolLabelSuffixLimit = 80
 
@@ -26,7 +26,8 @@ function validChartTabs(saved: ChartTabsState | null | undefined): saved is Char
 }
 
 function readChartTabs(saved: ChartTabsState) {
-  return { ...saved, tabs: saved.tabs.map(tab => ({ ...tab, labelSuffix: normalizeLabelSuffix(tab.labelSuffix) })) }
+  return { ...saved, tabs: saved.tabs.map(tab => ({ ...tab, labelSuffix: normalizeLabelSuffix(tab.labelSuffix),
+    scrollOnNewCandle: tab.scrollOnNewCandle === true ? true : undefined })) }
 }
 
 type ChartTabsAction = { type: 'focus' | 'close'; id: ChartSlot }
@@ -34,6 +35,8 @@ type ChartTabsAction = { type: 'focus' | 'close'; id: ChartSlot }
   | { type: 'add'; symbol: string }
   | { type: 'select'; symbol?: string; timeframe?: ChartTimeframe }
   | { type: 'set-label-suffix'; suffix: string }
+  | { type: 'set-scroll-on-new-candle'; enabled: boolean }
+  | { type: 'match-visible-timeframes' }
 
 function changeChartTabs(state: ChartTabsState, action: ChartTabsAction): ChartTabsState {
   if (action.type === 'select') {
@@ -51,6 +54,21 @@ function changeChartTabs(state: ChartTabsState, action: ChartTabsAction): ChartT
     const labelSuffix = normalizeLabelSuffix(action.suffix)
     if (!selected || selected.labelSuffix === labelSuffix) return state
     return { ...state, tabs: state.tabs.map(tab => tab === selected ? { ...tab, labelSuffix } : tab) }
+  }
+
+  if (action.type === 'set-scroll-on-new-candle') {
+    const enabled = action.enabled || undefined
+    const selected = state.tabs.find(tab => tab.id === state.focused)
+    if (!selected || selected.scrollOnNewCandle === enabled) return state
+    return { ...state, tabs: state.tabs.map(tab => tab === selected ? { ...tab, scrollOnNewCandle: enabled } : tab) }
+  }
+
+  if (action.type === 'match-visible-timeframes') {
+    const timeframe = state.tabs.find(tab => tab.id === state.focused)?.timeframe
+    if (!timeframe) return state
+    const visible = state.panes.slice(0, state.layout)
+    const tabs = state.tabs.map(tab => visible.includes(tab.id) && tab.timeframe !== timeframe ? { ...tab, timeframe } : tab)
+    return tabs.some((tab, index) => tab !== state.tabs[index]) ? { ...state, tabs } : state
   }
 
   if (action.type === 'close') {

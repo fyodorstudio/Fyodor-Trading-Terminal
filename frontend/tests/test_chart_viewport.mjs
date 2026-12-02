@@ -158,14 +158,14 @@ try {
   // Production data application: retain native live following, but keep future
   // date windows fixed, including when unused projected session slots disappear.
   const { replaceRecentBars } = await server.ssrLoadModule('./src/market-data/mt5-feed/market-snapshots.ts')
-  const candlesElement = chartBars => React.createElement(DisplayClockProvider,
+  const candlesElement = (chartBars, options) => React.createElement(DisplayClockProvider,
     { brokerId: 'B', brokerOffsetSeconds: 0, preference: display }, React.createElement(MarketCandlestickChart,
       { bars: chartBars, fitContentKey: 'EURUSD:H1', precision: 5, theme: 'light', appearance, timeDisplay: display, timeframe: 'H1',
         activeDrawingTool: null, drawings: [], selectedDrawingId: null, onSelectDrawing: noop, onCreateDrawing: noop,
         onUpdateDrawingPoint: noop, onUpdatePositionWidth: noop, onExitDrawingMode: noop, onDataApplied: noop,
-        hasOlderData: false, isLoadingOlderData: false, onRequestOlderData: noop }))
-  const renderCandles = (chartBars, strict = false) => React.act(async () => root.render(strict ?
-    React.createElement(React.StrictMode, null, candlesElement(chartBars)) : candlesElement(chartBars)))
+        hasOlderData: false, isLoadingOlderData: false, onRequestOlderData: noop, ...options }))
+  const renderCandles = (chartBars, strict = false, options) => React.act(async () => root.render(strict ?
+    React.createElement(React.StrictMode, null, candlesElement(chartBars, options)) : candlesElement(chartBars, options)))
   let liveBars = make(0, 1, 2, 3, 4, 5)
   await renderCandles(liveBars)
   liveBars = liveBars.map(bar => ({ ...bar, close: 1.6 }))
@@ -189,6 +189,36 @@ try {
   assert.equal(future[0].time, liveBars.at(-1).time + 3600)
   await React.act(async () => root.render(null))
   assert.equal(listeners.size, 0)
+  let scrollingBars = make(0, 1, 2, 3, 4, 5)
+  await renderCandles(scrollingBars)
+  await pan({ from: 1.25, to: 4.75 })
+  const scroll = { scrollOnNewCandle: true }
+  await renderCandles(scrollingBars, false, scroll)
+  assert.deepEqual(range, { from: 1.25, to: 4.75 }, 'Enabling live scrolling does not reposition the camera')
+  scrollingBars = replaceRecentBars(scrollingBars, [{ ...scrollingBars.at(-1), close: 1.9 }])
+  await renderCandles(scrollingBars, false, scroll)
+  assert.deepEqual(range, { from: 1.25, to: 4.75 }, 'A tick in the same candle does not move the camera')
+  scrollingBars = replaceRecentBars(scrollingBars, make(6))
+  await renderCandles(scrollingBars, false, scroll)
+  assert.deepEqual(range, { from: 2.25, to: 5.75 }, 'A new candle shifts the camera one slot even after a manual pan')
+  scrollingBars = replaceRecentBars(scrollingBars, make(79, 80))
+  await renderCandles(scrollingBars, false, scroll)
+  assert.deepEqual(range, { from: 4.25, to: 7.75 }, 'A batch shifts by its candle count across a session gap')
+  const beforePrepend = captureDateWindow(range, scrollingBars, 3600)
+  scrollingBars = [...make(-2, -1), ...scrollingBars]
+  await renderCandles(scrollingBars, false, scroll)
+  assert.deepEqual(captureDateWindow(range, scrollingBars, 3600), beforePrepend, 'Prepending history alone does not scroll')
+  const beforeDisable = { ...range }
+  scrollingBars = replaceRecentBars(scrollingBars, make(81))
+  await renderCandles(scrollingBars)
+  assert.deepEqual(range, beforeDisable, 'Turning off the toggle stops advancing the manually positioned camera')
+  const replayOptions = { ...scroll, replayEnd: scrollingBars.at(-1).time + 3600, replaySeekRevision: 1, replayFocusRevision: 1 }
+  await renderCandles(scrollingBars, false, replayOptions)
+  const beforeReplay = { ...range }
+  await renderCandles(replaceRecentBars(scrollingBars, make(82)), false, { ...replayOptions,
+    replayEnd: make(82)[0].time + 3600, replaySeekRevision: 2 })
+  assert.deepEqual(range, beforeReplay, 'Replay stepping does not trigger the live scroll toggle')
+  await React.act(async () => root.render(null))
   await renderCandles(liveBars, true)
   assert.deepEqual(range, { from: 0, to: liveBars.length + 7 }, 'StrictMode replay with preloaded candles still fits prices, not the future endpoint')
   assert.equal(listeners.size, 1, 'StrictMode retains one chart subscription')
@@ -350,18 +380,30 @@ try {
   const source = make(0, 1, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13)
   await reply(pending()[0], source)
   await pan({ from: 1, to: 12.5 })
-  const syncedDates = timeViewport.current.readDateWindow()
+  priceRange = { from: 1.47, to: 1.56 }
+  const matched = timeViewport.current.readView()
+  const syncedDates = matched.dates
   assert.deepEqual(syncedDates, { from: base + 1800, to: base + 15 * 3600 }, 'Read fractional boundaries and future space from the source chart')
+  assert.equal(matched.price.closedAt, base + 14 * 3600, 'Price zoom uses the close in the visible window')
   await React.act(async () => root.render(null))
   await render('USDJPY', 'H4', 'A', undefined, timeViewport)
-  await React.act(async () => timeViewport.current.showDateWindow(syncedDates))
+  await React.act(async () => timeViewport.current.matchView({ dates: syncedDates }, 'H4'))
   await reply(pending()[0], make(8, 12, 16, 20), true)
   assert.ok(pending()[0], 'A loading peer requests older bars for the copied window')
   await reply(pending()[0], make(-4, 0, 4))
-  assert.deepEqual(timeViewport.current.readDateWindow(), syncedDates, 'Different symbols and timeframes match both copied dates after backfill')
+  assert.deepEqual(timeViewport.current.readView().dates, syncedDates, 'Different symbols and timeframes match both copied dates after backfill')
   const prices = { from: 1, to: 4 }; priceRange = prices
-  await React.act(async () => timeViewport.current.showDateWindow({ from: syncedDates.from + 3600, to: syncedDates.to + 3600 }))
+  await React.act(async () => timeViewport.current.matchView({ dates: { from: syncedDates.from + 3600, to: syncedDates.to + 3600 } }, 'H4'))
   assert.equal(priceRange, prices, 'Time synchronization preserves the target price viewport')
+  await React.act(async () => timeViewport.current.matchView(matched, 'H1'))
+  assert.equal(priceRange, prices, 'Awaiting a timeframe change leaves the old price scale alone')
+  await render('USDJPY', 'H1', 'A', undefined, timeViewport)
+  await reply(pending()[0], make(16, 17, 18, 19, 20), true)
+  assert.deepEqual(priceRange, prices, 'The matched price zoom waits for history at the shared close')
+  const targetHistory = make(...Array.from({ length: 17 }, (_, index) => index - 1)).map(bar => ({ ...bar, close: bar.time === base + 13 * 3600 ? 150 : 170 }))
+  await reply(pending()[0], targetHistory)
+  assert.deepEqual(timeViewport.current.readView().dates, syncedDates)
+  assert.ok(Math.abs(priceRange.from - 147) < 1e-8 && Math.abs(priceRange.to - 156) < 1e-8, 'Peers map the exact percentage bounds to their own close')
   console.log('✓ Shared dates, zoom and future space; serial MT5 backfill, stop/retry, missing history, stale replies, timeframe/broker scope and cleanup')
 } finally {
   await React.act(async () => root.unmount()); await server.close(); await dom.happyDOM.close()

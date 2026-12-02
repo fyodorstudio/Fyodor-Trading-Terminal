@@ -25,7 +25,7 @@ export function lightweightChartOptions(
       textColor: cssColor('--text-muted'),
       fontFamily: 'Inter, ui-sans-serif, system-ui, sans-serif',
       fontSize: 12,
-      attributionLogo: true,
+      attributionLogo: appearance.showTradingViewLogo,
       panes: { enableResize: true, separatorColor: cssColor('--chart-axis'), separatorHoverColor: cssColor('--border-strong') },
     },
     grid: {
