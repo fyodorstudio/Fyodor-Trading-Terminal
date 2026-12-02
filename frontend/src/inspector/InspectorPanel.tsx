@@ -5,6 +5,7 @@ import { type TimeDisplayPreference } from '../appearance/time-display/time-disp
 import type { CalendarSourceHealth } from '../system-connectivity/bridge-status/bridge-contract'
 import { chartEventCurrencies as inspectorPairCurrencies } from '../economic-calendar/forex/chart-event-scope'
 import { InspectorFiltersModal } from './InspectorFiltersModal'
+import { inspectorPreferenceKey } from './preferences/inspector-preferences'
 import { InspectorDateRangePicker } from './InspectorDateRangePicker'
 import { inspectorPopoversFit } from './inspector-popover-layout'
 import { InspectorReleaseHeading } from './InspectorReleaseHeading'
@@ -45,7 +46,7 @@ export function InspectorPanel({ view, symbol, source, error, timeDisplay, onVie
   const [listOpen, setListOpen] = useState(false)
   const panelId = useId()
   const release = view.selectedRelease
-  const canInspect = view.supported || !!view.focusedValueId
+  const canInspect = view.supported || view.specialActive || !!view.focusedValueId
   const status = (item: InspectorRelease) => releaseStatus(item, view.now)
   const storageStatus = view.storage.loading ? 'Loading stored calendar' : view.storage.error ??
     (view.storage.source ? 'Stored calendar available' : 'Waiting for the broker calendar')
@@ -70,13 +71,13 @@ export function InspectorPanel({ view, symbol, source, error, timeDisplay, onVie
           title={`${view.releases.length} ${view.preferences.symbolGrouping === 'day' ? 'daily entries' : 'releases'}`} onClick={() => setListOpen((open) => !open)}>
           <strong>{symbol}</strong>
         </button>
-        <button type="button" data-inspector-filter-trigger disabled={!view.supported} aria-haspopup="dialog" aria-expanded={filtersOpen} onClick={() => {
+        <button type="button" data-inspector-filter-trigger disabled={!view.supported && !view.specialActive} aria-haspopup="dialog" aria-expanded={filtersOpen} onClick={() => {
           if (!inspectorPopoversFit(window.innerWidth)) setCalendarOpen(false)
           setFiltersOpen(true)
         }}>Filters</button>
         <InspectorDateRangePicker view={view} open={calendarOpen} onOpenChange={changeCalendarOpen} filtersOpen={filtersOpen} />
       </div>
-      {view.supported && <div className="inspector-context">
+      {(view.supported || view.specialActive) && <div className="inspector-context">
         {calendarLoading && <span role="status" title={calendarDetail}>Loading</span>}
         {!release && <InspectorInfoTooltip label="Calendar information" placement="right">
           <span className="inspector-info-line">{calendarDetail}</span>
@@ -110,6 +111,6 @@ export function InspectorPanel({ view, symbol, source, error, timeDisplay, onVie
         </div>
       </div>
     </>}
-    {filtersOpen && <InspectorFiltersModal key={symbol} symbol={symbol} preferences={view.preferences} onApply={view.applyPreferences} onClose={() => setFiltersOpen(false)} />}
+    {filtersOpen && <InspectorFiltersModal key={inspectorPreferenceKey(symbol)} symbol={symbol} view={view} onClose={() => setFiltersOpen(false)} />}
   </section>
 }

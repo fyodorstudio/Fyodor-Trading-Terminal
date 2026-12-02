@@ -19,6 +19,7 @@ export type InspectorPreferenceUpdate = 'save' | 'preview'
 export const inspectorStorageKey = 'fyodor.inspector.eurusd.v1'
 export const gbpInspectorStorageKey = 'fyodor.inspector.gbpusd.v1'
 export const inspectorSharedStorageKey = 'fyodor.inspector.shared.v1'
+const specialStorageKey = 'fyodor.inspector.special.v1'
 type InspectorPreferenceStore = {
   version: 1
   currencies: Record<string, string[]>
@@ -38,9 +39,31 @@ export function inspectorPairFamilies(symbol: string) {
   return inspectorFamilies.filter(family => currencies.includes(family.currency))
 }
 export function defaultInspectorPreferences(symbol = 'EURUSD'): InspectorPreferences {
-  const families = inspectorPairFamilies(symbol)
+  return defaultPreferences(inspectorPairFamilies(symbol))
+}
+function defaultPreferences(families: typeof inspectorFamilies): InspectorPreferences {
   return { version: 2, catalogVersion: 1, families: families.map((family) => family.id), showSymbols: true, symbolGrouping: 'release', currencyColors: {},
     symbols: Object.fromEntries(families.map((family) => [family.id, family.symbol])) }
+}
+function savedAppearance(saved: Partial<InspectorPreferences>, defaults: InspectorPreferences) {
+  const symbols = { ...defaults.symbols }
+  for (const [id, symbol] of Object.entries(saved.symbols ?? {})) {
+    if (Object.hasOwn(symbols, id) && isEventSymbol(symbol)) symbols[id] = symbol
+  }
+  return { showSymbols: typeof saved.showSymbols === 'boolean' ? saved.showSymbols : defaults.showSymbols,
+    symbolGrouping: saved.symbolGrouping === 'day' ? 'day' as const : 'release' as const,
+    currencyColors: normalizeCurrencyColors(saved.currencyColors), symbols }
+}
+export function readSpecialInspectorPreferences(): InspectorPreferences {
+  const defaults = defaultPreferences(inspectorFamilies)
+  try {
+    const saved = JSON.parse(localStorage.getItem(specialStorageKey) ?? '{}')
+    const selected = Array.isArray(saved.families) ? new Set(saved.families) : new Set(defaults.families)
+    return { ...defaults, ...savedAppearance(saved, defaults), families: defaults.families.filter(id => selected.has(id)) }
+  } catch { return defaults }
+}
+export function saveSpecialInspectorPreferences(preferences: InspectorPreferences) {
+  localStorage.setItem(specialStorageKey, JSON.stringify(preferences))
 }
 export function readInspectorPreferences(symbol = 'EURUSD'): InspectorPreferences {
   const defaults = defaultInspectorPreferences(symbol), families = inspectorPairFamilies(symbol)
@@ -59,12 +82,7 @@ export function readInspectorPreferences(symbol = 'EURUSD'): InspectorPreference
       const chosen = Array.isArray(store.currencies[currency]) ? store.currencies[currency] : pairSelected
       return families.filter(family => family.currency === currency && chosen.includes(family.id)).map(family => family.id)
     })
-    return { version: 2, catalogVersion: 1, families: sharedSelected,
-    showSymbols: typeof saved.showSymbols === 'boolean' ? saved.showSymbols : defaults.showSymbols,
-    symbolGrouping: saved.symbolGrouping === 'day' ? 'day' : 'release',
-    currencyColors: normalizeCurrencyColors(saved.currencyColors),
-    symbols: { ...defaults.symbols, ...Object.fromEntries(Object.entries(saved.symbols ?? {}).filter(([id, symbol]) =>
-      families.some((family) => family.id === id) && isEventSymbol(symbol))) as Record<string, EventSymbol> } }
+    return { ...defaults, ...savedAppearance(saved, defaults), families: sharedSelected }
   } catch { return defaults }
 }
 export function saveInspectorPreferences(symbol: string, preferences: InspectorPreferences) {

@@ -38,7 +38,12 @@ The drawing toolbar adds and edits chart drawings. **Inspector** opens calendar
 release details; **Show events** opens recent/upcoming releases.
 Display timezone and theme are available in Settings.
 The chart header’s **Event icons** button cycles through Off, Wildcards only,
-Inspector only, and All. It starts on Wildcards only and remembers your choice.
+Inspector only, All, and Special filter. It starts on Wildcards only and remembers
+your choice. **Special filter** shows releases from all eight calendar currencies
+on any chart, within the Inspector's date range. Use **Inspector → Filters → Special**
+to choose its event families separately from **Selected pair only**. Hover over
+an Inspector event icon to see Actual, Forecast, and Previous. Releases at the
+same time appear together. Click the icon to open Inspector details.
 
 MFDI's currency tabs, Fit, lock and lane controls share one toolbar row.
 Choose **A-P Delta** beside Series to compare filled actual and hollow forecast

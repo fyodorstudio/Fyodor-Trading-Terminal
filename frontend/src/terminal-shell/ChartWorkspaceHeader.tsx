@@ -9,7 +9,7 @@ import { nextEventIconMode, type EventIconMode } from '../appearance/event-icons
 import '../market-data/indicators/rsi/rsi.css'
 
 const eventIconLabels: Record<EventIconMode, string> = {
-  off: 'Off', wildcards: 'Wildcards only', inspector: 'Inspector only', all: 'All',
+  off: 'Off', wildcards: 'Wildcards only', inspector: 'Inspector only', all: 'All', special: 'Special filter',
 }
 
 const timeframes: ChartTimeframe[] = ['M1', 'M5', 'M15', 'M30', 'H1', 'H4', 'D1']
@@ -292,6 +292,7 @@ export function ChartWorkspaceHeader({
                 {eventIconMode === 'off' && <path d="m3 3 18 18" />}
                 {eventIconMode === 'inspector' && <path d="M8 15h2m4 0h2" />}
                 {eventIconMode === 'all' && <path d="M12 13v6m-3-3h6" />}
+                {eventIconMode === 'special' && <path d="M7 14h10l-4 3v2h-2v-2Z" />}
               </>}
             </svg>
           </button>

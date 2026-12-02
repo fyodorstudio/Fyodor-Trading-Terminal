@@ -52,14 +52,15 @@ try {
       server_time_seconds: chartAt, chart_time_seconds: chartAt, release_at: at, availability: 'observed', period_seconds: 0,
       revision: 0, actual: .3, previous: .1, revised_previous: null, forecast: .4, unit: 1, multiplier: 0, digits: 1, time_mode: 0 }
   })
-  function Harness({ symbol, timeframe = 'H1' }) {
-    const next = useInspector({ symbol, bars, timeframe, timeDisplay: utc, clockOffsetMs, brokerId: broker, brokerOffsetSeconds: 10800 })
+  function Harness({ symbol, timeframe = 'H1', specialActive = false, beforeChartTime }) {
+    const next = useInspector({ symbol, bars, timeframe, timeDisplay: utc, clockOffsetMs, brokerId: broker, brokerOffsetSeconds: 10800, specialActive })
     React.useLayoutEffect(() => { view = next }, [next])
     return React.createElement(React.Fragment, null,
-      React.createElement(InspectorChartMarkers, { chartApi, markers: next.markers, timeDisplay: utc, onSelectRelease: next.selectRelease }),
+      React.createElement(InspectorChartMarkers, { chartApi, markers: next.markers, timeDisplay: utc, beforeChartTime, onSelectRelease: next.selectMarkerRelease }),
       React.createElement(InspectorPanel, { symbol, view: next, source: null, error: null, timeDisplay: utc }))
   }
-  const render = (symbol, timeframe = 'H1') => React.act(async () => root.render(React.createElement(Harness, { symbol, timeframe })))
+  const render = (symbol, timeframe = 'H1', specialActive = false, beforeChartTime) => React.act(async () =>
+    root.render(React.createElement(Harness, { symbol, timeframe, specialActive, beforeChartTime })))
   assert.equal(majorForexPairs.length, 28)
   for (const [symbol, currency] of Object.entries(scopes)) {
     assert.equal(forexPair(symbol), null, 'Instrument support must not change forex identities')
@@ -91,7 +92,8 @@ try {
   const archivedMarker = view.markers.find(marker => marker.time === chartAt - 3600)
   assert.equal(archivedMarker.release.events.length, 1, 'Duplicate dropped schedules leave one reading')
   assert.equal(archivedMarker.release.events[0].actual, null)
-  assert.match(host.querySelector('.inspector-chart-symbol').title, /Last known schedule/)
+  await React.act(async () => host.querySelector('.inspector-chart-symbol').dispatchEvent(new dom.PointerEvent('pointerover', { bubbles: true })))
+  assert.match(host.querySelector('.inspector-marker-tooltip').textContent, /Last known schedule/)
   await React.act(async () => view.selectRelease(archivedMarker.release.id))
   assert.match(host.querySelector('tbody').textContent, /—/)
   assert.match(host.textContent, /Actual unavailable/)
@@ -152,10 +154,70 @@ try {
   await React.act(async () => view.focusEvent({ value_id: reading.id, at: reading.releasedAt, date: '2024-07-11' }, 'USD'))
   assert.ok(host.querySelector('[data-value-id="191652"][data-ledger-focused="true"]'), 'An explicit MFDI release can be inspected on other chart instruments')
   assert.equal(host.querySelector('[data-inspector-filter-trigger]').disabled, true, 'Focused inspection does not enable unrelated chart filters')
+
+  const usd = rows.find(row => row.currency === 'USD')
+  const dateOnlyTime = Math.floor(chartAt / 86400) * 86400
+  rows = [...rows,
+    { ...usd, value_id: 'nearby', name: 'Upcoming US reading', release_at: at + 900000, chart_time_seconds: chartAt + 900,
+      server_time_seconds: chartAt + 900, actual: null, forecast: .7 },
+    { ...usd, value_id: 'date-only', name: 'Date-only US reading', release_at: null, chart_time_seconds: dateOnlyTime,
+      server_time_seconds: dateOnlyTime, time_mode: 1, actual: null }]
+  await render('EURUSD', 'H1', true)
+  const latestCurrencies = () => new URL(requests.filter(request => request.url.includes('/calendar?')).at(-1).url, 'http://localhost').searchParams.get('currencies')
+  assert.equal(latestCurrencies(), 'EUR,GBP,AUD,NZD,USD,CAD,CHF,JPY')
+  assert.equal(new Set(view.markers.map(marker => marker.release.currency)).size, 8)
+  assert.deepEqual([...new Set(view.releases.map(release => release.currency))].sort(), ['EUR', 'USD'], 'Special chart markers leave the pair list scoped')
+  const clustered = host.querySelector('.inspector-chart-symbol')
+  await React.act(async () => clustered.dispatchEvent(new dom.PointerEvent('pointerover', { bubbles: true })))
+  const tooltip = host.querySelector('.inspector-marker-tooltip')
+  assert.equal(clustered.getAttribute('aria-describedby'), tooltip.id)
+  const simultaneous = tooltip.querySelector(`time[datetime="${new Date(at).toISOString()}"]`).parentElement
+  assert.equal(simultaneous.querySelectorAll('.inspector-marker-reading').length, 8, 'Eight currencies share the exact release time heading')
+  const nearby = tooltip.querySelector(`time[datetime="${new Date(at + 900000).toISOString()}"]`).parentElement
+  assert.match(nearby.textContent, /Upcoming US reading.*ActualForecastPrevious—0\.7%0\.1%/)
+  assert.match(tooltip.querySelector('time[datetime="2026-10-01"]').parentElement.textContent, /Date only.*Date-only US reading/)
+  await render('EURUSD', 'H1', true, chartAt + 60)
+  assert.equal(tooltip.contains(nearby), false, 'A later release sharing the replay candle stays out of the hover card')
+  await render('EURUSD', 'H1', true)
+  await click('.inspector-chart-symbol')
+  assert.equal(host.querySelector('.inspector-marker-tooltip'), null)
+  await click('.inspector-marker-popup .inspector-currency-JPY')
+  assert.equal(view.selectedRelease.currency, 'JPY', 'A cross-currency chart icon opens its readings')
+  await React.act(async () => view.selectCustomRange('2026-10-02', '2026-10-02'))
+  assert.equal(view.markers.length, 0, 'Special follows the Inspector date range')
+  await React.act(async () => view.setRangePreset('year-window'))
+
+  const specialJpy = () => view.markers.some(marker => marker.release.currency === 'JPY')
+  const editSpecialJpy = async () => {
+    await click('[data-inspector-filter-trigger]')
+    assert.equal([...document.querySelectorAll('.inspector-filter-scope button')].find(node => node.textContent === 'Special').getAttribute('aria-pressed'), 'true')
+    const currency = document.querySelector('[aria-label="Special filter currency"]')
+    await React.act(async () => { currency.value = 'JPY'; currency.dispatchEvent(new dom.Event('change', { bubbles: true })) })
+    await click('[aria-label="Select all JPY Events"]')
+    assert.equal(specialJpy(), false, 'Special filter previews on the chart')
+  }
+  await editSpecialJpy()
+  await action('Cancel')
+  assert.equal(specialJpy(), true)
+  await editSpecialJpy()
+  await click('[aria-label="Close Inspector filters"]')
+  assert.equal(specialJpy(), true, 'Closing the popover also discards preview changes')
+  await editSpecialJpy()
+  await action('Save')
+  assert.equal(localStorage.getItem(data.inspectorSharedStorageKey), savedFilters, 'Saving Special leaves pair preferences intact')
+  await React.act(async () => root.render(null))
+  await render('NAS100', 'H1', true)
+  assert.equal(specialJpy(), false, 'Special selection survives remount and applies on other charts')
+  assert.ok(view.markers.some(marker => marker.release.currency === 'USD'))
+  assert.equal(host.querySelector('[data-inspector-filter-trigger]').disabled, false)
+  await render('EURUSD')
+  assert.equal(latestCurrencies(), 'EUR,USD', 'Leaving Special restores the pair query')
+  assert.deepEqual([...new Set(view.markers.map(marker => marker.release.currency))].sort(), ['EUR', 'USD'])
+
   await React.act(async () => root.render(null))
   assert.equal(timers.size, 0)
   assert.ok(requests.every(request => request.signal.aborted), 'Symbol switches/unmount cancel outstanding calendar work')
-  console.log('✓ Broker and synthetic charts: scoped calendar reads, markers→raw tables, single-currency filters, Save/Cancel, shared FX families and independent appearance')
+  console.log('✓ Broker and synthetic charts: scoped and Special calendar reads, stacked hover readings, raw tables, and independent filter persistence')
 } finally {
   await React.act(async () => root.unmount()); await server.close(); await dom.happyDOM.close()
   for (const [key, descriptor] of previous) { if (descriptor) Object.defineProperty(globalThis, key, descriptor); else delete globalThis[key] }

@@ -1,27 +1,39 @@
-import { Fragment, useEffect, useRef, useState } from 'react'
+import { Fragment, useCallback, useEffect, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { currencyColorStyle, defaultCurrencyColors } from './currency-colors'
 import { eventSymbols, type EventSymbol } from '../economic-calendar/presentation/event-symbols'
 import { inspectorCategories, inspectorFamilies } from './catalog/inspector-families'
 import { chartEventSymbol as inspectorPair, chartEventCurrencies as inspectorPairCurrencies } from '../economic-calendar/forex/chart-event-scope'
-import { type InspectorPreferences, type InspectorPreferenceUpdate } from './preferences/inspector-preferences'
+import { majorCurrencies } from '../economic-calendar/forex/currencies'
+import type { InspectorPreferences } from './preferences/inspector-preferences'
+import type { InspectorView } from './useInspector'
 import { FamilyFilterGroups } from './filters/FamilyFilterGroups'
 import { inspectorFilterRows } from './filters/inspector-filter-rows'
 
-export function InspectorFiltersModal({ preferences, onApply, onClose, symbol = 'EURUSD' }: {
-  preferences: InspectorPreferences; onApply: (next: InspectorPreferences, mode?: InspectorPreferenceUpdate) => void; onClose: () => void
-  symbol?: string
+export function InspectorFiltersModal({ view, onClose, symbol }: {
+  view: InspectorView; onClose: () => void; symbol: string
 }) {
-  const currencies = inspectorPairCurrencies(symbol)
+  const { applyPreferences, applySpecialPreferences, clearFilterPreview } = view
+  const pairCurrencies = inspectorPairCurrencies(symbol)
+  const [scope, setScope] = useState<'pair' | 'special'>(() => view.specialActive || !pairCurrencies.length ? 'special' : 'pair')
+  const [specialCurrency, setSpecialCurrency] = useState(pairCurrencies[0] ?? 'USD')
+  const special = scope === 'special'
+  const currencies = special ? [specialCurrency] : pairCurrencies
   const currencyRole = (column: number) => currencies.length === 1 ? 'Events' : column === 0 ? 'Base' : 'Quote'
-  const [draft, setDraft] = useState(() => ({ ...preferences, families: [...preferences.families], currencyColors: { ...preferences.currencyColors }, symbols: { ...preferences.symbols } }))
-  const original = useRef(draft)
-  const filterPreferences = (value: InspectorPreferences) => ({ ...preferences, families: value.families,
-    showSymbols: value.showSymbols, symbolGrouping: value.symbolGrouping, currencyColors: value.currencyColors, symbols: value.symbols })
+  const [drafts, setDrafts] = useState(() => ({ pair: view.preferences, special: view.specialPreferences }))
+  const original = useRef(drafts)
+  const draft = drafts[scope]
   function updateDraft(next: InspectorPreferences) {
-    setDraft(next)
-    onApply(filterPreferences(next), 'preview')
+    setDrafts({ ...drafts, [scope]: next })
+    if (special) applySpecialPreferences(next, 'preview')
+    else applyPreferences(next, 'preview')
   }
+  const finish = useCallback((save: boolean) => {
+    if (save && drafts.pair !== original.current.pair) applyPreferences(drafts.pair)
+    if (save && drafts.special !== original.current.special) applySpecialPreferences(drafts.special)
+    clearFilterPreview()
+    onClose()
+  }, [drafts, applyPreferences, applySpecialPreferences, clearFilterPreview, onClose])
   const [search, setSearch] = useState('')
   const terms = search.trim().toLocaleLowerCase().split(/\s+/).filter(Boolean)
   const matches = inspectorFilterRows.filter((family) => {
@@ -33,27 +45,35 @@ export function InspectorFiltersModal({ preferences, onApply, onClose, symbol = 
   useEffect(() => {
     const previousFocus = document.activeElement as HTMLElement | null
     dialog.current?.show()
-    return () => { previousFocus?.focus() }
-  }, [])
+    return () => { clearFilterPreview(); previousFocus?.focus() }
+  }, [clearFilterPreview])
   useEffect(() => {
     const escape = (event: KeyboardEvent) => {
       if (event.key !== 'Escape') return
       event.preventDefault()
-      onClose()
+      finish(false)
     }
     document.addEventListener('keydown', escape)
     return () => document.removeEventListener('keydown', escape)
-  }, [onClose])
+  }, [finish])
   function toggle(ids: string[], checked: boolean) {
     updateDraft({ ...draft, families: checked ? [...new Set([...draft.families, ...ids])] :
       draft.families.filter((id) => !ids.includes(id)) })
   }
   return createPortal(<dialog ref={dialog} className="inspector-modal" style={currencyColorStyle(draft.currencyColors)} aria-labelledby="inspector-filter-title" aria-modal="false"
-    onCancel={(event) => { event.preventDefault(); onClose() }}>
+    onCancel={(event) => { event.preventDefault(); finish(false) }}>
     <div className="inspector-modal-content">
-      <header><div><h2 id="inspector-filter-title">Filters · {inspectorPair(symbol) ?? symbol}</h2><p>All MT5 event families</p></div>
-        <button type="button" onClick={onClose} aria-label="Close Inspector filters">×</button></header>
+      <header><div><h2 id="inspector-filter-title">Filters · {special ? 'Special' : inspectorPair(symbol) ?? symbol}</h2><p>{special ? 'All currencies in the MT5 calendar' : 'All MT5 event families'}</p></div>
+        <button type="button" onClick={() => finish(false)} aria-label="Close Inspector filters">×</button></header>
       <div className="inspector-filter-tools"><div className="inspector-symbol-controls">
+        <div className="inspector-filter-scope" role="group" aria-label="Inspector filter scope">
+          <button type="button" aria-pressed={!special} disabled={!pairCurrencies.length} onClick={() => setScope('pair')}>Selected pair only</button>
+          <button type="button" aria-pressed={special} onClick={() => setScope('special')}>Special</button>
+        </div>
+        {special && <select aria-label="Special filter currency" value={specialCurrency} onChange={event => {
+          const currency = majorCurrencies.find(item => item === event.target.value)
+          if (currency) setSpecialCurrency(currency)
+        }}>{majorCurrencies.map(currency => <option key={currency}>{currency}</option>)}</select>}
         <select className="inspector-symbol-grouping" aria-label="Group Inspector symbols" value={draft.symbolGrouping}
           onChange={event => updateDraft({ ...draft, symbolGrouping: event.target.value === 'day' ? 'day' : 'release' })}>
           <option value="release">By release</option><option value="day">By day</option>
@@ -84,10 +104,11 @@ export function InspectorFiltersModal({ preferences, onApply, onClose, symbol = 
       </div>
       {!matches.length && <p className="inspector-search-note" role="status">No families match “{search}”.</p>}
       {terms.length > 0 && <p className="inspector-search-note" role="status">Search changes visibility only. Category checkboxes still control the whole category; hidden selections are preserved.</p>}
-      <p className="inspector-modal-note">Use the event icons button beside the chart timeframes to include Inspector chart icons. Inspector icons follow these families and dates; date-only icons mark the release day.</p>
-      <footer><span className="inspector-filter-save-note">Changes preview here. Save shares family selections across charts with this currency.</span>
-        <button type="button" onClick={() => { onApply(filterPreferences(original.current), 'preview'); onClose() }}>Cancel</button><button type="button" className="inspector-primary"
-        onClick={() => { onApply(filterPreferences(draft), 'save'); onClose() }}>Save</button></footer>
+      <p className="inspector-modal-note">{special ? 'Choose Special filter with the chart header’s event icons button to use these settings on any chart.' :
+        'Inspector icons follow these families and dates. Date-only icons mark the release day.'}</p>
+      <footer><span className="inspector-filter-save-note">{special ? 'Special settings are shared across charts.' : 'Save shares family selections across charts with this currency.'}</span>
+        <button type="button" onClick={() => finish(false)}>Cancel</button><button type="button" className="inspector-primary"
+        onClick={() => finish(true)}>Save</button></footer>
     </div>
   </dialog>, document.body)
 }

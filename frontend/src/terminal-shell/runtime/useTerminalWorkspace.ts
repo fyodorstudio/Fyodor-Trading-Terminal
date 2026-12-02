@@ -63,7 +63,8 @@ export function useTerminalWorkspace() {
   const [eventIconMode, setEventIconMode] = useState(readEventIconMode)
   useEffect(() => saveEventIconMode(eventIconMode), [eventIconMode])
   const cycleEventIcons = useCallback(() => setEventIconMode(nextEventIconMode), [])
-  const inspectorIconsVisible = eventIconMode === 'inspector' || eventIconMode === 'all'
+  const specialActive = eventIconMode === 'special'
+  const inspectorIconsVisible = eventIconMode === 'inspector' || eventIconMode === 'all' || specialActive
   const [bottomDockWindow, setBottomDockWindow] = useState<BottomDockWindow | null>(() => new URLSearchParams(window.location.search).get('events') === 'alarms' ? 'alert' : null)
   const [alertFocus, setAlertFocus] = useState<AlertFocus | null>(null)
   const dockSize = useBottomDockSize(bottomDockWindow)
@@ -97,7 +98,7 @@ export function useTerminalWorkspace() {
   const priceAlertSoundEnabled = priceAlerts.playSound
   const openMarketWatch = marketWatch.open
   const inspector = useInspector({ symbol: activeSymbol, bars, timeframe, timeDisplay,
-    clockOffsetMs: 0, brokerId, eventIconsVisible: inspectorIconsVisible,
+    clockOffsetMs: 0, brokerId, eventIconsVisible: inspectorIconsVisible, specialActive,
     brokerOffsetSeconds: bridge.brokerOffsetSeconds, focusActive: bottomDockWindow === 'inspector' })
   const latestBarTime = bars.at(-1)?.time ?? 0
   const registeredArrows = useRegisteredArrows(activeSymbol, bottomDockWindow === 'entry-trade')
@@ -369,6 +370,7 @@ export function useTerminalWorkspace() {
     setRankingOpen(false); setRecentEventsOpen(false); setDetailOpen(false)
   }, [])
   const setReleaseSelection = inspector.selectRelease
+  const selectMarkerRelease = inspector.selectMarkerRelease
   const focusInspectorEvent = inspector.focusEvent
   const viewLedgerEvent = useCallback((reading: DetailReading, currency: string) => {
     setInspectorFromLedger(true)
@@ -406,9 +408,9 @@ export function useTerminalWorkspace() {
     setArrowSelection(id); selectBottomDock('entry-trade')
   }, [registeredArrows.symbolArrows, updateArrow, setArrowSelection, selectBottomDock])
   const selectChartRelease = useCallback((id: string) => {
-    setReleaseSelection(id)
+    selectMarkerRelease(id)
     selectBottomDock('inspector')
-  }, [setReleaseSelection, selectBottomDock])
+  }, [selectMarkerRelease, selectBottomDock])
   const viewReleaseInAlert = useCallback((release: NonNullable<typeof inspector.selectedRelease>) => {
     const date = alertDateForRelease(release)
     if (!brokerId?.startsWith('Pepperstone-') || !date) return
@@ -422,13 +424,13 @@ export function useTerminalWorkspace() {
     setReleaseSelection(null)
     setBottomDockWindow(current => current === 'inspector' ? null : current)
   }, [setReleaseSelection])
-  const renderChartOverlay = useTerminalChartOverlay({ supported: inspector.supported, markers: inspector.markers,
+  const renderChartOverlay = useTerminalChartOverlay({ supported: inspector.supported || specialActive, markers: inspector.markers,
     arrows: registeredArrows.symbolArrows, selectedArrowId: registeredArrows.selectedArrowId,
     draftPlan: plannedTrade, onSelectArrow: selectChartArrow,
     onPriceChange: changeTradePrice, precision: quote?.precision ?? 5, dragEnabled: !activeDrawingTool,
     onTimeChange: changeTradeTime,
     scopeKey: `${activeSymbol}:${timeframe}:${brokerId}`,
-    currencyColors: inspector.preferences.currencyColors, timeDisplay, onSelectRelease: selectChartRelease,
+    currencyColors: inspector.markerColors, timeDisplay, onSelectRelease: selectChartRelease,
     onClearInspection: !activeDrawingTool && inspector.selectedRelease ? clearChartInspection : undefined,
     bars, timeframe,
     inspectorIconsVisible })

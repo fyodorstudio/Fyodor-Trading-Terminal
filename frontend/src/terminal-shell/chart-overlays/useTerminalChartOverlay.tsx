@@ -21,7 +21,7 @@ export function useTerminalChartOverlay({ arrows, selectedArrowId, draftPlan, on
     {inspectorIconsVisible && <CalendarLayers chartApi={chartApi} supported={supported} markers={replay ? markers.filter(marker => {
       const at = marker.release.daily ? marker.release.daily.endChartTime : marker.release.chartTime
       return marker.time < replay.end && at !== null && (marker.release.daily ? at <= replay.end : at < replay.end)
-    }) : markers} currencyColors={currencyColors}
+    }) : markers} currencyColors={currencyColors} beforeChartTime={replay?.end}
       timeDisplay={timeDisplay} onSelectRelease={replay ? id => { replay.pause(); onSelectRelease(id) } : onSelectRelease} />}
     <ChartInspectionDismiss chartApi={chartApi} onClear={onClearInspection} />
 

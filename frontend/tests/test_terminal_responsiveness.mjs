@@ -1465,6 +1465,8 @@ try {
   await cycleEventIcons()
   assertEventIconMode('all', 'All', true, true)
   await cycleEventIcons()
+  assertEventIconMode('special', 'Special filter', false, true)
+  await cycleEventIcons()
   assertEventIconMode('off', 'Off', false, false)
   assert.deepEqual(logicalRange, visibleWindow)
   assert.equal(counters.setData ?? 0, beforeIconToggle, 'Visibility changes do not rewrite candle data')
@@ -2140,6 +2142,7 @@ try {
   localStorage.removeItem('fyodor.inspector.shared.v1')
   if (!container.querySelector('.inspector-panel')) await click(button('Inspector'))
   await cycleEventIcons()
+  await cycleEventIcons()
   for (const [symbol, currency] of Object.entries(instrumentScopes)) {
     const windowBefore = { ...logicalRange }
     await click([...container.querySelectorAll('.market-watch-row')].find(row => row.querySelector('strong').textContent === symbol))
@@ -2209,6 +2212,7 @@ try {
       await click(button('Inspector')); await flush()
     }
   }
+  await cycleEventIcons()
   await cycleEventIcons()
   assert.equal(container.querySelector('[aria-label="Hide left panel"]'), null, 'The left panel has no redundant close button')
   const drawingsBeforeRefocus = localStorage.getItem('fyodor.chart-drawings.v1')

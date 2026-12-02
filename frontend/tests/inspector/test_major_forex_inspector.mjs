@@ -12,8 +12,8 @@ const server = await createServer({ root: path.resolve(path.dirname(fileURLToPat
   plugins: [{ name: 'major-grouping-work', enforce: 'pre', transform(code) {
     const admission = 'export function inspectorFamilyForEvent(event: { country_code: string; currency: string; event_id: string }) {'
     if (code.includes(admission)) return code.replace(admission, `${admission}globalThis.__majorAdmissionWork += 1;`)
-    const signature = 'const allReleases = useMemo(() => groupInspectorReleases(pairReadings), [pairReadings])'
-    if (code.includes(signature)) return code.replace(signature, 'const allReleases = useMemo(() => { globalThis.__majorGroupingWork += 1; return groupInspectorReleases(pairReadings) }, [pairReadings])')
+    const signature = 'const allReleases = useMemo(() => groupInspectorReleases(readings), [readings])'
+    if (code.includes(signature)) return code.replace(signature, 'const allReleases = useMemo(() => { globalThis.__majorGroupingWork += 1; return groupInspectorReleases(readings) }, [readings])')
   } }] })
 const dom = new Window({ url: 'http://localhost:5173' })
 const keys = ['window', 'document', 'HTMLElement', 'HTMLDialogElement', 'Node', 'navigator', 'localStorage', 'IS_REACT_ACT_ENVIRONMENT']

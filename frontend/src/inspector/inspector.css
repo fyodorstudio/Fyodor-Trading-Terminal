@@ -81,6 +81,11 @@
 .inspector-modal header button { background: transparent; color: var(--text-muted); border: 0; font-size: 23px; }
 .inspector-filter-tools { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px; padding: 14px 0; margin: 10px 0; border-block: 1px solid var(--border); flex-shrink: 0; }
 .inspector-symbol-controls { display: flex; align-items: center; flex-wrap: wrap; gap: 10px; }
+.inspector-filter-scope { display: inline-flex; border: 1px solid var(--border-strong); border-radius: 4px; }
+.inspector-filter-scope button { padding: 5px 8px; border: 0; color: var(--text-muted); background: var(--surface-panel); }
+.inspector-filter-scope button + button { border-left: 1px solid var(--border-strong); }
+.inspector-filter-scope button[aria-pressed='true'] { color: var(--text-strong); background: var(--surface-hover); }
+.inspector-filter-scope button:disabled { opacity: .5; cursor: default; }
 .inspector-symbol-grouping { color: var(--text-strong); background: var(--surface-panel); border: 1px solid var(--border-strong); border-radius: 4px; padding: 5px 7px; }
 .inspector-filter-search { display: flex; align-items: center; border: 1px solid var(--border-strong); border-radius: 5px; background: var(--surface-inset); }
 .inspector-filter-search input { width: 195px; max-width: 100%; padding: 7px 9px; border: 0; background: transparent; color: var(--text); font: inherit; }
@@ -102,7 +107,7 @@
 .inspector-modal footer .inspector-primary { color: #fff; background: var(--accent); border-color: var(--accent); }
 .inspector-chart-markers { position: absolute; bottom: var(--calendar-marker-bottom, 34px); left: 0; right: 70px; height: 30px; pointer-events: none; z-index: 7; }
 /* Raise the owning layer: a popup's own z-index cannot escape its parent. */
-.inspector-chart-markers:has(.inspector-marker-popup) { z-index: 13; }
+.inspector-chart-markers:has(.inspector-marker-popup, .inspector-marker-tooltip) { z-index: 13; }
 .inspector-marker-cluster { position: absolute; bottom: 0; transform: translateX(-50%); }
 .inspector-marker-cluster:has(.inspector-marker-popup) { z-index: 1; }
 .inspector-chart-symbol { display: flex; gap: 5px; align-items: center; pointer-events: auto; padding: 3px 6px; border: 1px solid var(--border-strong); background: var(--surface-panel); border-radius: 5px; cursor: pointer; font-size: 19px; line-height: 1; box-shadow: 0 2px 4px #0001; }
@@ -110,6 +115,15 @@
 .inspector-day-cluster { display: flex; flex-direction: column; align-items: center; gap: 3px; }
 .inspector-day-symbol { gap: 4px; padding: 4px 5px; }
 .inspector-series-count { font-size: 10px; font-variant-numeric: tabular-nums; }
+.inspector-marker-tooltip { position: absolute; box-sizing: border-box; overflow: auto; overscroll-behavior: contain; pointer-events: auto; z-index: 2; padding: 10px 12px; border: 1px solid var(--border-strong); border-radius: 4px; background: var(--surface-panel); color: var(--text-strong); font-size: 12px; line-height: 1.4; box-shadow: 0 3px 12px #0002; }
+.inspector-marker-tooltip section + section { margin-top: 10px; }
+.inspector-marker-tooltip time { display: block; color: var(--text-muted); font-size: 11px; font-variant-numeric: tabular-nums; }
+.inspector-marker-reading { padding: 6px 0; border-bottom: 1px solid var(--border); }
+.inspector-marker-reading strong { display: block; font-size: 14px; font-weight: 500; overflow-wrap: anywhere; }
+.inspector-marker-reading strong span { font-weight: 650; }
+.inspector-marker-reading table { width: 100%; border-collapse: collapse; font-variant-numeric: tabular-nums; }
+.inspector-marker-reading th, .inspector-marker-reading td { width: 33.33%; padding: 3px 6px 0 0; text-align: left; }
+.inspector-marker-reading th, .inspector-marker-reading small { color: var(--text-muted); font-size: 11px; font-weight: 500; }
 .inspector-detail .inspector-day-table th[scope='row'] { position: static; background: transparent; color: var(--text-strong); font-weight: 500; z-index: auto; overflow-wrap: anywhere; }
 .inspector-day-table th[scope='row'] small { display: block; color: var(--text-muted); font-size: 9px; font-weight: 400; }
 .inspector-detail .inspector-day-table thead th:first-child { color: var(--text-strong); }
