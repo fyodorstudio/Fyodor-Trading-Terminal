@@ -382,6 +382,8 @@ export function useMt5MarketData(
   const secondFeed = useTabCandleFeed(connected, sourceGeneration, marketWatch.symbols, chartTabs?.tabs.find(tab => tab.id === 2), visible.includes(2), focused === 2)
   const thirdFeed = useTabCandleFeed(connected, sourceGeneration, marketWatch.symbols, chartTabs?.tabs.find(tab => tab.id === 3), visible.includes(3), focused === 3)
   const fourthFeed = useTabCandleFeed(connected, sourceGeneration, marketWatch.symbols, chartTabs?.tabs.find(tab => tab.id === 4), visible.includes(4), focused === 4)
-  const chartFeeds = { 1: firstFeed, 2: secondFeed, 3: thirdFeed, 4: fourthFeed }
+  const fifthFeed = useTabCandleFeed(connected, sourceGeneration, marketWatch.symbols, chartTabs?.tabs.find(tab => tab.id === 5), visible.includes(5), focused === 5)
+  const sixthFeed = useTabCandleFeed(connected, sourceGeneration, marketWatch.symbols, chartTabs?.tabs.find(tab => tab.id === 6), visible.includes(6), focused === 6)
+  const chartFeeds = { 1: firstFeed, 2: secondFeed, 3: thirdFeed, 4: fourthFeed, 5: fifthFeed, 6: sixthFeed }
   return { ...marketWatch, ...chartFeeds[focused], chartFeeds }
 }

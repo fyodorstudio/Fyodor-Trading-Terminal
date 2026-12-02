@@ -160,7 +160,7 @@ try {
   assert.equal(saved().alerts.find(item => item.id === up).name, 'London breakout')
   assert.equal(upRow.querySelector('.price-alert-title').textContent, 'London breakout')
   assert.ok(upRow.querySelector('.price-alert-meta').textContent.includes('EURUSD Crossing 1.20000'), 'Named alerts keep their symbol and price visible')
-  assert.ok([...lines].some(line => line.options.title === '⏰ London breakout'), 'The chart label follows the saved name')
+  assert.equal([...lines].find(line => line.options.price === 1.2).options.title, '', 'Renaming keeps the chart line free of text')
   await rename(upRow)
   await command(() => inputProps(upRow.querySelector('input')).onChange({ target: { value: 'Cancelled edit' } }))
   await command(() => upRow.querySelector('input').dispatchEvent(new dom.KeyboardEvent('keydown', { key: 'Escape', bubbles: true })))

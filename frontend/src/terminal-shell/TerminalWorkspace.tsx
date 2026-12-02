@@ -88,11 +88,12 @@ function TerminalWorkspaceContent() {
   // Keep the selected tab as the header's target after its pane loses focus.
   const [paneFocused, setPaneFocused] = useState(true)
   const [timeViewports] = useState(() => ({ 1: createRef<ChartTimeViewport>(), 2: createRef<ChartTimeViewport>(),
-    3: createRef<ChartTimeViewport>(), 4: createRef<ChartTimeViewport>() }))
+    3: createRef<ChartTimeViewport>(), 4: createRef<ChartTimeViewport>(), 5: createRef<ChartTimeViewport>(), 6: createRef<ChartTimeViewport>() }))
   const [refocusRequests, setRefocusRequests] = useState<Partial<Record<ChartSlot, number>>>({})
   const [viewportsByGroup, setViewportsByGroup] = useState<Record<number, Record<ChartSlot, ChartViewportMemory>>>({})
   const [chartPopup, setChartPopup] = useState<ChartTabPopup>(null)
   const [symbolLabelPosition, setSymbolLabelPosition] = useState(readSymbolLabelPosition)
+  const symbolLabelRef = useRef<HTMLDivElement>(null)
   const changeSymbolLabelPosition = (position: SymbolLabelPosition) => {
     setSymbolLabelPosition(position)
     saveSymbolLabelPosition(position)
@@ -109,7 +110,8 @@ function TerminalWorkspaceContent() {
   const { marketStructure, changeMarketStructure, toggleMarketStructure, marketStructureSettingsOpen, setMarketStructureSettingsOpen,
     atr, changeAtr, toggleAtr, atrSettingsOpen, setAtrSettingsOpen, volume, changeVolume, changeTickDeltaView, toggleTickDeltaLine, changeTickDeltaAxis, toggleVolume, volumeSettingsOpen, setVolumeSettingsOpen, rsi, changeRsi, toggleRsi, rsiSettingsOpen, setRsiSettingsOpen,
     macro, toggleMacro, macroPreferences, changeMacro, macroSettingsOpen, setMacroSettingsOpen,
-    timeframe, chartTabs, chartGroups, focusChart, addChart, closeChart, selectChartLayout, addChartGroup, selectChartGroup, renameChartGroup, moveChartGroup,
+    timeframe, chartTabs, chartGroups, selectedTab, focusChart, addChart, closeChart, selectChartLayout, addChartGroup, selectChartGroup, deleteChartGroup,
+    renameChartGroup, moveChartGroup, changeChartLabelSuffix,
     theme, chartAppearance, timeDisplay, activeDrawingTool, selectedDrawingId, setSelectedDrawingId,
     drawingToolbarVisible, eventIconMode, cycleEventIcons, bottomDockWindow, dockSize, settingsOpen, setSettingsOpen, marketWatch, appendActivity,
     bridge, marketData, activeSymbol, bars, brokerId, inspector, quote, drawings, drawingsBySymbol, pairDrawingCount,
@@ -122,7 +124,7 @@ function TerminalWorkspaceContent() {
     plannedTrade, handlePlanChange, latestBarTime, registeredArrows, selectPinnedArrow, priceAlerts, leftDockTab, setLeftDockTab } = useTerminalWorkspace()
   const groupId = chartGroups.activeGroupId
   const chartViewports = viewportsByGroup[groupId]
-  if (!chartViewports) setViewportsByGroup(current => ({ ...current, [groupId]: { 1: {}, 2: {}, 3: {}, 4: {} } }))
+  if (!chartViewports) setViewportsByGroup(current => ({ ...current, [groupId]: { 1: {}, 2: {}, 3: {}, 4: {}, 5: {}, 6: {} } }))
   const visiblePanes = chartTabs.panes.slice(0, chartTabs.layout)
   const focusPane = (id: ChartSlot) => { focusChart(id); setPaneFocused(true) }
   const syncChartTime = () => {
@@ -140,7 +142,8 @@ function TerminalWorkspaceContent() {
       if (target?.closest?.('.chart-frame, .chart-sync-time-button')) return
       setPaneFocused(false)
       const active = document.activeElement as HTMLElement | null
-      if (active?.closest('.chart-frame, .chart-tab')) active.blur()
+      const scope = active?.closest('.chart-frame, .chart-tab')
+      if (scope && !scope.contains(target)) active?.blur()
     }
     window.addEventListener('pointerdown', clearOutsideFocus, true)
     return () => window.removeEventListener('pointerdown', clearOutsideFocus, true)
@@ -181,6 +184,19 @@ function TerminalWorkspaceContent() {
     setSessionCursorTime(null)
     setPaneFocused(true)
     selectChartGroup(id)
+  }
+  const removeGroup = (id: number) => {
+    setViewportsByGroup(current => {
+      const next = { ...current }
+      delete next[id]
+      return next
+    })
+    setChartPopup(null)
+    if (id === groupId) {
+      setSessionCursorTime(null)
+      setPaneFocused(true)
+    }
+    deleteChartGroup(id)
   }
   const [heatmapStarted, setHeatmapStarted] = useState(false)
   if ((bottomDockWindow === 'heatmap' || rankingOpen) && !heatmapStarted) setHeatmapStarted(true)
@@ -310,7 +326,7 @@ function TerminalWorkspaceContent() {
             popup={chartPopup} setPopup={setChartPopup} onFocus={focusPane} onLayout={selectChartLayout}
             onAddChart={symbol => { addChart(symbol); setPaneFocused(true) }} onCancelAdd={() => addChartTrigger.current?.focus()}
             onAddGroup={() => { setChartPopup(null); setPaneFocused(false); setSessionCursorTime(null); addChartGroup() }}
-            onSelectGroup={switchGroup} onRenameGroup={renameChartGroup} onMoveGroup={moveChartGroup} onClose={id => {
+            onSelectGroup={switchGroup} onRenameGroup={renameChartGroup} onDeleteGroup={removeGroup} onMoveGroup={moveChartGroup} onClose={id => {
               setViewportsByGroup(current => ({ ...current, [groupId]: { ...current[groupId], [id]: {} } }))
               closeChart(id)
             }} />
@@ -396,10 +412,14 @@ function TerminalWorkspaceContent() {
                     onClearPair={deletePairDrawings}
                     priceAlertDisabled={!brokerId || !quote || !priceAlerts.live}
                   />}
-                  <div className="chart-watermark" aria-hidden="true">
-                    <strong>{symbol}</strong>
-                    <span>{paneTimeframe} · {focused && replaying ? 'Replay' : paneQuote?.synthetic ? 'Synthetic index'
-                      : feed.chartStatus === 'live' ? 'MT5 broker data' : 'Awaiting MT5 data'}</span>
+                  <div className="chart-watermark" ref={focused ? symbolLabelRef : undefined} aria-hidden="true">
+                    <div className="chart-watermark-column">
+                      <div className="chart-watermark-text">
+                        <strong>{symbol}{tab.labelSuffix ? ` | ${tab.labelSuffix}` : ''}</strong>
+                        <span>{paneTimeframe} · {focused && replaying ? 'Replay' : paneQuote?.synthetic ? 'Synthetic index'
+                          : feed.chartStatus === 'live' ? 'MT5 broker data' : 'Awaiting MT5 data'}</span>
+                      </div>
+                    </div>
                   </div>
                 </ChartFrame>
               })}
@@ -471,7 +491,11 @@ function TerminalWorkspaceContent() {
           timeDisplay={timeDisplay}
           onChange={changeChartAppearance}
           symbolLabelPosition={symbolLabelPosition}
+          symbolLabelRef={symbolLabelRef}
+          symbolLabelTarget={selectedTab ? { key: `${groupId}:${selectedTab.id}:${selectedTab.symbol}`,
+            pane: visiblePanes.indexOf(selectedTab.id) + 1, symbol: activeSymbol, suffix: selectedTab.labelSuffix } : undefined}
           onSymbolLabelPositionChange={changeSymbolLabelPosition}
+          onSymbolLabelSuffixChange={changeChartLabelSuffix}
           onTimeDisplayChange={changeTimeDisplay}
           onThemeChanged={changeTheme}
           onClose={() => setSettingsOpen(false)}

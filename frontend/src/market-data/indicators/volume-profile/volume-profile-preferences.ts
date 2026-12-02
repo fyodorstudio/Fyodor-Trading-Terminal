@@ -1,4 +1,4 @@
-import type { ProfileMode, ProfileSide } from './volume-profile'
+import { defaultProfileSensitivity, type ProfileMode, type ProfileSensitivity, type ProfileSide } from './volume-profile'
 
 export type VolumeProfileStyle = {
   side: ProfileSide; barStyle: 'total' | 'split' | 'delta'; colors: Record<'bars' | 'up' | 'down' | 'POC' | 'HVN' | 'LVN', string>
@@ -8,6 +8,7 @@ export type VolumeProfileStyle = {
 export type VolumeProfilePreferences = VolumeProfileStyle & {
   mode: ProfileMode; cutoffSide: ProfileSide; lookbackMinutes: number; anchorRatio: number
   view: 'manual' | 'automatic'; autoLookbackMinutes: number; pocTiming: 'close' | 'live'
+  sensitivity: ProfileSensitivity
 }
 
 export const profileModeOptions = [
@@ -16,6 +17,7 @@ export const profileModeOptions = [
 export const defaultVolumeProfilePreferences: VolumeProfilePreferences = {
   mode: 'visible', side: 'right', cutoffSide: 'right', lookbackMinutes: 360, anchorRatio: 0.94,
   view: 'automatic', autoLookbackMinutes: 360, pocTiming: 'close',
+  sensitivity: defaultProfileSensitivity,
   barStyle: 'total',
   colors: { bars: '#5c82cc', up: '#089981', down: '#f23645', POC: '#d49b2d', HVN: '#25a596', LVN: '#8897a9' },
   lines: { POC: true, HVN: true, LVN: true },
@@ -29,6 +31,9 @@ export function readVolumeProfilePreferences(): VolumeProfilePreferences {
     const saved = JSON.parse(window.localStorage.getItem(storageKey) ?? '{}')
     const readColor = (value: unknown, fallback: string) => typeof value === 'string' && /^#[a-f\d]{6}$/i.test(value) ? value : fallback
     const color = (key: keyof VolumeProfileStyle['colors']) => readColor(saved?.colors?.[key], defaults.colors[key])
+    const percent = (value: unknown, fallback: number) =>
+      typeof value === 'number' && Number.isInteger(value) && value >= 0 && value <= 100 ? value : fallback
+    const sensitivity = saved?.sensitivity
     const opacity = saved?.rangeBox?.opacity
     return {
       mode: saved?.mode === 'fixed' || saved?.mode === 'cutoff' ? saved.mode : defaults.mode,
@@ -38,6 +43,11 @@ export function readVolumeProfilePreferences(): VolumeProfilePreferences {
       autoLookbackMinutes: Number.isSafeInteger(saved?.autoLookbackMinutes) && saved.autoLookbackMinutes > 0 ? saved.autoLookbackMinutes
         : saved?.follow === 'price' && Number.isSafeInteger(saved?.lookbackMinutes) && saved.lookbackMinutes > 0 ? saved.lookbackMinutes : defaults.autoLookbackMinutes,
       pocTiming: saved?.pocTiming === 'live' ? 'live' : 'close',
+      sensitivity: {
+        pocRows: sensitivity?.pocRows === 3 || sensitivity?.pocRows === 5 ? sensitivity.pocRows : defaults.sensitivity.pocRows,
+        hvnPercent: percent(sensitivity?.hvnPercent, defaults.sensitivity.hvnPercent),
+        lvnPercent: percent(sensitivity?.lvnPercent, defaults.sensitivity.lvnPercent),
+      },
       cutoffSide: saved?.cutoffSide === 'left' ? 'left' : defaults.cutoffSide,
       lookbackMinutes: Number.isSafeInteger(saved?.lookbackMinutes) && saved.lookbackMinutes > 0
         ? saved.lookbackMinutes : defaults.lookbackMinutes,

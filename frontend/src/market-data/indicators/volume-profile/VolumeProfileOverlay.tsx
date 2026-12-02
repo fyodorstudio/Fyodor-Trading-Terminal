@@ -1,10 +1,10 @@
-import { useEffect, useLayoutEffect, useRef, useState, type PointerEvent } from 'react'
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type PointerEvent } from 'react'
 import { createPortal } from 'react-dom'
 import type { IChartApi, ISeriesApi, LogicalRange, Time } from 'lightweight-charts'
 import { useDrawingViewport } from '../../chart-drawings/useDrawingViewport'
 import type { OhlcBar } from '../../contracts/OhlcBar'
 import { cameraProfileWindow, createVolumeProfileOverlay, profileLogicalCoordinate, type FixedProfileWindow } from './volume-profile-overlay'
-import { movingProfileWindow, profileCandleWindow, profileFromCutoff, type ProfileMode } from './volume-profile'
+import { applyProfileSensitivity, movingProfileWindow, profileCandleWindow, profileFromCutoff, type ProfileMode } from './volume-profile'
 import { useVolumeProfile } from './useVolumeProfile'
 import { VolumeProfileCutoff } from './VolumeProfileCutoff'
 import { VolumeProfileMovingRange } from './VolumeProfileMovingRange'
@@ -26,7 +26,7 @@ export type VolumeProfileOptions = {
 
 export function VolumeProfileOverlay({ chart, series, bars, step, toolbar, symbol, scope, generation, precision, connected, brokerOffset, replayEnd, replaySeekRevision, replayFocusRevision, replayAnchorTime,
   drawingActive, onStartDrawing, preferences, onChangePreferences, onMonitor }: Chart & VolumeProfileOptions & { toolbar: HTMLElement }) {
-  const { mode, cutoffSide, anchorRatio, view } = preferences
+  const { mode, cutoffSide, anchorRatio, view, sensitivity } = preferences
   const automatic = view === 'automatic'
   const moving = automatic || mode === 'visible'
   const lookbackMinutes = automatic ? preferences.autoLookbackMinutes : preferences.lookbackMinutes
@@ -55,7 +55,8 @@ export function VolumeProfileOverlay({ chart, series, bars, step, toolbar, symbo
   const { current, profile: loadedProfile, retry } = useVolumeProfile(symbol, profileScope,
     generation, brokerOffset, connected ? range : null, replayEnd == null, !automatic && moving, undefined,
     automatic && replayEnd != null, directional)
-  const profile = connected && range ? loadedProfile : null
+  const classifiedProfile = useMemo(() => loadedProfile && applyProfileSensitivity(loadedProfile, sensitivity), [loadedProfile, sensitivity])
+  const profile = connected && range ? classifiedProfile : null
   if (drawing !== null && (drawingActive || drawing !== drawingKey)) setDrawing(null)
 
   useLayoutEffect(() => {

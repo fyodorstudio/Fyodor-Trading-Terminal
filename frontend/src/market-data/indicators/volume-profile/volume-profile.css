@@ -84,9 +84,9 @@
 .volume-profile-cutoff-handle { fill: transparent; pointer-events: auto; cursor: ew-resize; }
 .volume-profile-cutoff-handle:focus-visible { outline: none; fill: rgb(102 137 223 / 18%); }
 .volume-profile-moving-box { pointer-events: none; }
-.vp-range-opacity { display: flex; align-items: center; gap: 8px; }
-.vp-range-opacity input[type="range"] { width: 95px; padding: 0; accent-color: var(--accent); }
-.vp-range-opacity output { min-width: 29px; text-align: right; font-variant-numeric: tabular-nums; }
+.vp-setting-range { display: flex; align-items: center; gap: 8px; }
+.vp-setting-range input[type="range"] { width: 95px; padding: 0; accent-color: var(--accent); }
+.vp-setting-range output { min-width: 29px; text-align: right; font-variant-numeric: tabular-nums; }
 .volume-profile-preload-actions { display: flex; flex-wrap: wrap; gap: 8px; }
 .volume-profile-preload-actions button:disabled { opacity: 0.55; cursor: default; }
 .vp-alert-dock { display: grid; gap: 10px; padding: 10px; font-size: 12px; }

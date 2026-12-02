@@ -246,8 +246,16 @@ export function useTerminalWorkspace() {
     setActiveDrawingTool(null)
   }, [chartGroups.activeGroupId])
 
+  const deleteChartGroup = useCallback((id: number) => {
+    changeTabs({ type: 'delete-group', id })
+    if (id !== chartGroups.activeGroupId) return
+    setSelectedDrawingId(null)
+    setActiveDrawingTool(null)
+  }, [chartGroups.activeGroupId])
+
   const renameChartGroup = useCallback((id: number, name: string) => changeTabs({ type: 'rename-group', id, name }), [])
   const moveChartGroup = useCallback((id: number, before: number | null) => changeTabs({ type: 'move-group', id, before }), [])
+  const changeChartLabelSuffix = useCallback((suffix: string) => changeTabs({ type: 'set-label-suffix', suffix }), [])
 
   const recordChartData = useCallback(
     (barCount: number) => appendActivity('Chart', 'Candle data applied', `${activeSymbol} ${timeframe} · ${barCount} bars`),
@@ -434,8 +442,8 @@ export function useTerminalWorkspace() {
       : bridge.processRunning
         ? 'MT5 disconnected'
         : 'Waiting for MT5'
-  return { ...marketStructureState, ...atrState, ...volumeState, ...rsiState, ...macroState, timeframe, chartTabs, chartGroups,
-    focusChart, addChart, closeChart, selectChartLayout, addChartGroup, selectChartGroup, renameChartGroup, moveChartGroup,
+  return { ...marketStructureState, ...atrState, ...volumeState, ...rsiState, ...macroState, timeframe, chartTabs, chartGroups, selectedTab,
+    focusChart, addChart, closeChart, selectChartLayout, addChartGroup, selectChartGroup, deleteChartGroup, renameChartGroup, moveChartGroup, changeChartLabelSuffix,
     theme, chartAppearance, timeDisplay, activeDrawingTool, selectedDrawingId, setSelectedDrawingId,
     drawingToolbarVisible, eventIconMode, cycleEventIcons, bottomDockWindow, dockSize, settingsOpen, setSettingsOpen, marketWatch, appendActivity,
     bridge, marketData, activeSymbol, bars, brokerId, inspector, quote, drawings, drawingsBySymbol, pairDrawingCount, updateDrawingPoint,

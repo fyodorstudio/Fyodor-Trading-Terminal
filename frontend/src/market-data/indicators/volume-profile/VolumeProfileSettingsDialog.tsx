@@ -1,4 +1,5 @@
 import { useEffect, useId, useRef, useState } from 'react'
+import type { ProfileSensitivity } from './volume-profile'
 import { defaultVolumeProfilePreferences, profileModeOptions, type VolumeProfilePreferences } from './volume-profile-preferences'
 import { VolumeProfilePreloadControls } from './VolumeProfilePreloadControls'
 import './volume-profile.css'
@@ -7,13 +8,14 @@ import '../rsi/rsi.css'
 const directionColors = [['up', 'Upticks'], ['down', 'Downticks']] as const
 const deltaColors = [['up', 'Positive delta'], ['down', 'Negative delta']] as const
 const nodeColors = [['POC', 'Point of control'], ['HVN', 'High-volume nodes'], ['LVN', 'Low-volume nodes']] as const
+const tabs = [['inputs', 'Inputs'], ['style', 'Style'], ['sensitivity', 'Sensitivity']] as const
 
 export function VolumeProfileSettingsDialog({ preferences, symbol, connected, brokerOffset, preloadTimeout, onSave, onClose }: {
   preferences: VolumeProfilePreferences; onSave: (value: VolumeProfilePreferences) => void; onClose: () => void
   symbol: string; connected: boolean; brokerOffset: number; preloadTimeout?: number
 }) {
   const [draft, setDraft] = useState(preferences)
-  const [tab, setTab] = useState<'inputs' | 'style'>('inputs')
+  const [tab, setTab] = useState<typeof tabs[number][0]>('inputs')
   const dialog = useRef<HTMLFormElement>(null), id = useId()
   useEffect(() => {
     const focus = document.activeElement as HTMLElement | null
@@ -31,6 +33,9 @@ export function VolumeProfileSettingsDialog({ preferences, symbol, connected, br
     return () => { window.removeEventListener('keydown', keydown, true); focus?.focus() }
   }, [onClose])
   const patch = (values: Partial<VolumeProfilePreferences>) => setDraft(current => ({ ...current, ...values }))
+  const changeSensitivity = (values: Partial<ProfileSensitivity>) => setDraft(current => ({
+    ...current, sensitivity: { ...current.sensitivity, ...values },
+  }))
   const histogramColors = draft.barStyle === 'delta' ? deltaColors : draft.barStyle === 'split'
     ? [...directionColors, ['bars', 'Neutral ticks'] as const] : [['bars', 'Profile bars'] as const]
   return <div className="rsi-dialog-backdrop" onPointerDown={event => { if (event.target === event.currentTarget) onClose() }}>
@@ -38,14 +43,15 @@ export function VolumeProfileSettingsDialog({ preferences, symbol, connected, br
       onSubmit={event => { event.preventDefault(); onSave(draft); onClose() }}>
       <header><strong id={`${id}-title`}>Volume Profile</strong><button type="button" onClick={onClose} aria-label="Close Volume Profile settings">×</button></header>
       <div className="rsi-settings-tabs" role="tablist" aria-label="Volume Profile settings">
-        {(['inputs', 'style'] as const).map(item => <button key={item} type="button" role="tab" id={`${id}-${item}`}
+        {tabs.map(([item, label], index) => <button key={item} type="button" role="tab" id={`${id}-${item}`}
           aria-selected={tab === item} aria-controls={`${id}-panel`} tabIndex={tab === item ? 0 : -1}
           onClick={() => setTab(item)} onKeyDown={event => {
             if (!['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(event.key)) return
             event.preventDefault()
-            const next = event.key === 'Home' ? 'inputs' : event.key === 'End' ? 'style' : item === 'inputs' ? 'style' : 'inputs'
+            const advance = event.key === 'ArrowLeft' ? -1 : 1
+            const next = tabs[event.key === 'Home' ? 0 : event.key === 'End' ? tabs.length - 1 : (index + advance + tabs.length) % tabs.length][0]
             setTab(next); document.getElementById(`${id}-${next}`)?.focus()
-          }}>{item === 'inputs' ? 'Inputs' : 'Style'}</button>)}
+          }}>{label}</button>)}
       </div>
       <div className="rsi-settings-body" role="tabpanel" id={`${id}-panel`} aria-labelledby={`${id}-${tab}`}>
         {tab === 'inputs' ? <><fieldset><legend>Manual</legend>
@@ -66,7 +72,7 @@ export function VolumeProfileSettingsDialog({ preferences, symbol, connected, br
             <option value="close">Candle close</option><option value="live">Live POC moves</option>
           </select></label>
         </fieldset><VolumeProfilePreloadControls symbol={symbol} connected={connected} brokerOffset={brokerOffset} timeout={preloadTimeout} />
-        </> : <><fieldset><legend>Histogram</legend>
+        </> : tab === 'style' ? <><fieldset><legend>Histogram</legend>
           <label>Placement<select value={draft.side} onChange={event => patch({ side: event.target.value as VolumeProfilePreferences['side'] })}>
             <option value="left">Left</option><option value="right">Right</option>
           </select></label>
@@ -78,14 +84,32 @@ export function VolumeProfileSettingsDialog({ preferences, symbol, connected, br
         </fieldset><fieldset><legend>Range box</legend>
           <label>Box color <input type="color" value={draft.rangeBox.color}
             onChange={event => patch({ rangeBox: { ...draft.rangeBox, color: event.target.value } })} /></label>
-          <label>Fill opacity <span className="vp-range-opacity"><input type="range" min="0" max="100" step="1"
+          <label>Fill opacity <span className="vp-setting-range"><input type="range" min="0" max="100" step="1"
             value={draft.rangeBox.opacity} aria-valuetext={`${draft.rangeBox.opacity}%`}
             onChange={event => patch({ rangeBox: { ...draft.rangeBox, opacity: Number(event.target.value) } })} />
             <output aria-hidden="true">{draft.rangeBox.opacity}%</output></span></label>
         </fieldset><fieldset><legend>Horizontal lines</legend>
           {(['POC', 'HVN', 'LVN'] as const).map(node => <label key={node}>Show {node} line<input type="checkbox" checked={draft.lines[node]}
             onChange={event => patch({ lines: { ...draft.lines, [node]: event.target.checked } })} /></label>)}
-        </fieldset></>}
+        </fieldset></> : <fieldset><legend>Chart levels</legend>
+          <label>POC smoothing<select value={draft.sensitivity.pocRows} aria-describedby={`${id}-poc-help`} onChange={event => {
+            const rows = Number(event.target.value)
+            changeSensitivity({ pocRows: rows === 3 || rows === 5 ? rows : 1 })
+          }}>
+            <option value="1">1 row</option><option value="3">3 rows</option><option value="5">5 rows</option>
+          </select></label>
+          <p id={`${id}-poc-help`}>1 row uses the busiest row. Larger windows favor peaks with more volume nearby.</p>
+          {([
+            ['hvnPercent', 'HVN minimum volume', 'Compared with the busiest row. Lower this to show smaller peaks.'],
+            ['lvnPercent', 'LVN maximum volume', 'Compared with the quieter adjacent row. Raise this to show shallower dips.'],
+          ] as const).map(([key, label, help]) => <div key={key}>
+            <label>{label}<span className="vp-setting-range"><input type="range" min="0" max="100" step="1"
+              value={draft.sensitivity[key]} aria-valuetext={`${draft.sensitivity[key]}%`} aria-describedby={`${id}-${key}-help`}
+              onChange={event => changeSensitivity({ [key]: Number(event.target.value) })} />
+              <output aria-hidden="true">{draft.sensitivity[key]}%</output></span></label>
+            <p id={`${id}-${key}-help`}>{help}</p>
+          </div>)}
+        </fieldset>}
       </div>
       <footer><button type="button" onClick={() => setDraft(defaultVolumeProfilePreferences)}>Reset defaults</button>
         <button type="button" onClick={onClose}>Cancel</button><button type="submit">OK</button></footer>

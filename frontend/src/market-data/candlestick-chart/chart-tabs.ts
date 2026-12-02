@@ -1,14 +1,19 @@
 import type { ChartTimeframe } from '../contracts/ChartTimeframe'
 
-export const chartSlots = [1, 2, 3, 4] as const
+export const chartSlots = [1, 2, 3, 4, 5, 6] as const
 export type ChartSlot = typeof chartSlots[number]
-export type ChartTab = { id: ChartSlot; symbol: string; timeframe: ChartTimeframe }
+export type ChartTab = { id: ChartSlot; symbol: string; timeframe: ChartTimeframe; labelSuffix?: string }
 export type ChartTabsState = { tabs: ChartTab[]; panes: ChartSlot[]; focused: ChartSlot; layout: ChartSlot }
+export const symbolLabelSuffixLimit = 80
 
 const legacyStorageKey = 'fyodor.chart-tabs.v1'
 const storageKey = 'fyodor.chart-groups.v1'
 const defaultTabs: ChartTabsState = { tabs: [{ id: 1, symbol: 'EURUSD', timeframe: 'H1' }], panes: [1], focused: 1, layout: 1 }
 const timeframes = new Set(['M1', 'M5', 'M15', 'M30', 'H1', 'H4', 'D1'])
+
+function normalizeLabelSuffix(value: unknown) {
+  return typeof value === 'string' ? value.trim().slice(0, symbolLabelSuffixLimit).trimEnd() || undefined : undefined
+}
 
 function validChartTabs(saved: ChartTabsState | null | undefined): saved is ChartTabsState {
   if (!saved || !Array.isArray(saved.tabs) || !Array.isArray(saved.panes)
@@ -20,17 +25,32 @@ function validChartTabs(saved: ChartTabsState | null | undefined): saved is Char
       && /^[A-Za-z0-9._#-]{1,64}$/.test(tab.symbol) && timeframes.has(tab.timeframe))
 }
 
+function readChartTabs(saved: ChartTabsState) {
+  return { ...saved, tabs: saved.tabs.map(tab => ({ ...tab, labelSuffix: normalizeLabelSuffix(tab.labelSuffix) })) }
+}
+
 type ChartTabsAction = { type: 'focus' | 'close'; id: ChartSlot }
   | { type: 'layout'; layout: ChartSlot }
   | { type: 'add'; symbol: string }
   | { type: 'select'; symbol?: string; timeframe?: ChartTimeframe }
+  | { type: 'set-label-suffix'; suffix: string }
 
 function changeChartTabs(state: ChartTabsState, action: ChartTabsAction): ChartTabsState {
   if (action.type === 'select') {
     if (!state.tabs.length) return state
-    return { ...state, tabs: state.tabs.map(tab => tab.id === state.focused ? {
-      ...tab, symbol: action.symbol ?? tab.symbol, timeframe: action.timeframe ?? tab.timeframe,
-    } : tab) }
+    return { ...state, tabs: state.tabs.map(tab => {
+      if (tab.id !== state.focused) return tab
+      const symbol = action.symbol ?? tab.symbol
+      return { ...tab, symbol, timeframe: action.timeframe ?? tab.timeframe,
+        labelSuffix: symbol === tab.symbol ? tab.labelSuffix : undefined }
+    }) }
+  }
+
+  if (action.type === 'set-label-suffix') {
+    const selected = state.tabs.find(tab => tab.id === state.focused)
+    const labelSuffix = normalizeLabelSuffix(action.suffix)
+    if (!selected || selected.labelSuffix === labelSuffix) return state
+    return { ...state, tabs: state.tabs.map(tab => tab === selected ? { ...tab, labelSuffix } : tab) }
   }
 
   if (action.type === 'close') {
@@ -81,10 +101,11 @@ export function readChartGroups(): ChartGroupsState {
       ids.add(group.id)
       return true
     })
-    if (groups.length) return { groups, activeGroupId: ids.has(saved.activeGroupId) ? saved.activeGroupId : groups[0].id }
+    if (groups.length) return { groups: groups.map(group => ({ ...group, charts: readChartTabs(group.charts) })),
+      activeGroupId: ids.has(saved.activeGroupId) ? saved.activeGroupId : groups[0].id }
   }
   const legacy = read(legacyStorageKey) as ChartTabsState | null
-  return { groups: [{ id: 1, name: 'Group 1', charts: validChartTabs(legacy) ? legacy : defaultTabs }], activeGroupId: 1 }
+  return { groups: [{ id: 1, name: 'Group 1', charts: validChartTabs(legacy) ? readChartTabs(legacy) : defaultTabs }], activeGroupId: 1 }
 }
 
 export function saveChartGroups(state: ChartGroupsState) {
@@ -92,18 +113,29 @@ export function saveChartGroups(state: ChartGroupsState) {
   catch { /* Charts remain usable with browser storage disabled. */ }
 }
 
-type ChartGroupsAction = ChartTabsAction | { type: 'add-group' } | { type: 'select-group'; id: number }
+type ChartGroupsAction = ChartTabsAction | { type: 'add-group' } | { type: 'select-group'; id: number } | { type: 'delete-group'; id: number }
   | { type: 'rename-group'; id: number; name: string } | { type: 'move-group'; id: number; before: number | null }
+
+function emptyChartGroup(id: number): ChartGroup {
+  return { id, name: `Group ${id}`, charts: { tabs: [], panes: [], focused: 1, layout: 4 } }
+}
 
 export function changeChartGroups(state: ChartGroupsState, action: ChartGroupsAction): ChartGroupsState {
   if (action.type === 'add-group') {
     const id = Math.max(...state.groups.map(group => group.id)) + 1
-    const charts: ChartTabsState = { tabs: [], panes: [], focused: 1, layout: 4 }
-    return { groups: [...state.groups, { id, name: `Group ${id}`, charts }], activeGroupId: id }
+    return { groups: [...state.groups, emptyChartGroup(id)], activeGroupId: id }
   }
   if (action.type === 'select-group') {
     return action.id !== state.activeGroupId && state.groups.some(group => group.id === action.id)
       ? { ...state, activeGroupId: action.id } : state
+  }
+  if (action.type === 'delete-group') {
+    const index = state.groups.findIndex(group => group.id === action.id)
+    if (index < 0) return state
+    const groups = state.groups.filter(group => group.id !== action.id)
+    if (!groups.length) groups.push(emptyChartGroup(action.id + 1))
+    const activeGroupId = state.activeGroupId === action.id ? groups[Math.min(index, groups.length - 1)].id : state.activeGroupId
+    return { groups, activeGroupId }
   }
   if (action.type === 'rename-group') {
     const name = action.name.trim().slice(0, chartGroupNameLimit)

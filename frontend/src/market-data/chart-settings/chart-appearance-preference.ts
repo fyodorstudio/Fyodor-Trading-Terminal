@@ -62,17 +62,16 @@ export function saveChartAppearance(appearance: ChartAppearance) {
 
 export type SymbolLabelPosition = { x: number; y: number }
 export const defaultSymbolLabelPosition: SymbolLabelPosition = { x: 24, y: 60 }
-export const symbolLabelOffsetLimit = { x: 400, y: 240 }
 const symbolLabelStorageKey = 'fyodor.chart-symbol-label.v1'
 
 export function readSymbolLabelPosition(): SymbolLabelPosition {
   try {
     const saved = JSON.parse(window.localStorage.getItem(symbolLabelStorageKey) ?? 'null') as Partial<SymbolLabelPosition> | null
-    const valid = (value: unknown, max: number): value is number =>
-      typeof value === 'number' && Number.isInteger(value) && value >= 0 && value <= max
+    const valid = (value: unknown): value is number =>
+      typeof value === 'number' && Number.isSafeInteger(value) && value >= 0
     return {
-      x: valid(saved?.x, symbolLabelOffsetLimit.x) ? saved.x : defaultSymbolLabelPosition.x,
-      y: valid(saved?.y, symbolLabelOffsetLimit.y) ? saved.y : defaultSymbolLabelPosition.y,
+      x: valid(saved?.x) ? saved.x : defaultSymbolLabelPosition.x,
+      y: valid(saved?.y) ? saved.y : defaultSymbolLabelPosition.y,
     }
   } catch { return defaultSymbolLabelPosition }
 }

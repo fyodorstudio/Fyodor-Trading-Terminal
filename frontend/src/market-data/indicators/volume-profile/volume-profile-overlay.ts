@@ -114,7 +114,7 @@ export function createVolumeProfileOverlay(chart: IChartApi, series: ISeriesApi<
             if (!row.count && row.node !== 'LVN') continue
             const upper = series.priceToCoordinate(row.high), lower = series.priceToCoordinate(row.low)
             if (upper === null || lower === null || Math.max(upper, lower) < 0 || Math.min(upper, lower) > height) continue
-            const span = deltaMode ? deltaWidth(row.up - row.down, peakDelta, maxWidth) : volumeWidth(row, profile.poc.count, maxWidth)
+            const span = deltaMode ? deltaWidth(row.up - row.down, peakDelta, maxWidth) : volumeWidth(row, profile.peakCount, maxWidth)
             const x = side === 'left' ? edge : edge - span
             const y = (upper + lower) / 2
             const top = Math.min(upper, lower), barHeight = Math.max(1, Math.abs(lower - upper) - 1)
@@ -180,7 +180,7 @@ export function createVolumeProfileOverlay(chart: IChartApi, series: ISeriesApi<
       const row = profile.rows.find(row => price >= row.low && price < row.high)
       if (!row?.count) return
       if (style.barStyle === 'split') {
-        if (inward > Math.max(6, volumeWidth(row, profile.poc.count, maxWidth))) return
+        if (inward > Math.max(6, volumeWidth(row, profile.peakCount, maxWidth))) return
       } else {
         const span = deltaWidth(row.up - row.down, peakDelta, maxWidth)
         if (x < zero + Math.min(-3, span) || x > zero + Math.max(3, span)) return

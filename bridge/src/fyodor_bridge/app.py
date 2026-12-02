@@ -128,7 +128,7 @@ def get_ohlc(
 def get_pinned_chart_candles(
     symbol: str = Query(min_length=1, max_length=64, pattern=r"^[A-Za-z0-9._#-]+$"),
     timeframe: str = Query(pattern="^(M1|M5|M15|M30|H1|H4|D1)$"),
-    pane: int = Query(ge=2, le=4),
+    pane: int = Query(ge=2, le=6),
     start_pos: int = Query(default=0, ge=0, le=10_000_000),
     count: int = Query(default=800, ge=2, le=5000),
     before: int | None = Query(default=None, ge=1, le=253402300799),

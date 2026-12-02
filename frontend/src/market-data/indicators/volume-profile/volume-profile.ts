@@ -6,7 +6,9 @@ export type ProfileSide = 'left' | 'right'
 export type TickLevel = [price: number, count: number, up?: number, down?: number]
 type TickCounts = [count: number, up: number, down: number]
 export type ProfileRow = { low: number; high: number; count: number; up: number; down: number; node?: 'POC' | 'HVN' | 'LVN' }
-export type TickProfile = { rows: ProfileRow[]; poc: ProfileRow; count: number; digits: number }
+export type TickProfile = { rows: ProfileRow[]; poc: ProfileRow; peakCount: number; count: number; digits: number }
+export type ProfileSensitivity = { pocRows: 1 | 3 | 5; hvnPercent: number; lvnPercent: number }
+export const defaultProfileSensitivity: ProfileSensitivity = { pocRows: 1, hvnPercent: 35, lvnPercent: 40 }
 
 export function profileCandleWindow(bars: readonly OhlcBar[], from: number, to: number, step: number): ProfileWindow | null {
   const first = bars[Math.max(0, Math.ceil(Math.min(from, to)))]
@@ -53,6 +55,41 @@ export function mergeTickLevels(levels: Map<number, TickCounts>, entries: readon
   return levels
 }
 
+function classifyProfileNodes(rows: readonly ProfileRow[], peakCount: number, sensitivity: ProfileSensitivity) {
+  const counts = rows.map(row => row.count)
+  let pocIndex = counts.indexOf(peakCount)
+  if (sensitivity.pocRows > 1) {
+    const radius = (sensitivity.pocRows - 1) / 2
+    let bestScore = -1
+    for (let i = 0; i < counts.length; i++) {
+      // Keep the marker on a traded peak, even when two peaks share a window.
+      if (!counts[i] || counts[i] < Math.max(counts[i - 1] ?? 0, counts[i + 1] ?? 0)) continue
+      let score = 0
+      for (let offset = -radius; offset <= radius; offset++) score += counts[i + offset] ?? 0
+      if (score > bestScore || (score === bestScore && counts[i] > counts[pocIndex])) {
+        bestScore = score
+        pocIndex = i
+      }
+    }
+  }
+  const marked = rows.map((row, i): ProfileRow => {
+    let node: ProfileRow['node']
+    if (i === pocIndex) node = 'POC'
+    else if (i > 0 && i < counts.length - 1) {
+      const lowerNeighbor = Math.min(counts[i - 1], counts[i + 1])
+      if (row.count * 100 >= peakCount * sensitivity.hvnPercent && row.count > Math.max(counts[i - 1], counts[i + 1])) node = 'HVN'
+      else if (row.count * 100 <= lowerNeighbor * sensitivity.lvnPercent && row.count < lowerNeighbor) node = 'LVN'
+    }
+    return row.node === node ? row : { ...row, node }
+  })
+  return { rows: marked, poc: marked[pocIndex] }
+}
+
+export function applyProfileSensitivity(profile: TickProfile, sensitivity: ProfileSensitivity): TickProfile {
+  const marked = classifyProfileNodes(profile.rows, profile.peakCount, sensitivity)
+  return marked.rows.every((row, index) => row === profile.rows[index]) ? profile : { ...profile, ...marked }
+}
+
 export function buildTickProfile(levels: ReadonlyMap<number, TickCounts>, digits: number): TickProfile | null {
   if (!levels.size) return null
   let min = Infinity, max = -Infinity, count = 0
@@ -73,17 +110,9 @@ export function buildTickProfile(levels: ReadonlyMap<number, TickCounts>, digits
     ups[bin] += up
     downs[bin] += down
   }
-  const peak = Math.max(...counts)
-  const pocIndex = counts.indexOf(peak)
+  const peakCount = Math.max(...counts)
   const unit = 10 ** digits
-  const rows = counts.map((ticks, i): ProfileRow => {
-    const row = { low: (start + i * step - 0.5) / unit, high: (start + (i + 1) * step - 0.5) / unit,
-      count: ticks, up: ups[i], down: downs[i] }
-    if (i === pocIndex) return { ...row, node: 'POC' }
-    if (i === 0 || i === counts.length - 1) return row
-    if (ticks >= peak * 0.35 && ticks > Math.max(counts[i - 1], counts[i + 1])) return { ...row, node: 'HVN' }
-    if (ticks <= Math.min(counts[i - 1], counts[i + 1]) * 0.4 && ticks < Math.min(counts[i - 1], counts[i + 1])) return { ...row, node: 'LVN' }
-    return row
-  })
-  return { rows, poc: rows[pocIndex], count, digits }
+  const rows = counts.map((ticks, i): ProfileRow => ({ low: (start + i * step - 0.5) / unit, high: (start + (i + 1) * step - 0.5) / unit,
+    count: ticks, up: ups[i], down: downs[i] }))
+  return { ...classifyProfileNodes(rows, peakCount, defaultProfileSensitivity), peakCount, count, digits }
 }

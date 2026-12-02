@@ -23,8 +23,7 @@ export function PriceAlertLines({ chartApi, seriesApi, alerts, symbol, dragEnabl
     for (const alert of visible) {
       const selected = alert.id === selectedAlertId
       const options = { price: alert.price, color: alert.status === 'triggered' ? '#9333ea' : selected ? '#0891b2' : alert.status === 'armed' ? '#b45309' : '#4f46e5',
-        lineWidth: selected ? 3 as const : 2 as const, lineStyle: 2, axisLabelVisible: true,
-        title: `⏰ ${alert.status === 'triggered' ? 'Triggered · ' : alert.status === 'paused' ? 'Paused · ' : ''}${alert.name || 'Price alert'}${alert.label ? alert.label === 'supply' ? ' · Supply' : ' · Demand' : ''}` }
+        lineWidth: selected ? 3 as const : 2 as const, lineStyle: 2, axisLabelVisible: true, title: '' }
       const existing = lines.current.get(alert.id)
       if (existing) existing.applyOptions(options)
       else lines.current.set(alert.id, seriesApi.createPriceLine(options))

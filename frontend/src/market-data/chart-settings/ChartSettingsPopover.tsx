@@ -1,4 +1,4 @@
-import { useEffect } from 'react'
+import { useEffect, useLayoutEffect, useState, type RefObject } from 'react'
 
 import { ColorThemeButton } from '../../appearance/color-theme/ColorThemeButton'
 import type { ColorTheme } from '../../appearance/color-theme/color-theme-preference'
@@ -9,22 +9,27 @@ import {
   type TimeDisplayPreference,
   type TimeDisplayMode,
 } from '../../appearance/time-display/time-display-preference'
+import { symbolLabelSuffixLimit } from '../candlestick-chart/chart-tabs'
 import {
   defaultChartAppearance,
   defaultSymbolLabelPosition,
-  symbolLabelOffsetLimit,
   type ChartAppearance,
   type ScrollbarStyle,
   type SymbolLabelPosition,
 } from './chart-appearance-preference'
 import './chart-settings-popover.css'
 
+type SymbolLabelTarget = { key: string; pane: number; symbol: string; suffix?: string }
+
 type ChartSettingsPopoverProps = {
   appearance: ChartAppearance
   timeDisplay: TimeDisplayPreference
   onChange: (appearance: ChartAppearance) => void
   symbolLabelPosition: SymbolLabelPosition
+  symbolLabelRef: RefObject<HTMLDivElement | null>
+  symbolLabelTarget?: SymbolLabelTarget
   onSymbolLabelPositionChange: (position: SymbolLabelPosition) => void
+  onSymbolLabelSuffixChange: (suffix: string) => void
   onTimeDisplayChange: (preference: TimeDisplayPreference) => void
   onThemeChanged: (theme: ColorTheme) => void
   onClose: () => void
@@ -32,12 +37,61 @@ type ChartSettingsPopoverProps = {
 
 const offsetOptions = Array.from({ length: 53 }, (_, index) => -720 + index * 30)
 
+function SymbolLabelSettings({ position, labelRef, target, onPositionChange, onSuffixChange }: {
+  position: SymbolLabelPosition; labelRef: RefObject<HTMLDivElement | null>; target?: SymbolLabelTarget
+  onPositionChange: (position: SymbolLabelPosition) => void; onSuffixChange: (suffix: string) => void
+}) {
+  const [limits, setLimits] = useState<SymbolLabelPosition>({ x: 0, y: 0 })
+  const [draft, setDraft] = useState(target?.suffix ?? '')
+  useLayoutEffect(() => {
+    const pane = labelRef.current
+    const label = pane?.querySelector<HTMLElement>('.chart-watermark-text')
+    if (!pane || !label) return
+    const measure = () => {
+      const x = Math.max(0, pane.clientWidth - label.offsetWidth)
+      const y = Math.max(0, pane.clientHeight - label.offsetHeight)
+      setLimits(current => current.x === x && current.y === y ? current : { x, y })
+    }
+    measure()
+    const observer = new ResizeObserver(measure)
+    observer.observe(pane)
+    observer.observe(label)
+    return () => observer.disconnect()
+  }, [labelRef])
+
+  return <div className="symbol-label-settings" role="group" aria-label="Symbol label">
+    <h2>Symbol label</h2>
+    <label className="symbol-label-suffix">
+      <strong>Custom suffix</strong>
+      <small>{target ? `Pane ${target.pane} · ${target.symbol}` : 'Select a chart to edit its suffix.'}</small>
+      <input type="text" aria-label="Symbol label suffix" maxLength={symbolLabelSuffixLimit}
+        placeholder="OIL IMPORTER" disabled={!target} value={draft} onChange={event => {
+          setDraft(event.target.value)
+          onSuffixChange(event.target.value)
+        }} />
+    </label>
+    <p>Position is shared across charts.</p>
+    {([['x', 'From left'], ['y', 'From top']] as const).map(([axis, label]) => {
+      const value = Math.min(position[axis], limits[axis])
+      return <label key={axis} className="range-setting">
+        <span><strong>{label}</strong><small>{value}px</small></span>
+        <input type="range" aria-label={`Symbol label ${label.toLowerCase()}`} min="0" max={limits[axis]} step="1"
+          disabled={limits[axis] === 0} value={value}
+          onChange={event => onPositionChange({ ...position, [axis]: event.target.valueAsNumber })} />
+      </label>
+    })}
+  </div>
+}
+
 export function ChartSettingsPopover({
   appearance,
   timeDisplay,
   onChange,
   symbolLabelPosition,
+  symbolLabelRef,
+  symbolLabelTarget,
   onSymbolLabelPositionChange,
+  onSymbolLabelSuffixChange,
   onTimeDisplayChange,
   onThemeChanged,
   onClose,
@@ -76,19 +130,8 @@ export function ChartSettingsPopover({
             <span><strong>Current price line</strong><small>Latest candle guide</small></span>
             <input type="color" value={appearance.priceLineColor} onChange={(event) => onChange({ ...appearance, priceLineColor: event.target.value })} />
           </label>
-          <div className="symbol-label-settings" role="group" aria-label="Symbol label position">
-            <h2>Symbol label position</h2>
-            <label className="range-setting">
-              <span><strong>From left</strong><small>{symbolLabelPosition.x}px</small></span>
-              <input type="range" aria-label="Symbol label from left" min="0" max={symbolLabelOffsetLimit.x} step="1"
-                value={symbolLabelPosition.x} onChange={event => onSymbolLabelPositionChange({ ...symbolLabelPosition, x: event.target.valueAsNumber })} />
-            </label>
-            <label className="range-setting">
-              <span><strong>From top</strong><small>{symbolLabelPosition.y}px</small></span>
-              <input type="range" aria-label="Symbol label from top" min="0" max={symbolLabelOffsetLimit.y} step="1"
-                value={symbolLabelPosition.y} onChange={event => onSymbolLabelPositionChange({ ...symbolLabelPosition, y: event.target.valueAsNumber })} />
-            </label>
-          </div>
+          <SymbolLabelSettings key={symbolLabelTarget?.key} position={symbolLabelPosition} labelRef={symbolLabelRef} target={symbolLabelTarget}
+            onPositionChange={onSymbolLabelPositionChange} onSuffixChange={onSymbolLabelSuffixChange} />
         </div>
 
         <div className="chart-settings-section">

@@ -1,31 +1,38 @@
-import { useEffect, useLayoutEffect, useRef, useState } from 'react'
+import { useEffect, useId, useLayoutEffect, useRef, useState } from 'react'
 import type { SymbolQuote } from '../contracts/SymbolQuote'
 import { chartGroupNameLimit, chartSlots, type ChartGroup, type ChartGroupsState, type ChartSlot, type ChartTabsState } from './chart-tabs'
 import './chart-tabs.css'
 
-const layouts = ['Single', 'Double', 'Triple', 'Quad']
+const layouts = ['Single', 'Double', 'Triple', 'Quad', 'Five', 'Six']
 export type ChartTabPopup = 'add' | 'layout' | 'charts' | null
 
 export function ChartTabStrip({ state, chartGroups, paneFocused, symbols, popup, setPopup, onFocus, onClose, onLayout,
-  onAddChart, onCancelAdd, onAddGroup, onSelectGroup, onRenameGroup, onMoveGroup }: {
+  onAddChart, onCancelAdd, onAddGroup, onSelectGroup, onRenameGroup, onDeleteGroup, onMoveGroup }: {
   state: ChartTabsState; chartGroups: ChartGroupsState; paneFocused: boolean; symbols: SymbolQuote[];
   popup: ChartTabPopup; setPopup: (popup: ChartTabPopup) => void;
   onFocus: (id: ChartSlot) => void; onClose: (id: ChartSlot) => void; onLayout: (layout: ChartSlot) => void;
   onAddChart: (symbol: string) => void; onCancelAdd: () => void;
-  onAddGroup: () => void; onSelectGroup: (id: number) => void; onRenameGroup: (id: number, name: string) => void;
+  onAddGroup: () => void; onSelectGroup: (id: number) => void; onRenameGroup: (id: number, name: string) => void; onDeleteGroup: (id: number) => void;
   onMoveGroup: (id: number, before: number | null) => void;
 }) {
-  const [editing, setEditing] = useState<{ id: number; name: string } | null>(null)
+  const [editing, setEditing] = useState<{ id: number; name: string; confirmDelete?: boolean } | null>(null)
   const strip = useRef<HTMLDivElement>(null)
   const list = useRef<HTMLDivElement>(null)
   const groupMenu = useRef<HTMLDivElement>(null)
   const layoutButton = useRef<HTMLButtonElement>(null)
+  const focusAfterDelete = useRef(false)
   const draggedGroup = useRef<number | null>(null)
   const [dropBefore, setDropBefore] = useState<number | 'end' | null>(null)
   const full = state.tabs.length === chartSlots.length
+  const deleting = editing?.confirmDelete ? chartGroups.groups.find(group => group.id === editing.id) : undefined
 
   useEffect(() => {
-    strip.current?.querySelector('.chart-tab[data-selected="true"]')?.scrollIntoView?.({ block: 'nearest', inline: 'nearest' })
+    const selected = list.current?.querySelector('.chart-tab[data-selected="true"]')
+    selected?.scrollIntoView?.({ block: 'nearest', inline: 'nearest' })
+    if (focusAfterDelete.current) {
+      focusAfterDelete.current = false
+      selected?.querySelector<HTMLButtonElement>('button')?.focus()
+    }
   }, [chartGroups.activeGroupId])
 
   useEffect(() => {
@@ -103,17 +110,29 @@ export function ChartTabStrip({ state, chartGroups, paneFocused, symbols, popup,
         return <div className="chart-tab" key={group.id} data-group-id={group.id} data-selected={selected}
           data-focused={selected && paneFocused && state.tabs.length > 0}
           data-drop-before={dropBefore === group.id || undefined} data-drop-after={(dropBefore === 'end' && index === chartGroups.groups.length - 1) || undefined}>
-          {editing?.id === group.id ? <input className="chart-group-name" aria-label="Group name" autoFocus maxLength={chartGroupNameLimit}
-            value={editing.name} onChange={event => setEditing({ id: group.id, name: event.target.value })}
-            onFocus={event => event.currentTarget.select()}
-            onBlur={() => { onRenameGroup(group.id, editing.name); setEditing(null) }}
+          {editing?.id === group.id ? <div className="chart-group-edit" onBlur={event => {
+            if (editing.confirmDelete || event.currentTarget.contains(event.relatedTarget)) return
+            onRenameGroup(group.id, editing.name)
+            setEditing(null)
+          }}
             onKeyDown={event => {
-              if (event.key !== 'Enter' && event.key !== 'Escape') return
+              if (event.key !== 'Escape') return
               event.preventDefault()
               event.stopPropagation()
-              if (event.key === 'Enter') event.currentTarget.blur()
-              else setEditing(null)
-            }} /> : <button className="chart-tab-focus" type="button" aria-pressed={selected} aria-expanded={selected && popup === 'charts'}
+              setEditing(null)
+            }}>
+            <input className="chart-group-name" aria-label="Group name" autoFocus maxLength={chartGroupNameLimit}
+              value={editing.name} onChange={event => setEditing({ ...editing, name: event.target.value })}
+              onFocus={event => event.currentTarget.select()}
+              onKeyDown={event => {
+                if (event.key !== 'Enter') return
+                event.preventDefault()
+                event.currentTarget.blur()
+              }} />
+            <button type="button" className="chart-group-delete" aria-label={`Delete ${group.name} group`} aria-haspopup="dialog"
+              onPointerDown={event => event.preventDefault()}
+              onClick={() => setEditing({ ...editing, confirmDelete: true })}>×</button>
+          </div> : <button className="chart-tab-focus" type="button" aria-pressed={selected} aria-expanded={selected && popup === 'charts'}
             title={`${group.name} · Double-click to rename`} draggable={chartGroups.groups.length > 1}
             onDragStart={event => {
               draggedGroup.current = group.id
@@ -121,7 +140,15 @@ export function ChartTabStrip({ state, chartGroups, paneFocused, symbols, popup,
               event.dataTransfer.setData('text/plain', group.name)
               setPopup(null)
             }} onDragEnd={stopDragging}
-            onClick={() => { onSelectGroup(group.id); setPopup(selected && popup === 'charts' ? null : 'charts') }}
+            onClick={event => {
+              if (event.detail > 1) return
+              if (!selected) {
+                onSelectGroup(group.id)
+                setPopup(null)
+                return
+              }
+              setPopup(popup === 'charts' ? null : 'charts')
+            }}
             onDoubleClick={() => startRename(group)}
             onKeyDown={event => {
               if (event.key !== 'F2') return
@@ -151,7 +178,35 @@ export function ChartTabStrip({ state, chartGroups, paneFocused, symbols, popup,
       <GroupCharts state={state} onFocus={openChart} onClose={onClose} />
     </div>}
     {popup === 'add' && !full && <ChartSymbolPicker symbols={symbols} onAdd={symbol => { onAddChart(symbol); setPopup(null) }} />}
+    {deleting && <GroupDeleteDialog group={deleting} onCancel={() => setEditing(current => current && { ...current, confirmDelete: false })}
+      onDelete={() => {
+        focusAfterDelete.current = true
+        setEditing(null)
+        onDeleteGroup(deleting.id)
+      }} />}
   </div>
+}
+
+function GroupDeleteDialog({ group, onCancel, onDelete }: { group: ChartGroup; onCancel: () => void; onDelete: () => void }) {
+  const dialog = useRef<HTMLDialogElement>(null)
+  const title = useId()
+  useLayoutEffect(() => {
+    const element = dialog.current
+    if (!element) return
+    element.showModal()
+    element.querySelector('button')?.focus()
+    return () => element.close()
+  }, [])
+  const count = group.charts.tabs.length
+  return <dialog ref={dialog} className="chart-group-delete-dialog" aria-labelledby={title}
+    onCancel={event => { event.preventDefault(); onCancel() }}>
+    <h2 id={title}>Delete “{group.name}”?</h2>
+    {count > 0 && <p>This removes {count} {count === 1 ? 'chart' : 'charts'} from the workspace.</p>}
+    <footer>
+      <button type="button" onClick={onCancel}>Cancel</button>
+      <button type="button" className="chart-group-confirm-delete" onClick={onDelete}>Delete group</button>
+    </footer>
+  </dialog>
 }
 
 function GroupCharts({ state, onFocus, onClose }: { state: ChartTabsState; onFocus: (id: ChartSlot) => void; onClose: (id: ChartSlot) => void }) {

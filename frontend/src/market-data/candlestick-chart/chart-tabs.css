@@ -12,7 +12,16 @@
 .chart-tab[data-drop-before='true']::before, .chart-tab[data-drop-after='true']::after { content: ''; position: absolute; inset-block: 2px; width: 2px; border-radius: 2px; background: var(--accent); pointer-events: none; }
 .chart-tab[data-drop-before='true']::before { left: -1px; }
 .chart-tab[data-drop-after='true']::after { right: 0; }
+.chart-group-edit { display: flex; align-items: stretch; }
 .chart-group-name { width: 12rem; padding: 5px 8px; border: 0; color: var(--text); background: var(--surface-inset); font: inherit; font-size: 11px; }
+.chart-tab-strip .chart-group-delete { padding: 0 8px; color: var(--negative); font-size: 16px; }
+.chart-group-delete-dialog { box-sizing: border-box; width: min(340px, calc(100% - 32px)); padding: 16px; border: 1px solid var(--border-strong); border-radius: 8px; background: var(--surface-panel); color: var(--text); box-shadow: var(--shadow); }
+.chart-group-delete-dialog::backdrop { background: rgb(0 0 0 / 40%); }
+.chart-group-delete-dialog h2 { margin: 0; color: var(--text-strong); font-size: 14px; overflow-wrap: anywhere; }
+.chart-group-delete-dialog p { margin: 8px 0 0; font-size: 12px; }
+.chart-group-delete-dialog footer { display: flex; justify-content: flex-end; gap: 8px; margin-top: 14px; }
+.chart-tab-strip .chart-group-delete-dialog button { padding: 5px 8px; border: 1px solid var(--border); border-radius: 4px; }
+.chart-tab-strip .chart-group-delete-dialog .chart-group-confirm-delete { color: var(--negative); }
 .chart-tab-strip .chart-tab-action { flex: none; min-width: 27px; padding: 2px 5px; border: 1px solid var(--border); border-radius: 4px; margin-bottom: 2px; font-size: 15px; }
 .chart-tab-action:disabled { opacity: 0.4; cursor: default; }
 .chart-layout-action { margin-left: auto; }
