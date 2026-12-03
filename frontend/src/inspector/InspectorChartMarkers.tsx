@@ -11,9 +11,10 @@ import { InspectorCalendarIcon } from './chart/InspectorCalendarIcon'
 import { InspectorMarkerTooltip } from './chart/InspectorMarkerTooltip'
 import './inspector.css'
 
-function InspectorChartMarkersComponent({ chartApi, markers, timeDisplay, onSelectRelease, currencyColors = {}, onStackRows, beforeChartTime }: {
+function InspectorChartMarkersComponent({ chartApi, markers, timeDisplay, onSelectRelease, currencyColors = {}, onStackRows, beforeChartTime, showUpcoming }: {
   onStackRows?: (rows: number) => void
   beforeChartTime?: number
+  showUpcoming?: boolean
   currencyColors?: CurrencyColors
   chartApi: IChartApi; markers: InspectorMarker[]; timeDisplay: TimeDisplayPreference; onSelectRelease: (id: string) => void
 }) {
@@ -112,7 +113,7 @@ function InspectorChartMarkersComponent({ chartApi, markers, timeDisplay, onSele
     })}
     {tooltip && tooltipCluster && <InspectorMarkerTooltip id={tooltipId} anchor={tooltip.anchor} x={tooltipCluster.x}
       markers={tooltipCluster.markers[0].release.daily ? tooltipCluster.markers.filter(marker => marker.release.id === tooltip.id) : tooltipCluster.markers}
-      timeDisplay={timeDisplay} beforeChartTime={beforeChartTime} onEnter={keepTooltip} onLeave={scheduleTooltipClose} />}
+      timeDisplay={timeDisplay} beforeChartTime={beforeChartTime} showUpcoming={showUpcoming} onEnter={keepTooltip} onLeave={scheduleTooltipClose} />}
   </div>
 }
 export const InspectorChartMarkers = memo(InspectorChartMarkersComponent)

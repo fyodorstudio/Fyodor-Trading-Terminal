@@ -388,8 +388,10 @@ press **⌖** and click a completed candle to mark the start on the chart. Press
 arrow buttons and keyboard arrows step. A jump pauses at the destination.
 On the live chart, focus the chart and use the left and right arrows to pan by
 the same number of candles, even with the Replay dock hidden.
-Press **Space** with the chart focused to play or pause. Replay shows Inspector
-icons through the playhead, and drawing tools work on the replay chart.
+Press **Space** with the chart focused to play or pause. Choose **Special filter**
+in the event icons button to see upcoming releases in the blank area ahead of
+the playhead. Their hover cards show the schedule with Actual hidden until the
+playhead reaches the release. Drawing tools work on the replay chart.
 With no selection, **Play** starts near the end of
 the loaded history. Use **Load earlier
 candles** to extend the timeline and **Return to live** to leave replay. Use the

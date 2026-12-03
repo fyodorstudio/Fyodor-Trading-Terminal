@@ -819,6 +819,44 @@ try {
   assert.equal(plotted.at(-1).time, bars[replayIndex].time, 'Replay hides candles after the playhead')
   assert.ok(container.querySelector('[aria-label="Rectangle"]'), 'The drawing toolbar stays available in replay')
   assert.equal(container.querySelector('.macro-legend'), replayMacroLegend, 'MFDI stays mounted after seeking into replay')
+
+  const releaseIndex = bars.findIndex(bar => bar.time === events[0].chart_time_seconds)
+  const replayViewport = { times: { ...range }, logical: { ...logicalRange } }
+  const showReleaseSlot = () => React.act(async () => {
+    scale.setVisibleRange({ from: bars[replayIndex - 2].time, to: plotted.at(-1).time })
+    scale.setVisibleLogicalRange({ from: replayIndex - 2, to: releaseIndex + 2 })
+  })
+  const toggleReplayEvents = async () => { await click(container.querySelector('.chart-event-toggle')); await flush() }
+  await showReleaseSlot()
+  await toggleReplayEvents()
+  assert.equal(container.querySelector('.chart-event-toggle').getAttribute('aria-label'), 'Event icons: Inspector only')
+  const replayUsdIcon = () => container.querySelector('.inspector-chart-symbol .inspector-currency-USD')?.parentElement
+  assert.equal(replayUsdIcon(), undefined, 'The pair filter stops at the replay playhead')
+  await toggleReplayEvents()
+  await toggleReplayEvents()
+  assert.equal(container.querySelector('.chart-event-toggle').getAttribute('aria-label'), 'Event icons: Special filter')
+  assert.equal(replayUsdIcon().parentElement.style.left, `${(releaseIndex - replayIndex + 2) * fixtureSpacing}px`,
+    'Special projects the release onto its future slot even when the visible time range ends at the last candle')
+  assert.ok(futureTimes.some(slot => slot.time === events[0].chart_time_seconds))
+  assert.equal(plotted.some(bar => bar.time === events[0].chart_time_seconds), false, 'Its price candle is still hidden in replay')
+  const hoverReplayEvent = () => React.act(async () => replayUsdIcon().dispatchEvent(new dom.PointerEvent('pointerover', { bubbles: true })))
+  const hoverActuals = () => [...container.querySelectorAll('.inspector-marker-reading tbody td:first-child')].map(cell => cell.textContent)
+  await hoverReplayEvent()
+  assert.match(container.querySelector('.inspector-marker-tooltip').textContent, /USD CPI/)
+  assert.ok(hoverActuals().length && hoverActuals().every(value => value === '—'), 'The future hover card withholds actuals')
+  await React.act(async () => props(playhead).onChange({ target: { valueAsNumber: releaseIndex } }))
+  await showReleaseSlot(); await flush()
+  await hoverReplayEvent()
+  assert.ok(hoverActuals().includes('0.3%'), 'The tooltip reveals the actual after the release candle appears')
+  await toggleReplayEvents()
+  await toggleReplayEvents()
+  await React.act(async () => {
+    props(playhead).onChange({ target: { valueAsNumber: replayIndex } })
+  })
+  await React.act(async () => {
+    scale.setVisibleRange(replayViewport.times)
+    scale.setVisibleLogicalRange(replayViewport.logical)
+  })
   await click(replayDock.querySelector('[aria-label="Previous candle"]'))
   assert.equal(plotted.at(-1).time, bars[replayIndex - 1].time, 'Replay can step backward')
   await click(showProfile); await flush()

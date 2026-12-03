@@ -6,32 +6,37 @@ import { formatInspectorValue } from '../readings/reading-values'
 import { inspectorEventChartTime, isInspectorDateOnly } from '../releases/group-releases'
 import type { InspectorMarker } from './build-markers'
 
-function groupTooltipEvents(markers: readonly InspectorMarker[], beforeChartTime?: number) {
-  const groups = new Map<number | string, EconomicCalendarEvent[]>()
+function groupTooltipEvents(markers: readonly InspectorMarker[], showUpcoming: boolean, beforeChartTime?: number) {
+  const groups = new Map<number | string, { event: EconomicCalendarEvent; upcoming: boolean }[]>()
   const seen = new Set<string>()
   for (const { release } of markers) {
     for (const event of release.events) {
       if (seen.has(event.value_id)) continue
-      if (beforeChartTime !== undefined && (inspectorEventChartTime(event) ?? Infinity) >= beforeChartTime) continue
+      const chartTime = beforeChartTime === undefined ? null : inspectorEventChartTime(event)
+      if (beforeChartTime !== undefined && chartTime === null) continue
+      const upcoming = beforeChartTime !== undefined && chartTime !== null && chartTime >= beforeChartTime
+      if (upcoming && !showUpcoming) continue
       seen.add(event.value_id)
       const time = isInspectorDateOnly(event) && event.server_time_seconds > 0 ?
         new Date(event.server_time_seconds * 1000).toISOString().slice(0, 10) : event.release_at ?? ''
       const events = groups.get(time)
-      if (events) events.push(event)
-      else groups.set(time, [event])
+      const reading = { event, upcoming }
+      if (events) events.push(reading)
+      else groups.set(time, [reading])
     }
   }
   const order = (time: number | string) => typeof time === 'number' ? time : time ? Date.parse(time) : Infinity
   return [...groups].sort(([a], [b]) => order(a) - order(b))
 }
 
-export function InspectorMarkerTooltip({ id, anchor, x, markers, timeDisplay, beforeChartTime, onEnter, onLeave }: {
+export function InspectorMarkerTooltip({ id, anchor, x, markers, timeDisplay, beforeChartTime, showUpcoming = false, onEnter, onLeave }: {
   id: string; anchor: HTMLButtonElement; x: number; markers: readonly InspectorMarker[]; timeDisplay: TimeDisplayPreference
   beforeChartTime?: number
+  showUpcoming?: boolean
   onEnter: () => void; onLeave: () => void
 }) {
   const tooltip = useRef<HTMLDivElement>(null)
-  const groups = useMemo(() => groupTooltipEvents(markers, beforeChartTime), [markers, beforeChartTime])
+  const groups = useMemo(() => groupTooltipEvents(markers, showUpcoming, beforeChartTime), [markers, showUpcoming, beforeChartTime])
   useLayoutEffect(() => {
     const card = tooltip.current, layer = card?.parentElement, pane = layer?.parentElement
     if (!card || !layer || !pane) return
@@ -58,11 +63,11 @@ export function InspectorMarkerTooltip({ id, anchor, x, markers, timeDisplay, be
         {typeof time === 'number' ? time % 60_000 === 0 ? formatAppTimestamp(time, timeDisplay) :
           `${formatAppTimestamp(time, timeDisplay, 'date')} ${formatAppTimestamp(time, timeDisplay, 'time')}` : time ? `${time} · Date only` : 'Time unavailable'}
       </time>
-      {events.map(event => <div className="inspector-marker-reading" key={event.value_id}>
+      {events.map(({ event, upcoming }) => <div className="inspector-marker-reading" key={event.value_id}>
         <strong><span className={`inspector-currency-${event.currency}`}>{event.currency}</span> {event.name || `MT5 event ${event.event_id}`}
           {event.release_stage && ` · ${event.release_stage}`}</strong>
         <table><thead><tr><th scope="col">Actual</th><th scope="col">Forecast</th><th scope="col">Previous</th></tr></thead>
-          <tbody><tr><td data-mt5-impact={actualImpact(event.actual, event.impact)}>{formatInspectorValue(event.actual, event)}</td>
+          <tbody><tr><td data-mt5-impact={actualImpact(upcoming ? null : event.actual, event.impact)}>{formatInspectorValue(upcoming ? null : event.actual, event)}</td>
             <td>{formatInspectorValue(event.forecast, event)}</td><td>{formatInspectorValue(event.previous, event)}</td></tr></tbody></table>
         {event.availability === 'not-returned-by-latest-query' && event.actual === null && <small>Last known schedule</small>}
       </div>)}

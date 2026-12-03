@@ -426,6 +426,7 @@ export function useTerminalWorkspace() {
     setBottomDockWindow(current => current === 'inspector' ? null : current)
   }, [setReleaseSelection])
   const renderChartOverlay = useTerminalChartOverlay({ supported: inspector.supported || specialActive, markers: inspector.markers,
+    buildReplayMarkers: specialActive ? inspector.buildMarkersForBars : undefined,
     arrows: registeredArrows.symbolArrows, selectedArrowId: registeredArrows.selectedArrowId,
     draftPlan: plannedTrade, onSelectArrow: selectChartArrow,
     onPriceChange: changeTradePrice, precision: quote?.precision ?? 5, dragEnabled: !activeDrawingTool,

@@ -126,7 +126,9 @@ export function useInspector({ events = noEvents, symbol, bars, timeframe, timeD
   const activePreferences = specialActive ? specialPreferences : preferences
   const markerPreferences = useMemo(() => eventIconsVisible === undefined ? activePreferences : { ...activePreferences, showSymbols: eventIconsVisible }, [activePreferences, eventIconsVisible])
   const markerReleases = specialActive ? special.releases : releases
-  const markers = useMemo(() => buildInspectorMarkers(markerReleases, markerPreferences, markerBars, timeframe), [markerReleases, markerPreferences, markerBars, timeframe])
+  const buildMarkersForBars = useCallback((candles: readonly Pick<OhlcBar, 'time'>[]) =>
+    buildInspectorMarkers(markerReleases, markerPreferences, candles, timeframe), [markerReleases, markerPreferences, timeframe])
+  const markers = useMemo(() => buildMarkersForBars(markerBars), [buildMarkersForBars, markerBars])
   const selectRelease = useCallback((id: string | null) => { setEventFocus(null); setSelection(id === null ? null : { id, special: false }) }, [])
   const selectMarkerRelease = useCallback((id: string) => { setEventFocus(null); setSelection({ id, special: specialActive }) }, [specialActive])
   const selectedRelease = focus ? focusedRelease : selection?.special ?
@@ -155,9 +157,10 @@ export function useInspector({ events = noEvents, symbol, bars, timeframe, timeD
   return useMemo(() => ({ supported, preferences, applyPreferences, specialActive, specialPreferences, applySpecialPreferences, clearFilterPreview,
     markerColors: activePreferences.currencyColors, selectMarkerRelease, storageFailed, rangePreset, setRangePreset, customFrom, setCustomFrom,
     customTo, setCustomTo, range, rangeDates, today, selectCustomRange, allReleases, releases, markers, selectedRelease, selectRelease, now,
-    markerBars, brokerTime, brokerOffsetSeconds, brokerId, storage, focusEvent, focusedValueId, focusError, focusLoading }),
+    markerBars, buildMarkersForBars, brokerTime, brokerOffsetSeconds, brokerId, storage, focusEvent, focusedValueId, focusError, focusLoading }),
     [supported, preferences, applyPreferences, specialActive, specialPreferences, applySpecialPreferences, clearFilterPreview, activePreferences.currencyColors,
       selectMarkerRelease, storageFailed, rangePreset, customFrom, customTo, range, rangeDates, today,
-      selectCustomRange, allReleases, releases, markers, selectedRelease, selectRelease, now, markerBars, brokerTime, brokerOffsetSeconds, brokerId, storage, focusEvent, focusedValueId, focusError, focusLoading])
+      selectCustomRange, allReleases, releases, markers, selectedRelease, selectRelease, now, markerBars, buildMarkersForBars,
+      brokerTime, brokerOffsetSeconds, brokerId, storage, focusEvent, focusedValueId, focusError, focusLoading])
 }
 export type InspectorView = ReturnType<typeof useInspector>
