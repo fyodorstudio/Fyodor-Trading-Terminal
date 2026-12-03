@@ -8,6 +8,7 @@ import { applyProfileSensitivity, movingProfileWindow, profileCandleWindow, prof
 import { useVolumeProfile } from './useVolumeProfile'
 import { VolumeProfileCutoff } from './VolumeProfileCutoff'
 import { VolumeProfileMovingRange } from './VolumeProfileMovingRange'
+import { VolumeProfileZoneReadout, type ProfileZoneSound } from './VolumeProfileZoneReadout'
 import { profileModeOptions, type VolumeProfilePreferences, type VolumeProfileStyle } from './volume-profile-preferences'
 import { createVolumeProfileTooltip } from './volume-profile-tooltip'
 import './volume-profile.css'
@@ -22,10 +23,11 @@ export type VolumeProfileOptions = {
   drawingActive: boolean; onStartDrawing: () => void
   preferences: VolumeProfilePreferences; onChangePreferences: (patch: Partial<VolumeProfilePreferences>) => void
   onMonitor?: () => void
+  zoneSound: ProfileZoneSound
 }
 
 export function VolumeProfileOverlay({ chart, series, bars, step, toolbar, symbol, scope, generation, precision, connected, brokerOffset, replayEnd, replaySeekRevision, replayFocusRevision, replayAnchorTime,
-  drawingActive, onStartDrawing, preferences, onChangePreferences, onMonitor }: Chart & VolumeProfileOptions & { toolbar: HTMLElement }) {
+  drawingActive, onStartDrawing, preferences, onChangePreferences, onMonitor, zoneSound }: Chart & VolumeProfileOptions & { toolbar: HTMLElement }) {
   const { mode, cutoffSide, anchorRatio, view, sensitivity } = preferences
   const automatic = view === 'automatic'
   const moving = automatic || mode === 'visible'
@@ -122,11 +124,16 @@ export function VolumeProfileOverlay({ chart, series, bars, step, toolbar, symbo
   const poc = profile?.poc
   const sizeText = moving ? `${lookbackMinutes} min` : range ? `${(range.to - range.from) / 60} min` : '—'
   const pocText = poc ? ((poc.low + poc.high) / 2).toFixed(precision) : '—'
+  const zoneWindow = automatic ? lookbackMinutes : verticalLine ? [mode, cutoffSide, cutoff] : [mode, selectedRange?.from, selectedRange?.to]
+  const zoneKey = JSON.stringify([scope, step, view, zoneWindow,
+    sensitivity.pocRows, sensitivity.hvnPercent, sensitivity.lvnPercent, connected, replayEnd != null])
   return <>
     {createPortal(<div className="volume-profile-controls" role="group" aria-label="Tick Volume Profile">
       <div className="volume-profile-controls-row">
-        <button type="button" className="volume-profile-view" aria-pressed={!automatic} onClick={() => onChangePreferences({ view: 'manual' })}>Manual</button>
-        <button type="button" className="volume-profile-view" aria-pressed={automatic} onClick={() => onChangePreferences({ view: 'automatic' })}>Automatic</button>
+        <div className="volume-profile-views" role="group" aria-label="Volume Profile mode">
+          <button type="button" aria-label="Manual" title="Manual" aria-pressed={!automatic} onClick={() => onChangePreferences({ view: 'manual' })}>M</button>
+          <button type="button" aria-label="Automatic" title="Automatic" aria-pressed={automatic} onClick={() => onChangePreferences({ view: 'automatic' })}>A</button>
+        </div>
         {!automatic && <select aria-label="Volume profile range" value={mode} onChange={event => {
           const mode = event.target.value as ProfileMode
           onChangePreferences({ mode }); setDrawing(null)
@@ -149,6 +156,8 @@ export function VolumeProfileOverlay({ chart, series, bars, step, toolbar, symbo
             ? <BoxSizeEditor key={drawingKey} minutes={lookbackMinutes}
               onChange={minutes => onChangePreferences(automatic ? { autoLookbackMinutes: minutes } : { lookbackMinutes: minutes })} />
             : sizeText})</b> | POC <b>({pocText})</b> |</span>
+          <VolumeProfileZoneReadout key={zoneKey} rows={profile?.rows} confirmed={Boolean(current && !current.loading && !current.incomplete)}
+            price={bars.at(-1)?.close} precision={precision} replayEnd={replayEnd} replayFocusRevision={replayFocusRevision} sound={zoneSound} />
           {current?.incomplete && !current.loading && <button type="button" onClick={retry}>Retry</button>}
           <span role="status" title={status ?? undefined}>{status}</span>
         </div>

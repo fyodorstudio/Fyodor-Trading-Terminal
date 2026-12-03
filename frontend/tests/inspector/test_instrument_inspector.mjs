@@ -186,15 +186,29 @@ try {
   await React.act(async () => view.selectCustomRange('2026-10-02', '2026-10-02'))
   assert.equal(view.markers.length, 0, 'Special follows the Inspector date range')
   await React.act(async () => view.setRangePreset('year-window'))
+  await render('NAS100', 'H1', true)
+  assert.equal(new Set(view.markers.map(marker => marker.release.currency)).size, 8, 'Special shows all eight currencies on a chart without a pair scope')
+  await render('EURUSD', 'H1', true)
 
   const specialJpy = () => view.markers.some(marker => marker.release.currency === 'JPY')
+  const currencyTabs = () => [...document.querySelectorAll('[aria-label="Special filter currencies"] [role="tab"]')]
+  const currencyTab = currency => currencyTabs().find(tab => tab.textContent === currency)
   const editSpecialJpy = async () => {
     await click('[data-inspector-filter-trigger]')
     assert.equal([...document.querySelectorAll('.inspector-filter-scope button')].find(node => node.textContent === 'Special').getAttribute('aria-pressed'), 'true')
-    const currency = document.querySelector('[aria-label="Special filter currency"]')
-    await React.act(async () => { currency.value = 'JPY'; currency.dispatchEvent(new dom.Event('change', { bubbles: true })) })
+    assert.deepEqual(currencyTabs().map(tab => tab.textContent), ['EUR', 'USD', 'JPY', 'GBP', 'AUD', 'NZD', 'CAD', 'CHF'])
+    const allMarkers = view.markers, requestCount = requests.length
+    await React.act(async () => currencyTab('USD').click())
+    await React.act(async () => currencyTab('USD').dispatchEvent(new dom.KeyboardEvent('keydown', { key: 'ArrowRight', bubbles: true })))
+    const jpyTab = currencyTab('JPY')
+    assert.equal(jpyTab.getAttribute('aria-selected'), 'true')
+    assert.equal(document.activeElement, jpyTab)
+    assert.equal(document.getElementById(jpyTab.getAttribute('aria-controls')).getAttribute('aria-labelledby'), jpyTab.id)
+    assert.equal(view.markers, allMarkers, 'Currency tabs only switch the filter editor')
+    assert.equal(requests.length, requestCount, 'Switching tabs keeps the same all-currency query')
     await click('[aria-label="Select all JPY Events"]')
     assert.equal(specialJpy(), false, 'Special filter previews on the chart')
+    assert.equal(new Set(view.markers.map(marker => marker.release.currency)).size, 7, 'A JPY filter edit leaves the other currencies visible')
   }
   await editSpecialJpy()
   await action('Cancel')

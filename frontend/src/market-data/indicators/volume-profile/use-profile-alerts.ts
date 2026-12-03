@@ -40,6 +40,9 @@ export function useProfileAlerts(broker: string | null, onNotice: (message: stri
   const enableConfiguredSound = useCallback(() => {
     if (currentSound.current.playSound && currentSound.current.volume > 0) void enableSound()
   }, [enableSound])
+  const playConfiguredSound = useCallback((valid: () => boolean) => {
+    void playAlert(() => currentSound.current.playSound && currentSound.current.volume > 0 && valid())
+  }, [playAlert])
 
   useEffect(() => {
     const sync = (event: StorageEvent) => {
@@ -87,12 +90,13 @@ export function useProfileAlerts(broker: string | null, onNotice: (message: stri
     setLastTriggered(previous => ({ ...previous, [`${replay ? 'replay:' : ''}${broker}:${symbol}`]: now }))
     for (const message of messages) onNotice(message)
     setNotice(messages.join(' · '))
-    void playAlert(() => currentSound.current.playSound && currentSound.current.volume > 0 && broker === activeBroker.current &&
+    playConfiguredSound(() => broker === activeBroker.current &&
       current.current.some(item => item.broker === broker && item.symbol === symbol && (item.nodes.length > 0 || item.pocChanges)))
-  }, [broker, onNotice, playAlert])
+  }, [broker, onNotice, playConfiguredSound])
 
   return {
-    monitors: monitors.filter(item => item.broker === broker), readings, lastTriggered, onReading, onEvents, enableSound: enableConfiguredSound,
+    monitors: monitors.filter(item => item.broker === broker), readings, lastTriggered, onReading, onEvents,
+    enableSound: enableConfiguredSound, playConfiguredSound,
     sound: { ...soundSettings, ...sound, storageError: soundStorageError },
     notice, dismissNotice: () => setNotice(null),
     monitor(symbol: string, timeframe: ProfileMonitor['timeframe'], lookbackMinutes: number) {

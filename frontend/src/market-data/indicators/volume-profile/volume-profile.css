@@ -30,7 +30,9 @@
 .volume-profile-value { font-variant-numeric: tabular-nums; }
 .volume-profile-value b { color: var(--accent); font-weight: 600; }
 .volume-profile-controls button[aria-pressed="true"] { border-color: var(--accent); }
-.volume-profile-view { text-transform: uppercase; }
+.volume-profile-views { display: flex; align-items: center; gap: 3px; }
+.volume-profile-zone-sound { display: inline-flex; align-items: center; gap: 3px; cursor: pointer; }
+.volume-profile-zone-sound input { margin: 0; accent-color: var(--accent); cursor: pointer; }
 
 .volume-profile-tooltip:not([hidden]) {
   position: absolute;

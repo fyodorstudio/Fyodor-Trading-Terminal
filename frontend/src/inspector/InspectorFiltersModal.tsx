@@ -1,4 +1,4 @@
-import { Fragment, useCallback, useEffect, useRef, useState } from 'react'
+import { Fragment, useCallback, useEffect, useId, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { currencyColorStyle, defaultCurrencyColors } from './currency-colors'
 import { eventSymbols, type EventSymbol } from '../economic-calendar/presentation/event-symbols'
@@ -10,6 +10,8 @@ import type { InspectorView } from './useInspector'
 import { FamilyFilterGroups } from './filters/FamilyFilterGroups'
 import { inspectorFilterRows } from './filters/inspector-filter-rows'
 
+const specialCurrencies = [...new Set(['EUR', 'USD', 'JPY', ...majorCurrencies] as const)]
+
 export function InspectorFiltersModal({ view, onClose, symbol }: {
   view: InspectorView; onClose: () => void; symbol: string
 }) {
@@ -17,6 +19,7 @@ export function InspectorFiltersModal({ view, onClose, symbol }: {
   const pairCurrencies = inspectorPairCurrencies(symbol)
   const [scope, setScope] = useState<'pair' | 'special'>(() => view.specialActive || !pairCurrencies.length ? 'special' : 'pair')
   const [specialCurrency, setSpecialCurrency] = useState(pairCurrencies[0] ?? 'USD')
+  const currencyPanelId = useId()
   const special = scope === 'special'
   const currencies = special ? [specialCurrency] : pairCurrencies
   const currencyRole = (column: number) => currencies.length === 1 ? 'Events' : column === 0 ? 'Base' : 'Quote'
@@ -70,10 +73,6 @@ export function InspectorFiltersModal({ view, onClose, symbol }: {
           <button type="button" aria-pressed={!special} disabled={!pairCurrencies.length} onClick={() => setScope('pair')}>Selected pair only</button>
           <button type="button" aria-pressed={special} onClick={() => setScope('special')}>Special</button>
         </div>
-        {special && <select aria-label="Special filter currency" value={specialCurrency} onChange={event => {
-          const currency = majorCurrencies.find(item => item === event.target.value)
-          if (currency) setSpecialCurrency(currency)
-        }}>{majorCurrencies.map(currency => <option key={currency}>{currency}</option>)}</select>}
         <select className="inspector-symbol-grouping" aria-label="Group Inspector symbols" value={draft.symbolGrouping}
           onChange={event => updateDraft({ ...draft, symbolGrouping: event.target.value === 'day' ? 'day' : 'release' })}>
           <option value="release">By release</option><option value="day">By day</option>
@@ -82,7 +81,28 @@ export function InspectorFiltersModal({ view, onClose, symbol }: {
           value={search} onChange={(event) => setSearch(event.target.value)} />
           {search && <button type="button" aria-label="Clear family search" onClick={() => setSearch('')}>×</button>}</div>
       </div>
-      <div className="inspector-filter-columns" style={currencies.length === 1 ? { gridTemplateColumns: 'minmax(0, 1fr)' } : undefined}>
+      {special && <div className="inspector-currency-tabs" role="tablist" aria-label="Special filter currencies" onKeyDown={event => {
+        const index = specialCurrencies.indexOf(specialCurrency), count = specialCurrencies.length
+        let next: number
+        switch (event.key) {
+          case 'ArrowLeft': next = (index + count - 1) % count; break
+          case 'ArrowRight': next = (index + 1) % count; break
+          case 'Home': next = 0; break
+          case 'End': next = count - 1; break
+          default: return
+        }
+        event.preventDefault()
+        const currency = specialCurrencies[next]
+        setSpecialCurrency(currency)
+        document.getElementById(`${currencyPanelId}-${currency}`)?.focus()
+      }}>
+        {specialCurrencies.map(currency => <button key={currency} type="button" role="tab" id={`${currencyPanelId}-${currency}`}
+          aria-selected={currency === specialCurrency} aria-controls={currencyPanelId} tabIndex={currency === specialCurrency ? 0 : -1}
+          onClick={() => setSpecialCurrency(currency)}>{currency}</button>)}
+      </div>}
+      <div className="inspector-filter-columns" style={currencies.length === 1 ? { gridTemplateColumns: 'minmax(0, 1fr)' } : undefined}
+        role={special ? 'tabpanel' : undefined} id={special ? currencyPanelId : undefined}
+        aria-labelledby={special ? `${currencyPanelId}-${specialCurrency}` : undefined}>
         {currencies.map((currency, column) => <Fragment key={currency}>
           <h3 className={`inspector-currency-${currency}`} style={{ gridColumn: column + 1, gridRow: 1 }}>
             {currency} · {currencyRole(column)}

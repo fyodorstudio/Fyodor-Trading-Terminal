@@ -211,16 +211,22 @@ try {
 
   const { useProfileAlerts } = await server.ssrLoadModule('./src/market-data/indicators/volume-profile/use-profile-alerts.ts')
   const { VolumeProfileAlertsDock } = await server.ssrLoadModule('./src/market-data/indicators/volume-profile/VolumeProfileAlertsDock.tsx')
+  const { VolumeProfileZoneReadout } = await server.ssrLoadModule('./src/market-data/indicators/volume-profile/VolumeProfileZoneReadout.tsx')
   const notices = [], recordNotice = message => notices.push(message)
+  const zones = [{ node: 'POC', low: 1.101, high: 1.102 }, { node: 'HVN', low: 1.104, high: 1.105 }, { node: 'LVN', low: 1.107, high: 1.108 }]
   let vp
-  function ProfileHarness() {
+  function ProfileHarness({ zone }) {
     const controller = useProfileAlerts('Broker', recordNotice)
+    const [enabled, setEnabled] = React.useState(false)
     React.useEffect(() => { vp = controller })
-    return React.createElement(VolumeProfileAlertsDock, {
-      controller, symbol: 'EURUSD', lookback: 360, timeframe: 'H1', timing: 'close', canMonitor: true, onSelectSymbol() {},
-    })
+    return React.createElement(React.Fragment, null,
+      React.createElement(VolumeProfileAlertsDock, { controller, symbol: 'EURUSD', lookback: 360, timeframe: 'H1', timing: 'close', canMonitor: true, onSelectSymbol() {} }),
+      zone && React.createElement('div', { className: 'test-zone' }, React.createElement(VolumeProfileZoneReadout, {
+        key: zone.replayEnd == null ? 'live' : 'replay', rows: zones, confirmed: true, precision: 5, ...zone,
+        sound: { enabled, onToggle: checked => { setEnabled(checked); if (checked) controller.enableSound() }, onChange: controller.playConfiguredSound },
+      })))
   }
-  const renderVp = key => command(() => root.render(React.createElement(ProfileHarness, { key })))
+  const renderVp = (key, zone) => command(() => root.render(React.createElement(ProfileHarness, { key, zone })))
   const soundSetting = suffix => host.querySelector(`[aria-label="VP alert ${suffix}"]`)
   const profileControls = () => soundSetting('sound settings')
   const profileButton = label => [...profileControls().querySelectorAll('button')].find(node => node.textContent === label)
@@ -275,10 +281,37 @@ try {
   await vpEvent(true)
   assert.equal(sources.length, beforeReplay + 1, 'VP replay test uses the same audio settings')
   assert.match(notices.at(-1), /Replay test/)
+  const zoneText = () => host.querySelector('.test-zone').textContent
+  const beforeZone = sources.length, beforeZoneNotices = notices.length
+  await renderVp('restored', { price: 1.1015 })
+  assert.match(zoneText(), /Inside POC.*Was at —/)
+  await command(() => host.querySelector('[aria-label="Sound on Volume Profile zone change"]').click())
+  assert.equal(sources.length, beforeZone, 'Enabling the toolbar sound establishes a silent baseline')
+  await renderVp('restored', { price: 1.1021 })
+  assert.match(zoneText(), /Near POC 0\.000100 away.*Was at POC 0 min ago/)
+  assert.equal(sources.length, beforeZone + 1)
+  assert.equal(latestFile().buffer.duration, .5, 'Toolbar zone changes use the configured VP sound')
+  await renderVp('restored', { price: 1.1022 })
+  assert.equal(sources.length, beforeZone + 1, 'A distance change within the same nearest band stays silent')
+  await renderVp('restored', { price: 1.1045, confirmed: false })
+  assert.match(zoneText(), /Inside HVN/)
+  assert.equal(sources.length, beforeZone + 1, 'An updating profile can show its band without triggering sound')
+  assert.equal(notices.length, beforeZoneNotices, 'Toolbar sounds do not create monitor alerts')
+  await renderVp('restored', { price: 1.1045, replayEnd: 3600 })
+  await renderVp('restored', { price: 1.1075, replayEnd: 3720 })
+  assert.match(zoneText(), /Inside LVN.*Was at HVN 2 min ago/)
+  assert.equal(sources.length, beforeZone + 2, 'Moving replay forward can play the enabled toolbar sound')
+  await renderVp('restored', { price: 1.1045, replayEnd: 3600 })
+  assert.match(zoneText(), /Inside HVN.*Was at —/)
+  await renderVp('restored', { price: 1.1075, replayEnd: 4500, replayFocusRevision: 1 })
+  assert.match(zoneText(), /Inside LVN.*Was at —/)
+  assert.equal(sources.length, beforeZone + 2, 'Replay rewinds and seeks stay silent')
   await command(() => disclosure().querySelector('summary').click())
   await command(() => profileControls().querySelector('input[type="checkbox"]').click())
   const beforeMuted = sources.length
   await vpEvent()
+  await renderVp('restored', { price: 1.1045 })
+  await renderVp('restored', { price: 1.1075 })
   assert.equal(sources.length, beforeMuted, 'VP sound is muted without suppressing the alert')
   assert.match(notices.at(-1), /EURUSD.*POC changed/)
   assert.deepEqual(saved(), priceSettings)

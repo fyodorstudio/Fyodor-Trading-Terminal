@@ -82,7 +82,8 @@ export function profileBandDistance(row: BandBounds | undefined, price: number |
 
 export function profileLevelContext(rows: readonly ProfileRow[], price: number | undefined, precision: number) {
   if (price === undefined || !Number.isFinite(price) || !rows.length) return undefined
-  const inside = profileBandAt(rows, price)?.node
+  const occupied = profileBandAt(rows, price)
+  const inside = occupied?.node
   let nearest: ProfileRow | undefined
   const closest: Partial<Record<'HVN' | 'LVN', ProfileRow>> = {}
   const closer = (row: ProfileRow, other?: ProfileRow) => !other || bandDistance(row, price) < bandDistance(other, price)
@@ -97,7 +98,8 @@ export function profileLevelContext(rows: readonly ProfileRow[], price: number |
     price: bandPrice(row, precision), distance: profileBandDistance(row, price, precision),
     range: `${row.low.toFixed(precision + 1)}–${row.high.toFixed(precision + 1)}`,
   })
-  return { inside, nearest: nearest && { label: `${nearest.node} ${bandDirection(nearest, price)}`, ...describe(nearest) },
+  return { inside, insidePrice: occupied?.node ? bandPrice(occupied, precision) : undefined,
+    nearest: nearest && { node: nearest.node, label: `${nearest.node} ${bandDirection(nearest, price)}`, ...describe(nearest) },
     hvn: describe(closest.HVN), lvn: describe(closest.LVN) }
 }
 

@@ -86,6 +86,10 @@
 .inspector-filter-scope button + button { border-left: 1px solid var(--border-strong); }
 .inspector-filter-scope button[aria-pressed='true'] { color: var(--text-strong); background: var(--surface-hover); }
 .inspector-filter-scope button:disabled { opacity: .5; cursor: default; }
+.inspector-currency-tabs { display: flex; flex-wrap: wrap; gap: 4px; flex-shrink: 0; margin-bottom: 10px; }
+.inspector-currency-tabs button { padding: 5px 8px; border: 1px solid var(--border-strong); border-radius: 4px; color: var(--text-muted); background: var(--surface-panel); }
+.inspector-currency-tabs button:hover { background: var(--surface-hover); }
+.inspector-currency-tabs button[aria-selected='true'] { color: var(--text-strong); background: var(--surface-hover); border-color: var(--accent); }
 .inspector-symbol-grouping { color: var(--text-strong); background: var(--surface-panel); border: 1px solid var(--border-strong); border-radius: 4px; padding: 5px 7px; }
 .inspector-filter-search { display: flex; align-items: center; border: 1px solid var(--border-strong); border-radius: 5px; background: var(--surface-inset); }
 .inspector-filter-search input { width: 195px; max-width: 100%; padding: 7px 9px; border: 0; background: transparent; color: var(--text); font: inherit; }

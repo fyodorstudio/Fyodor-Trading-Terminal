@@ -41,7 +41,8 @@ The chart header’s **Event icons** button cycles through Off, Wildcards only,
 Inspector only, All, and Special filter. It starts on Wildcards only and remembers
 your choice. **Special filter** shows releases from all eight calendar currencies
 on any chart, within the Inspector's date range. Use **Inspector → Filters → Special**
-to choose its event families separately from **Selected pair only**. Hover over
+to edit event families on each currency tab. The tabs organize the filters, and
+the chart shows events from every enabled currency together. Hover over
 an Inspector event icon to see Actual, Forecast, and Previous. Releases at the
 same time appear together. Click the icon to open Inspector details.
 
@@ -309,7 +310,13 @@ A pair's count contributes to both currencies. A currency with missing pair data
 shows **Unavailable**.
 
 Select **VP** beside **MS** to show the Tick Volume Profile on the price chart.
-Select **Manual** or **Automatic** in the VP toolbar above the focused chart.
+Select **M** (Manual) or **A** (Automatic) in the VP toolbar above the focused chart.
+The toolbar shows Box Size, POC, and the latest chart price's position in or
+distance to the nearest POC, HVN, or LVN band. **Was at** shows the last band
+the toolbar observed price leave and how many minutes ago it was last inside.
+The speaker checkbox saves a setting for that chart pane. It plays the configured
+VP Alerts sound when the inside or nearest band changes. Replay seeks and
+rewinds establish a fresh, silent baseline.
 Automatic follows the latest candle shown, including during replay. Its Box Size is independent of
 Manual. In Manual, choose **Follow Camera** and draw a box to set its size and
 position. Its right edge follows the candle nearest the selected position.

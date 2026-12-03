@@ -111,7 +111,7 @@ function TerminalWorkspaceContent() {
     atr, changeAtr, toggleAtr, atrSettingsOpen, setAtrSettingsOpen, volume, changeVolume, changeTickDeltaView, toggleTickDeltaLine, changeTickDeltaAxis, toggleVolume, volumeSettingsOpen, setVolumeSettingsOpen, rsi, changeRsi, toggleRsi, rsiSettingsOpen, setRsiSettingsOpen,
     macro, toggleMacro, macroPreferences, changeMacro, macroSettingsOpen, setMacroSettingsOpen,
     timeframe, chartTabs, chartGroups, selectedTab, focusChart, addChart, closeChart, selectChartLayout, addChartGroup, selectChartGroup, deleteChartGroup,
-    renameChartGroup, moveChartGroup, changeChartLabelSuffix, matchVisibleTimeframes, setScrollOnNewCandle,
+    renameChartGroup, moveChartGroup, changeChartLabelSuffix, matchVisibleTimeframes, setScrollOnNewCandle, setSoundOnVpChange,
     theme, chartAppearance, timeDisplay, activeDrawingTool, selectedDrawingId, setSelectedDrawingId,
     drawingToolbarVisible, eventIconMode, cycleEventIcons, bottomDockWindow, dockSize, settingsOpen, setSettingsOpen, marketWatch, appendActivity,
     bridge, marketData, activeSymbol, bars, brokerId, inspector, quote, drawings, drawingsBySymbol, pairDrawingCount,
@@ -168,6 +168,11 @@ function TerminalWorkspaceContent() {
   }, [pauseReplay, viewMacroRelease])
   const recordVpAlert = useCallback((message: string) => appendActivity('Chart', 'Volume Profile alert', message), [appendActivity])
   const vpAlerts = useProfileAlerts(brokerId, recordVpAlert)
+  const enableVpSound = vpAlerts.enableSound
+  const toggleVpZoneSound = (enabled: boolean) => {
+    setSoundOnVpChange(enabled)
+    if (enabled) enableVpSound()
+  }
   const [vpReplayTestScope, setVpReplayTestScope] = useState<string | null>(null)
   const vpReplayScope = `${brokerId}:${bridge.generation}:${groupId}:${activeSymbol}:${timeframe}`
   if (vpReplayTestScope !== null && (!replaying || vpReplayTestScope !== vpReplayScope)) setVpReplayTestScope(null)
@@ -295,7 +300,10 @@ function TerminalWorkspaceContent() {
             scrollOnNewCandleDisabled={!selectedTab || replaying || replay.picking}
             onToggleScrollOnNewCandle={() => setScrollOnNewCandle(!selectedTab?.scrollOnNewCandle)}
             volumeProfileEnabled={volumeProfileEnabled}
-            onToggleVolumeProfile={() => setVolumeProfileEnabled(value => !value)}
+            onToggleVolumeProfile={() => {
+              if (!volumeProfileEnabled && selectedTab?.soundOnVpChange) enableVpSound()
+              setVolumeProfileEnabled(value => !value)
+            }}
             onOpenVolumeProfileSettings={() => setVolumeProfileSettingsOpen(true)}
             marketStructure={marketStructure}
             onChangeMarketStructure={changes => changeMarketStructure({ ...marketStructure, ...changes })}
@@ -374,6 +382,7 @@ function TerminalWorkspaceContent() {
                     onStartDrawing: () => { selectCrosshair(); wildcards.setPlacing(false) },
                     preferences: volumeProfile, onChangePreferences: changeVolumeProfile,
                     onMonitor: bridge.connected ? monitorFromProfile : undefined,
+                    zoneSound: { enabled: tab.soundOnVpChange === true, onToggle: toggleVpZoneSound, onChange: vpAlerts.playConfiguredSound },
                   } : undefined,
                   marketStructure, atr, onChangeVolumeAxis: changeVolumeAxis, onToggleVolumeLayer: toggleVolumeLayer, rsi, macro,
                   onToggleMacroMetric: toggleMacroSeries, onToggleMacroForecast: toggleMacroForecastSeries, onToggleMacroNumbers: toggleMacroNumberSeries,
