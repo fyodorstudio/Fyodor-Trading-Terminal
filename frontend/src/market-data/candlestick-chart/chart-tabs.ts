@@ -2,7 +2,10 @@ import type { ChartTimeframe } from '../contracts/ChartTimeframe'
 
 export const chartSlots = [1, 2, 3, 4, 5, 6] as const
 export type ChartSlot = typeof chartSlots[number]
-export type ChartTab = { id: ChartSlot; symbol: string; timeframe: ChartTimeframe; labelSuffix?: string; scrollOnNewCandle?: boolean; soundOnVpChange?: boolean }
+export type ChartTab = {
+  id: ChartSlot; symbol: string; timeframe: ChartTimeframe; labelSuffix?: string; scrollOnNewCandle?: boolean
+  soundOnVpChange?: boolean; soundOnVpPocChange?: boolean
+}
 export type ChartTabsState = { tabs: ChartTab[]; panes: ChartSlot[]; focused: ChartSlot; layout: ChartSlot }
 export const symbolLabelSuffixLimit = 80
 
@@ -27,7 +30,8 @@ function validChartTabs(saved: ChartTabsState | null | undefined): saved is Char
 
 function readChartTabs(saved: ChartTabsState) {
   return { ...saved, tabs: saved.tabs.map(tab => ({ ...tab, labelSuffix: normalizeLabelSuffix(tab.labelSuffix),
-    scrollOnNewCandle: tab.scrollOnNewCandle === true ? true : undefined, soundOnVpChange: tab.soundOnVpChange === true ? true : undefined })) }
+    scrollOnNewCandle: tab.scrollOnNewCandle === true ? true : undefined, soundOnVpChange: tab.soundOnVpChange === true ? true : undefined,
+    soundOnVpPocChange: tab.soundOnVpPocChange === true ? true : undefined })) }
 }
 
 type ChartTabsAction = { type: 'focus' | 'close'; id: ChartSlot }
@@ -35,7 +39,8 @@ type ChartTabsAction = { type: 'focus' | 'close'; id: ChartSlot }
   | { type: 'add'; symbol: string }
   | { type: 'select'; symbol?: string; timeframe?: ChartTimeframe }
   | { type: 'set-label-suffix'; suffix: string }
-  | { type: 'set-scroll-on-new-candle' | 'set-sound-on-vp-change'; enabled: boolean }
+  | { type: 'set-scroll-on-new-candle'; enabled: boolean }
+  | { type: 'set-vp-sound'; trigger: 'band' | 'poc'; enabled: boolean }
   | { type: 'match-visible-timeframes' }
 
 function changeChartTabs(state: ChartTabsState, action: ChartTabsAction): ChartTabsState {
@@ -56,9 +61,9 @@ function changeChartTabs(state: ChartTabsState, action: ChartTabsAction): ChartT
     return { ...state, tabs: state.tabs.map(tab => tab === selected ? { ...tab, labelSuffix } : tab) }
   }
 
-  if (action.type === 'set-scroll-on-new-candle' || action.type === 'set-sound-on-vp-change') {
+  if (action.type === 'set-scroll-on-new-candle' || action.type === 'set-vp-sound') {
     const enabled = action.enabled || undefined
-    const field = action.type === 'set-scroll-on-new-candle' ? 'scrollOnNewCandle' : 'soundOnVpChange'
+    const field = action.type === 'set-scroll-on-new-candle' ? 'scrollOnNewCandle' : action.trigger === 'band' ? 'soundOnVpChange' : 'soundOnVpPocChange'
     const selected = state.tabs.find(tab => tab.id === state.focused)
     if (!selected || selected[field] === enabled) return state
     return { ...state, tabs: state.tabs.map(tab => tab === selected ? { ...tab, [field]: enabled } : tab) }

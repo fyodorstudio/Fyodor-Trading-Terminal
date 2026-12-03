@@ -169,8 +169,8 @@ function TerminalWorkspaceContent() {
   const recordVpAlert = useCallback((message: string) => appendActivity('Chart', 'Volume Profile alert', message), [appendActivity])
   const vpAlerts = useProfileAlerts(brokerId, recordVpAlert)
   const enableVpSound = vpAlerts.enableSound
-  const toggleVpZoneSound = (enabled: boolean) => {
-    setSoundOnVpChange(enabled)
+  const toggleVpZoneSound = (trigger: 'band' | 'poc', enabled: boolean) => {
+    setSoundOnVpChange(trigger, enabled)
     if (enabled) enableVpSound()
   }
   const [vpReplayTestScope, setVpReplayTestScope] = useState<string | null>(null)
@@ -301,7 +301,7 @@ function TerminalWorkspaceContent() {
             onToggleScrollOnNewCandle={() => setScrollOnNewCandle(!selectedTab?.scrollOnNewCandle)}
             volumeProfileEnabled={volumeProfileEnabled}
             onToggleVolumeProfile={() => {
-              if (!volumeProfileEnabled && selectedTab?.soundOnVpChange) enableVpSound()
+              if (!volumeProfileEnabled && (selectedTab?.soundOnVpChange || selectedTab?.soundOnVpPocChange)) enableVpSound()
               setVolumeProfileEnabled(value => !value)
             }}
             onOpenVolumeProfileSettings={() => setVolumeProfileSettingsOpen(true)}
@@ -382,7 +382,8 @@ function TerminalWorkspaceContent() {
                     onStartDrawing: () => { selectCrosshair(); wildcards.setPlacing(false) },
                     preferences: volumeProfile, onChangePreferences: changeVolumeProfile,
                     onMonitor: bridge.connected ? monitorFromProfile : undefined,
-                    zoneSound: { enabled: tab.soundOnVpChange === true, onToggle: toggleVpZoneSound, onChange: vpAlerts.playConfiguredSound },
+                    zoneSound: { band: tab.soundOnVpChange === true, poc: tab.soundOnVpPocChange === true,
+                      onToggle: toggleVpZoneSound, onChange: vpAlerts.playConfiguredSound },
                   } : undefined,
                   marketStructure, atr, onChangeVolumeAxis: changeVolumeAxis, onToggleVolumeLayer: toggleVolumeLayer, rsi, macro,
                   onToggleMacroMetric: toggleMacroSeries, onToggleMacroForecast: toggleMacroForecastSeries, onToggleMacroNumbers: toggleMacroNumberSeries,

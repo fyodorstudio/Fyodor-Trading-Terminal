@@ -311,12 +311,13 @@ shows **Unavailable**.
 
 Select **VP** beside **MS** to show the Tick Volume Profile on the price chart.
 Select **M** (Manual) or **A** (Automatic) in the VP toolbar above the focused chart.
-The toolbar shows Box Size, POC, and the latest chart price's position in or
-distance to the nearest POC, HVN, or LVN band. **Was at** shows the last band
-the toolbar observed price leave and how many minutes ago it was last inside.
-The speaker checkbox saves a setting for that chart pane. It plays the configured
-VP Alerts sound when the inside or nearest band changes. Replay seeks and
-rewinds establish a fresh, silent baseline.
+The toolbar shows Box Size, POC, and the price distance to the nearest POC,
+HVN, or LVN band. **Was at** shows the last band the toolbar observed price
+leave, and **POC changed** shows minutes since the displayed POC last moved.
+The **Band** and **POC** speaker checkboxes are saved separately for each pane.
+**Band** sounds when price enters a different band. **POC** sounds when the
+displayed POC price changes. Both use the configured VP Alerts sound. Replay
+seeks and rewinds establish a fresh, silent baseline.
 Automatic follows the latest candle shown, including during replay. Its Box Size is independent of
 Manual. In Manual, choose **Follow Camera** and draw a box to set its size and
 position. Its right edge follows the candle nearest the selected position.

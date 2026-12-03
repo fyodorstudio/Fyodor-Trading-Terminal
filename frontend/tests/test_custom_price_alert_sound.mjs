@@ -217,13 +217,16 @@ try {
   let vp
   function ProfileHarness({ zone }) {
     const controller = useProfileAlerts('Broker', recordNotice)
-    const [enabled, setEnabled] = React.useState(false)
+    const [sounds, setSounds] = React.useState({ band: false, poc: false })
+    const pocPrice = zone?.pocPrice ?? '1.10150'
+    const rows = zone?.pocPrice ? [{ node: 'POC', low: Number(pocPrice) - .0005, high: Number(pocPrice) + .0005 }, ...zones.slice(1)] : zones
     React.useEffect(() => { vp = controller })
     return React.createElement(React.Fragment, null,
       React.createElement(VolumeProfileAlertsDock, { controller, symbol: 'EURUSD', lookback: 360, timeframe: 'H1', timing: 'close', canMonitor: true, onSelectSymbol() {} }),
       zone && React.createElement('div', { className: 'test-zone' }, React.createElement(VolumeProfileZoneReadout, {
-        key: zone.replayEnd == null ? 'live' : 'replay', rows: zones, confirmed: true, precision: 5, ...zone,
-        sound: { enabled, onToggle: checked => { setEnabled(checked); if (checked) controller.enableSound() }, onChange: controller.playConfiguredSound },
+        key: zone.replayEnd == null ? 'live' : 'replay', rows, pocPrice, confirmed: true, precision: 5, ...zone,
+        sound: { ...sounds, onToggle: (trigger, checked) => { setSounds(current => ({ ...current, [trigger]: checked })); if (checked) controller.enableSound() },
+          onChange: controller.playConfiguredSound },
       })))
   }
   const renderVp = (key, zone) => command(() => root.render(React.createElement(ProfileHarness, { key, zone })))
@@ -282,30 +285,49 @@ try {
   assert.equal(sources.length, beforeReplay + 1, 'VP replay test uses the same audio settings')
   assert.match(notices.at(-1), /Replay test/)
   const zoneText = () => host.querySelector('.test-zone').textContent
+  const toggleBand = () => command(() => host.querySelector('[aria-label="Sound on Volume Profile band entry"]').click())
+  const togglePoc = () => command(() => host.querySelector('[aria-label="Sound on Volume Profile POC change"]').click())
   const beforeZone = sources.length, beforeZoneNotices = notices.length
   await renderVp('restored', { price: 1.1015 })
-  assert.match(zoneText(), /Inside POC.*Was at —/)
-  await command(() => host.querySelector('[aria-label="Sound on Volume Profile zone change"]').click())
+  assert.match(zoneText(), /Near POC 0\.000000 away.*Was at —.*POC changed —/)
+  await toggleBand()
   assert.equal(sources.length, beforeZone, 'Enabling the toolbar sound establishes a silent baseline')
   await renderVp('restored', { price: 1.1021 })
   assert.match(zoneText(), /Near POC 0\.000100 away.*Was at POC 0 min ago/)
-  assert.equal(sources.length, beforeZone + 1)
-  assert.equal(latestFile().buffer.duration, .5, 'Toolbar zone changes use the configured VP sound')
-  await renderVp('restored', { price: 1.1022 })
-  assert.equal(sources.length, beforeZone + 1, 'A distance change within the same nearest band stays silent')
+  await renderVp('restored', { price: 1.1017 })
+  await renderVp('restored', { price: 1.1038 })
+  assert.match(zoneText(), /Near HVN 0\.000200 away/)
+  assert.equal(sources.length, beforeZone, 'Leaving, re-entering the same band, and changing the nearest band while outside all stay silent')
   await renderVp('restored', { price: 1.1045, confirmed: false })
-  assert.match(zoneText(), /Inside HVN/)
-  assert.equal(sources.length, beforeZone + 1, 'An updating profile can show its band without triggering sound')
+  assert.match(zoneText(), /Near HVN 0\.000000 away/)
+  assert.equal(sources.length, beforeZone, 'An updating profile can show its band without triggering sound')
+  await renderVp('restored', { price: 1.1045 })
+  assert.equal(sources.length, beforeZone + 1, 'Entering a different band triggers the Band checkbox')
+  assert.equal(latestFile().buffer.duration, .5, 'Toolbar zone changes use the configured VP sound')
+  await renderVp('restored', { price: 1.1045, pocPrice: '1.10950' })
+  assert.match(zoneText(), /POC changed 0 min ago/)
+  assert.equal(sources.length, beforeZone + 1, 'POC age tracks a change with POC sound off')
+  await toggleBand()
+  await togglePoc()
+  await renderVp('restored', { price: 1.1075, pocPrice: '1.10950' })
+  assert.equal(sources.length, beforeZone + 1, 'POC-only sound ignores band entries')
+  await renderVp('restored', { price: 1.1075, pocPrice: '1.11050', confirmed: false })
+  assert.equal(sources.length, beforeZone + 1, 'An updating POC stays silent')
+  await renderVp('restored', { price: 1.1075, pocPrice: '1.11050' })
+  assert.equal(sources.length, beforeZone + 2, 'A new confirmed POC sounds even while price stays in place')
   assert.equal(notices.length, beforeZoneNotices, 'Toolbar sounds do not create monitor alerts')
+  await toggleBand()
   await renderVp('restored', { price: 1.1045, replayEnd: 3600 })
-  await renderVp('restored', { price: 1.1075, replayEnd: 3720 })
-  assert.match(zoneText(), /Inside LVN.*Was at HVN 2 min ago/)
-  assert.equal(sources.length, beforeZone + 2, 'Moving replay forward can play the enabled toolbar sound')
+  await renderVp('restored', { price: 1.1075, pocPrice: '1.10950', replayEnd: 3720 })
+  assert.match(zoneText(), /Near LVN.*Was at HVN 2 min ago.*POC changed 0 min ago/)
+  assert.equal(sources.length, beforeZone + 3, 'A simultaneous replay band entry and POC move play one sound')
+  await renderVp('restored', { price: 1.1076, pocPrice: '1.10950', replayEnd: 3840 })
+  assert.match(zoneText(), /POC changed 2 min ago/)
   await renderVp('restored', { price: 1.1045, replayEnd: 3600 })
-  assert.match(zoneText(), /Inside HVN.*Was at —/)
-  await renderVp('restored', { price: 1.1075, replayEnd: 4500, replayFocusRevision: 1 })
-  assert.match(zoneText(), /Inside LVN.*Was at —/)
-  assert.equal(sources.length, beforeZone + 2, 'Replay rewinds and seeks stay silent')
+  assert.match(zoneText(), /Near HVN.*Was at —.*POC changed —/)
+  await renderVp('restored', { price: 1.1075, pocPrice: '1.10950', replayEnd: 4500, replayFocusRevision: 1 })
+  assert.match(zoneText(), /Near LVN.*Was at —.*POC changed —/)
+  assert.equal(sources.length, beforeZone + 3, 'Replay rewinds and seeks stay silent')
   await command(() => disclosure().querySelector('summary').click())
   await command(() => profileControls().querySelector('input[type="checkbox"]').click())
   const beforeMuted = sources.length
