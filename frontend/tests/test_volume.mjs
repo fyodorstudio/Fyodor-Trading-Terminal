@@ -218,22 +218,24 @@ try {
   saveVolumeProfilePreferences({ ...splitStyle, barStyle: 'delta' })
   const deltaStyle = readVolumeProfilePreferences()
   assert.equal(deltaStyle.barStyle, 'delta')
-  const fills = [], strokes = [], noop = () => {}
+  const fills = [], strokes = [], labels = [], noop = () => {}
   const host = dom.document.createElement('div')
   const chart = { chartElement: () => host, paneSize: () => ({ width: 1000, height: 300 }),
     options: () => ({ layout: { textColor: '#555555' }, leftPriceScale: { visible: false } }) }
-  let renderer
+  let renderer, priceToY = price => price
   const overlay = createVolumeProfileOverlay(chart, {
     attachPrimitive(primitive) { renderer = primitive.paneViews()[0].renderer() },
-    priceToCoordinate: price => price, coordinateToPrice: y => y, detachPrimitive: noop,
+    priceToCoordinate: price => priceToY(price), coordinateToPrice: y => y, detachPrimitive: noop,
   })
   let startX
-  const context = { save: noop, restore: noop, setLineDash: noop, beginPath: noop, fillText: noop,
+  const context = { save: noop, restore: noop, setLineDash: noop, beginPath: noop,
+    fillText(text, _x, y) { labels.push([y, text]) },
     moveTo(x) { startX = x }, lineTo(x) { strokes.push([startX, x]) }, stroke: noop,
     fillRect(x, y, width) { fills.push([this.fillStyle, x, y, width]) } }
   const draw = (side, style = splitStyle, rows = profile) => {
     fills.length = 0
     strokes.length = 0
+    labels.length = 0
     overlay.sync(rows, { ...style, side }, null, [], 60)
     renderer.draw({ useMediaCoordinateSpace: paint => paint({ context, mediaSize: { width: 1000, height: 300 } }) })
     return fills.filter(([, , y]) => y === rows.poc.low).map(([color, x, , width]) => [color, x, width])
@@ -269,6 +271,33 @@ try {
   assert.equal(card.hidden, true)
   tooltip.destroy()
   assert.equal(host.querySelector('[role="tooltip"]'), null)
+
+  const nodeCounts = [10, 60, 0, 70, 0, 100, 0, 65, 0, 55, 10]
+  const buildRankedProfile = counts => buildTickProfile(mergeTickLevels(new Map(), counts.map((count, index) => [100 + index, count])), 0)
+  const rankedProfile = buildRankedProfile(nodeCounts)
+  priceToY = price => (111 - price) * 20
+  const expectedLabels = Object.fromEntries([
+    [101, 'HVN -2'], [102, 'LVN -2'], [103, 'HVN -1'], [104, 'LVN -1'], [105, 'POC'],
+    [106, 'LVN 1'], [107, 'HVN 1'], [108, 'LVN 2'], [109, 'HVN 2'],
+  ].map(([price, label]) => [priceToY(price), label]))
+  for (const barStyle of ['total', 'split', 'delta']) {
+    for (const side of ['left', 'right']) {
+      draw(side, { ...splitStyle, barStyle }, rankedProfile)
+      assert.deepEqual(Object.fromEntries(labels), expectedLabels, 'Both node types count independently in ascending price around the POC')
+    }
+  }
+  priceToY = price => (111 - price) * 20 + 230
+  draw('right', splitStyle, rankedProfile)
+  assert.deepEqual(Object.fromEntries(labels), { [priceToY(108)]: 'LVN 2', [priceToY(109)]: 'HVN 2' },
+    'Off-screen nodes still count toward the labels')
+  priceToY = price => (111 - price) * 20
+  draw('right', splitStyle, buildRankedProfile(nodeCounts.map((count, index) => index === 7 ? 120 : count)))
+  const movedLabels = Object.fromEntries(labels)
+  assert.equal(movedLabels[priceToY(107)], 'POC')
+  assert.equal(movedLabels[priceToY(105)], 'HVN -1')
+  assert.equal(movedLabels[priceToY(106)], 'LVN -1')
+  assert.equal(movedLabels[priceToY(108)], 'LVN 1')
+  assert.equal(movedLabels[priceToY(109)], 'HVN 1')
   overlay.destroy()
   console.log('✓ Volume: automatic sessions/overlaps/header parity, session-relative ratios, prior-only baselines, DST/historical clocks, missing/zero data, mutable tail, correction/prepend, 100,000-bar live work = 1')
 } finally { await server.close(); await dom.happyDOM.close(); globalThis.window = oldWindow }

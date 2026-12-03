@@ -47,9 +47,28 @@ function deltaWidth(delta: number, peak: number, maxWidth: number) {
   return delta === 0 ? 0 : Math.sign(delta) * Math.max(1, Math.abs(delta) / peak * maxWidth / 2)
 }
 
+function rankProfileNodes({ rows, poc }: TickProfile) {
+  const ranks = new Map<ProfileRow, number>()
+  const pocIndex = rows.indexOf(poc)
+  // Profile rows are ordered from low to high. Count outward from the POC on
+  // each side before clipping labels to the visible price range.
+  for (const direction of [-1, 1]) {
+    const count = { HVN: 0, LVN: 0 }
+    for (let index = pocIndex + direction; index >= 0 && index < rows.length; index += direction) {
+      const row = rows[index]
+      const node = row.node
+      if (!node || node === 'POC') continue
+      count[node] += direction
+      ranks.set(row, count[node])
+    }
+  }
+  return ranks
+}
+
 export function createVolumeProfileOverlay(chart: IChartApi, series: ISeriesApi<'Candlestick', Time>) {
   let profile: TickProfile | null = null
   let peakDelta = 0
+  let nodeRanks = new Map<ProfileRow, number>()
   let style: VolumeProfileStyle = defaultVolumeProfilePreferences
   let fixed: FixedProfileWindow | null = null
   let bars: DrawingTimeline = []
@@ -109,7 +128,7 @@ export function createVolumeProfileOverlay(chart: IChartApi, series: ISeriesApi<
               context.stroke()
             }
           }
-          const labels: { node: keyof typeof colors; x: number; y: number }[] = []
+          const labels: { node: keyof typeof colors; rank?: number; distanceFromPoc: number; x: number; y: number }[] = []
           for (const row of profile.rows) {
             if (!row.count && row.node !== 'LVN') continue
             const upper = series.priceToCoordinate(row.high), lower = series.priceToCoordinate(row.low)
@@ -141,19 +160,20 @@ export function createVolumeProfileOverlay(chart: IChartApi, series: ISeriesApi<
               context.fillRect(x, top, span, barHeight)
             }
             if (row.node && y > 8 && y < height - 8) {
-              labels.push({ node: row.node, x: edge + direction * ((deltaMode ? maxWidth : span) + 4), y })
+              labels.push({ node: row.node, rank: nodeRanks.get(row), distanceFromPoc: Math.abs(row.low - profile.poc.low),
+                x: edge + direction * ((deltaMode ? maxWidth : span) + 4), y })
             }
           }
-          labels.sort((a, b) => Number(b.node === 'POC') - Number(a.node === 'POC'))
+          labels.sort((a, b) => a.distanceFromPoc - b.distanceFromPoc)
           const printed: number[] = []
           context.globalAlpha = 1
           context.font = '10px sans-serif'
           context.textBaseline = 'middle'
           context.textAlign = side === 'left' ? 'left' : 'right'
-          for (const { node, x, y } of labels) {
+          for (const { node, rank, x, y } of labels) {
             if (printed.some(at => Math.abs(at - y) < 13)) continue
             context.fillStyle = colors[node]
-            context.fillText(node, x, y)
+            context.fillText(rank === undefined ? node : `${node} ${rank}`, x, y)
             printed.push(y)
           }
         }
@@ -166,7 +186,10 @@ export function createVolumeProfileOverlay(chart: IChartApi, series: ISeriesApi<
   series.attachPrimitive(primitive)
   return {
     sync(next: TickProfile | null, appearance: VolumeProfileStyle, selection: FixedProfileWindow | null, timeline: DrawingTimeline, interval: number) {
-      if (next !== profile) peakDelta = next?.rows.reduce((peak, row) => Math.max(peak, Math.abs(row.up - row.down)), 0) ?? 0
+      if (next !== profile) {
+        peakDelta = next?.rows.reduce((peak, row) => Math.max(peak, Math.abs(row.up - row.down)), 0) ?? 0
+        nodeRanks = next ? rankProfileNodes(next) : new Map()
+      }
       profile = next; style = appearance; fixed = selection; bars = timeline; step = interval
       requestUpdate?.()
     },

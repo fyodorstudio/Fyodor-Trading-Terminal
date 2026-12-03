@@ -345,7 +345,9 @@ ticks. Custom currency indices count changes reconstructed from the seven
 constituent Bid feeds, grouped into one observation per millisecond.
 
 **POC** marks the busiest band, while **HVN** and **LVN** mark prominent local
-peaks and dips.
+peaks and dips. The histogram numbers HVNs and LVNs separately from the POC.
+The closest of each type above it is **1**, and the closest below is **-1**.
+The count continues outward and includes nodes outside the visible price range.
 
 Under **VP → Inputs**, preload the current symbol or all 36 instruments. Open
 **View all 36 preload symbols** for the eight currency indices, seven USD majors,
