@@ -297,7 +297,7 @@ function TerminalWorkspaceContent() {
             onMatchVisibleCharts={matchVisibleCharts}
             matchVisibleChartsDisabled={!paneFocused || !bars.length || visiblePanes.length < 2}
             scrollOnNewCandle={selectedTab?.scrollOnNewCandle === true}
-            scrollOnNewCandleDisabled={!selectedTab || replaying || replay.picking}
+            scrollOnNewCandleDisabled={!selectedTab || replay.picking}
             onToggleScrollOnNewCandle={() => setScrollOnNewCandle(!selectedTab?.scrollOnNewCandle)}
             volumeProfileEnabled={volumeProfileEnabled}
             onToggleVolumeProfile={() => {
@@ -354,6 +354,7 @@ function TerminalWorkspaceContent() {
                 const paneBars = focused ? replay.bars : feed.bars
                 const focusedControls = focused ? {
                   replayEnd: replay.end, replaySeekRevision: replay.seekRevision, replayFocusRevision: replay.focusRevision,
+                  replayAdvanceRevision: replay.advanceRevision,
                   onReplayStep: replaying && !replay.picking ? replay.stepBy : undefined,
                   onReplayTogglePlay: replaying && !replay.picking ? replay.togglePlay : undefined,
                   liveCandleJump: !replaying && !replay.picking ? replay.jump : undefined,

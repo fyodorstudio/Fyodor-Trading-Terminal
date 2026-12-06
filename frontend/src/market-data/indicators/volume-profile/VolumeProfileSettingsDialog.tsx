@@ -1,6 +1,6 @@
 import { useEffect, useId, useRef, useState, type CSSProperties, type PointerEvent } from 'react'
 import { isProfilePercent, type ProfilePercentRange, type ProfileSensitivity } from './volume-profile'
-import { defaultVolumeProfilePreferences, profileModeOptions, readVolumeProfileSettingsOffset, saveVolumeProfileSettingsOffset,
+import { defaultVolumeProfilePreferences, profileLabelSizeRange, profileModeOptions, readVolumeProfileSettingsOffset, saveVolumeProfileSettingsOffset,
   type VolumeProfilePreferences, type VolumeProfileSettingsOffset } from './volume-profile-preferences'
 import { VolumeProfilePreloadControls } from './VolumeProfilePreloadControls'
 import './volume-profile.css'
@@ -118,10 +118,13 @@ export function VolumeProfileSettingsDialog({ preferences, symbol, connected, br
           <label>Bar style<select value={draft.barStyle} onChange={event => patch({ barStyle: event.target.value as VolumeProfilePreferences['barStyle'] })}>
             <option value="total">Total ticks</option><option value="split">Split ticks</option><option value="delta">Delta</option>
           </select></label>
+          <label>Label size <span className="vp-setting-range"><input type="range" {...profileLabelSizeRange} step="1"
+            value={draft.labelSize} aria-valuetext={`${draft.labelSize} px`} onChange={event => patch({ labelSize: Number(event.target.value) })} />
+            <output aria-hidden="true">{draft.labelSize} px</output></span></label>
           {draft.barStyle === 'split' && <>
-            <label>Show total and delta volume on node labels only<input type="checkbox" checked={draft.splitVolumeLabels === 'nodes'}
+            <label>Show Total Tick/Delta/Delta % on node labels only<input type="checkbox" checked={draft.splitVolumeLabels === 'nodes'}
               onChange={event => patch({ splitVolumeLabels: event.target.checked ? 'nodes' : 'off' })} /></label>
-            <label>Show total and delta volume on all<input type="checkbox" checked={draft.splitVolumeLabels === 'all'}
+            <label>Show Total Tick/Delta/Delta % on all<input type="checkbox" checked={draft.splitVolumeLabels === 'all'}
               onChange={event => patch({ splitVolumeLabels: event.target.checked ? 'all' : 'off' })} /></label>
           </>}
           {[...histogramColors, ...nodeColors].map(([key, label]) => <label key={key}>{label}<input type="color" value={draft.colors[key]}

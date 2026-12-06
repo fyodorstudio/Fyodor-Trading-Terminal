@@ -68,6 +68,7 @@ type MarketCandlestickChartProps = {
   replayEnd?: number | null
   replaySeekRevision?: number | null
   replayFocusRevision?: number | null
+  replayAdvanceRevision?: number | null
   onReplayStep?: (direction: -1 | 1) => void
   onReplayTogglePlay?: () => void
   liveCandleJump?: number
@@ -133,6 +134,7 @@ function MarketCandlestickChartComponent({
   replayEnd,
   replaySeekRevision = null,
   replayFocusRevision = replaySeekRevision,
+  replayAdvanceRevision = null,
   onReplayStep,
   onReplayTogglePlay,
   liveCandleJump,
@@ -199,6 +201,7 @@ function MarketCandlestickChartComponent({
   const dailyCloseSeriesRef = useRef<ISeriesApi<'Line', Time> | null>(null)
   const lastReplaySeek = useRef<number | null>(null)
   const lastReplayFocus = useRef<number | null>(null)
+  const lastReplayAdvance = useRef<number | null>(null)
   const axisYearRef = useRef<HTMLSpanElement>(null)
   const axisClockRef = useRef({ clock, timeDisplay })
   const sessionBreaksRef = useRef<ReturnType<typeof createSessionBreaks> | null>(null)
@@ -577,6 +580,8 @@ function MarketCandlestickChartComponent({
     lastReplaySeek.current = replaySeekRevision
     const replayRefocused = lastReplayFocus.current !== replayFocusRevision
     lastReplayFocus.current = replayFocusRevision
+    const replayAdvanced = replayAdvanceRevision !== null && lastReplayAdvance.current !== replayAdvanceRevision
+    lastReplayAdvance.current = replayAdvanceRevision
     const preserveReplayView = replaySeeked && !replayRefocused && replaySeekRevision !== null
     if (replayRefocused) {
       liveFollowingRef.current = true
@@ -676,9 +681,9 @@ function MarketCandlestickChartComponent({
       }
       const window = dateWindowRef.current
       const previousLast = prevBars.at(-1)
-      const scrollLive = scrollOnNewCandle && replayEnd == null && !replaySeeked && !replayRefocused && !isNewKey &&
+      const scrollForward = scrollOnNewCandle && (replayEnd == null ? !replaySeeked : replayAdvanced) && !replayRefocused && !isNewKey &&
         !pendingWindowRef.current && previousLast && bars[bars.length - 1].time > previousLast.time
-      if (scrollLive && previousRange) {
+      if (scrollForward && previousRange) {
         // A response can include backfill or multiple new candles. Translate by
         // the latest candle's change in logical index so it keeps its screen position.
         const shift = bars.length - prevBars.length
@@ -695,7 +700,7 @@ function MarketCandlestickChartComponent({
       }
       // The hidden horizon is the library's last point. Follow new live or
       // replay candles while the latest candle is in view and the user has not panned.
-      if (!scrollLive && !replaySeeked && liveFollowingRef.current && !isNewKey && !replaced && bars.length === prevBars.length + 1 && previousRange &&
+      if (!scrollForward && !replaySeeked && liveFollowingRef.current && !isNewKey && !replaced && bars.length === prevBars.length + 1 && previousRange &&
         previousRange.from <= prevBars.length - 1 && previousRange.to >= prevBars.length - 1) {
         const followingRange = { from: previousRange.from + 1, to: previousRange.to + 1 }
         dateWindowRef.current = window ? advanceDateWindow(window, prevBars, bars, step) : captureDateWindow(followingRange, bars, step)
@@ -707,7 +712,7 @@ function MarketCandlestickChartComponent({
       updateAxisYear(readLogicalRange())
     }
   }, [bars, hasDailyCloseHistory, fitContentKey, symbol, onDataApplied, precision, timeframe, clock.brokerId, readLogicalRange, setLogicalRange,
-    replaySeekRevision, replayFocusRevision, replayEnd, scrollOnNewCandle, applyMatchedPrice, updateAxisYear])
+    replaySeekRevision, replayFocusRevision, replayAdvanceRevision, replayEnd, scrollOnNewCandle, applyMatchedPrice, updateAxisYear])
 
   useLayoutEffect(() => {
     const chart = chartRef.current

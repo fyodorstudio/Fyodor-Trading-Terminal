@@ -3,6 +3,7 @@ import { defaultProfileSensitivity, isProfilePercent, type ProfileMode, type Pro
 export type VolumeProfileStyle = {
   side: ProfileSide; barStyle: 'total' | 'split' | 'delta'; colors: Record<'bars' | 'up' | 'down' | 'POC' | 'HVN' | 'LVN', string>
   splitVolumeLabels: 'off' | 'nodes' | 'all'
+  labelSize: number
   lines: Record<'POC' | 'HVN' | 'LVN', boolean>
   rangeBox: { color: string; opacity: number }
 }
@@ -15,12 +16,14 @@ export type VolumeProfilePreferences = VolumeProfileStyle & {
 export const profileModeOptions = [
   ['visible', 'Follow Camera'], ['fixed', 'Fixed Range'], ['cutoff', 'Vertical Line'],
 ] as const
+export const profileLabelSizeRange = { min: 8, max: 24 }
 export const defaultVolumeProfilePreferences: VolumeProfilePreferences = {
   mode: 'visible', side: 'right', cutoffSide: 'right', lookbackMinutes: 360, anchorRatio: 0.94,
   view: 'automatic', autoLookbackMinutes: 360, pocTiming: 'close',
   sensitivity: defaultProfileSensitivity,
   barStyle: 'total',
   splitVolumeLabels: 'off',
+  labelSize: 10,
   colors: { bars: '#5c82cc', up: '#089981', down: '#f23645', POC: '#d49b2d', HVN: '#25a596', LVN: '#8897a9' },
   lines: { POC: true, HVN: true, LVN: true },
   rangeBox: { color: '#5e80df', opacity: 8 },
@@ -71,6 +74,8 @@ export function readVolumeProfilePreferences(): VolumeProfilePreferences {
         ? saved.barStyle : saved?.splitTicks === true ? 'split' : defaults.barStyle,
       splitVolumeLabels: saved?.splitVolumeLabels === 'nodes' || saved?.splitVolumeLabels === 'all' || saved?.splitVolumeLabels === 'off'
         ? saved.splitVolumeLabels : saved?.showNodeTotal === true || saved?.showNodeDelta === true ? 'nodes' : defaults.splitVolumeLabels,
+      labelSize: Number.isInteger(saved?.labelSize) && saved.labelSize >= profileLabelSizeRange.min && saved.labelSize <= profileLabelSizeRange.max
+        ? saved.labelSize : defaults.labelSize,
       colors: { bars: color('bars'), up: color('up'), down: color('down'), POC: color('POC'), HVN: color('HVN'), LVN: color('LVN') },
       lines: { POC: saved?.lines?.POC !== false, HVN: saved?.lines?.HVN !== false, LVN: saved?.lines?.LVN !== false },
       rangeBox: {

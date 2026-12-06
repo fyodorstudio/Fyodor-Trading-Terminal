@@ -8,6 +8,7 @@ export type FixedProfileWindow = ProfileWindow & { price1: number; price2: numbe
 
 const tickCount = new Intl.NumberFormat()
 const tickDelta = new Intl.NumberFormat(undefined, { signDisplay: 'exceptZero' })
+const tickDeltaPercent = new Intl.NumberFormat(undefined, { style: 'percent', minimumFractionDigits: 2, maximumFractionDigits: 2, signDisplay: 'exceptZero' })
 
 export function profileTimeCoordinate(chart: IChartApi, bars: DrawingTimeline, step: number, time: number, offset = 0) {
   const logical = drawingTimeToLogical(time, bars, step)
@@ -103,10 +104,11 @@ export function createVolumeProfileOverlay(chart: IChartApi, series: ISeriesApi<
           }
         }
         if (profile) {
-          const { side, colors, lines, barStyle } = style
+          const { side, colors, lines, barStyle, labelSize } = style
           const { maxWidth, edge, direction, zero } = histogramPlacement(width, side)
           const deltaMode = barStyle === 'delta'
           const volumeLabels = barStyle === 'split' ? style.splitVolumeLabels : 'off'
+          const labelMargin = labelSize / 2 + 3
           context.setLineDash([4, 4])
           for (const row of profile.rows) {
             if (!row.node || !lines[row.node]) continue
@@ -163,7 +165,7 @@ export function createVolumeProfileOverlay(chart: IChartApi, series: ISeriesApi<
               context.globalAlpha = row.node ? 0.72 : 0.36
               context.fillRect(x, top, span, barHeight)
             }
-            if ((row.node || volumeLabels === 'all') && y > 8 && y < height - 8) {
+            if ((row.node || volumeLabels === 'all') && y > labelMargin && y < height - labelMargin) {
               labels.push({ row, distanceFromPoc: Math.abs(row.low - profile.poc.low),
                 x: edge + direction * ((deltaMode ? maxWidth : span) + 4), y })
             }
@@ -171,45 +173,63 @@ export function createVolumeProfileOverlay(chart: IChartApi, series: ISeriesApi<
           labels.sort((a, b) => Number(!a.row.node) - Number(!b.row.node) || a.distanceFromPoc - b.distanceFromPoc)
           const printed: number[] = []
           context.globalAlpha = 1
-          context.font = '10px sans-serif'
+          context.font = `${labelSize}px sans-serif`
           context.textBaseline = 'middle'
-          context.textAlign = side === 'left' ? 'left' : 'right'
           const showVolumes = volumeLabels !== 'off'
-          const textColor = showVolumes ? chart.options().layout.textColor : ''
-          const host = showVolumes ? chart.chartElement() : undefined
+          const labelRows = labels.map(label => {
+            const { row } = label, rank = nodeRanks.get(row)
+            const name = rank === undefined ? row.node ?? '' : `${row.node} ${rank}`
+            const delta = row.up - row.down
+            return { ...label, name, delta, totalText: showVolumes ? tickCount.format(row.count) : '',
+              deltaText: showVolumes ? tickDelta.format(delta) : '', percentText: showVolumes && row.count ? tickDeltaPercent.format(delta / row.count) : '—' }
+          })
+          const separator = ' | '
+          let columns: { name: number; total: number; delta: number; percent: number; separatorWidth: number } | undefined
+          if (showVolumes && labelRows.length) {
+            const columnWidth = (key: 'name' | 'totalText' | 'deltaText' | 'percentText') =>
+              Math.max(...labelRows.map(row => context.measureText(row[key]).width))
+            const nameWidth = columnWidth('name'), separatorWidth = context.measureText(separator).width
+            const totalEnd = nameWidth + (nameWidth ? separatorWidth : 0) + columnWidth('totalText')
+            const deltaEnd = totalEnd + separatorWidth + columnWidth('deltaText')
+            const labelWidth = deltaEnd + separatorWidth + columnWidth('percentText')
+            const pocAnchor = edge + direction * (volumeWidth(profile.poc, profile.peakCount, maxWidth) + 4)
+            // Smoothing can select a POC shorter than another label's bar.
+            const anchor = labels.reduce((x, label) => side === 'left' ? Math.max(x, label.x) : Math.min(x, label.x), pocAnchor)
+            const left = side === 'left' ? anchor : anchor - labelWidth
+            if (left >= 0 && left + labelWidth <= width) {
+              columns = { name: left + nameWidth, total: left + totalEnd, delta: left + deltaEnd, percent: left + labelWidth, separatorWidth }
+            }
+          }
+          context.textAlign = columns || side === 'right' ? 'right' : 'left'
+          const textColor = columns ? chart.options().layout.textColor : ''
+          const host = columns ? chart.chartElement() : undefined
           const theme = host?.ownerDocument.defaultView?.getComputedStyle(host)
           const positive = theme?.getPropertyValue('--positive').trim() || defaultVolumeProfilePreferences.colors.up
           const negative = theme?.getPropertyValue('--negative').trim() || defaultVolumeProfilePreferences.colors.down
-          for (const { row, x, y } of labels) {
-            if (printed.some(at => Math.abs(at - y) < 13)) continue
-            const node = row.node, rank = nodeRanks.get(row)
-            const nodeText = rank === undefined ? node : `${node} ${rank}`
-            if (showVolumes) {
-              const delta = row.up - row.down
-              const parts = [
-                { text: `${tickCount.format(row.count)} · `, color: textColor },
-                { text: tickDelta.format(delta), color: delta > 0 ? positive : delta < 0 ? negative : textColor },
-              ]
-              if (node && nodeText) parts.push({ text: ' · ', color: textColor }, { text: nodeText, color: colors[node] })
-              const widths = parts.map(({ text }) => context.measureText(text).width)
-              const labelWidth = widths.reduce((total, partWidth) => total + partWidth, 0)
-              let left = side === 'left' ? x : x - labelWidth
-              if (left >= 0 && left + labelWidth <= width) {
-                for (const [index, { text, color }] of parts.entries()) {
-                  const right = left + widths[index]
-                  context.fillStyle = color
-                  context.fillText(text, side === 'left' ? left : right, y)
-                  left = right
-                }
-                printed.push(y)
-                continue
+          for (const { row: { node }, name, delta, totalText, deltaText, percentText, x, y } of labelRows) {
+            if (printed.some(at => Math.abs(at - y) < labelSize + 3)) continue
+            if (columns) {
+              if (node) {
+                context.fillStyle = colors[node]
+                context.fillText(name, columns.name, y)
+                context.fillStyle = textColor
+                context.fillText(separator, columns.name + columns.separatorWidth, y)
               }
-            }
-            if (node && nodeText) {
+              context.fillStyle = textColor
+              context.fillText(totalText, columns.total, y)
+              context.fillText(separator, columns.total + columns.separatorWidth, y)
+              const deltaColor = delta > 0 ? positive : delta < 0 ? negative : textColor
+              context.fillStyle = deltaColor
+              context.fillText(deltaText, columns.delta, y)
+              context.fillStyle = textColor
+              context.fillText(separator, columns.delta + columns.separatorWidth, y)
+              context.fillStyle = deltaColor
+              context.fillText(percentText, columns.percent, y)
+            } else if (node) {
               context.fillStyle = colors[node]
-              context.fillText(nodeText, x, y)
-              printed.push(y)
-            }
+              context.fillText(name, x, y)
+            } else continue
+            printed.push(y)
           }
         }
         context.restore()

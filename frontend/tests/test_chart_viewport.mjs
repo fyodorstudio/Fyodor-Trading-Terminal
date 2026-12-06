@@ -219,9 +219,21 @@ try {
   const replayOptions = { ...scroll, replayEnd: scrollingBars.at(-1).time + 3600, replaySeekRevision: 1, replayFocusRevision: 1 }
   await renderCandles(scrollingBars, false, replayOptions)
   const beforeReplay = { ...range }
-  await renderCandles(replaceRecentBars(scrollingBars, make(82)), false, { ...replayOptions,
+  const replayBars = replaceRecentBars(scrollingBars, make(82))
+  await renderCandles(replayBars, false, { ...replayOptions,
     replayEnd: make(82)[0].time + 3600, replaySeekRevision: 2 })
-  assert.deepEqual(range, beforeReplay, 'Replay stepping does not trigger the live scroll toggle')
+  assert.deepEqual(range, beforeReplay, 'Choosing a replay anchor does not trigger scrolling even when the anchor is later')
+  const advancedReplay = { ...replayOptions, replayEnd: make(83)[0].time + 3600, replaySeekRevision: 2, replayAdvanceRevision: 1 }
+  const advancedBars = replaceRecentBars(replayBars, make(83))
+  await renderCandles(advancedBars, false, advancedReplay)
+  assert.deepEqual(range, { from: beforeReplay.from + 1, to: beforeReplay.to + 1 }, 'Playback follows the revealed candle')
+  const steppedReplay = { ...advancedReplay, replayEnd: make(85)[0].time + 3600, replaySeekRevision: 3, replayAdvanceRevision: 2 }
+  const steppedBars = replaceRecentBars(advancedBars, make(84, 85))
+  await renderCandles(steppedBars, false, steppedReplay)
+  const steppedRange = { from: beforeReplay.from + 3, to: beforeReplay.to + 3 }
+  assert.deepEqual(range, steppedRange, 'Forward replay steps follow by their actual candle count')
+  await renderCandles(advancedBars, false, { ...steppedReplay, replayEnd: advancedReplay.replayEnd, replaySeekRevision: 4 })
+  assert.deepEqual(range, steppedRange, 'Rewinding does not trigger the replay scroll toggle')
   await React.act(async () => root.render(null))
   await renderCandles(liveBars, true)
   assert.deepEqual(range, { from: 0, to: liveBars.length + 7 }, 'StrictMode replay with preloaded candles still fits prices, not the future endpoint')

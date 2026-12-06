@@ -4,7 +4,9 @@ import type { OhlcBar } from '../contracts/OhlcBar'
 const initialLookback = 100
 export const replaySpeeds = [0.25, 0.50, 0.75, 1, 1.25, 1.50, 1.75, 2] as const
 type ReplaySpeed = typeof replaySpeeds[number]
-type ReplayPosition = { scope: string; time: number; playing: boolean; seekRevision: number; focusRevision: number | null; anchor?: number }
+type ReplayPosition = {
+  scope: string; time: number; playing: boolean; seekRevision: number; focusRevision: number | null; advanceRevision?: number; anchor?: number
+}
 
 export function useChartReplay(open: boolean, scope: string, source: OhlcBar[], step: number, offset: number) {
   const [position, setPosition] = useState<ReplayPosition | null>(null)
@@ -38,7 +40,9 @@ export function useChartReplay(open: boolean, scope: string, source: OhlcBar[], 
   useEffect(() => {
     if (!playing || !cursor || nextTime === undefined) return
     const timer = window.setTimeout(() => {
-      setPosition(current => current === cursor ? { ...current, time: nextTime, playing: canContinue } : current)
+      setPosition(current => current === cursor
+        ? { ...current, time: nextTime, playing: canContinue, advanceRevision: (current.advanceRevision ?? 0) + 1 }
+        : current)
     }, 1000 / speed)
     return () => window.clearTimeout(timer)
   }, [playing, cursor, nextTime, canContinue, speed])
@@ -52,9 +56,15 @@ export function useChartReplay(open: boolean, scope: string, source: OhlcBar[], 
   function setIndex(target: number, play = false, focus = true) {
     if (latest < 0) return
     const at = Math.max(0, Math.min(latest, target))
-    setPosition(current => ({ scope, time: source[at].time, playing: play && at < latest,
-      anchor: current?.scope === scope ? current.anchor : undefined, seekRevision: (current?.seekRevision ?? 0) + 1,
-      focusRevision: focus ? (current?.focusRevision ?? 0) + 1 : current?.focusRevision ?? null }))
+    const time = source[at].time
+    setPosition(current => {
+      const previous = current?.scope === scope ? current : null
+      const forwardStep = !focus && previous !== null && time > previous.time
+      return { scope, time, playing: play && at < latest,
+        anchor: previous?.anchor, seekRevision: (current?.seekRevision ?? 0) + 1,
+        focusRevision: focus ? (current?.focusRevision ?? 0) + 1 : current?.focusRevision ?? null,
+        advanceRevision: forwardStep ? (previous.advanceRevision ?? 0) + 1 : previous?.advanceRevision }
+    })
   }
 
   const pickAnchor = useCallback((time: number) => {
@@ -69,7 +79,7 @@ export function useChartReplay(open: boolean, scope: string, source: OhlcBar[], 
 
   return {
     bars, end, seekRevision: cursor?.seekRevision ?? null, index, latest, playing, speed, setSpeed, pause,
-    focusRevision: cursor?.focusRevision ?? null,
+    focusRevision: cursor?.focusRevision ?? null, advanceRevision: cursor?.advanceRevision ?? null,
     anchor, picking, pickAnchor, cancelPicking, jump,
     setJump(value: number) { if (Number.isSafeInteger(value) && value > 0) setJump(value) },
     stepBy(direction: -1 | 1) { cancelPicking(); setIndex(index + direction * jump, false, false) },
