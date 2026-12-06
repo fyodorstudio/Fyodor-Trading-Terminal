@@ -5,7 +5,7 @@ import json
 from pathlib import Path
 from time import monotonic, perf_counter, time
 from typing import Annotated, Literal
-from uuid import uuid4
+from uuid import UUID, uuid4
 
 from fastapi import FastAPI, HTTPException, Query, Request
 from fastapi.concurrency import run_in_threadpool
@@ -20,6 +20,8 @@ from .market_data import TIMEFRAME_NAMES
 from .mt5_worker import Mt5UnavailableError, Mt5Worker, SupersededRequest
 from .runtime_activity import ActivityLedger, HeartbeatRegistry, utc_milliseconds
 from .settings import load_settings
+from .trade_receipts import TradeReceipts
+from .trading import MarketOrder, PositionStops, outcome
 from .volume_profile import MAX_PROFILE_PAGE_SECONDS
 from .volume_profile_history import DAY, ProfileHistory, VolumeProfileCache, fill_profile_slices, slice_profile, window_days
 from .volume_profile_preload import PRELOAD_SYMBOL_GROUPS, PRELOAD_SYMBOLS, VolumeProfilePreload
@@ -33,6 +35,7 @@ calendar_store = CalendarStore(activity)
 mt5_worker = Mt5Worker(settings, activity)
 profile_data = Path(__file__).resolve().parents[3] / "storage" / "data"
 volume_profile_cache = VolumeProfileCache(profile_data / "volume-profile.sqlite3")
+trade_receipts = TradeReceipts(profile_data / "mt5-trade-receipts.sqlite3")
 started_at = utc_milliseconds()
 
 
@@ -60,7 +63,7 @@ app.add_middleware(
     allow_origins=list(settings.allowed_origins),
     allow_credentials=False,
     allow_methods=["GET", "POST"],
-    allow_headers=["Content-Type", "X-Fyodor-Calendar-Protocol"],
+    allow_headers=["Content-Type", "X-Fyodor-Calendar-Protocol", "X-Fyodor-Trade"],
 )
 
 
@@ -73,6 +76,68 @@ def bridge_error(error: Exception) -> HTTPException:
     if "history returned for" in message or "Unable to select" in message:
         return HTTPException(status_code=404, detail={"code": "ohlc-history-unavailable", "message": message})
     return HTTPException(status_code=502, detail={"code": "mt5-call-failed", "message": message})
+
+
+def require_trade_request(request: Request):
+    origin = request.headers.get("origin")
+    if request.headers.get("x-fyodor-trade") != "1" or (origin and origin not in settings.allowed_origins):
+        raise HTTPException(status_code=403, detail={"message": "Trading is available from the local Fyodor app."})
+
+
+@app.get("/api/v1/trading")
+def get_trading(request: Request, symbol: str = Query(default="", max_length=64)):
+    require_trade_request(request)
+    try:
+        return mt5_worker.submit("trade-snapshot", "trade-snapshot", {"symbol": symbol}, priority=4, supersede=False)
+    except Exception as error:
+        raise bridge_error(error) from error
+
+
+@app.post("/api/v1/trading/orders")
+def send_order(request: Request, payload: MarketOrder):
+    require_trade_request(request)
+    return execute_trade(payload)
+
+
+@app.post("/api/v1/trading/stops")
+def set_stops(request: Request, payload: PositionStops):
+    require_trade_request(request)
+    return execute_trade(payload)
+
+
+def execute_trade(payload: MarketOrder | PositionStops):
+    data = payload.model_dump(mode="json")
+    request_id = data["request_id"]
+    try:
+        created, existing = trade_receipts.claim(data)
+    except ValueError as error:
+        raise HTTPException(status_code=409, detail={"message": str(error)}) from error
+    if existing is not None:
+        return existing
+    try:
+        result = mt5_worker.submit("trade-submit", "trade-submit", {"request": data, "created_at": created},
+                                   priority=0, supersede=False)
+    except Exception as error:
+        result = outcome("unknown", f"The bridge could not verify the result: {error}")
+    return trade_receipts.finish(request_id, result)
+
+
+@app.get("/api/v1/trading/receipts/{request_id}")
+def get_trade_receipt(request: Request, request_id: UUID):
+    require_trade_request(request)
+    record = trade_receipts.read(str(request_id))
+    if record is None:
+        raise HTTPException(status_code=404, detail={"message": "The bridge has no receipt for this request."})
+    payload, created, result = record
+    if result["status"] in ("unknown", "placed"):
+        try:
+            verified = mt5_worker.submit("trade-reconcile", "trade-reconcile", {"request": payload, "created_at": created},
+                                         priority=4, supersede=False)
+        except Exception:
+            return result
+        if verified is not None:
+            return trade_receipts.finish(str(request_id), verified, reconcile=True)
+    return result
 
 
 @app.get("/api/v1/health")

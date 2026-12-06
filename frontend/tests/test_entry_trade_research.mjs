@@ -47,7 +47,7 @@ const poll = async () => { const [id, fn] = [...timers][0]; timers.delete(id); a
 try {
   const { validArrow } = await server.ssrLoadModule('./src/entry-trade/storage/registered-arrow-validation.ts')
   const { useRegisteredArrows } = await server.ssrLoadModule('./src/entry-trade/storage/use-registered-arrows.ts')
-  const { EntryTradePanel } = await server.ssrLoadModule('./src/entry-trade/dock/EntryTradePanel.tsx')
+  const { LegacyJournal } = await server.ssrLoadModule('./src/entry-trade/dock/EntryTradePanel.tsx')
   const incoming = payload.plans.map(item => ({ id: item.id, symbol: item.symbol, eventAt: item.eventAt, note: item.note, createdAt: Date.parse(item.asOf),
     time: 0, direction: 'waiting', precision: 5, entryPrice: null, slPrice: null, tpPrice: null, slPips: null, tpPips: null, rrRatio: null }))
   const sync = await server.ssrLoadModule('./src/entry-trade/storage/journal-sync.ts')
@@ -58,7 +58,7 @@ try {
     const [symbol, setSymbol] = React.useState('EURUSD')
     const arrows = useRegisteredArrows(symbol, true)
     const [draft, setDraft] = React.useState({ direction: 'long', entryPrice: null, tpPrice: null, slPrice: null, showOnChart: false })
-    return React.createElement(EntryTradePanel, { selectedSymbol: symbol, quotes: [], latestBarTime: 1792024200,
+    return React.createElement(LegacyJournal, { selectedSymbol: symbol, quotes: [], latestBarTime: 1792024200,
       plan: draft, quote: { symbol, bid: 1.1001, ask: 1.1003, precision: 5 }, registeredArrows: arrows.allArrows, selectedArrowId: arrows.selectedArrowId,
       importError: arrows.importError, saveStatus: arrows.saveStatus, onArchiveArrow: arrows.archiveArrow, onPlanChange: setDraft, onRegisterArrow: arrows.addArrow, onDeleteArrow: arrows.deleteArrow,
       onUpdateArrow: arrows.updateArrow, onSelectArrowId: id => { const item = arrows.allArrows.find(item => item.id === id); if (item) setSymbol(item.symbol); arrows.setSelectedArrowId(id) } })

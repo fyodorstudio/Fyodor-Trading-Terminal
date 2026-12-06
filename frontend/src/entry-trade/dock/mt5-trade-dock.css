@@ -1,0 +1,83 @@
+.entry-trade-dock {
+  height: 100%;
+  min-height: 0;
+  display: grid;
+  grid-template-rows: auto minmax(0, 1fr);
+  background: var(--surface-panel);
+  color: var(--text);
+}
+
+.entry-trade-tabs {
+  display: flex;
+  gap: 4px;
+  padding: 4px 8px;
+  border-bottom: 1px solid var(--border);
+}
+
+.entry-trade-tabs button, .mt5-trade-dock button, .mt5-trade-dock input {
+  border: 1px solid var(--border);
+  border-radius: 4px;
+  background: var(--surface-raised);
+  color: var(--text);
+  font: inherit;
+  min-height: 24px;
+  padding: 2px 7px;
+}
+
+.entry-trade-tabs button { font-size: 11px; }
+.entry-trade-tabs button[aria-pressed="true"] { border-color: var(--accent); }
+.mt5-trade-dock button:enabled, .entry-trade-tabs button { cursor: pointer; }
+.mt5-trade-dock button:disabled { opacity: .45; }
+
+.mt5-trade-dock {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+  overflow: auto;
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+  --mt5-buy: var(--positive);
+  --mt5-sell: var(--negative);
+}
+
+.mt5-trade-header, .mt5-ticket-primary, .mt5-ticket-secondary, .mt5-trade-review, .mt5-trade-feedback {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 8px;
+}
+
+.mt5-trade-header, .mt5-trade-review, .mt5-trade-feedback { padding: 4px 8px; flex-shrink: 0; }
+.mt5-trade-header { justify-content: space-between; color: var(--text-muted); }
+.mt5-trade-dock label { display: inline-flex; align-items: center; gap: 4px; }
+.mt5-trade-header input[type="checkbox"] { min-height: 0; margin: 0; accent-color: var(--accent); }
+
+.mt5-ticket { padding: 0 8px 4px; flex-shrink: 0; }
+.mt5-ticket-primary { margin-bottom: 4px; }
+.mt5-ticket-symbol { min-width: 6ch; overflow-wrap: anywhere; }
+.mt5-ticket-primary input { width: 9ch; }
+.mt5-ticket-primary button { min-width: 19ch; font-weight: 700; text-align: center; }
+.mt5-ticket-primary .mt5-buy { color: var(--mt5-buy); border-color: currentColor; }
+.mt5-ticket-primary .mt5-sell { color: var(--mt5-sell); border-color: currentColor; }
+.mt5-ticket-secondary input, .mt5-trade-review input { width: 13ch; }
+.mt5-ticket-secondary input#mt5-comment { width: 27ch; max-width: 60vw; }
+.mt5-trade-dock input[aria-invalid="true"] { border-color: var(--mt5-sell); }
+.mt5-trade-review { background: var(--surface-raised); }
+.mt5-ticket .mt5-trade-review { margin-top: 4px; }
+.mt5-ticket-status:not(:empty) { padding-top: 4px; }
+.mt5-ticket-status, .mt5-trade-feedback { color: var(--text-muted); }
+.mt5-ticket-status, .mt5-trade-review, .mt5-trade-feedback { overflow-wrap: anywhere; }
+
+.mt5-positions-scroll {
+  flex: 1 0 38px;
+  min-width: 0;
+  overflow: auto;
+  border-top: 1px solid var(--border);
+}
+
+.mt5-positions { width: 100%; border-spacing: 0; white-space: nowrap; }
+.mt5-positions th, .mt5-positions td { padding: 3px 8px; border-bottom: 1px solid var(--border); text-align: left; }
+.mt5-positions thead th { position: sticky; top: 0; background: var(--surface-raised); }
+.mt5-positions .mt5-positive { color: var(--mt5-buy); }
+.mt5-positions .mt5-negative { color: var(--mt5-sell); }

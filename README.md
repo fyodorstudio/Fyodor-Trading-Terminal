@@ -1,7 +1,7 @@
 # Fyodor Trading Terminal Lite
 
 Local trading terminal with MT5 charts, economic calendar, MFDI, RSI, volume,
-Heatmap, News Flow, Wildcards, Ledger, Detail, alarms and a manual trade journal.
+Heatmap, News Flow, Wildcards, Ledger, Detail, alarms and an MT5 trading dock.
 
 ## Run
 

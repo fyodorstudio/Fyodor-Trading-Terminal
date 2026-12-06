@@ -2,8 +2,11 @@
 
 Local MT5 adapter serving Market Watch, OHLC, candle ticks, currency activity,
 health, the Activity log, and economic-calendar transport at `127.0.0.1:8001`.
-Native MetaTrader5 calls run in a supervised child
-process. The bridge has no trading endpoints.
+Native MetaTrader5 calls run in a supervised child process. The Entry Trade dock
+uses the connected account for market orders, open positions, and stop edits.
+MT5 must allow algo trading and trading through the external Python API.
+Fyodor stores local submission receipts in `storage/data/mt5-trade-receipts.sqlite3`
+to check results after connection loss.
 
 From the repository root:
 

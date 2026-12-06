@@ -15,10 +15,13 @@ export class BridgeRequestError extends Error {
   }
 }
 
-export async function bridgeResponse(path: string, signal?: AbortSignal, accept = 'application/json', method: 'GET' | 'POST' = 'GET'): Promise<Response> {
+type BridgeRequestOptions = { headers?: Record<string, string>; body?: string }
+
+export async function bridgeResponse(path: string, signal?: AbortSignal, accept = 'application/json', method: 'GET' | 'POST' = 'GET', options?: BridgeRequestOptions): Promise<Response> {
   const response = await fetch(`${apiRoot}${path}`, {
     method,
-    headers: { Accept: accept },
+    headers: { Accept: accept, ...options?.headers },
+    body: options?.body,
     signal,
   })
   if (!response.ok) {
@@ -36,6 +39,6 @@ export async function bridgeResponse(path: string, signal?: AbortSignal, accept 
   return response
 }
 
-export async function bridgeRequest<T>(path: string, signal?: AbortSignal, method: 'GET' | 'POST' = 'GET'): Promise<T> {
-  return (await bridgeResponse(path, signal, 'application/json', method)).json() as Promise<T>
+export async function bridgeRequest<T>(path: string, signal?: AbortSignal, method: 'GET' | 'POST' = 'GET', options?: BridgeRequestOptions): Promise<T> {
+  return (await bridgeResponse(path, signal, 'application/json', method, options)).json() as Promise<T>
 }

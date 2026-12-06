@@ -6,6 +6,7 @@ from typing import Any
 from .candle_activity import CandleTickReader, read_currency_activity
 from .currency_indices import SERVER, SYMBOLS, CurrencyIndexHistory
 from .market_data import read_market_watch, read_ohlc
+from .trading import reconcile_trade, submit_trade, trade_snapshot
 from .volume_profile import VolumeProfileReader, volume_profile_days
 
 
@@ -93,6 +94,12 @@ def run_mt5_adapter(
                     result = profile_reader.read(mt5, **arguments)
                 elif operation == "volume-profile-days":
                     result = volume_profile_days(mt5, **arguments)
+                elif operation == "trade-snapshot":
+                    result = trade_snapshot(mt5, **arguments)
+                elif operation == "trade-submit":
+                    result = submit_trade(mt5, **arguments)
+                elif operation == "trade-reconcile":
+                    result = reconcile_trade(mt5, **arguments)
                 else:
                     raise RuntimeError(f"Unsupported MT5 adapter operation: {operation}")
             except Exception as error:

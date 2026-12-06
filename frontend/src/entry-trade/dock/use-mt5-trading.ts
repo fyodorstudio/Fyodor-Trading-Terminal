@@ -1,0 +1,141 @@
+import { useEffect, useRef, useState } from 'react'
+import { BridgeRequestError, bridgeRequest } from '../../system-connectivity/bridge-status/bridge-client'
+
+type Account = { login: string; server: string }
+export type Position = {
+  ticket: string; identifier: string; symbol: string; time: number; side: 'buy' | 'sell'
+  volume: number; entry: number; current: number; sl: number; tp: number; profit: number; comment: string; digits: number; price_step: number | null
+}
+export type TradeSnapshot = Account & {
+  currency: string; netting: boolean; can_trade: boolean; symbol: string
+  quote: { bid: number; ask: number; digits: number; price_step: number; fresh: boolean; volume_min: number; volume_max: number; volume_step: number; buy: boolean; sell: boolean } | null
+  positions: Position[]
+}
+type TradeRequest = Account & { request_id: string; symbol: string; sl: number; tp: number }
+export type MarketOrder = TradeRequest & { side: 'buy' | 'sell'; volume: number; comment: string }
+export type PositionStops = TradeRequest & { ticket: string; identifier: string; previous_sl: number; previous_tp: number }
+type Receipt = {
+  status: 'pending' | 'unknown' | 'placed' | 'done' | 'partial' | 'rejected'
+  message: string; price?: number; volume?: number; order?: string | null; deal?: string | null
+}
+
+const tradeHeaders = { 'X-Fyodor-Trade': '1' }
+const pendingKey = 'fyodor.mt5.pending-trade.v1'
+const isFinal = (receipt: Receipt) => ['done', 'partial', 'rejected'].includes(receipt.status)
+
+export function useTradingSnapshot(symbol: string, generation: number | undefined) {
+  const [state, setState] = useState<{ symbol: string; generation: number; snapshot: TradeSnapshot | null; error: string | null }>()
+  const [revision, setRevision] = useState(0)
+  useEffect(() => {
+    if (generation === undefined) return
+    let closed = false
+    let timer: number | undefined
+    let controller: AbortController
+    const poll = async () => {
+      controller = new AbortController()
+      try {
+        const snapshot = await bridgeRequest<TradeSnapshot>('/trading?symbol=' + encodeURIComponent(symbol), controller.signal, 'GET', { headers: tradeHeaders })
+        if (!closed) setState({ symbol, generation, snapshot, error: null })
+      } catch (error) {
+        if (!closed) setState({ symbol, generation, snapshot: null, error: String(error instanceof Error ? error.message : error) })
+      } finally {
+        if (!closed) timer = window.setTimeout(poll, 2000)
+      }
+    }
+    void poll()
+    return () => {
+      closed = true
+      controller.abort()
+      window.clearTimeout(timer)
+    }
+  }, [symbol, generation, revision])
+  const scoped = generation === state?.generation && symbol === state?.symbol ? state : undefined
+  return { snapshot: scoped?.snapshot ?? null, error: scoped?.error ?? null, refresh: () => setRevision(value => value + 1) }
+}
+
+function readPending() {
+  try {
+    const id = localStorage.getItem(pendingKey)
+    return id && /^[0-9a-f-]{36}$/i.test(id) ? id : null
+  } catch { return null }
+}
+
+export function useTradeSubmission(refresh: () => void) {
+  const [pending, setPending] = useState(readPending)
+  const active = useRef(pending)
+  const [receipt, setReceipt] = useState<Receipt | null>(null)
+  const [busy, setBusy] = useState(false)
+  const checking = useRef(false)
+  const mounted = useRef(true)
+  useEffect(() => {
+    mounted.current = true
+    return () => { mounted.current = false }
+  }, [])
+
+  function clearPending() {
+    try {
+      if (readPending() === active.current) localStorage.removeItem(pendingKey)
+    } catch { /* The result can still be checked after reopening. */ }
+    active.current = null
+    if (mounted.current) setPending(null)
+  }
+
+  function accept(result: Receipt) {
+    if (mounted.current) setReceipt(result)
+    if (isFinal(result)) clearPending()
+    if (mounted.current) refresh()
+  }
+
+  async function submit(request: MarketOrder | PositionStops) {
+    if (active.current) return
+    const existing = readPending()
+    if (existing) {
+      active.current = existing
+      setPending(existing)
+      setReceipt(null)
+      return
+    }
+    try {
+      localStorage.setItem(pendingKey, request.request_id)
+    } catch {
+      setReceipt({ status: 'rejected', message: 'Fyodor could not save the request ID. Trading requires local storage to recover a lost response.' })
+      return
+    }
+    active.current = request.request_id
+    setPending(request.request_id)
+    setBusy(true)
+    setReceipt({ status: 'pending', message: 'Sending to MT5…' })
+    try {
+      const path = 'ticket' in request ? '/trading/stops' : '/trading/orders'
+      accept(await bridgeRequest<Receipt>(path, AbortSignal.timeout(45_000), 'POST', { headers: { ...tradeHeaders, 'Content-Type': 'application/json' }, body: JSON.stringify(request) }))
+    } catch (error) {
+      // A validation or origin error occurs before the bridge records and dispatches the request.
+      if (error instanceof BridgeRequestError && [403, 422].includes(error.status)) {
+        accept({ status: 'rejected', message: error.status === 422 ? 'MT5 request fields failed validation. Check the ticket.' : error.message })
+      } else if (mounted.current) {
+        setReceipt({ status: 'unknown', message: 'No execution response received. Check the result in MT5 before sending again.' })
+      }
+    } finally {
+      if (mounted.current) setBusy(false)
+    }
+  }
+
+  async function check() {
+    const id = active.current
+    if (!id || busy || checking.current) return
+    checking.current = true
+    setBusy(true)
+    try {
+      accept(await bridgeRequest<Receipt>('/trading/receipts/' + id, AbortSignal.timeout(45_000), 'GET', { headers: tradeHeaders }))
+    } catch (error) {
+      if (mounted.current) setReceipt({ status: 'unknown', message: error instanceof BridgeRequestError && error.status === 404
+        ? 'No bridge receipt found. Verify the account in MT5 before continuing.'
+        : 'Could not check the result. Verify the account in MT5 before continuing.' })
+    } finally {
+      checking.current = false
+      if (mounted.current) setBusy(false)
+    }
+  }
+
+  return { pending, busy, receipt, submit, check, acknowledge: () => { clearPending(); setReceipt(null) } }
+}
