@@ -204,6 +204,8 @@ try {
   assert.deepEqual(readVolumeProfilePreferences().rangeBox, { color: '#5e80df', opacity: 8 })
   dom.localStorage.setItem('fyodor.indicators.volume-profile.v1', JSON.stringify({ splitTicks: true }))
   assert.equal(readVolumeProfilePreferences().barStyle, 'split', 'The old Split ticks preference survives the new style selector')
+  assert.equal(readVolumeProfilePreferences().showNodeTotal, false)
+  assert.equal(readVolumeProfilePreferences().showNodeDelta, false)
   assert.deepEqual(readVolumeProfilePreferences().sensitivity, defaultProfileSensitivity, 'Existing profiles keep the current defaults')
   saveVolumeProfilePreferences({ ...defaultVolumeProfilePreferences, sensitivity: { pocRows: 2, hvnPercent: -10, lvnPercent: 200 } })
   assert.deepEqual(readVolumeProfilePreferences().sensitivity, defaultProfileSensitivity, 'Invalid saved thresholds are replaced with defaults')
@@ -218,8 +220,11 @@ try {
   saveVolumeProfilePreferences({ ...splitStyle, barStyle: 'delta' })
   const deltaStyle = readVolumeProfilePreferences()
   assert.equal(deltaStyle.barStyle, 'delta')
-  const fills = [], strokes = [], labels = [], noop = () => {}
+  const fills = [], strokes = [], labels = [], labelParts = [], noop = () => {}
   const host = dom.document.createElement('div')
+  dom.document.body.append(host)
+  host.style.setProperty('--positive', '#29c99a')
+  host.style.setProperty('--negative', '#f16a75')
   const chart = { chartElement: () => host, paneSize: () => ({ width: 1000, height: 300 }),
     options: () => ({ layout: { textColor: '#555555' }, leftPriceScale: { visible: false } }) }
   let renderer, priceToY = price => price
@@ -229,15 +234,17 @@ try {
   })
   let startX
   const context = { save: noop, restore: noop, setLineDash: noop, beginPath: noop,
-    fillText(text, _x, y) { labels.push([y, text]) },
+    measureText: text => ({ width: text.length * 6 }),
+    fillText(text, x, y) { labels.push([y, text]); labelParts.push({ text, x, y, color: this.fillStyle }) },
     moveTo(x) { startX = x }, lineTo(x) { strokes.push([startX, x]) }, stroke: noop,
     fillRect(x, y, width) { fills.push([this.fillStyle, x, y, width]) } }
-  const draw = (side, style = splitStyle, rows = profile) => {
+  const draw = (side, style = splitStyle, rows = profile, width = 1000) => {
     fills.length = 0
     strokes.length = 0
     labels.length = 0
+    labelParts.length = 0
     overlay.sync(rows, { ...style, side }, null, [], 60)
-    renderer.draw({ useMediaCoordinateSpace: paint => paint({ context, mediaSize: { width: 1000, height: 300 } }) })
+    renderer.draw({ useMediaCoordinateSpace: paint => paint({ context, mediaSize: { width, height: 300 } }) })
     return fills.filter(([, , y]) => y === rows.poc.low).map(([color, x, , width]) => [color, x, width])
   }
   assert.deepEqual(draw('left'), [['#112233', 4, 84], ['#445566', 88, 56], [splitStyle.colors.bars, 144, 28]])
@@ -298,6 +305,35 @@ try {
   assert.equal(movedLabels[priceToY(106)], 'LVN -1')
   assert.equal(movedLabels[priceToY(108)], 'LVN 1')
   assert.equal(movedLabels[priceToY(109)], 'HVN 1')
+
+  const directionalNodes = buildTickProfile(mergeTickLevels(new Map(), [
+    [100, 3000], [101, 22000, 10900, 11100], [102, 1000, 500, 500], [103, 32000, 16337, 15663], [104, 3000],
+  ]), 0)
+  const partsAt = price => labelParts.filter(part => part.y === priceToY(price))
+  const textAt = price => partsAt(price).map(part => part.text).join('')
+  for (const side of ['left', 'right']) {
+    for (const [showNodeTotal, showNodeDelta, expected] of [
+      [false, false, 'POC'], [true, false, '32,000 · POC'], [false, true, '+674 · POC'], [true, true, '32,000 · +674 · POC'],
+    ]) {
+      draw(side, { ...splitStyle, showNodeTotal, showNodeDelta }, directionalNodes)
+      assert.equal(textAt(103), expected)
+      const parts = partsAt(103)
+      assert.equal(side === 'left' ? parts[0].x : parts.at(-1).x, side === 'left' ? 176 : 824)
+      assert.ok(parts.every((part, index) => index === 0 || part.x > parts[index - 1].x))
+    }
+    assert.equal(textAt(101), '22,000 · -200 · HVN -1')
+    assert.equal(textAt(102), '1,000 · 0 · LVN -1')
+    assert.equal(partsAt(103).find(part => part.text === '+674').color, '#29c99a')
+    assert.equal(partsAt(101).find(part => part.text === '-200').color, '#f16a75')
+    assert.equal(partsAt(102).find(part => part.text === '0').color, '#555555')
+    assert.equal(partsAt(103).at(-1).color, splitStyle.colors.POC)
+    draw(side, { ...splitStyle, showNodeTotal: true, showNodeDelta: true }, directionalNodes, 100)
+    assert.equal(textAt(103), 'POC', 'Preserve the node name when the full label does not fit')
+    for (const barStyle of ['total', 'delta']) {
+      draw(side, { ...splitStyle, barStyle, showNodeTotal: true, showNodeDelta: true }, directionalNodes)
+      assert.equal(textAt(103), 'POC')
+    }
+  }
   overlay.destroy()
   console.log('✓ Volume: automatic sessions/overlaps/header parity, session-relative ratios, prior-only baselines, DST/historical clocks, missing/zero data, mutable tail, correction/prepend, 100,000-bar live work = 1')
 } finally { await server.close(); await dom.happyDOM.close(); globalThis.window = oldWindow }

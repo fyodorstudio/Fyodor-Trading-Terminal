@@ -6,6 +6,9 @@ import { defaultVolumeProfilePreferences, type VolumeProfileStyle } from './volu
 
 export type FixedProfileWindow = ProfileWindow & { price1: number; price2: number }
 
+const tickCount = new Intl.NumberFormat()
+const tickDelta = new Intl.NumberFormat(undefined, { signDisplay: 'exceptZero' })
+
 export function profileTimeCoordinate(chart: IChartApi, bars: DrawingTimeline, step: number, time: number, offset = 0) {
   const logical = drawingTimeToLogical(time, bars, step)
   return logical === null ? null : profileLogicalCoordinate(chart, logical + offset)
@@ -128,7 +131,7 @@ export function createVolumeProfileOverlay(chart: IChartApi, series: ISeriesApi<
               context.stroke()
             }
           }
-          const labels: { node: keyof typeof colors; rank?: number; distanceFromPoc: number; x: number; y: number }[] = []
+          const labels: { row: ProfileRow; node: NonNullable<ProfileRow['node']>; rank?: number; distanceFromPoc: number; x: number; y: number }[] = []
           for (const row of profile.rows) {
             if (!row.count && row.node !== 'LVN') continue
             const upper = series.priceToCoordinate(row.high), lower = series.priceToCoordinate(row.low)
@@ -160,7 +163,7 @@ export function createVolumeProfileOverlay(chart: IChartApi, series: ISeriesApi<
               context.fillRect(x, top, span, barHeight)
             }
             if (row.node && y > 8 && y < height - 8) {
-              labels.push({ node: row.node, rank: nodeRanks.get(row), distanceFromPoc: Math.abs(row.low - profile.poc.low),
+              labels.push({ row, node: row.node, rank: nodeRanks.get(row), distanceFromPoc: Math.abs(row.low - profile.poc.low),
                 x: edge + direction * ((deltaMode ? maxWidth : span) + 4), y })
             }
           }
@@ -170,11 +173,41 @@ export function createVolumeProfileOverlay(chart: IChartApi, series: ISeriesApi<
           context.font = '10px sans-serif'
           context.textBaseline = 'middle'
           context.textAlign = side === 'left' ? 'left' : 'right'
-          for (const { node, rank, x, y } of labels) {
+          const showTotal = barStyle === 'split' && style.showNodeTotal
+          const showDelta = barStyle === 'split' && style.showNodeDelta
+          const textColor = showTotal || showDelta ? chart.options().layout.textColor : ''
+          const host = showDelta ? chart.chartElement() : undefined
+          const theme = host?.ownerDocument.defaultView?.getComputedStyle(host)
+          const positive = theme?.getPropertyValue('--positive').trim() || defaultVolumeProfilePreferences.colors.up
+          const negative = theme?.getPropertyValue('--negative').trim() || defaultVolumeProfilePreferences.colors.down
+          for (const { row, node, rank, x, y } of labels) {
             if (printed.some(at => Math.abs(at - y) < 13)) continue
-            context.fillStyle = colors[node]
-            context.fillText(rank === undefined ? node : `${node} ${rank}`, x, y)
             printed.push(y)
+            const nodeText = rank === undefined ? node : `${node} ${rank}`
+            if (showTotal || showDelta) {
+              const parts: { text: string; color: string }[] = []
+              if (showTotal) parts.push({ text: `${tickCount.format(row.count)} · `, color: textColor })
+              if (showDelta) {
+                const delta = row.up - row.down
+                parts.push({ text: tickDelta.format(delta), color: delta > 0 ? positive : delta < 0 ? negative : textColor },
+                  { text: ' · ', color: textColor })
+              }
+              parts.push({ text: nodeText, color: colors[node] })
+              const widths = parts.map(({ text }) => context.measureText(text).width)
+              const labelWidth = widths.reduce((total, partWidth) => total + partWidth, 0)
+              let left = side === 'left' ? x : x - labelWidth
+              if (left >= 0 && left + labelWidth <= width) {
+                for (const [index, { text, color }] of parts.entries()) {
+                  const right = left + widths[index]
+                  context.fillStyle = color
+                  context.fillText(text, side === 'left' ? left : right, y)
+                  left = right
+                }
+                continue
+              }
+            }
+            context.fillStyle = colors[node]
+            context.fillText(nodeText, x, y)
           }
         }
         context.restore()
