@@ -151,8 +151,12 @@ try {
   await render('EURUSD', 'H1', 'B'); await reply(pending()[0], make(0, 1, 2, 3, 4, 5))
   assert.equal(fitted, 2, 'A different broker starts a fresh viewport scope')
   const canvas = container.querySelector('.market-chart-canvas')
+  const zoomedRange = { from: 1.25, to: 4.5 }
+  pan(zoomedRange)
+  const priceRefits = autoscaled
   await React.act(async () => canvas.dispatchEvent(new dom.MouseEvent('dblclick', { bubbles: true })))
-  assert.equal(fitted, 3, 'Explicit double-click still resets the chart')
+  assert.deepEqual(range, zoomedRange, 'Double-clicking the price plot preserves the zoomed time range')
+  assert.equal(autoscaled, priceRefits, 'Double-clicking the price plot preserves the price scale')
   await React.act(async () => root.render(null))
   assert.equal(listeners.size, 0); assert.equal(timers.size, 0)
   // Production data application: retain native live following, but keep future

@@ -926,19 +926,6 @@ function MarketCandlestickChartComponent({
     stopPanRef.current = onPointerUp
   }
 
-  const handleDoubleClick = (event: React.MouseEvent<HTMLDivElement>) => {
-    if (chartRef.current && isChartPaneDivider(chartRef.current, event.target)) return
-    const paneHeight = (atr?.enabled || rsi?.enabled || volume?.enabled || tickDeltaEnabled || macroEnabled) ? chartRef.current?.paneSize(0).height : undefined
-    const top = containerRef.current?.getBoundingClientRect().top ?? 0
-    if (paneHeight !== undefined && event.clientY - top >= paneHeight) return
-    matchedPriceRef.current = null
-    pendingWindowRef.current = false
-    dateWindowRef.current = null
-    setMissingViewportHistory(false)
-    chartRef.current?.priceScale('right').applyOptions({ autoScale: true })
-    if (bars.length) setLogicalRange({ from: 0, to: bars.length - 1 + 8 })
-  }
-
   useLayoutEffect(() => {
     if (lastRefocusRequest.current === refocusRequest) return
     lastRefocusRequest.current = refocusRequest
@@ -1022,7 +1009,6 @@ function MarketCandlestickChartComponent({
           else if (liveCandleJump) panByCandles(direction * liveCandleJump)
         }}
         onPointerDown={handlePointerDown}
-        onDoubleClick={handleDoubleClick}
       />
       <span ref={axisYearRef} className="chart-axis-year" title="Year at right of chart" />
       {missingViewportHistory && bars.length > 0 && !isLoadingOlderData && <div className="chart-viewport-notice" role="status">
