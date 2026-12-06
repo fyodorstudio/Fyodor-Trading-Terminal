@@ -119,10 +119,10 @@ export function VolumeProfileSettingsDialog({ preferences, symbol, connected, br
             <option value="total">Total ticks</option><option value="split">Split ticks</option><option value="delta">Delta</option>
           </select></label>
           {draft.barStyle === 'split' && <>
-            <label>Show total volume on node labels<input type="checkbox" checked={draft.showNodeTotal}
-              onChange={event => patch({ showNodeTotal: event.target.checked })} /></label>
-            <label>Show delta volume on node labels<input type="checkbox" checked={draft.showNodeDelta}
-              onChange={event => patch({ showNodeDelta: event.target.checked })} /></label>
+            <label>Show total and delta volume on node labels only<input type="checkbox" checked={draft.splitVolumeLabels === 'nodes'}
+              onChange={event => patch({ splitVolumeLabels: event.target.checked ? 'nodes' : 'off' })} /></label>
+            <label>Show total and delta volume on all<input type="checkbox" checked={draft.splitVolumeLabels === 'all'}
+              onChange={event => patch({ splitVolumeLabels: event.target.checked ? 'all' : 'off' })} /></label>
           </>}
           {[...histogramColors, ...nodeColors].map(([key, label]) => <label key={key}>{label}<input type="color" value={draft.colors[key]}
             onChange={event => patch({ colors: { ...draft.colors, [key]: event.target.value } })} /></label>)}

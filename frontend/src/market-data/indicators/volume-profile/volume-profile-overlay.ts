@@ -106,6 +106,7 @@ export function createVolumeProfileOverlay(chart: IChartApi, series: ISeriesApi<
           const { side, colors, lines, barStyle } = style
           const { maxWidth, edge, direction, zero } = histogramPlacement(width, side)
           const deltaMode = barStyle === 'delta'
+          const volumeLabels = barStyle === 'split' ? style.splitVolumeLabels : 'off'
           context.setLineDash([4, 4])
           for (const row of profile.rows) {
             if (!row.node || !lines[row.node]) continue
@@ -131,7 +132,7 @@ export function createVolumeProfileOverlay(chart: IChartApi, series: ISeriesApi<
               context.stroke()
             }
           }
-          const labels: { row: ProfileRow; node: NonNullable<ProfileRow['node']>; rank?: number; distanceFromPoc: number; x: number; y: number }[] = []
+          const labels: { row: ProfileRow; distanceFromPoc: number; x: number; y: number }[] = []
           for (const row of profile.rows) {
             if (!row.count && row.node !== 'LVN') continue
             const upper = series.priceToCoordinate(row.high), lower = series.priceToCoordinate(row.low)
@@ -162,37 +163,34 @@ export function createVolumeProfileOverlay(chart: IChartApi, series: ISeriesApi<
               context.globalAlpha = row.node ? 0.72 : 0.36
               context.fillRect(x, top, span, barHeight)
             }
-            if (row.node && y > 8 && y < height - 8) {
-              labels.push({ row, node: row.node, rank: nodeRanks.get(row), distanceFromPoc: Math.abs(row.low - profile.poc.low),
+            if ((row.node || volumeLabels === 'all') && y > 8 && y < height - 8) {
+              labels.push({ row, distanceFromPoc: Math.abs(row.low - profile.poc.low),
                 x: edge + direction * ((deltaMode ? maxWidth : span) + 4), y })
             }
           }
-          labels.sort((a, b) => a.distanceFromPoc - b.distanceFromPoc)
+          labels.sort((a, b) => Number(!a.row.node) - Number(!b.row.node) || a.distanceFromPoc - b.distanceFromPoc)
           const printed: number[] = []
           context.globalAlpha = 1
           context.font = '10px sans-serif'
           context.textBaseline = 'middle'
           context.textAlign = side === 'left' ? 'left' : 'right'
-          const showTotal = barStyle === 'split' && style.showNodeTotal
-          const showDelta = barStyle === 'split' && style.showNodeDelta
-          const textColor = showTotal || showDelta ? chart.options().layout.textColor : ''
-          const host = showDelta ? chart.chartElement() : undefined
+          const showVolumes = volumeLabels !== 'off'
+          const textColor = showVolumes ? chart.options().layout.textColor : ''
+          const host = showVolumes ? chart.chartElement() : undefined
           const theme = host?.ownerDocument.defaultView?.getComputedStyle(host)
           const positive = theme?.getPropertyValue('--positive').trim() || defaultVolumeProfilePreferences.colors.up
           const negative = theme?.getPropertyValue('--negative').trim() || defaultVolumeProfilePreferences.colors.down
-          for (const { row, node, rank, x, y } of labels) {
+          for (const { row, x, y } of labels) {
             if (printed.some(at => Math.abs(at - y) < 13)) continue
-            printed.push(y)
+            const node = row.node, rank = nodeRanks.get(row)
             const nodeText = rank === undefined ? node : `${node} ${rank}`
-            if (showTotal || showDelta) {
-              const parts: { text: string; color: string }[] = []
-              if (showTotal) parts.push({ text: `${tickCount.format(row.count)} · `, color: textColor })
-              if (showDelta) {
-                const delta = row.up - row.down
-                parts.push({ text: tickDelta.format(delta), color: delta > 0 ? positive : delta < 0 ? negative : textColor },
-                  { text: ' · ', color: textColor })
-              }
-              parts.push({ text: nodeText, color: colors[node] })
+            if (showVolumes) {
+              const delta = row.up - row.down
+              const parts = [
+                { text: `${tickCount.format(row.count)} · `, color: textColor },
+                { text: tickDelta.format(delta), color: delta > 0 ? positive : delta < 0 ? negative : textColor },
+              ]
+              if (node && nodeText) parts.push({ text: ' · ', color: textColor }, { text: nodeText, color: colors[node] })
               const widths = parts.map(({ text }) => context.measureText(text).width)
               const labelWidth = widths.reduce((total, partWidth) => total + partWidth, 0)
               let left = side === 'left' ? x : x - labelWidth
@@ -203,11 +201,15 @@ export function createVolumeProfileOverlay(chart: IChartApi, series: ISeriesApi<
                   context.fillText(text, side === 'left' ? left : right, y)
                   left = right
                 }
+                printed.push(y)
                 continue
               }
             }
-            context.fillStyle = colors[node]
-            context.fillText(nodeText, x, y)
+            if (node && nodeText) {
+              context.fillStyle = colors[node]
+              context.fillText(nodeText, x, y)
+              printed.push(y)
+            }
           }
         }
         context.restore()

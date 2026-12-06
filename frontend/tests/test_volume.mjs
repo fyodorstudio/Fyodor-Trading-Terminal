@@ -216,9 +216,14 @@ try {
   assert.deepEqual(readVolumeProfilePreferences().rangeBox, { color: '#5e80df', opacity: 8 })
   dom.localStorage.setItem('fyodor.indicators.volume-profile.v1', JSON.stringify({ splitTicks: true }))
   assert.equal(readVolumeProfilePreferences().barStyle, 'split', 'The old Split ticks preference survives the new style selector')
-  assert.equal(readVolumeProfilePreferences().showNodeTotal, false)
-  assert.equal(readVolumeProfilePreferences().showNodeDelta, false)
+  assert.equal(readVolumeProfilePreferences().splitVolumeLabels, 'off')
   assert.deepEqual(readVolumeProfilePreferences().sensitivity, defaultProfileSensitivity, 'Existing profiles keep the current defaults')
+  for (const legacyOption of ['showNodeTotal', 'showNodeDelta']) {
+    dom.localStorage.setItem('fyodor.indicators.volume-profile.v1', JSON.stringify({ [legacyOption]: true }))
+    assert.equal(readVolumeProfilePreferences().splitVolumeLabels, 'nodes', 'Previously enabled labels migrate to node labels only')
+  }
+  saveVolumeProfilePreferences({ ...defaultVolumeProfilePreferences, splitVolumeLabels: 'all' })
+  assert.equal(readVolumeProfilePreferences().splitVolumeLabels, 'all')
   saveVolumeProfilePreferences({ ...defaultVolumeProfilePreferences, sensitivity: { pocRows: 2, hvnPercent: -10, lvnPercent: 200 } })
   assert.deepEqual(readVolumeProfilePreferences().sensitivity, defaultProfileSensitivity, 'Invalid saved thresholds are replaced with defaults')
   dom.localStorage.setItem('fyodor.indicators.volume-profile.v1', JSON.stringify({ sensitivity: { pocRows: 5, hvnPercent: 60, lvnPercent: 66 } }))
@@ -323,16 +328,17 @@ try {
   assert.equal(movedLabels[priceToY(109)], 'HVN 1')
 
   const directionalNodes = buildTickProfile(mergeTickLevels(new Map(), [
-    [100, 3000], [101, 22000, 10900, 11100], [102, 1000, 500, 500], [103, 32000, 16337, 15663], [104, 3000],
+    [100, 3000, 1700, 1200], [101, 22000, 10900, 11100], [102, 1000, 500, 500], [103, 32000, 16337, 15663], [104, 3000, 1200, 1700],
   ]), 0)
   const partsAt = price => labelParts.filter(part => part.y === priceToY(price))
   const textAt = price => partsAt(price).map(part => part.text).join('')
   for (const side of ['left', 'right']) {
-    for (const [showNodeTotal, showNodeDelta, expected] of [
-      [false, false, 'POC'], [true, false, '32,000 · POC'], [false, true, '+674 · POC'], [true, true, '32,000 · +674 · POC'],
+    for (const [splitVolumeLabels, expectedPoc, expectedBar] of [
+      ['off', 'POC', ''], ['nodes', '32,000 · +674 · POC', ''], ['all', '32,000 · +674 · POC', '3,000 · +500'],
     ]) {
-      draw(side, { ...splitStyle, showNodeTotal, showNodeDelta }, directionalNodes)
-      assert.equal(textAt(103), expected)
+      draw(side, { ...splitStyle, splitVolumeLabels }, directionalNodes)
+      assert.equal(textAt(103), expectedPoc)
+      assert.equal(textAt(100), expectedBar)
       const parts = partsAt(103)
       assert.equal(side === 'left' ? parts[0].x : parts.at(-1).x, side === 'left' ? 176 : 824)
       assert.ok(parts.every((part, index) => index === 0 || part.x > parts[index - 1].x))
@@ -343,13 +349,20 @@ try {
     assert.equal(partsAt(101).find(part => part.text === '-200').color, '#f16a75')
     assert.equal(partsAt(102).find(part => part.text === '0').color, '#555555')
     assert.equal(partsAt(103).at(-1).color, splitStyle.colors.POC)
-    draw(side, { ...splitStyle, showNodeTotal: true, showNodeDelta: true }, directionalNodes, 100)
+    assert.equal(textAt(104), '3,000 · -500')
+    assert.equal(partsAt(104).at(-1).color, '#f16a75')
+    draw(side, { ...splitStyle, splitVolumeLabels: 'all' }, directionalNodes, 100)
     assert.equal(textAt(103), 'POC', 'Preserve the node name when the full label does not fit')
     for (const barStyle of ['total', 'delta']) {
-      draw(side, { ...splitStyle, barStyle, showNodeTotal: true, showNodeDelta: true }, directionalNodes)
+      draw(side, { ...splitStyle, barStyle, splitVolumeLabels: 'all' }, directionalNodes)
       assert.equal(textAt(103), 'POC')
+      assert.equal(textAt(100), '')
     }
   }
+  priceToY = price => (111 - price) * 10
+  draw('right', { ...splitStyle, splitVolumeLabels: 'all' }, directionalNodes)
+  assert.equal(textAt(101), '22,000 · -200 · HVN -1')
+  assert.equal(textAt(100), '', 'A nearby ordinary row leaves room for the node label')
   overlay.destroy()
   console.log('✓ Volume: automatic sessions/overlaps/header parity, session-relative ratios, prior-only baselines, DST/historical clocks, missing/zero data, mutable tail, correction/prepend, 100,000-bar live work = 1')
 } finally { await server.close(); await dom.happyDOM.close(); globalThis.window = oldWindow }

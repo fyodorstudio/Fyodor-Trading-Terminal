@@ -2,7 +2,7 @@ import { defaultProfileSensitivity, isProfilePercent, type ProfileMode, type Pro
 
 export type VolumeProfileStyle = {
   side: ProfileSide; barStyle: 'total' | 'split' | 'delta'; colors: Record<'bars' | 'up' | 'down' | 'POC' | 'HVN' | 'LVN', string>
-  showNodeTotal: boolean; showNodeDelta: boolean
+  splitVolumeLabels: 'off' | 'nodes' | 'all'
   lines: Record<'POC' | 'HVN' | 'LVN', boolean>
   rangeBox: { color: string; opacity: number }
 }
@@ -20,7 +20,7 @@ export const defaultVolumeProfilePreferences: VolumeProfilePreferences = {
   view: 'automatic', autoLookbackMinutes: 360, pocTiming: 'close',
   sensitivity: defaultProfileSensitivity,
   barStyle: 'total',
-  showNodeTotal: false, showNodeDelta: false,
+  splitVolumeLabels: 'off',
   colors: { bars: '#5c82cc', up: '#089981', down: '#f23645', POC: '#d49b2d', HVN: '#25a596', LVN: '#8897a9' },
   lines: { POC: true, HVN: true, LVN: true },
   rangeBox: { color: '#5e80df', opacity: 8 },
@@ -69,8 +69,8 @@ export function readVolumeProfilePreferences(): VolumeProfilePreferences {
         ? saved.anchorRatio : defaults.anchorRatio,
       barStyle: saved?.barStyle === 'total' || saved?.barStyle === 'split' || saved?.barStyle === 'delta'
         ? saved.barStyle : saved?.splitTicks === true ? 'split' : defaults.barStyle,
-      showNodeTotal: saved?.showNodeTotal === true,
-      showNodeDelta: saved?.showNodeDelta === true,
+      splitVolumeLabels: saved?.splitVolumeLabels === 'nodes' || saved?.splitVolumeLabels === 'all' || saved?.splitVolumeLabels === 'off'
+        ? saved.splitVolumeLabels : saved?.showNodeTotal === true || saved?.showNodeDelta === true ? 'nodes' : defaults.splitVolumeLabels,
       colors: { bars: color('bars'), up: color('up'), down: color('down'), POC: color('POC'), HVN: color('HVN'), LVN: color('LVN') },
       lines: { POC: saved?.lines?.POC !== false, HVN: saved?.lines?.HVN !== false, LVN: saved?.lines?.LVN !== false },
       rangeBox: {

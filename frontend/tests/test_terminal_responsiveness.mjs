@@ -810,7 +810,7 @@ try {
   assert.equal(savedProfile().colors.POC, '#a16f22')
   await click(container.querySelector('[aria-label="Close Volume Profile settings"]'))
   const nodeVolumeControls = dialog => [...dialog.querySelectorAll('label')]
-    .filter(label => label.textContent.endsWith('volume on node labels')).map(label => label.querySelector('input'))
+    .filter(label => label.textContent.startsWith('Show total and delta volume on ')).map(label => label.querySelector('input'))
   const setProfileBarStyle = async (value, configureNodeVolumes) => {
     await click(container.querySelector('[aria-label="Volume Profile settings"]'))
     await click(button('Style'))
@@ -836,14 +836,26 @@ try {
     'Delta asks for the same directional counts as Split ticks')
   const loadedDirectional = vpRequests().length
   await setProfileBarStyle('split', async controls => {
+    assert.deepEqual(controls.map(control => control.closest('label').textContent),
+      ['Show total and delta volume on node labels only', 'Show total and delta volume on all'])
     assert.deepEqual(controls.map(control => control.checked), [false, false])
-    for (const control of controls) await click(control)
-    assert.equal(savedProfile().showNodeTotal, false)
-    assert.equal(savedProfile().showNodeDelta, false)
+    await click(controls[0])
+    assert.deepEqual(controls.map(control => control.checked), [true, false])
+    assert.equal(savedProfile().splitVolumeLabels, 'off')
   })
-  assert.equal(savedProfile().showNodeTotal, true)
-  assert.equal(savedProfile().showNodeDelta, true)
-  await setProfileBarStyle('split', controls => assert.deepEqual(controls.map(control => control.checked), [true, true]))
+  assert.equal(savedProfile().splitVolumeLabels, 'nodes')
+  await setProfileBarStyle('split', async controls => {
+    assert.deepEqual(controls.map(control => control.checked), [true, false])
+    await click(controls[1])
+    assert.deepEqual(controls.map(control => control.checked), [false, true])
+  })
+  assert.equal(savedProfile().splitVolumeLabels, 'all')
+  await setProfileBarStyle('split', async controls => {
+    assert.deepEqual(controls.map(control => control.checked), [false, true])
+    await click(controls[1])
+    assert.deepEqual(controls.map(control => control.checked), [false, false])
+  })
+  assert.equal(savedProfile().splitVolumeLabels, 'off')
   assert.equal(vpRequests().length, loadedDirectional, 'Switching between directional styles reuses the loaded profile')
   assert.ok(![...timers.values()].some(timer => timer.fn.name === 'load' && timer.ms === 0))
   await setProfileBarStyle('total')
