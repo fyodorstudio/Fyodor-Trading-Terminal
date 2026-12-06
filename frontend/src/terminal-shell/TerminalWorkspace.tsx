@@ -519,7 +519,8 @@ function TerminalWorkspaceContent() {
       {volumeSettingsOpen && <VolumeSettingsDialog preferences={volume} synthetic={quote?.synthetic} onSave={changeVolume} onClose={closeVolumeSettings} />}
       {volumeProfileSettingsOpen && <VolumeProfileSettingsDialog preferences={volumeProfile} preloadTimeout={chartAppearance.vpPreloadTimeout}
         symbol={activeSymbol} connected={bridge.connected} brokerOffset={brokerOffsetSeconds}
-        onSave={setVolumeProfile} onClose={closeVolumeProfileSettings} />}
+        onSave={changeVolumeProfile} onClose={closeVolumeProfileSettings}
+        onSensitivityChange={patch => setVolumeProfile(current => ({ ...current, sensitivity: { ...current.sensitivity, ...patch } }))} />}
       {marketStructureSettingsOpen && <MarketStructureSettingsDialog preferences={marketStructure} onSave={changeMarketStructure} onClose={closeMarketStructureSettings} />}
       {atrSettingsOpen && <AtrSettingsDialog preferences={atr} onSave={changeAtr} onClose={closeAtrSettings} />}
       {macroSettingsOpen && supportsMacro(activeSymbol) && <MacroSettingsDialog preferences={macroPreferences} onSave={changeMacro} onClose={closeMacroSettings} />}

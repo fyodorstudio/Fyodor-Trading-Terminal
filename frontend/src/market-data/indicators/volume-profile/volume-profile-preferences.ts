@@ -1,4 +1,4 @@
-import { defaultProfileSensitivity, type ProfileMode, type ProfileSensitivity, type ProfileSide } from './volume-profile'
+import { defaultProfileSensitivity, isProfilePercent, type ProfileMode, type ProfilePercentRange, type ProfileSensitivity, type ProfileSide } from './volume-profile'
 
 export type VolumeProfileStyle = {
   side: ProfileSide; barStyle: 'total' | 'split' | 'delta'; colors: Record<'bars' | 'up' | 'down' | 'POC' | 'HVN' | 'LVN', string>
@@ -27,6 +27,15 @@ export const defaultVolumeProfilePreferences: VolumeProfilePreferences = {
 }
 const storageKey = 'fyodor.indicators.volume-profile.v1'
 
+function readRanges(value: unknown, fallback: ProfilePercentRange): ProfilePercentRange[] {
+  if (Array.isArray(value)) {
+    const ranges = value.filter((range): range is ProfilePercentRange => Array.isArray(range) && range.length === 2 &&
+      isProfilePercent(range[0]) && isProfilePercent(range[1]) && range[0] <= range[1])
+    if (ranges.length || !value.length) return ranges
+  }
+  return [fallback]
+}
+
 export function readVolumeProfilePreferences(): VolumeProfilePreferences {
   const defaults = defaultVolumeProfilePreferences
   try {
@@ -34,7 +43,7 @@ export function readVolumeProfilePreferences(): VolumeProfilePreferences {
     const readColor = (value: unknown, fallback: string) => typeof value === 'string' && /^#[a-f\d]{6}$/i.test(value) ? value : fallback
     const color = (key: keyof VolumeProfileStyle['colors']) => readColor(saved?.colors?.[key], defaults.colors[key])
     const percent = (value: unknown, fallback: number) =>
-      typeof value === 'number' && Number.isInteger(value) && value >= 0 && value <= 100 ? value : fallback
+      isProfilePercent(value) && Number.isInteger(value) ? value : fallback
     const sensitivity = saved?.sensitivity
     const opacity = saved?.rangeBox?.opacity
     return {
@@ -47,8 +56,8 @@ export function readVolumeProfilePreferences(): VolumeProfilePreferences {
       pocTiming: saved?.pocTiming === 'live' ? 'live' : 'close',
       sensitivity: {
         pocRows: sensitivity?.pocRows === 3 || sensitivity?.pocRows === 5 ? sensitivity.pocRows : defaults.sensitivity.pocRows,
-        hvnPercent: percent(sensitivity?.hvnPercent, defaults.sensitivity.hvnPercent),
-        lvnPercent: percent(sensitivity?.lvnPercent, defaults.sensitivity.lvnPercent),
+        hvnRanges: readRanges(sensitivity?.hvnRanges, [percent(sensitivity?.hvnPercent, defaults.sensitivity.hvnRanges[0][0]), 100]),
+        lvnRanges: readRanges(sensitivity?.lvnRanges, [0, percent(sensitivity?.lvnPercent, defaults.sensitivity.lvnRanges[0][1])]),
       },
       cutoffSide: saved?.cutoffSide === 'left' ? 'left' : defaults.cutoffSide,
       lookbackMinutes: Number.isSafeInteger(saved?.lookbackMinutes) && saved.lookbackMinutes > 0

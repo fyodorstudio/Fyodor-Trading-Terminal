@@ -1,5 +1,5 @@
 import { useEffect, useId, useRef, useState } from 'react'
-import type { ProfileSensitivity } from './volume-profile'
+import { isProfilePercent, type ProfilePercentRange, type ProfileSensitivity } from './volume-profile'
 import { defaultVolumeProfilePreferences, profileModeOptions, type VolumeProfilePreferences } from './volume-profile-preferences'
 import { VolumeProfilePreloadControls } from './VolumeProfilePreloadControls'
 import './volume-profile.css'
@@ -9,13 +9,17 @@ const directionColors = [['up', 'Upticks'], ['down', 'Downticks']] as const
 const deltaColors = [['up', 'Positive delta'], ['down', 'Negative delta']] as const
 const nodeColors = [['POC', 'Point of control'], ['HVN', 'High-volume nodes'], ['LVN', 'Low-volume nodes']] as const
 const tabs = [['inputs', 'Inputs'], ['style', 'Style'], ['sensitivity', 'Sensitivity']] as const
+const { sensitivity: defaultSensitivity, ...defaultDraft } = defaultVolumeProfilePreferences
 
-export function VolumeProfileSettingsDialog({ preferences, symbol, connected, brokerOffset, preloadTimeout, onSave, onClose }: {
-  preferences: VolumeProfilePreferences; onSave: (value: VolumeProfilePreferences) => void; onClose: () => void
+export function VolumeProfileSettingsDialog({ preferences, symbol, connected, brokerOffset, preloadTimeout, onSave, onSensitivityChange, onClose }: {
+  preferences: VolumeProfilePreferences; onSave: (value: typeof defaultDraft) => void; onClose: () => void
+  onSensitivityChange: (patch: Partial<ProfileSensitivity>) => void
   symbol: string; connected: boolean; brokerOffset: number; preloadTimeout?: number
 }) {
-  const [draft, setDraft] = useState(preferences)
+  const { sensitivity, ...settings } = preferences
+  const [draft, setDraft] = useState(settings)
   const [tab, setTab] = useState<typeof tabs[number][0]>('inputs')
+  const [sensitivityReset, setSensitivityReset] = useState(0)
   const dialog = useRef<HTMLFormElement>(null), id = useId()
   useEffect(() => {
     const focus = document.activeElement as HTMLElement | null
@@ -32,10 +36,7 @@ export function VolumeProfileSettingsDialog({ preferences, symbol, connected, br
     window.addEventListener('keydown', keydown, true)
     return () => { window.removeEventListener('keydown', keydown, true); focus?.focus() }
   }, [onClose])
-  const patch = (values: Partial<VolumeProfilePreferences>) => setDraft(current => ({ ...current, ...values }))
-  const changeSensitivity = (values: Partial<ProfileSensitivity>) => setDraft(current => ({
-    ...current, sensitivity: { ...current.sensitivity, ...values },
-  }))
+  const patch = (values: Partial<typeof draft>) => setDraft(current => ({ ...current, ...values }))
   const histogramColors = draft.barStyle === 'delta' ? deltaColors : draft.barStyle === 'split'
     ? [...directionColors, ['bars', 'Neutral ticks'] as const] : [['bars', 'Profile bars'] as const]
   return <div className="rsi-dialog-backdrop" onPointerDown={event => { if (event.target === event.currentTarget) onClose() }}>
@@ -98,27 +99,78 @@ export function VolumeProfileSettingsDialog({ preferences, symbol, connected, br
           {(['POC', 'HVN', 'LVN'] as const).map(node => <label key={node}>Show {node} line<input type="checkbox" checked={draft.lines[node]}
             onChange={event => patch({ lines: { ...draft.lines, [node]: event.target.checked } })} /></label>)}
         </fieldset></> : <fieldset><legend>Chart levels</legend>
-          <label>POC smoothing<select value={draft.sensitivity.pocRows} aria-describedby={`${id}-poc-help`} onChange={event => {
+          <p>Sensitivity changes are saved immediately.</p>
+          <label>POC smoothing<select value={sensitivity.pocRows} aria-describedby={`${id}-poc-help`} onChange={event => {
             const rows = Number(event.target.value)
-            changeSensitivity({ pocRows: rows === 3 || rows === 5 ? rows : 1 })
+            onSensitivityChange({ pocRows: rows === 3 || rows === 5 ? rows : 1 })
           }}>
             <option value="1">1 row</option><option value="3">3 rows</option><option value="5">5 rows</option>
           </select></label>
           <p id={`${id}-poc-help`}>1 row uses the busiest row. Larger windows favor peaks with more volume nearby.</p>
-          {([
-            ['hvnPercent', 'HVN minimum volume', 'Compared with the busiest row. Lower this to show smaller peaks.'],
-            ['lvnPercent', 'LVN maximum volume', 'Compared with the quieter adjacent row. Raise this to show shallower dips.'],
-          ] as const).map(([key, label, help]) => <div key={key}>
-            <label>{label}<span className="vp-setting-range"><input type="range" min="0" max="100" step="1"
-              value={draft.sensitivity[key]} aria-valuetext={`${draft.sensitivity[key]}%`} aria-describedby={`${id}-${key}-help`}
-              onChange={event => changeSensitivity({ [key]: Number(event.target.value) })} />
-              <output aria-hidden="true">{draft.sensitivity[key]}%</output></span></label>
-            <p id={`${id}-${key}-help`}>{help}</p>
-          </div>)}
+          <p>Nodes show when their volume percentage falls within any of their ranges.</p>
+          <ProfileRangeFields key={`hvn-${sensitivityReset}`} node="HVN" help="Percentage of the busiest row."
+            ranges={sensitivity.hvnRanges} onChange={hvnRanges => onSensitivityChange({ hvnRanges })} />
+          <ProfileRangeFields key={`lvn-${sensitivityReset}`} node="LVN" help="Percentage of the quieter adjacent row."
+            ranges={sensitivity.lvnRanges} onChange={lvnRanges => onSensitivityChange({ lvnRanges })} />
         </fieldset>}
       </div>
-      <footer><button type="button" onClick={() => setDraft(defaultVolumeProfilePreferences)}>Reset defaults</button>
+      <footer>{tab === 'sensitivity'
+        ? <button type="button" onClick={() => {
+          setSensitivityReset(reset => reset + 1)
+          onSensitivityChange(defaultSensitivity)
+        }}>Reset sensitivity</button>
+        : <button type="button" onClick={() => setDraft(defaultDraft)}>Reset defaults</button>}
         <button type="button" onClick={onClose}>Cancel</button><button type="submit">OK</button></footer>
     </form>
   </div>
+}
+
+type RangeDraft = { minimum: string; maximum: string; applied?: ProfilePercentRange }
+
+function ProfileRangeFields({ node, help, ranges, onChange }: {
+  node: 'HVN' | 'LVN'; help: string; ranges: readonly ProfilePercentRange[]; onChange: (value: ProfilePercentRange[]) => void
+}) {
+  const helpId = useId()
+  const [drafts, setDrafts] = useState<RangeDraft[]>(() => ranges.map(applied => ({
+    minimum: String(applied[0]), maximum: String(applied[1]), applied,
+  })))
+
+  function updateDrafts(next: RangeDraft[]) {
+    setDrafts(next)
+    const applied = next.flatMap(draft => draft.applied ? [draft.applied] : [])
+    if (applied.length !== ranges.length || applied.some(([minimum, maximum], index) =>
+      minimum !== ranges[index][0] || maximum !== ranges[index][1])) onChange(applied)
+  }
+
+  function editRange(index: number, bound: 'minimum' | 'maximum', value: string) {
+    const draft = { ...drafts[index], [bound]: value }
+    const minimum = draft.minimum === '' ? NaN : Number(draft.minimum)
+    const maximum = draft.maximum === '' ? NaN : Number(draft.maximum)
+    if (isProfilePercent(minimum) && isProfilePercent(maximum) && minimum <= maximum) draft.applied = [minimum, maximum]
+    updateDrafts(drafts.map((row, at) => at === index ? draft : row))
+  }
+
+  return <fieldset aria-describedby={helpId}>
+    <legend>{node} volume ranges</legend>
+    <p id={helpId}>{help}</p>
+    {drafts.map(({ minimum, maximum, applied }, index) => {
+      const invalid = Boolean((minimum || maximum || applied) &&
+        (!applied || minimum === '' || maximum === '' || Number(minimum) !== applied[0] || Number(maximum) !== applied[1]))
+      return <div key={index}>
+        <div className="vp-percent-range">
+          <label>Minimum (%)<input type="number" min="0" max="100" step="any" inputMode="decimal"
+            aria-label={`${node} range ${index + 1} minimum (%)`} aria-invalid={invalid}
+            autoFocus={!minimum && !maximum && !applied} value={minimum} onChange={event => editRange(index, 'minimum', event.target.value)} /></label>
+          <label>Maximum (%)<input type="number" min="0" max="100" step="any" inputMode="decimal"
+            aria-label={`${node} range ${index + 1} maximum (%)`} aria-invalid={invalid}
+            value={maximum} onChange={event => editRange(index, 'maximum', event.target.value)} /></label>
+          <button type="button" aria-label={`Remove ${node} range ${index + 1}`}
+            onClick={() => updateDrafts(drafts.filter((_, at) => at !== index))}>×</button>
+        </div>
+        {invalid && <small role="status">Enter both bounds from 0 to 100 with minimum at or below maximum.</small>}
+      </div>
+    })}
+    <button type="button" aria-label={`Add ${node} range`}
+      onClick={() => updateDrafts([...drafts, { minimum: '', maximum: '' }])}>+</button>
+  </fieldset>
 }

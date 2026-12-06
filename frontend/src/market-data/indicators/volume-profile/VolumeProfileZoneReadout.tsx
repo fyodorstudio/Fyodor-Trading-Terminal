@@ -3,6 +3,7 @@ import type { ProfileRow } from './volume-profile'
 import { profileLevelContext, type ProfileNode } from './volume-profile-alerts'
 
 type Visit = { node: ProfileNode; at: number }
+type PocChange = { from: string; to: string; at: number }
 type Position = {
   band: string | null; lastBand: string | null; inside?: ProfileNode; at: number
   poc: string; price?: number; replayFocusRevision?: number | null
@@ -25,7 +26,7 @@ export function VolumeProfileZoneReadout({ rows, confirmed, price, pocPrice, pre
   const live = replayEnd == null
   const latest = useRef<Position | null>(null)
   const [visit, setVisit] = useState<Visit | null>(null)
-  const [pocChangedAt, setPocChangedAt] = useState<number | null>(null)
+  const [pocChange, setPocChange] = useState<PocChange | null>(null)
   const [now, setNow] = useState(Date.now)
   const audible = useRef<{ band: string | null; poc: string | null } | null>(null)
   const { band, poc, onChange } = sound
@@ -43,13 +44,13 @@ export function VolumeProfileZoneReadout({ rows, confirmed, price, pocPrice, pre
     latest.current = { band: bandKey, lastBand: bandKey ?? lastBand, inside, at, poc: pocPrice, price, replayFocusRevision }
     if (reset) {
       setVisit(null)
-      setPocChangedAt(null)
+      setPocChange(null)
       return
     }
     const departed = bandKey !== previous.band
     if (departed && previous.inside) setVisit({ node: previous.inside, at: previous.at })
     const pocChanged = previous.poc !== pocPrice
-    if (pocChanged) setPocChangedAt(at)
+    if (pocChanged) setPocChange({ from: previous.poc, to: pocPrice, at })
     if (live && ((departed && previous.inside) || pocChanged)) setNow(at)
     if (!live && at <= previous.at) return
     // Keep the last occupied band through excursions between bands.
@@ -58,7 +59,7 @@ export function VolumeProfileZoneReadout({ rows, confirmed, price, pocPrice, pre
     if (bandSound || pocSound) onChange(() => (bandSound && audible.current?.band === bandKey) || (pocSound && audible.current?.poc === pocPrice))
   }, [confirmed, bandKey, price, pocPrice, inside, live, replayEnd, replayFocusRevision, onChange])
 
-  const ageClockActive = live && (visit !== null || pocChangedAt !== null)
+  const ageClockActive = live && (visit !== null || pocChange !== null)
   useEffect(() => {
     if (!ageClockActive) return
     const timer = window.setInterval(() => setNow(Date.now()), 15000)
@@ -66,14 +67,17 @@ export function VolumeProfileZoneReadout({ rows, confirmed, price, pocPrice, pre
   }, [ageClockActive])
 
   const elapsed = (at: number) => Math.max(0, Math.floor(((live ? now : replayEnd * 1000) - at) / 60_000))
+  const displayedChange = pocChange?.to === pocPrice ? pocChange : null
+  const pocAge = displayedChange && elapsed(displayedChange.at)
   return <>
+    <span className="volume-profile-value">POC {displayedChange && <><b>({displayedChange.from})</b>{' -> '}</>}
+      <b>({pocPrice ?? '—'})</b>{pocAge !== null && ` ${pocAge} minute${pocAge === 1 ? '' : 's'} ago`}</span>
+    <span aria-hidden="true">|</span>
     <span className="volume-profile-value" title={inside ? `${inside} at ${insidePrice}` : nearest?.range}>
       Near {nearNode ? <><b>{nearNode}</b> {distance}</> : '—'}
     </span>
     <span aria-hidden="true">|</span>
     <span className="volume-profile-value">Was at {visit ? <><b>{visit.node}</b> {elapsed(visit.at)} min ago</> : '—'}</span>
-    <span aria-hidden="true">|</span>
-    <span className="volume-profile-value">POC changed {pocChangedAt === null ? '—' : <b>{elapsed(pocChangedAt)} min ago</b>}</span>
     <span aria-hidden="true">|</span>
     <div className="volume-profile-zone-sound" role="group" aria-label="Volume Profile sounds">
       <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">

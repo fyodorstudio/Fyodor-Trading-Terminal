@@ -732,33 +732,52 @@ try {
   assert.match(profileControls().textContent, /POC \(1\.12/)
   await click(container.querySelector('[aria-label="Volume Profile settings"]'))
   await click(button('Style'))
+  const savedProfile = () => JSON.parse(localStorage.getItem('fyodor.indicators.volume-profile.v1'))
+  const draftColor = [...container.querySelectorAll('[role="dialog"] label')]
+    .find(label => label.textContent.trim() === 'Point of control').querySelector('input')
+  await React.act(async () => props(draftColor).onChange({ target: { value: '#bb6600' } }))
   await React.act(async () => button('Style').dispatchEvent(new dom.KeyboardEvent('keydown', { key: 'ArrowRight', bubbles: true })))
   assert.equal(button('Sensitivity').getAttribute('aria-selected'), 'true', 'Sensitivity follows Style when using the keyboard')
   const sensitivityPanel = () => container.querySelector('[role="dialog"] [role="tabpanel"]')
-  const sensitivityControls = () => [...sensitivityPanel().querySelectorAll('select, input[type="range"]')]
-  const sensitivityValues = () => sensitivityControls().map(control => Number(control.value))
-  const savedSensitivity = () => JSON.parse(localStorage.getItem('fyodor.indicators.volume-profile.v1')).sensitivity
-  assert.deepEqual(sensitivityValues(), [1, 35, 40])
+  const sensitivityControl = label => sensitivityPanel().querySelector(`[aria-label="${label}"]`)
+  const sensitivityValues = () => [...sensitivityPanel().querySelectorAll('select, input[type="number"]')].map(control => control.value)
+  const editRange = (label, value) => React.act(async () => props(sensitivityControl(label)).onChange({ target: { value } }))
+  const savedSensitivity = () => savedProfile().sensitivity
+  assert.deepEqual(sensitivityValues(), ['1', '35', '100', '0', '40'])
   const beforeSensitivity = requests.filter(url => url.startsWith('/api/v1/volume-profile')).length
-  for (const [index, control] of sensitivityControls().entries()) {
-    const value = ['3', '25', '60'][index]
-    await React.act(async () => {
-      if (control.tagName === 'SELECT') {
-        control.value = value
-        control.dispatchEvent(new dom.Event('change', { bubbles: true }))
-      } else props(control).onChange({ target: { value } })
-    })
-  }
-  assert.deepEqual(savedSensitivity(), { pocRows: 1, hvnPercent: 35, lvnPercent: 40 }, 'Sensitivity drafts wait for confirmation')
-  await click(container.querySelector('[role="dialog"] button[type="submit"]'))
-  await flush()
-  assert.deepEqual(savedSensitivity(), { pocRows: 3, hvnPercent: 25, lvnPercent: 60 })
+  await React.act(async () => {
+    const smoothing = sensitivityPanel().querySelector('select')
+    smoothing.value = '3'
+    smoothing.dispatchEvent(new dom.Event('change', { bubbles: true }))
+  })
+  assert.equal(savedSensitivity().pocRows, 3)
+  await editRange('HVN range 1 minimum (%)', '25')
+  assert.deepEqual(savedSensitivity().hvnRanges, [[25, 100]])
+  await editRange('LVN range 1 minimum (%)', '34')
+  await editRange('LVN range 1 maximum (%)', '36')
+  await click(sensitivityControl('Add LVN range'))
+  assert.deepEqual(sensitivityValues().slice(-2), ['', ''])
+  await editRange('LVN range 2 minimum (%)', '95')
+  assert.deepEqual(savedSensitivity().lvnRanges, [[34, 36]], 'Adding or partially editing a range preserves the last valid filter')
+  await editRange('LVN range 2 maximum (%)', '97')
+  const expectedSensitivity = { pocRows: 3, hvnRanges: [[25, 100]], lvnRanges: [[34, 36], [95, 97]] }
+  assert.deepEqual(savedSensitivity(), expectedSensitivity, 'Both disjoint ranges are applied and saved immediately')
+  await editRange('LVN range 2 minimum (%)', '99')
+  assert.equal(sensitivityControl('LVN range 2 minimum (%)').getAttribute('aria-invalid'), 'true')
+  assert.deepEqual(savedSensitivity(), expectedSensitivity, 'A reversed range preserves the last valid settings')
+  assert.equal(savedProfile().colors.POC, '#a16f22', 'Live sensitivity changes leave other settings in the draft')
   assert.equal(requests.filter(url => url.startsWith('/api/v1/volume-profile')).length, beforeSensitivity, 'Retuning reuses the loaded profile')
+  await click(button('Cancel'))
+  assert.deepEqual(savedSensitivity(), expectedSensitivity, 'Closing without OK keeps the applied sensitivity')
   await click(container.querySelector('[aria-label="Volume Profile settings"]'))
   await click(button('Sensitivity'))
-  assert.deepEqual(sensitivityValues(), [3, 25, 60])
-  await click(button('Reset defaults'))
-  assert.deepEqual(sensitivityValues(), [1, 35, 40])
+  assert.deepEqual(sensitivityValues(), ['3', '25', '100', '34', '36', '95', '97'])
+  await click(sensitivityControl('Remove LVN range 1'))
+  assert.deepEqual(savedSensitivity().lvnRanges, [[95, 97]])
+  await click(button('Reset sensitivity'))
+  assert.deepEqual(sensitivityValues(), ['1', '35', '100', '0', '40'])
+  assert.deepEqual(savedSensitivity(), { pocRows: 1, hvnRanges: [[35, 100]], lvnRanges: [[0, 40]] })
+  assert.equal(savedProfile().colors.POC, '#a16f22')
   await click(container.querySelector('[aria-label="Close Volume Profile settings"]'))
   const nodeVolumeControls = dialog => [...dialog.querySelectorAll('label')]
     .filter(label => label.textContent.endsWith('volume on node labels')).map(label => label.querySelector('input'))
@@ -786,7 +805,6 @@ try {
   assert.ok(directionalRequests.length && directionalRequests.every(url => url.includes('split_ticks=true')),
     'Delta asks for the same directional counts as Split ticks')
   const loadedDirectional = vpRequests().length
-  const savedProfile = () => JSON.parse(localStorage.getItem('fyodor.indicators.volume-profile.v1'))
   await setProfileBarStyle('split', async controls => {
     assert.deepEqual(controls.map(control => control.checked), [false, false])
     for (const control of controls) await click(control)

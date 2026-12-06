@@ -125,8 +125,7 @@ export function VolumeProfileOverlay({ chart, series, bars, step, toolbar, symbo
   const sizeText = moving ? `${lookbackMinutes} min` : range ? `${(range.to - range.from) / 60} min` : '—'
   const pocPrice = poc ? ((poc.low + poc.high) / 2).toFixed(precision) : undefined
   const zoneWindow = automatic ? lookbackMinutes : verticalLine ? [mode, cutoffSide, cutoff] : [mode, selectedRange?.from, selectedRange?.to]
-  const zoneKey = JSON.stringify([scope, step, view, zoneWindow,
-    sensitivity.pocRows, sensitivity.hvnPercent, sensitivity.lvnPercent, connected, replayEnd != null])
+  const zoneKey = JSON.stringify([scope, step, view, zoneWindow, sensitivity, connected, replayEnd != null])
   return <>
     {createPortal(<div className="volume-profile-controls" role="group" aria-label="Tick Volume Profile">
       <div className="volume-profile-controls-row">
@@ -155,7 +154,7 @@ export function VolumeProfileOverlay({ chart, series, bars, step, toolbar, symbo
           <span className="volume-profile-value">| BOX SIZE <b>({moving
             ? <BoxSizeEditor key={drawingKey} minutes={lookbackMinutes}
               onChange={minutes => onChangePreferences(automatic ? { autoLookbackMinutes: minutes } : { lookbackMinutes: minutes })} />
-            : sizeText})</b> | POC <b>({pocPrice ?? '—'})</b> |</span>
+            : sizeText})</b> |</span>
           <VolumeProfileZoneReadout key={zoneKey} rows={profile?.rows} confirmed={Boolean(current && !current.loading && !current.incomplete)}
             price={bars.at(-1)?.close} pocPrice={pocPrice} precision={precision} replayEnd={replayEnd} replayFocusRevision={replayFocusRevision} sound={zoneSound} />
           {current?.incomplete && !current.loading && <button type="button" onClick={retry}>Retry</button>}

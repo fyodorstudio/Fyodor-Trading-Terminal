@@ -7,8 +7,15 @@ export type TickLevel = [price: number, count: number, up?: number, down?: numbe
 type TickCounts = [count: number, up: number, down: number]
 export type ProfileRow = { low: number; high: number; count: number; up: number; down: number; node?: 'POC' | 'HVN' | 'LVN' }
 export type TickProfile = { rows: ProfileRow[]; poc: ProfileRow; peakCount: number; count: number; digits: number }
-export type ProfileSensitivity = { pocRows: 1 | 3 | 5; hvnPercent: number; lvnPercent: number }
-export const defaultProfileSensitivity: ProfileSensitivity = { pocRows: 1, hvnPercent: 35, lvnPercent: 40 }
+export type ProfilePercentRange = readonly [minimum: number, maximum: number]
+export type ProfileSensitivity = {
+  pocRows: 1 | 3 | 5; hvnRanges: readonly ProfilePercentRange[]; lvnRanges: readonly ProfilePercentRange[]
+}
+export const defaultProfileSensitivity: ProfileSensitivity = { pocRows: 1, hvnRanges: [[35, 100]], lvnRanges: [[0, 40]] }
+
+export function isProfilePercent(value: unknown): value is number {
+  return typeof value === 'number' && Number.isFinite(value) && value >= 0 && value <= 100
+}
 
 export function profileCandleWindow(bars: readonly OhlcBar[], from: number, to: number, step: number): ProfileWindow | null {
   const first = bars[Math.max(0, Math.ceil(Math.min(from, to)))]
@@ -77,8 +84,13 @@ function classifyProfileNodes(rows: readonly ProfileRow[], peakCount: number, se
     if (i === pocIndex) node = 'POC'
     else if (i > 0 && i < counts.length - 1) {
       const lowerNeighbor = Math.min(counts[i - 1], counts[i + 1])
-      if (row.count * 100 >= peakCount * sensitivity.hvnPercent && row.count > Math.max(counts[i - 1], counts[i + 1])) node = 'HVN'
-      else if (row.count * 100 <= lowerNeighbor * sensitivity.lvnPercent && row.count < lowerNeighbor) node = 'LVN'
+      if (row.count > Math.max(counts[i - 1], counts[i + 1])) {
+        const percent = row.count * 100 / peakCount
+        if (sensitivity.hvnRanges.some(([minimum, maximum]) => minimum <= percent && percent <= maximum)) node = 'HVN'
+      } else if (row.count < lowerNeighbor) {
+        const percent = row.count * 100 / lowerNeighbor
+        if (sensitivity.lvnRanges.some(([minimum, maximum]) => minimum <= percent && percent <= maximum)) node = 'LVN'
+      }
     }
     return row.node === node ? row : { ...row, node }
   })
