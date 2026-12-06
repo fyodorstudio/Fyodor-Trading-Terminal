@@ -29,6 +29,8 @@ import { priceAlertDrawings } from '../price-alerts/price-alert-drawings'
 import { heatmapNewsSelection } from '../news-flow/date-range'
 import { selectNewsDate } from '../news-flow/settings'
 import { VolumeSettingsDialog } from '../market-data/indicators/volume/VolumeSettingsDialog'
+import { AutoTrendlineSettingsDialog } from '../market-data/indicators/auto-trendlines/AutoTrendlineSettingsDialog'
+import { readAutoTrendlinePreferences, saveAutoTrendlinePreferences } from '../market-data/indicators/auto-trendlines/auto-trendline-preferences'
 import { VolumeProfileSettingsDialog } from '../market-data/indicators/volume-profile/VolumeProfileSettingsDialog'
 import { ProfileAlertMonitor } from '../market-data/indicators/volume-profile/ProfileAlertMonitor'
 import { ReplayProfileAlertMonitor } from '../market-data/indicators/volume-profile/ReplayProfileAlertMonitor'
@@ -99,6 +101,10 @@ function TerminalWorkspaceContent() {
     saveSymbolLabelPosition(position)
   }
   const addChartTrigger = useRef<HTMLButtonElement>(null)
+  const [autoTrendlines, setAutoTrendlines] = useState(readAutoTrendlinePreferences)
+  const [autoTrendlineSettingsOpen, setAutoTrendlineSettingsOpen] = useState(false)
+  const closeAutoTrendlineSettings = useCallback(() => setAutoTrendlineSettingsOpen(false), [])
+  useEffect(() => { saveAutoTrendlinePreferences(autoTrendlines) }, [autoTrendlines])
   const [volumeProfileEnabled, setVolumeProfileEnabled] = useState(false)
   const [volumeProfileSettingsOpen, setVolumeProfileSettingsOpen] = useState(false)
   const [volumeProfile, setVolumeProfile] = useState(readVolumeProfilePreferences)
@@ -299,6 +305,9 @@ function TerminalWorkspaceContent() {
             scrollOnNewCandle={selectedTab?.scrollOnNewCandle === true}
             scrollOnNewCandleDisabled={!selectedTab || replay.picking}
             onToggleScrollOnNewCandle={() => setScrollOnNewCandle(!selectedTab?.scrollOnNewCandle)}
+            autoTrendlinesEnabled={autoTrendlines.enabled}
+            onToggleAutoTrendlines={() => setAutoTrendlines(current => ({ ...current, enabled: !current.enabled }))}
+            onOpenAutoTrendlineSettings={() => setAutoTrendlineSettingsOpen(true)}
             volumeProfileEnabled={volumeProfileEnabled}
             onToggleVolumeProfile={() => {
               if (!volumeProfileEnabled && (selectedTab?.soundOnVpChange || selectedTab?.soundOnVpPocChange)) enableVpSound()
@@ -386,7 +395,7 @@ function TerminalWorkspaceContent() {
                     zoneSound: { band: tab.soundOnVpChange === true, poc: tab.soundOnVpPocChange === true,
                       onToggle: toggleVpZoneSound, onChange: vpAlerts.playConfiguredSound },
                   } : undefined,
-                  marketStructure, atr, onChangeVolumeAxis: changeVolumeAxis, onToggleVolumeLayer: toggleVolumeLayer, rsi, macro,
+                  autoTrendlines, marketStructure, atr, onChangeVolumeAxis: changeVolumeAxis, onToggleVolumeLayer: toggleVolumeLayer, rsi, macro,
                   onToggleMacroMetric: toggleMacroSeries, onToggleMacroForecast: toggleMacroForecastSeries, onToggleMacroNumbers: toggleMacroNumberSeries,
                   onChangeMacroPreferences: changeMacro, onSelectMacroMetric: selectMacroSeries, onInspectMacroRelease: inspectMacroRelease,
                   activeDrawingTool: replay.picking ? null : activeDrawingTool,
@@ -519,6 +528,7 @@ function TerminalWorkspaceContent() {
         />
       )}
       {volumeSettingsOpen && <VolumeSettingsDialog preferences={volume} synthetic={quote?.synthetic} onSave={changeVolume} onClose={closeVolumeSettings} />}
+      {autoTrendlineSettingsOpen && <AutoTrendlineSettingsDialog preferences={autoTrendlines} onSave={setAutoTrendlines} onClose={closeAutoTrendlineSettings} />}
       {volumeProfileSettingsOpen && <VolumeProfileSettingsDialog preferences={volumeProfile} preloadTimeout={chartAppearance.vpPreloadTimeout}
         symbol={activeSymbol} connected={bridge.connected} brokerOffset={brokerOffsetSeconds}
         onSave={changeVolumeProfile} onClose={closeVolumeProfileSettings}

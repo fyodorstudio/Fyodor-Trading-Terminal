@@ -1,5 +1,6 @@
 import type { OhlcBar } from '../../contracts/OhlcBar'
 import { createAtrCalculator } from '../atr/atr-calculation'
+import { confirmedSwing } from '../confirmed-swing'
 import type { MarketStructurePreferences } from './market-structure-preferences'
 import { calculateTrendlines, trendlineLookback, type TrendlinePivot } from './market-structure-trendlines'
 
@@ -108,15 +109,7 @@ export function calculateMarketStructure(
     }
 
     const pivot = bars[i - strength]
-    let isHigh = true
-    let isLow = true
-    // Prefer the last candle of an equal-price plateau.
-    for (let offset = 1; offset <= strength && (isHigh || isLow); offset++) {
-      const left = bars[i - strength - offset]
-      const right = bars[i - strength + offset]
-      isHigh = isHigh && pivot.high >= left.high && pivot.high > right.high
-      isLow = isLow && pivot.low <= left.low && pivot.low < right.low
-    }
+    const { isHigh, isLow } = confirmedSwing(bars, i - strength, strength)
     if (isHigh) {
       const swing = { side: 'high', start: pivot.time, price: pivot.high } as const
       if (detectTrendlines && i - strength >= firstTrendlineIndex) {

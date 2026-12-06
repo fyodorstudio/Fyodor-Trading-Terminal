@@ -30,6 +30,9 @@ type ChartWorkspaceHeaderProps = {
   onToggleScrollOnNewCandle?: () => void
   drawingToolbarVisible?: boolean
   onToggleDrawingToolbar?: () => void
+  autoTrendlinesEnabled?: boolean
+  onToggleAutoTrendlines?: () => void
+  onOpenAutoTrendlineSettings?: () => void
   volumeProfileEnabled?: boolean
   onToggleVolumeProfile?: () => void
   onOpenVolumeProfileSettings?: () => void
@@ -105,6 +108,9 @@ export function ChartWorkspaceHeader({
   onToggleScrollOnNewCandle,
   drawingToolbarVisible = true,
   onToggleDrawingToolbar,
+  autoTrendlinesEnabled = false,
+  onToggleAutoTrendlines,
+  onOpenAutoTrendlineSettings,
   volumeProfileEnabled = false,
   onToggleVolumeProfile,
   onOpenVolumeProfileSettings,
@@ -209,6 +215,12 @@ export function ChartWorkspaceHeader({
           </svg>
         </button>}
         <div className="chart-header-actions">
+        {onToggleAutoTrendlines && <div className="rsi-header-controls" role="group" aria-label="Auto Trendlines indicator">
+          <button type="button" aria-pressed={autoTrendlinesEnabled} onClick={onToggleAutoTrendlines}
+            aria-label={autoTrendlinesEnabled ? 'Hide Auto Trendlines' : 'Show Auto Trendlines'} title="Auto Trendlines">TL</button>
+          {onOpenAutoTrendlineSettings && <button type="button" onClick={onOpenAutoTrendlineSettings}
+            aria-label="Auto Trendlines settings" title="Auto Trendlines settings" aria-haspopup="dialog"><IndicatorSettingsIcon /></button>}
+        </div>}
         {onToggleVolumeProfile && <div className="rsi-header-controls" role="group" aria-label="Volume Profile indicator">
           <button type="button" aria-pressed={volumeProfileEnabled} onClick={onToggleVolumeProfile}
             aria-label={volumeProfileEnabled ? 'Hide Volume Profile' : 'Show Volume Profile'} title="Volume Profile">VP</button>

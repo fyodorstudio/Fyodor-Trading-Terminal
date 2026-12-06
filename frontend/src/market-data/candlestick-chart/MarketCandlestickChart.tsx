@@ -39,6 +39,8 @@ import { createAtrPane } from '../indicators/atr/atr-pane'
 import type { AtrPreferences } from '../indicators/atr/atr-preferences'
 import { createMarketStructureOverlay } from '../indicators/market-structure/market-structure-overlay'
 import type { MarketStructurePreferences } from '../indicators/market-structure/market-structure-preferences'
+import { createAutoTrendlineOverlay } from '../indicators/auto-trendlines/auto-trendline-overlay'
+import type { AutoTrendlinePreferences } from '../indicators/auto-trendlines/auto-trendline-preferences'
 import type { RsiPreferences } from '../indicators/rsi/rsi-preferences'
 import { createMacroPane } from '../indicators/macro/macro-pane'
 import { supportsMacro, type MacroIndicator, type MacroReading } from '../indicators/macro/macro-data'
@@ -93,6 +95,7 @@ type MarketCandlestickChartProps = {
   onToggleVolumeLayer?: (layer: VolumeLayer) => void
   rsi?: RsiPreferences
   marketStructure?: MarketStructurePreferences
+  autoTrendlines?: AutoTrendlinePreferences
   atr?: AtrPreferences
   macro?: MacroIndicator
   onToggleMacroMetric?: (metric: MacroMetric) => void
@@ -159,6 +162,7 @@ function MarketCandlestickChartComponent({
   onToggleVolumeLayer,
   rsi,
   marketStructure,
+  autoTrendlines,
   atr,
   macro,
   onToggleMacroMetric,
@@ -223,6 +227,7 @@ function MarketCandlestickChartComponent({
   const rsiPaneRef = useRef<ReturnType<typeof createRsiPane> | null>(null)
   const atrPaneRef = useRef<ReturnType<typeof createAtrPane> | null>(null)
   const marketStructureRef = useRef<ReturnType<typeof createMarketStructureOverlay> | null>(null)
+  const autoTrendlineRef = useRef<ReturnType<typeof createAutoTrendlineOverlay> | null>(null)
   const macroPaneRef = useRef<ReturnType<typeof createMacroPane> | null>(null)
   const paneResizeRef = useRef<ReturnType<typeof createChartPaneResize> | null>(null)
   const futureTimelineRef = useRef<ReturnType<typeof createFutureTimeline> | null>(null)
@@ -436,6 +441,8 @@ function MarketCandlestickChartComponent({
       atrPaneRef.current = null
       marketStructureRef.current?.destroy()
       marketStructureRef.current = null
+      autoTrendlineRef.current?.destroy()
+      autoTrendlineRef.current = null
       sessionBreaksRef.current?.destroy()
       sessionBreaksRef.current = null
       tickLabelsRef.current?.destroy()
@@ -726,6 +733,20 @@ function MarketCandlestickChartComponent({
     marketStructureRef.current ??= createMarketStructureOverlay(chart, series)
     marketStructureRef.current.sync(candles, marketStructure)
   }, [candles, marketStructure])
+
+  const replaying = replayEnd != null
+  useLayoutEffect(() => {
+    const chart = chartRef.current
+    const series = seriesRef.current
+    if (!chart || !series) return
+    if (!autoTrendlines?.enabled) {
+      autoTrendlineRef.current?.destroy()
+      autoTrendlineRef.current = null
+      return
+    }
+    autoTrendlineRef.current ??= createAutoTrendlineOverlay(chart, series)
+    autoTrendlineRef.current.sync(candles, autoTrendlines, replaying)
+  }, [candles, autoTrendlines, replaying])
 
   // Apply indicator data after price data/viewport restoration. Scope changes
   // clear the old indicator above before replacing candles to avoid mixing two
