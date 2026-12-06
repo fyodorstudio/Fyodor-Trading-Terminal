@@ -1,6 +1,7 @@
-import { useEffect, useId, useRef, useState } from 'react'
+import { useEffect, useId, useRef, useState, type CSSProperties, type PointerEvent } from 'react'
 import { isProfilePercent, type ProfilePercentRange, type ProfileSensitivity } from './volume-profile'
-import { defaultVolumeProfilePreferences, profileModeOptions, type VolumeProfilePreferences } from './volume-profile-preferences'
+import { defaultVolumeProfilePreferences, profileModeOptions, readVolumeProfileSettingsOffset, saveVolumeProfileSettingsOffset,
+  type VolumeProfilePreferences, type VolumeProfileSettingsOffset } from './volume-profile-preferences'
 import { VolumeProfilePreloadControls } from './VolumeProfilePreloadControls'
 import './volume-profile.css'
 import '../rsi/rsi.css'
@@ -20,6 +21,8 @@ export function VolumeProfileSettingsDialog({ preferences, symbol, connected, br
   const [draft, setDraft] = useState(settings)
   const [tab, setTab] = useState<typeof tabs[number][0]>('inputs')
   const [sensitivityReset, setSensitivityReset] = useState(0)
+  const [offset, setOffset] = useState(readVolumeProfileSettingsOffset)
+  const drag = useRef<{ pointerId: number; origin: VolumeProfileSettingsOffset; offset?: VolumeProfileSettingsOffset } | null>(null)
   const dialog = useRef<HTMLFormElement>(null), id = useId()
   useEffect(() => {
     const focus = document.activeElement as HTMLElement | null
@@ -34,15 +37,50 @@ export function VolumeProfileSettingsDialog({ preferences, symbol, connected, br
       else if (!event.shiftKey && document.activeElement === last) { event.preventDefault(); first?.focus() }
     }
     window.addEventListener('keydown', keydown, true)
-    return () => { window.removeEventListener('keydown', keydown, true); focus?.focus() }
+    return () => {
+      window.removeEventListener('keydown', keydown, true)
+      if (drag.current?.offset) saveVolumeProfileSettingsOffset(drag.current.offset)
+      drag.current = null
+      focus?.focus()
+    }
   }, [onClose])
+
+  function startDrag(event: PointerEvent<HTMLElement>) {
+    const panel = dialog.current, backdrop = panel?.parentElement
+    if (!panel || !backdrop || event.button !== 0 || drag.current || (event.target as Element).closest('button')) return
+    const panelRect = panel.getBoundingClientRect(), backdropRect = backdrop.getBoundingClientRect()
+    drag.current = { pointerId: event.pointerId, origin: {
+      x: event.clientX - (panelRect.left + panelRect.width / 2 - backdropRect.left - backdropRect.width / 2),
+      y: event.clientY - (panelRect.top + panelRect.height / 2 - backdropRect.top - backdropRect.height / 2),
+    } }
+    event.currentTarget.setPointerCapture(event.pointerId)
+    event.preventDefault()
+  }
+
+  function moveDrag(event: PointerEvent<HTMLElement>) {
+    const active = drag.current
+    if (active?.pointerId !== event.pointerId) return
+    active.offset = { x: event.clientX - active.origin.x, y: event.clientY - active.origin.y }
+    setOffset(active.offset)
+  }
+
+  function finishDrag(event: PointerEvent<HTMLElement>) {
+    const active = drag.current
+    if (active?.pointerId !== event.pointerId) return
+    drag.current = null
+    if (active.offset) saveVolumeProfileSettingsOffset(active.offset)
+  }
+
   const patch = (values: Partial<typeof draft>) => setDraft(current => ({ ...current, ...values }))
   const histogramColors = draft.barStyle === 'delta' ? deltaColors : draft.barStyle === 'split'
     ? [...directionColors, ['bars', 'Neutral ticks'] as const] : [['bars', 'Profile bars'] as const]
   return <div className="rsi-dialog-backdrop" onPointerDown={event => { if (event.target === event.currentTarget) onClose() }}>
-    <form ref={dialog} className="rsi-settings-dialog" role="dialog" aria-modal="true" aria-labelledby={`${id}-title`}
+    <form ref={dialog} className="rsi-settings-dialog vp-settings-dialog" role="dialog" aria-modal="true" aria-labelledby={`${id}-title`}
+      style={offset ? { '--vp-dialog-x': `${offset.x}px`, '--vp-dialog-y': `${offset.y}px` } as CSSProperties : undefined}
       onSubmit={event => { event.preventDefault(); onSave(draft); onClose() }}>
-      <header><strong id={`${id}-title`}>Volume Profile</strong><button type="button" onClick={onClose} aria-label="Close Volume Profile settings">×</button></header>
+      <header onPointerDown={startDrag} onPointerMove={moveDrag} onPointerUp={finishDrag} onPointerCancel={finishDrag} onLostPointerCapture={finishDrag}>
+        <strong id={`${id}-title`}>Volume Profile</strong><button type="button" onClick={onClose} aria-label="Close Volume Profile settings">×</button>
+      </header>
       <div className="rsi-settings-tabs" role="tablist" aria-label="Volume Profile settings">
         {tabs.map(([item, label], index) => <button key={item} type="button" role="tab" id={`${id}-${item}`}
           aria-selected={tab === item} aria-controls={`${id}-panel`} tabIndex={tab === item ? 0 : -1}
@@ -107,7 +145,7 @@ export function VolumeProfileSettingsDialog({ preferences, symbol, connected, br
             <option value="1">1 row</option><option value="3">3 rows</option><option value="5">5 rows</option>
           </select></label>
           <p id={`${id}-poc-help`}>1 row uses the busiest row. Larger windows favor peaks with more volume nearby.</p>
-          <p>Nodes show when their volume percentage falls within any of their ranges.</p>
+          <p>Nodes show when their volume percentage falls within any enabled range.</p>
           <ProfileRangeFields key={`hvn-${sensitivityReset}`} node="HVN" help="Percentage of the busiest row."
             ranges={sensitivity.hvnRanges} onChange={hvnRanges => onSensitivityChange({ hvnRanges })} />
           <ProfileRangeFields key={`lvn-${sensitivityReset}`} node="LVN" help="Percentage of the quieter adjacent row."
@@ -138,22 +176,31 @@ function ProfileRangeFields({ node, help, ranges, onChange }: {
   function updateDrafts(next: RangeDraft[]) {
     setDrafts(next)
     const applied = next.flatMap(draft => draft.applied ? [draft.applied] : [])
-    if (applied.length !== ranges.length || applied.some(([minimum, maximum], index) =>
-      minimum !== ranges[index][0] || maximum !== ranges[index][1])) onChange(applied)
+    if (applied.length !== ranges.length || applied.some(([minimum, maximum, disabled], index) =>
+      minimum !== ranges[index][0] || maximum !== ranges[index][1] || disabled !== ranges[index][2])) onChange(applied)
   }
 
   function editRange(index: number, bound: 'minimum' | 'maximum', value: string) {
     const draft = { ...drafts[index], [bound]: value }
     const minimum = draft.minimum === '' ? NaN : Number(draft.minimum)
     const maximum = draft.maximum === '' ? NaN : Number(draft.maximum)
-    if (isProfilePercent(minimum) && isProfilePercent(maximum) && minimum <= maximum) draft.applied = [minimum, maximum]
+    if (isProfilePercent(minimum) && isProfilePercent(maximum) && minimum <= maximum) {
+      draft.applied = draft.applied?.[2] ? [minimum, maximum, true] : [minimum, maximum]
+    }
     updateDrafts(drafts.map((row, at) => at === index ? draft : row))
+  }
+
+  function toggleRange(index: number, range: ProfilePercentRange) {
+    const [minimum, maximum, disabled] = range
+    const applied: ProfilePercentRange = disabled ? [minimum, maximum] : [minimum, maximum, true]
+    updateDrafts(drafts.map((row, at) => at === index ? { ...row, applied } : row))
   }
 
   return <fieldset aria-describedby={helpId}>
     <legend>{node} volume ranges</legend>
     <p id={helpId}>{help}</p>
     {drafts.map(({ minimum, maximum, applied }, index) => {
+      const hidden = applied?.[2] === true
       const invalid = Boolean((minimum || maximum || applied) &&
         (!applied || minimum === '' || maximum === '' || Number(minimum) !== applied[0] || Number(maximum) !== applied[1]))
       return <div key={index}>
@@ -164,8 +211,17 @@ function ProfileRangeFields({ node, help, ranges, onChange }: {
           <label>Maximum (%)<input type="number" min="0" max="100" step="any" inputMode="decimal"
             aria-label={`${node} range ${index + 1} maximum (%)`} aria-invalid={invalid}
             value={maximum} onChange={event => editRange(index, 'maximum', event.target.value)} /></label>
-          <button type="button" aria-label={`Remove ${node} range ${index + 1}`}
-            onClick={() => updateDrafts(drafts.filter((_, at) => at !== index))}>×</button>
+          <div className="vp-percent-range-actions">
+            <button type="button" aria-label={`${node} range ${index + 1} visibility`} aria-pressed={!hidden && !!applied}
+              title={hidden ? 'Show range' : 'Hide range'} disabled={!applied} onClick={() => applied && toggleRange(index, applied)}>
+              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.6" aria-hidden="true">
+                <path d="M2 12s3.5-6 10-6 10 6 10 6-3.5 6-10 6-10-6-10-6Z" /><circle cx="12" cy="12" r="2.5" />
+                {hidden && <path d="m3 3 18 18" />}
+              </svg>
+            </button>
+            <button type="button" aria-label={`Remove ${node} range ${index + 1}`}
+              onClick={() => updateDrafts(drafts.filter((_, at) => at !== index))}>×</button>
+          </div>
         </div>
         {invalid && <small role="status">Enter both bounds from 0 to 100 with minimum at or below maximum.</small>}
       </div>

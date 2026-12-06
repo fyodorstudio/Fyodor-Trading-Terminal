@@ -197,9 +197,14 @@ try {
   const rangeProfile = buildTickProfile(mergeTickLevels(new Map(), [1, 160, 35, 100, 60, 100, 96, 100, 1, 80, 1, 90, 1]
     .map((ticks, index) => [15000 + index, ticks])), 2)
   const filtered = applyProfileSensitivity(rangeProfile, { pocRows: 1, hvnRanges: [[50, 50], [62, 62.5]], lvnRanges: [[34, 35], [96, 97]] })
-  const nodeIndices = node => filtered.rows.flatMap((row, index) => row.node === node ? [index] : [])
+  const nodeIndices = (node, profile = filtered) => profile.rows.flatMap((row, index) => row.node === node ? [index] : [])
   assert.deepEqual(nodeIndices('HVN'), [3, 5, 7, 9], 'HVN ranges include exact matches and decimal endpoints while omitting the gap')
   assert.deepEqual(nodeIndices('LVN'), [2, 6], 'Separate LVN ranges keep both endpoints and omit the levels between them')
+  const withHiddenRanges = applyProfileSensitivity(rangeProfile, {
+    pocRows: 1, hvnRanges: [[50, 50, true], [62, 62.5]], lvnRanges: [[34, 35], [96, 97, true]],
+  })
+  assert.deepEqual(nodeIndices('HVN', withHiddenRanges), [3, 5, 7])
+  assert.deepEqual(nodeIndices('LVN', withHiddenRanges), [2])
   assert.deepEqual(applyProfileSensitivity(filtered, { pocRows: 1, hvnRanges: [], lvnRanges: [] }).rows.flatMap(row => row.node ?? []), ['POC'])
   const movedLevels = mergeTickLevels(new Map(), [[15000, 10, 6, 2], [15001, 6, 2, 4], [15100, 1, 0, 1]])
   mergeTickLevels(movedLevels, [[15000, 4, 3, 0]], -1)
@@ -221,12 +226,12 @@ try {
     'Existing minimum and maximum thresholds migrate to equivalent ranges')
   saveVolumeProfilePreferences({ ...defaultVolumeProfilePreferences, barStyle: 'split',
     rangeBox: { color: '#cc6677', opacity: 0 },
-    sensitivity: { pocRows: 5, hvnRanges: [[62.5, 70], [85, 100], [95, 90]], lvnRanges: [] },
+    sensitivity: { pocRows: 5, hvnRanges: [[62.5, 70], [85, 100, true], [95, 90]], lvnRanges: [] },
     colors: { ...defaultVolumeProfilePreferences.colors, up: '#112233', down: '#445566' } })
   const splitStyle = readVolumeProfilePreferences()
   assert.equal(splitStyle.barStyle, 'split')
-  assert.deepEqual(splitStyle.sensitivity, { pocRows: 5, hvnRanges: [[62.5, 70], [85, 100]], lvnRanges: [] },
-    'Valid range lists survive reload, including empty lists, and reversed bounds are ignored')
+  assert.deepEqual(splitStyle.sensitivity, { pocRows: 5, hvnRanges: [[62.5, 70], [85, 100, true]], lvnRanges: [] },
+    'Range lists and visibility survive reload, and reversed bounds are ignored')
   assert.deepEqual(splitStyle.rangeBox, { color: '#cc6677', opacity: 0 }, 'A fully transparent fill survives reload')
   saveVolumeProfilePreferences({ ...splitStyle, barStyle: 'delta' })
   const deltaStyle = readVolumeProfilePreferences()

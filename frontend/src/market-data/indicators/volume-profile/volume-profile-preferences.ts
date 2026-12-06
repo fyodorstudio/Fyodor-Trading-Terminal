@@ -26,10 +26,13 @@ export const defaultVolumeProfilePreferences: VolumeProfilePreferences = {
   rangeBox: { color: '#5e80df', opacity: 8 },
 }
 const storageKey = 'fyodor.indicators.volume-profile.v1'
+const dialogOffsetKey = 'fyodor.indicators.volume-profile-settings-offset.v1'
+export type VolumeProfileSettingsOffset = { x: number; y: number }
 
 function readRanges(value: unknown, fallback: ProfilePercentRange): ProfilePercentRange[] {
   if (Array.isArray(value)) {
-    const ranges = value.filter((range): range is ProfilePercentRange => Array.isArray(range) && range.length === 2 &&
+    const ranges = value.filter((range): range is ProfilePercentRange => Array.isArray(range) &&
+      (range.length === 2 || (range.length === 3 && range[2] === true)) &&
       isProfilePercent(range[0]) && isProfilePercent(range[1]) && range[0] <= range[1])
     if (ranges.length || !value.length) return ranges
   }
@@ -80,4 +83,15 @@ export function readVolumeProfilePreferences(): VolumeProfilePreferences {
 
 export function saveVolumeProfilePreferences(preferences: VolumeProfilePreferences) {
   try { window.localStorage.setItem(storageKey, JSON.stringify(preferences)) } catch { /* Settings work without storage. */ }
+}
+
+export function readVolumeProfileSettingsOffset(): VolumeProfileSettingsOffset | null {
+  try {
+    const saved = JSON.parse(window.localStorage.getItem(dialogOffsetKey) ?? 'null')
+    return Number.isFinite(saved?.x) && Number.isFinite(saved?.y) ? { x: saved.x, y: saved.y } : null
+  } catch { return null }
+}
+
+export function saveVolumeProfileSettingsOffset(offset: VolumeProfileSettingsOffset) {
+  try { window.localStorage.setItem(dialogOffsetKey, JSON.stringify(offset)) } catch { /* Dragging works without storage. */ }
 }

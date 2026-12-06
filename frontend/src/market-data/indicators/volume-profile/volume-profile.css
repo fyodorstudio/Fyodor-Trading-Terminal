@@ -90,9 +90,20 @@
 .vp-setting-range { display: flex; align-items: center; gap: 8px; }
 .vp-setting-range input[type="range"] { width: 95px; padding: 0; accent-color: var(--accent); }
 .vp-setting-range output { min-width: 29px; text-align: right; font-variant-numeric: tabular-nums; }
+.vp-settings-dialog {
+  transform: translate(
+    clamp(calc(50% - 50vw + 8px), var(--vp-dialog-x, 0px), calc(50vw - 50% - 8px)),
+    clamp(calc(50% - 50dvh + 8px), var(--vp-dialog-y, 0px), calc(50dvh - 50% - 8px))
+  );
+}
+.vp-settings-dialog > header { cursor: grab; touch-action: none; user-select: none; }
+.vp-settings-dialog > header:active { cursor: grabbing; }
 .vp-percent-range { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; margin: 8px 0; }
 .rsi-settings-body .vp-percent-range label { justify-content: flex-start; margin: 0; }
 .rsi-settings-body .vp-percent-range input { width: 66px; }
+.vp-percent-range-actions { display: flex; gap: 4px; }
+.rsi-settings-dialog .vp-percent-range-actions button { display: grid; place-items: center; width: 31px; height: 30px; padding: 0; }
+.vp-percent-range-actions button[aria-pressed="false"] { color: var(--text-muted); }
 .volume-profile-preload-actions { display: flex; flex-wrap: wrap; gap: 8px; }
 .volume-profile-preload-actions button:disabled { opacity: 0.55; cursor: default; }
 .vp-alert-dock { display: grid; gap: 10px; padding: 10px; font-size: 12px; }

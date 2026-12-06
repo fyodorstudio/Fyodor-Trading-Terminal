@@ -7,7 +7,7 @@ export type TickLevel = [price: number, count: number, up?: number, down?: numbe
 type TickCounts = [count: number, up: number, down: number]
 export type ProfileRow = { low: number; high: number; count: number; up: number; down: number; node?: 'POC' | 'HVN' | 'LVN' }
 export type TickProfile = { rows: ProfileRow[]; poc: ProfileRow; peakCount: number; count: number; digits: number }
-export type ProfilePercentRange = readonly [minimum: number, maximum: number]
+export type ProfilePercentRange = readonly [minimum: number, maximum: number, disabled?: true]
 export type ProfileSensitivity = {
   pocRows: 1 | 3 | 5; hvnRanges: readonly ProfilePercentRange[]; lvnRanges: readonly ProfilePercentRange[]
 }
@@ -86,10 +86,10 @@ function classifyProfileNodes(rows: readonly ProfileRow[], peakCount: number, se
       const lowerNeighbor = Math.min(counts[i - 1], counts[i + 1])
       if (row.count > Math.max(counts[i - 1], counts[i + 1])) {
         const percent = row.count * 100 / peakCount
-        if (sensitivity.hvnRanges.some(([minimum, maximum]) => minimum <= percent && percent <= maximum)) node = 'HVN'
+        if (sensitivity.hvnRanges.some(([minimum, maximum, disabled]) => !disabled && minimum <= percent && percent <= maximum)) node = 'HVN'
       } else if (row.count < lowerNeighbor) {
         const percent = row.count * 100 / lowerNeighbor
-        if (sensitivity.lvnRanges.some(([minimum, maximum]) => minimum <= percent && percent <= maximum)) node = 'LVN'
+        if (sensitivity.lvnRanges.some(([minimum, maximum, disabled]) => !disabled && minimum <= percent && percent <= maximum)) node = 'LVN'
       }
     }
     return row.node === node ? row : { ...row, node }
