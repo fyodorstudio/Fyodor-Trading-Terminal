@@ -262,14 +262,7 @@ markers while retaining event selections and visibility. Series edits save
 immediately. Working settings live in the browser profile; clearing browser data
 removes them.
 
-## Auto Trendlines, ATR, RSI and Volume
-
-Select **TL** to the left of **VP** to show Auto Trendlines on the focused
-chart. The indicator draws up to one rising support line and one falling
-resistance line after three spaced, confirmed swing touches. Each line stays
-in place until it ages out or price closes beyond it enough times in a row.
-Use the adjacent gear to adjust detection and breakout rules under **Input**
-and line colours, thickness and pattern under **Style**.
+## ATR, RSI and Volume
 
 ATR, RSI and Volume can be shown independently and resized with their pane dividers.
 Click **ATR**, immediately left of Volume in the chart header, to show or hide its pane.
