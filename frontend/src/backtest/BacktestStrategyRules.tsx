@@ -40,65 +40,90 @@ export function BacktestStrategyRules({ id, settings, setTradeSettings, changeDe
   return <div className="backtest-rules" id={id}>
     <div className="backtest-rule-groups">
       <fieldset>
-        <legend>Entry rules</legend>
-        <div className="backtest-rule-row">{toggle('enterBreakout')}
-          <RuleHelp rule="enterBreakout">Buy above resistance or sell below support after the confirmed closes clear the outer edge.</RuleHelp>
-        </div>
-        <div className="backtest-rule-row">{toggle('enterSweep')}
-          <RuleHelp rule="enterSweep">Go long after a wick crosses the bottom of support and closes back above that edge. Short entries mirror this at resistance.</RuleHelp>
-        </div>
-        <div className="backtest-rule-row">{toggle('enterRejection', settings.rejectionMode === 'off')}
-          <RuleHelp rule="enterRejection">Enter after a touch reverses away from an active level. Choose a rejection rule under Market structure.</RuleHelp>
+        <legend>Signal rules</legend>
+        <div className="backtest-signal-groups">
+          <div className="backtest-rule-stack">
+            <section className="backtest-rule-card" aria-label="Breakout">
+              <h3>Breakout</h3>
+              <div className="backtest-rule-row">{toggle('enterBreakout')}
+                <RuleHelp rule="enterBreakout">Buy above resistance or sell below support after the confirmed closes clear the outer edge.</RuleHelp>
+              </div>
+              <div className="backtest-rule-fields">
+                {numberInput(settings.atrBufferPercent, 'ATR buffer (%)', { min: 0, max: maxAtrBufferPercent },
+                  atrBufferPercent => changeDetectionSettings({ atrBufferPercent }))}
+                {selectInput('confirmationCloses', 'Confirming closes', confirmationCloseOptions)}
+                <MarketStructureSignalControls compact section="breakout" settings={settings} onChange={changeDetectionSettings} />
+                {selectInput('failureWindow', 'Failure window', failureWindowOptions)}
+              </div>
+            </section>
+            <section className="backtest-rule-card" aria-label="Reclaim">
+              <h3>Reclaim</h3>
+              <p>Marks a close back to the edge or inside after price closed past the edge but fell short of the breakout threshold.</p>
+            </section>
+          </div>
+          <div className="backtest-rule-stack">
+            <section className="backtest-rule-card" aria-label="Rejection">
+              <h3>Rejection</h3>
+              <div className="backtest-rule-row">{toggle('enterRejection', settings.rejectionMode === 'off')}
+                <RuleHelp rule="enterRejection">Enter after a touch reverses away from an active level. Choose a rejection rule below to enable detection.</RuleHelp>
+              </div>
+              <MarketStructureSignalControls compact section="rejection" settings={settings} onChange={changeDetectionSettings} />
+            </section>
+            <section className="backtest-rule-card" aria-label="Sweep">
+              <h3>Sweep</h3>
+              <div className="backtest-rule-row">{toggle('enterSweep')}
+                <RuleHelp rule="enterSweep">Go long after a wick crosses the bottom of support and closes back above that edge. Short entries mirror this at resistance.</RuleHelp>
+              </div>
+            </section>
+          </div>
         </div>
       </fieldset>
       <fieldset>
         <legend>Exit rules</legend>
-        <div className="backtest-exit-controls">
-          <div>
+        <div className="backtest-rule-stack">
+          <div className="backtest-rule-card" role="group" aria-label={backtestRuleLabels.exitOppositeBreakout}>
             <div className="backtest-rule-row">{toggle('exitOppositeBreakout')}
               <RuleHelp rule="exitOppositeBreakout">Close the open trade without reversing it.</RuleHelp>
             </div>
+          </div>
+          <div className="backtest-rule-card" role="group" aria-label={backtestRuleLabels.exitFailedBreakouts}>
             <div className="backtest-rule-row">{toggle('exitFailedBreakouts')}
               <RuleHelp rule="exitFailedBreakouts">Count failed attempts in the trade’s direction at the same swing level.</RuleHelp>
             </div>
+            <div className="backtest-rule-fields backtest-exit-fields">
+              {numberInput(settings.failedBreakoutLimit, 'Failed-break count', { min: 1, disabled: !settings.exitFailedBreakouts },
+                failedBreakoutLimit => setTradeSettings(current => ({ ...current, failedBreakoutLimit })))}
+            </div>
+          </div>
+          <div className="backtest-rule-card" role="group" aria-label={backtestRuleLabels.useAtrStop}>
             <div className="backtest-rule-row">{toggle('useAtrStop')}
               <RuleHelp rule="useAtrStop">The ATR risk at entry defines 1R for every run. Turn on the ATR stop to place a stop at that distance and check for hits intrabar.</RuleHelp>
             </div>
-            <div className="backtest-rule-row">{toggle('useAtrStepTrail', !settings.useAtrStop)}
-              <RuleHelp rule="useAtrStepTrail">Move the stop to breakeven after a completed candle reaches one step of profit. Each additional step locks in another step. R is the distance from entry to the original stop.</RuleHelp>
+            <div className="backtest-rule-fields backtest-exit-fields">
+              {numberInput(settings.stopAtrMultiplier, 'Risk (× ATR)', { min: 0, step: 'any' },
+                stopAtrMultiplier => setTradeSettings(current => ({ ...current, stopAtrMultiplier })))}
+              {numberInput(settings.stopAtrPeriod, 'ATR period', { min: 1, max: 1000 },
+                stopAtrPeriod => setTradeSettings(current => ({ ...current, stopAtrPeriod })))}
             </div>
           </div>
-          <div className="backtest-rule-fields">
-            {numberInput(settings.failedBreakoutLimit, 'Failed-break count', { min: 1, disabled: !settings.exitFailedBreakouts },
-              failedBreakoutLimit => setTradeSettings(current => ({ ...current, failedBreakoutLimit })))}
-            {numberInput(settings.stopAtrMultiplier, 'Risk (× ATR)', { min: 0, step: 'any' },
-              stopAtrMultiplier => setTradeSettings(current => ({ ...current, stopAtrMultiplier })))}
-            {numberInput(settings.stopAtrPeriod, 'ATR period', { min: 1, max: 1000 },
-              stopAtrPeriod => setTradeSettings(current => ({ ...current, stopAtrPeriod })))}
-            {numberInput(settings.atrStepR, 'Trail step (R)', { min: 0, step: 'any', disabled: !settings.useAtrStop || !settings.useAtrStepTrail },
-              atrStepR => setTradeSettings(current => ({ ...current, atrStepR })))}
+          <div className="backtest-rule-card" role="group" aria-label={backtestRuleLabels.useAtrStepTrail}>
+            <div className="backtest-rule-row">{toggle('useAtrStepTrail', !settings.useAtrStop)}
+              <RuleHelp rule="useAtrStepTrail">Enable the ATR stop to use this rule. The first completed step of profit moves the stop to breakeven. Each additional step locks in another step.</RuleHelp>
+            </div>
+            <div className="backtest-rule-fields backtest-exit-fields">
+              {numberInput(settings.atrStepR, 'Trail step (R)', { min: 0, step: 'any', disabled: !settings.useAtrStop || !settings.useAtrStepTrail },
+                atrStepR => setTradeSettings(current => ({ ...current, atrStepR })))}
+            </div>
           </div>
         </div>
       </fieldset>
       <fieldset>
-        <legend>Market structure</legend>
-        <div className="backtest-structure-controls">
-          <section className="backtest-rule-fields" aria-label="Swing levels">
-            <h3>Swing levels</h3>
-            {numberInput(settings.swingStrength, 'Swing strength', swingStrengthLimits, swingStrength => changeDetectionSettings({ swingStrength }))}
-            {numberInput(settings.zoneTolerancePercent, 'Zone tolerance (% ATR)', { min: 0, max: maxZoneTolerancePercent },
-              zoneTolerancePercent => changeDetectionSettings({ zoneTolerancePercent }))}
-            <MarketStructureSignalControls compact section="levels" settings={settings} onChange={changeDetectionSettings} />
-          </section>
-          <section className="backtest-rule-fields" aria-label="Signals">
-            <h3>Signals</h3>
-            {numberInput(settings.atrBufferPercent, 'ATR buffer (%)', { min: 0, max: maxAtrBufferPercent },
-              atrBufferPercent => changeDetectionSettings({ atrBufferPercent }))}
-            {selectInput('confirmationCloses', 'Confirming closes', confirmationCloseOptions)}
-            {selectInput('failureWindow', 'Failure window', failureWindowOptions)}
-            <MarketStructureSignalControls compact section="breakout" settings={settings} onChange={changeDetectionSettings} />
-            <MarketStructureSignalControls compact section="rejection" settings={settings} onChange={changeDetectionSettings} />
-          </section>
+        <legend>Swing levels</legend>
+        <div className="backtest-rule-card backtest-rule-fields">
+          {numberInput(settings.swingStrength, 'Swing strength', swingStrengthLimits, swingStrength => changeDetectionSettings({ swingStrength }))}
+          {numberInput(settings.zoneTolerancePercent, 'Zone tolerance (% ATR)', { min: 0, max: maxZoneTolerancePercent },
+            zoneTolerancePercent => changeDetectionSettings({ zoneTolerancePercent }))}
+          <MarketStructureSignalControls compact section="levels" settings={settings} onChange={changeDetectionSettings} />
         </div>
       </fieldset>
     </div>
