@@ -31,6 +31,23 @@ try {
   const [entry] = run(rows).trades
   assert.equal(entry.side, 'short')
   assert.deepEqual(entry.entry, { signalTime: 19, time: 20, price: 86, reason: 'breakout' })
+  const efficiencyRules = { useEfficiencyFilter: true }
+  const efficiencyRows = closes => [...closes.map(close => [close, 105, 95, close]), ...rows.slice(14)]
+  const efficient = efficiencyRows([96, ...Array(18).fill(100)])
+  const atThreshold = efficiencyRows([96, ...Array(18).fill(103)])
+  const flatBeforeBreakout = efficiencyRows(Array(19).fill(100))
+  assert.deepEqual(run(efficient, 24, efficiencyRules).trades[0].entry,
+    { signalTime: 24, time: 25, price: 86, reason: 'breakout' }, 'A qualified breakout still fills at the next open')
+  assert.equal(run(atThreshold, 24, efficiencyRules).trades.length, 0, 'Exactly 0.40 does not pass the filter')
+  assert.equal(run(atThreshold, 24, { ...efficiencyRules, efficiencyThreshold: 0.39 }).trades.length, 1)
+  assert.equal(run(efficient, 24, { ...efficiencyRules, efficiencyLookback: 10 }).trades.length, 0,
+    'The configured lookback bounds the window')
+  assert.equal(run(flatBeforeBreakout, 24, efficiencyRules).trades.length, 0, 'Qualifying closes cannot raise the pre-breakout ER')
+  const decisiveEfficiency = { ...efficiencyRules, confirmationCloses: 1, decisiveClosePercent: 0 }
+  assert.equal(run(flatBeforeBreakout, 22, decisiveEfficiency).trades.length, 0, 'A decisive close also uses the prior candles')
+  assert.equal(run(efficient, 22, decisiveEfficiency).trades[0].entry.signalTime, 22)
+  assert.equal(run(rows, 19, efficiencyRules).trades.length, 0, 'The filter requires the full history window')
+  assert.equal(run(atThreshold, 24).trades.length, 1, 'Disabling the filter restores the original breakout entry')
   const sweepRows = [...rows.slice(0, 16), [100, 104, 88, 95], [94, 102, 92, 96]]
   const sweepOnly = { enterBreakout: false, enterSweep: true }
   assert.equal(run(sweepRows, 17).trades.length, 0, 'Sweeps do not enter by default')
@@ -46,6 +63,8 @@ try {
   const breakoutAndSweep = rows.map(([open, high, low, close], index) => [open, index === 18 ? 106 : high, low, close])
   assert.equal(run(breakoutAndSweep, 19, { enterSweep: true }).trades[0].entry.reason, 'breakout',
     'A confirmed breakout takes precedence when both entry rules fire together')
+  assert.equal(run(breakoutAndSweep, 19, { ...efficiencyRules, enterSweep: true }).trades[0].entry.reason, 'sweep',
+    'A filtered breakout leaves an independently enabled sweep eligible')
   const entryAtr = createAtrCalculator().sync(candles(rows), 14, 'test').atr[18].value
   assert.equal(entry.stop, 86 + 2 * entryAtr, 'ATR is frozen from the closing signal candle')
   const [customStop] = runMarketStructureBacktest(candles(rows), 19, { ...settings, stopAtrPeriod: 5, stopAtrMultiplier: 3 }).trades
@@ -104,6 +123,8 @@ try {
   const [opposite] = run(upsideBreak).trades
   assert.deepEqual([opposite.exit.reason, opposite.exit.signalTime, opposite.exit.time, opposite.exit.price],
     ['opposite-break', 23, 24, 109])
+  const [efficientWithExit] = run([...efficient, ...upsideBreak.slice(rows.length)], 24, efficiencyRules).trades
+  assert.equal(efficientWithExit.exit.reason, 'opposite-break', 'The ER filter does not gate opposite breakout exits')
   assert.equal(run(upsideBreak, 19, { exitOppositeBreakout: false }).trades[0].exit.reason, 'atr-stop',
     'Disabling the opposite breakout exit leaves the independent ATR stop active')
   const [noStop] = run(upsideBreak, 19, { useAtrStop: false, stopAtrPeriod: 1000 }).trades

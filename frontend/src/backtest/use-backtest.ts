@@ -41,11 +41,16 @@ export function useBacktest(open: boolean, scope: string, bars: OhlcBar[], lates
   const validMultiplier = Number.isFinite(settings.stopAtrMultiplier) && settings.stopAtrMultiplier > 0
   const validStep = Number.isFinite(settings.atrStepR) && settings.atrStepR > 0
   const validFailureLimit = Number.isSafeInteger(settings.failedBreakoutLimit) && settings.failedBreakoutLimit >= 1
+  const validEfficiencyLookback = Number.isSafeInteger(settings.efficiencyLookback) && settings.efficiencyLookback >= 1
+  const validEfficiencyThreshold = Number.isFinite(settings.efficiencyThreshold) && settings.efficiencyThreshold >= 0 && settings.efficiencyThreshold < 1
+  const validEfficiency = validEfficiencyLookback && validEfficiencyThreshold
   const validStructure = validMarketStructureDetectionSettings(settings)
   const settingsError = !validStructure ? 'Check the input ranges in Market structure.' :
     (!validPeriod || !validMultiplier) ? 'Enter a positive ATR risk multiplier and a period from 1 to 1000.' :
     settings.useAtrStop && settings.useAtrStepTrail && !validStep ? 'Enter a positive ATR trail step.' :
-    settings.exitFailedBreakouts && !validFailureLimit ? 'Enter a whole failed-break count of at least 1.' : undefined
+    settings.exitFailedBreakouts && !validFailureLimit ? 'Enter a whole failed-break count of at least 1.' :
+    settings.enterBreakout && settings.useEfficiencyFilter && !validEfficiency ?
+      'Enter a whole Efficiency Ratio lookback of at least 1 and a cutoff from 0 up to but below 1.' : undefined
   const [lotDraft, setLotDraft] = useState<{ key: string; value: number }>()
   const [lotMetadata, setLotMetadata] = useState<{ key: string; snapshot: TradeSnapshot | null }>()
   const metadataKey = `${generation}:${symbol}`
@@ -146,6 +151,8 @@ export function useBacktest(open: boolean, scope: string, bars: OhlcBar[], lates
       const runSettings = { ...settings, ...marketStructureSignalOptions(settings),
         atrStepR: validStep ? settings.atrStepR : defaultBacktestTradeSettings.atrStepR,
         failedBreakoutLimit: validFailureLimit ? settings.failedBreakoutLimit : defaultBacktestTradeSettings.failedBreakoutLimit,
+        efficiencyLookback: validEfficiencyLookback ? settings.efficiencyLookback : defaultBacktestTradeSettings.efficiencyLookback,
+        efficiencyThreshold: validEfficiencyThreshold ? settings.efficiencyThreshold : defaultBacktestTradeSettings.efficiencyThreshold,
       }
       // Freeze the candles on the first run so changes to parameters use identical data.
       const candles = current.candles ?? bars.slice(0, latest + 1).filter(bar => !bar.closeOnly)

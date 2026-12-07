@@ -9,6 +9,8 @@ type Rule = keyof typeof backtestRuleLabels
 
 export function BacktestStrategyRules({ id, settings, setTradeSettings, changeDetectionSettings }:
   Pick<ReturnType<typeof useBacktest>, 'settings' | 'setTradeSettings' | 'changeDetectionSettings'> & { id: string }) {
+  const efficiencyDisabled = !settings.enterBreakout || !settings.useEfficiencyFilter
+
   function toggle(key: Rule, disabled = false) {
     return <label><input type="checkbox" checked={settings[key]} disabled={disabled}
       onChange={event => {
@@ -54,6 +56,15 @@ export function BacktestStrategyRules({ id, settings, setTradeSettings, changeDe
                 {selectInput('confirmationCloses', 'Confirming closes', confirmationCloseOptions)}
                 <MarketStructureSignalControls compact section="breakout" settings={settings} onChange={changeDetectionSettings} />
                 {selectInput('failureWindow', 'Failure window', failureWindowOptions)}
+              </div>
+              <div className="backtest-rule-row">{toggle('useEfficiencyFilter', !settings.enterBreakout)}
+                <RuleHelp rule="useEfficiencyFilter">Compare the net close change with the total back-and-forth move before the first qualifying breakout candle. A ratio at or below the cutoff skips the breakout entry. The filter uses candles from the backtest timeframe.</RuleHelp>
+              </div>
+              <div className="backtest-rule-fields">
+                {numberInput(settings.efficiencyLookback, 'Lookback (candles)', { min: 1, disabled: efficiencyDisabled },
+                  efficiencyLookback => setTradeSettings(current => ({ ...current, efficiencyLookback })))}
+                {numberInput(settings.efficiencyThreshold, 'ER must exceed', { min: 0, max: 1, step: 'any', disabled: efficiencyDisabled },
+                  efficiencyThreshold => setTradeSettings(current => ({ ...current, efficiencyThreshold })))}
               </div>
             </section>
             <section className="backtest-rule-card" aria-label="Reclaim">
