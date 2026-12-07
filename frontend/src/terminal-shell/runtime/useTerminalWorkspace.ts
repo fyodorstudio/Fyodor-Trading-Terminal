@@ -19,9 +19,6 @@ import type { BottomDockWindow } from '../../workspace-docking/bottom-dock/botto
 import type { LeftDockTab } from '../../workspace-docking/left-dock/LeftDockPanel'
 import { useBottomDockSize } from '../../workspace-docking/bottom-dock/useBottomDockSize'
 import { useMarketWatchDock } from '../../workspace-docking/left-dock/useMarketWatchDock'
-import { getPipMultiplier, type PlannedTradeState, type RegisteredTradeArrow, type TradePriceField } from '../../entry-trade/contracts/entry-trade-types'
-import { tradeMetrics } from '../../entry-trade/dock/plan-math'
-import { useRegisteredArrows } from '../../entry-trade/storage/use-registered-arrows'
 import { usePriceAlerts } from '../../price-alerts/usePriceAlerts'
 import { createTrendAlertScale, extendTrendAlertScale, type TrendAlertScale } from '../../price-alerts/trend-alert-scale'
 import { trendAlertPoints, type TrendAlertOptions } from '../../price-alerts/trend-alert'
@@ -35,8 +32,6 @@ import { useMarketStructurePreferences } from '../../market-data/indicators/mark
 import { useMacroIndicator } from '../../market-data/indicators/macro/useMacroIndicator'
 import type { DetailReading } from '../../currency-details/detail-model'
 import type { MacroReading } from '../../market-data/indicators/macro/macro-data'
-
-const emptyTradePlan: PlannedTradeState = { direction: 'waiting', entryPrice: null, tpPrice: null, slPrice: null, showOnChart: false }
 
 export function useTerminalWorkspace() {
   const marketStructureState = useMarketStructurePreferences()
@@ -100,13 +95,6 @@ export function useTerminalWorkspace() {
   const inspector = useInspector({ symbol: activeSymbol, bars, timeframe, timeDisplay,
     clockOffsetMs: 0, brokerId, eventIconsVisible: inspectorIconsVisible, specialActive,
     brokerOffsetSeconds: bridge.brokerOffsetSeconds, focusActive: bottomDockWindow === 'inspector' })
-  const latestBarTime = bars.at(-1)?.time ?? 0
-  const registeredArrows = useRegisteredArrows(activeSymbol, bottomDockWindow === 'entry-trade')
-  const [tradePlans, setTradePlans] = useState<Record<string, PlannedTradeState>>({})
-  const plannedTrade = tradePlans[activeSymbol] ?? emptyTradePlan
-  const handlePlanChange = useCallback((plan: PlannedTradeState) => {
-    setTradePlans(current => ({ ...current, [activeSymbol]: plan }))
-  }, [activeSymbol])
   const {
     drawings: savedDrawings,
     drawingsBySymbol,
@@ -385,31 +373,6 @@ export function useTerminalWorkspace() {
     setBottomDockWindow('inspector')
   }, [focusInspectorEvent])
   const returnToLedger = useCallback(() => setBottomDockWindow('ledger'), [])
-  const setArrowSelection = registeredArrows.setSelectedArrowId
-  const selectPinnedArrow = useCallback((id: string | null) => {
-    const arrow = registeredArrows.allArrows.find(item => item.id === id)
-    if (arrow && arrow.symbol !== activeSymbol) selectSymbol(arrow.symbol)
-    setArrowSelection(id)
-  }, [registeredArrows.allArrows, activeSymbol, selectSymbol, setArrowSelection])
-  const updateArrow = registeredArrows.updateArrow
-  const changeTradePrice = useCallback((field: TradePriceField, price: number) => {
-    if (!Number.isFinite(price) || price <= 0) return
-    const arrow = registeredArrows.selectedArrow
-    if (arrow) {
-      const changed = { ...arrow, [field]: price }
-      const metrics = tradeMetrics(changed, getPipMultiplier(arrow.symbol, arrow.precision ?? quote?.precision ?? 5))
-      updateArrow(arrow.id, { [field]: price, tpPips: metrics.tpPips, slPips: metrics.slPips, rrRatio: metrics.rrRatio })
-    } else handlePlanChange({ ...plannedTrade, [field]: price, targetRr: null })
-  }, [registeredArrows.selectedArrow, updateArrow, quote?.precision, handlePlanChange, plannedTrade])
-  const selectChartArrow = useCallback((arrow: RegisteredTradeArrow) => {
-    setArrowSelection(arrow.id); selectBottomDock('entry-trade')
-  }, [setArrowSelection, selectBottomDock])
-  const changeTradeTime = useCallback((id: string, time: number) => {
-    const arrow = registeredArrows.symbolArrows.find(item => item.id === id)
-    if (!arrow || !Number.isFinite(time) || time <= 0) return
-    if (time !== arrow.time) updateArrow(id, { time })
-    setArrowSelection(id); selectBottomDock('entry-trade')
-  }, [registeredArrows.symbolArrows, updateArrow, setArrowSelection, selectBottomDock])
   const selectChartRelease = useCallback((id: string) => {
     selectMarkerRelease(id)
     selectBottomDock('inspector')
@@ -429,14 +392,8 @@ export function useTerminalWorkspace() {
   }, [setReleaseSelection])
   const renderChartOverlay = useTerminalChartOverlay({ supported: inspector.supported || specialActive, markers: inspector.markers,
     buildReplayMarkers: specialActive ? inspector.buildMarkersForBars : undefined,
-    arrows: registeredArrows.symbolArrows, selectedArrowId: registeredArrows.selectedArrowId,
-    draftPlan: plannedTrade, onSelectArrow: selectChartArrow,
-    onPriceChange: changeTradePrice, precision: quote?.precision ?? 5, dragEnabled: !activeDrawingTool,
-    onTimeChange: changeTradeTime,
-    scopeKey: `${activeSymbol}:${timeframe}:${brokerId}`,
     currencyColors: inspector.markerColors, timeDisplay, onSelectRelease: selectChartRelease,
     onClearInspection: !activeDrawingTool && inspector.selectedRelease ? clearChartInspection : undefined,
-    bars, timeframe,
     inspectorIconsVisible })
   const sourceState: 'error' | 'live' | 'waiting' = !bridge.reachable || marketData.marketWatchStatus === 'unavailable'
     ? 'error'
@@ -462,5 +419,5 @@ export function useTerminalWorkspace() {
     renderChartOverlay, sourceState, sourceLabel,
     recentEventsOpen, toggleRecentEvents, closeRecentEvents, alertFocus, viewReleaseInAlert,
     rankingOpen, toggleRanking, closeRanking, newsOpen, toggleNews, closeNews, openNews, detailOpen, toggleDetail, closeDetail, openDetail, viewLedgerEvent, viewMacroRelease, returnToLedger: inspectorFromLedger ? returnToLedger : undefined,
-    plannedTrade, handlePlanChange, latestBarTime, registeredArrows, selectPinnedArrow, priceAlerts, leftDockTab, setLeftDockTab }
+    priceAlerts, leftDockTab, setLeftDockTab }
 }

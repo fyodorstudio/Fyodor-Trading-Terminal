@@ -22,7 +22,8 @@ import './terminal-shell.layout.css'
 import { RecentEventsPanel } from '../recent-events/RecentEventsPanel'
 import { CurrencyDetailPanel } from '../currency-details/CurrencyDetailPanel'
 import { EventsDock } from '../events-alarms/EventsDock'
-import { EntryTradePanel } from '../entry-trade/dock/EntryTradePanel'
+import { Mt5TradeDock } from '../entry-trade/dock/Mt5TradeDock'
+import { LimitChartLevels } from '../entry-trade/chart-levels/LimitChartLevels'
 import type { LimitChartDraft } from '../entry-trade/contracts/entry-trade-types'
 import { WildcardsDock } from '../wildcards/WildcardsDock'
 import { NewsFlowPanel } from '../news-flow/NewsFlowPanel'
@@ -130,7 +131,7 @@ function TerminalWorkspaceContent() {
     toggleDrawingToolbar, renderChartOverlay, sourceState, sourceLabel,
     recentEventsOpen, toggleRecentEvents, closeRecentEvents, alertFocus, viewReleaseInAlert,
     rankingOpen, toggleRanking, closeRanking, newsOpen, toggleNews, closeNews, openNews, detailOpen, toggleDetail, closeDetail, openDetail, viewLedgerEvent, viewMacroRelease, returnToLedger,
-    plannedTrade, handlePlanChange, latestBarTime, registeredArrows, selectPinnedArrow, priceAlerts, leftDockTab, setLeftDockTab } = useTerminalWorkspace()
+    priceAlerts, leftDockTab, setLeftDockTab } = useTerminalWorkspace()
   const groupId = chartGroups.activeGroupId
   const chartViewports = viewportsByGroup[groupId]
   if (!chartViewports) setViewportsByGroup(current => ({ ...current, [groupId]: { 1: {}, 2: {}, 3: {}, 4: {}, 5: {}, 6: {} } }))
@@ -287,10 +288,12 @@ function TerminalWorkspaceContent() {
   const [limitDraft, setLimitDraft] = useState<LimitChartDraft | null>(null)
   const activeLimitDraft = bottomDockWindow === 'entry-trade' && !replaying && limitDraft?.symbol === activeSymbol ? limitDraft : null
   const renderChartWithLedger = useCallback((chartApi: IChartApi, seriesApi: ISeriesApi<'Candlestick', Time>) => <>
-    {renderChartOverlay?.(chartApi, seriesApi, replay.end === null ? undefined : { bars: replay.bars, end: replay.end, pause: pauseReplay }, activeLimitDraft)}
+    {renderChartOverlay(chartApi, replay.end === null ? undefined : { bars: replay.bars, end: replay.end, pause: pauseReplay })}
+    {activeLimitDraft && <LimitChartLevels key={`${brokerId}:${activeSymbol}:${timeframe}:${activeLimitDraft.ticket ?? 'draft'}`}
+      chartApi={chartApi} seriesApi={seriesApi} draft={activeLimitDraft} dragEnabled={!activeDrawingTool} />}
     <LedgerCandlePicker chartApi={chartApi} bars={replay.bars} />
     <WildcardChartLayer chartApi={chartApi} seriesApi={seriesApi} bars={replay.bars} step={timeframeToSeconds(timeframe)} visible={wildcardIconsVisible} context={`${brokerId}:${activeSymbol}:${timeframe}`} />
-  </>, [renderChartOverlay, replay.bars, replay.end, pauseReplay, timeframe, wildcardIconsVisible, brokerId, activeSymbol, activeLimitDraft])
+  </>, [renderChartOverlay, replay.bars, replay.end, pauseReplay, timeframe, wildcardIconsVisible, brokerId, activeSymbol, activeLimitDraft, activeDrawingTool])
   const closeRsiSettings = useCallback(() => setRsiSettingsOpen(false), [setRsiSettingsOpen])
   const closeAtrSettings = useCallback(() => setAtrSettingsOpen(false), [setAtrSettingsOpen])
   const closeMarketStructureSettings = useCallback(() => setMarketStructureSettingsOpen(false), [setMarketStructureSettingsOpen])
@@ -545,12 +548,8 @@ function TerminalWorkspaceContent() {
           )}
           {bottomDockWindow === 'profile' && <ProfileDock brokerId={brokerId} generation={bridge.generation} connected={bridge.connected} quotes={marketData.symbols} />}
           {bottomDockWindow === 'alert' && <EventsDock brokerId={brokerId} focus={alertFocus} />}
-          {bottomDockWindow === 'entry-trade' && <EntryTradePanel selectedSymbol={activeSymbol} quote={quote} quotes={marketData.symbols}
-            tradeGeneration={bridge.connected ? bridge.generation : undefined} onChartDraft={setLimitDraft}
-            saveStatus={registeredArrows.saveStatus} onArchiveArrow={registeredArrows.archiveArrow} importError={registeredArrows.importError} latestBarTime={latestBarTime} plan={plannedTrade} registeredArrows={registeredArrows.allArrows}
-            selectedArrowId={registeredArrows.selectedArrowId} onPlanChange={handlePlanChange}
-            onSelectArrowId={selectPinnedArrow} onRegisterArrow={registeredArrows.addArrow}
-            onDeleteArrow={registeredArrows.deleteArrow} onUpdateArrow={registeredArrows.updateArrow} />}
+          {bottomDockWindow === 'entry-trade' && <Mt5TradeDock symbol={activeSymbol} synthetic={quote?.synthetic === true}
+            generation={bridge.connected ? bridge.generation : undefined} onChartDraft={setLimitDraft} onSelectSymbol={selectSymbol} />}
           {bottomDockWindow === 'inspector' && <InspectorDock view={inspector} symbol={activeSymbol}
             timeDisplay={timeDisplay} onViewInAlert={viewReleaseInAlert}
             onReturnToLedger={returnToLedger}

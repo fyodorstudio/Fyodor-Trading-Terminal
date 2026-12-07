@@ -80,6 +80,31 @@ class TradingTest(unittest.TestCase):
         self.assertEqual(submit_trade(self.mt5, payload, time())["status"], "rejected")
         self.mt5.order_send.assert_not_called()
 
+    def test_modifying_working_limit_preserves_fixed_stops_and_expiration(self):
+        order = SimpleNamespace(ticket=25, symbol="EURUSD", type=constants.ORDER_TYPE_BUY_LIMIT,
+                                price_open=1.098, sl=1.097, tp=1.099, type_time=constants.ORDER_TIME_SPECIFIED, time_expiration=1770000000)
+        self.mt5.orders_get.return_value = (order,)
+        edit = dict(self.order, order_ticket="25", previous_price=1.098, previous_sl=1.097, previous_tp=1.099,
+                    limit_price=1.0985, sl=1.097, tp=1.099)
+        receipt = submit_trade(self.mt5, edit, time())
+        self.assertEqual((receipt["status"], receipt["order"]), ("done", "25"))
+        self.mt5.order_send.assert_called_once_with(dict(action=constants.TRADE_ACTION_MODIFY, order=25,
+            price=1.0985, sl=1.097, tp=1.099, type_time=order.type_time, expiration=order.time_expiration))
+        self.assertIsNone(reconcile_trade(self.mt5, edit, time()))
+        order.price_open = 1.0985
+        self.assertEqual(reconcile_trade(self.mt5, edit, time())["status"], "done")
+
+    def test_working_limit_update_rejects_stale_or_disappearing_order(self):
+        order = SimpleNamespace(ticket=25, symbol="EURUSD", type=constants.ORDER_TYPE_BUY_LIMIT,
+                                price_open=1.098, sl=1.097, tp=1.099, type_time=constants.ORDER_TIME_GTC, time_expiration=0)
+        self.mt5.orders_get.return_value = (order,)
+        edit = dict(self.order, order_ticket="25", previous_price=1.098, previous_sl=1.097, previous_tp=1.099,
+                    limit_price=1.0985, sl=1.097, tp=1.099)
+        self.assertEqual(submit_trade(self.mt5, dict(edit, previous_price=1.0981), time())["status"], "rejected")
+        self.mt5.orders_get.side_effect = [(order,), ()]
+        self.assertEqual(submit_trade(self.mt5, edit, time())["status"], "rejected")
+        self.mt5.order_send.assert_not_called()
+
     def test_working_limit_can_be_listed_and_recovered_after_lost_response(self):
         payload = dict(self.order, limit_price=1.098)
         self.mt5.orders_get.return_value = (SimpleNamespace(ticket=25, magic=_magic(payload), symbol="EURUSD",

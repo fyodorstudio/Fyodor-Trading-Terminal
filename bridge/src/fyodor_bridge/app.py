@@ -21,7 +21,7 @@ from .mt5_worker import Mt5UnavailableError, Mt5Worker, SupersededRequest
 from .runtime_activity import ActivityLedger, HeartbeatRegistry, utc_milliseconds
 from .settings import load_settings
 from .trade_receipts import TradeReceipts
-from .trading import LimitOrder, MarketOrder, PositionStops, outcome
+from .trading import LimitOrder, MarketOrder, PositionStops, WorkingLimitEdit, outcome
 from .volume_profile import MAX_PROFILE_PAGE_SECONDS
 from .volume_profile_history import DAY, ProfileHistory, VolumeProfileCache, fill_profile_slices, slice_profile, window_days
 from .volume_profile_preload import PRELOAD_SYMBOL_GROUPS, PRELOAD_SYMBOLS, VolumeProfilePreload
@@ -105,7 +105,13 @@ def set_stops(request: Request, payload: PositionStops):
     return execute_trade(payload)
 
 
-def execute_trade(payload: LimitOrder | MarketOrder | PositionStops):
+@app.post("/api/v1/trading/limits/modify")
+def modify_limit(request: Request, payload: WorkingLimitEdit):
+    require_trade_request(request)
+    return execute_trade(payload)
+
+
+def execute_trade(payload: LimitOrder | MarketOrder | PositionStops | WorkingLimitEdit):
     data = payload.model_dump(mode="json")
     request_id = data["request_id"]
     try:

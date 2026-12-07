@@ -1116,7 +1116,7 @@ function MarketCandlestickChartComponent({
     <div className="market-chart-host" data-replay-picking={replayAnchor?.onPick ? true : undefined} onPointerDownCapture={(event) => {
       if (chartRef.current && isChartPaneDivider(chartRef.current, event.target)) return
       const target = event.target as Element
-      if (event.button === 0 && selectedDrawingId && !target.closest('.drawing-object, .drawing-text-foreign-object, .trade-level-handle, .trade-arrow-handle, .price-alert-handle, [data-ledger-picking="true"]')) {
+      if (event.button === 0 && selectedDrawingId && !target.closest('.drawing-object, .drawing-text-foreign-object, .trade-level-handle, .price-alert-handle, [data-ledger-picking="true"]')) {
         onSelectDrawing(null)
       }
     }}>

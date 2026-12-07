@@ -1,0 +1,149 @@
+import { useCallback, useEffect, useLayoutEffect, useRef, useState, type PointerEvent } from 'react'
+import { LineStyle, type IChartApi, type IPriceLine, type ISeriesApi, type Time } from 'lightweight-charts'
+import { useDrawingCrosshair } from '../../market-data/chart-drawings/useDrawingCrosshair'
+import { useDrawingViewport } from '../../market-data/chart-drawings/useDrawingViewport'
+import type { LimitChartDraft, TradePriceField, TradePricePreview } from '../contracts/entry-trade-types'
+import './trade-level-handles.css'
+
+const fields = [
+  { field: 'entryPrice', label: 'Limit entry', color: '#0284c7', style: LineStyle.Dotted },
+  { field: 'tpPrice', label: 'Take Profit', color: '#10b981', style: LineStyle.Dashed },
+  { field: 'slPrice', label: 'Stop Loss', color: '#e11d48', style: LineStyle.Dashed },
+] as const
+
+export function LimitChartLevels({ chartApi, seriesApi, draft, dragEnabled }: {
+  chartApi: IChartApi; seriesApi: ISeriesApi<'Candlestick', Time>; draft: LimitChartDraft; dragEnabled: boolean
+}) {
+  const { entryPrice, slPrice, tpPrice, side, ticket, priceStep, precision, draggable, onPriceChange, onPreview } = draft
+  const lines = useRef<Partial<Record<TradePriceField, IPriceLine>>>({})
+  const overlay = useRef<SVGSVGElement>(null)
+  const viewport = useDrawingViewport(chartApi, seriesApi, overlay)
+  const crosshair = useDrawingCrosshair(chartApi)
+  const [preview, setPreview] = useState<TradePricePreview | null>(null)
+  const frame = useRef<number | null>(null)
+  const drag = useRef<{ element: SVGSVGElement; pointerId: number; field: TradePriceField; original: number;
+    startY: number; startClientY: number; clientY: number } | null>(null)
+  const enabled = draggable && dragEnabled
+  const title = useCallback((field: TradePriceField, value: number) => {
+    const name = field === 'entryPrice' ? `${side.toUpperCase()} LIMIT ${ticket ? '#' + ticket : 'DRAFT'}`
+      : field === 'slPrice' ? 'SL' : 'TP'
+    return `${name}: ${value.toFixed(precision)}`
+  }, [side, ticket, precision])
+  const setLevel = useCallback((field: TradePriceField, price: number) =>
+    lines.current[field]?.applyOptions({ price, title: title(field, price) }), [title])
+
+  const cancel = useCallback((render = true) => {
+    if (frame.current !== null) window.cancelAnimationFrame(frame.current)
+    frame.current = null
+    const current = drag.current
+    drag.current = null
+    if (!current) return
+    setLevel(current.field, current.original)
+    onPreview(null)
+    if (current.element.hasPointerCapture(current.pointerId)) current.element.releasePointerCapture(current.pointerId)
+    if (render) setPreview(null)
+  }, [onPreview, setLevel])
+
+  useLayoutEffect(() => {
+    return () => { cancel() }
+  }, [cancel, entryPrice, slPrice, tpPrice, enabled, priceStep, seriesApi])
+
+  useEffect(() => {
+    const escape = (event: KeyboardEvent) => { if (event.key === 'Escape' && drag.current) { event.preventDefault(); cancel() } }
+    const blur = () => cancel()
+    window.addEventListener('keydown', escape)
+    window.addEventListener('blur', blur)
+    return () => {
+      window.removeEventListener('keydown', escape)
+      window.removeEventListener('blur', blur)
+    }
+  }, [cancel])
+
+  useEffect(() => {
+    const levels = { entryPrice, slPrice, tpPrice }
+    for (const { field, color, style } of fields) {
+      const price = levels[field], existing = lines.current[field]
+      if (price > 0) {
+        if (existing) setLevel(field, price)
+        else lines.current[field] = seriesApi.createPriceLine({ price, color, lineWidth: field === 'entryPrice' ? 1 : 2,
+          lineStyle: style, axisLabelVisible: true, lineVisible: true, title: title(field, price) })
+      } else if (existing) {
+        seriesApi.removePriceLine(existing)
+        delete lines.current[field]
+      }
+    }
+  }, [entryPrice, slPrice, tpPrice, seriesApi, setLevel, title])
+  useEffect(() => {
+    const currentLines = lines.current
+    return () => {
+      for (const line of Object.values(currentLines)) seriesApi.removePriceLine(line)
+      for (const { field } of fields) delete currentLines[field]
+    }
+  }, [seriesApi])
+
+  const round = (value: number) => Number((Math.round(value / priceStep) * priceStep).toFixed(precision))
+  const priceAt = () => {
+    const current = drag.current
+    if (!current) return null
+    const y = Math.max(0, Math.min(viewport.height, current.startY + current.clientY - current.startClientY))
+    const value = seriesApi.coordinateToPrice(y)
+    if (value === null || !Number.isFinite(value)) return null
+    const price = round(value)
+    return price > 0 ? price : null
+  }
+  const move = (event: PointerEvent<SVGSVGElement>) => {
+    crosshair.move(event)
+    const current = drag.current
+    if (!current || current.pointerId !== event.pointerId) return
+    event.preventDefault()
+    event.stopPropagation()
+    current.clientY = event.clientY
+    if (frame.current !== null) return
+    frame.current = window.requestAnimationFrame(() => {
+      frame.current = null
+      const price = priceAt()
+      if (price === null) return
+      const value = { field: current.field, price }
+      setLevel(value.field, price)
+      setPreview(value)
+      onPreview(value)
+    })
+  }
+  const finish = (event: PointerEvent<SVGSVGElement>) => {
+    const current = drag.current
+    if (!current || current.pointerId !== event.pointerId) return
+    event.preventDefault()
+    event.stopPropagation()
+    current.clientY = event.clientY
+    const price = priceAt()
+    cancel()
+    if (price !== null && price !== current.original && current.clientY !== current.startClientY) onPriceChange(current.field, price)
+  }
+
+  return <svg ref={overlay} className="trade-level-handles" width={viewport.width} height={viewport.height}
+    onPointerMove={move} onPointerLeave={crosshair.leave} onPointerUp={finish} onPointerCancel={() => cancel()} onLostPointerCapture={() => cancel()}>
+    {enabled && fields.map(({ field, label }) => {
+      const value = preview?.field === field ? preview.price : draft[field]
+      const y = value > 0 ? seriesApi.priceToCoordinate(value) : null
+      if (y === null || y < 0 || y > viewport.height) return null
+      return <line key={field} className="trade-level-handle" x1={0} x2={viewport.width} y1={y} y2={y}
+        role="slider" tabIndex={0} aria-label={`Drag ${label} price`} aria-valuenow={value} aria-valuemin={0}
+        onPointerDown={event => {
+          if (event.button !== 0 || !overlay.current) return
+          event.preventDefault()
+          event.stopPropagation()
+          cancel()
+          drag.current = { element: overlay.current, pointerId: event.pointerId, field, startY: y,
+            startClientY: event.clientY, clientY: event.clientY, original: value }
+          overlay.current.setPointerCapture(event.pointerId)
+        }}
+        onKeyDown={event => {
+          if (event.key !== 'ArrowUp' && event.key !== 'ArrowDown') return
+          event.preventDefault()
+          event.stopPropagation()
+          const price = round(value + (event.key === 'ArrowUp' ? priceStep : -priceStep))
+          if (price > 0) onPriceChange(field, price)
+        }} />
+    })}
+  </svg>
+}

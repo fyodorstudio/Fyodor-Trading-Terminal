@@ -20,6 +20,8 @@ export type TradeSnapshot = Account & {
 type TradeRequest = Account & { request_id: string; symbol: string; sl: number; tp: number }
 export type EntryOrder = TradeRequest & { side: 'buy' | 'sell'; volume: number; comment: string; limit_price?: number }
 export type PositionStops = TradeRequest & { ticket: string; identifier: string; previous_sl: number; previous_tp: number }
+export type WorkingLimitEdit = TradeRequest & { order_ticket: string; side: LimitRow['side']; limit_price: number;
+  previous_price: number; previous_sl: number; previous_tp: number }
 type Receipt = {
   status: 'pending' | 'unknown' | 'placed' | 'done' | 'partial' | 'rejected'
   message: string; price?: number; volume?: number; order?: string | null; deal?: string | null
@@ -92,7 +94,7 @@ export function useTradeSubmission(refresh: () => void) {
     if (mounted.current) refresh()
   }
 
-  async function submit(request: EntryOrder | PositionStops) {
+  async function submit(request: EntryOrder | PositionStops | WorkingLimitEdit) {
     if (active.current) return
     const existing = readPending()
     if (existing) {
@@ -112,8 +114,12 @@ export function useTradeSubmission(refresh: () => void) {
     setBusy(true)
     setReceipt({ status: 'pending', message: 'Sending to MT5…' })
     try {
-      const path = 'ticket' in request ? '/trading/stops' : '/trading/orders'
-      accept(await bridgeRequest<Receipt>(path, AbortSignal.timeout(45_000), 'POST', { headers: { ...tradeHeaders, 'Content-Type': 'application/json' }, body: JSON.stringify(request) }))
+      const path = 'order_ticket' in request ? '/trading/limits/modify' : 'ticket' in request ? '/trading/stops' : '/trading/orders'
+      const result = await bridgeRequest<Receipt>(path, AbortSignal.timeout(45_000), 'POST', {
+        headers: { ...tradeHeaders, 'Content-Type': 'application/json' }, body: JSON.stringify(request),
+      })
+      accept(result)
+      return result
     } catch (error) {
       // A validation or origin error occurs before the bridge records and dispatches the request.
       if (error instanceof BridgeRequestError && [403, 422].includes(error.status)) {

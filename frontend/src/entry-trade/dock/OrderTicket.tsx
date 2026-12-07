@@ -1,100 +1,122 @@
-import { useCallback, useLayoutEffect, useState } from 'react'
-import { getPipMultiplier, type LimitChartDraft, type TradePriceField } from '../contracts/entry-trade-types'
+import { useCallback, useLayoutEffect, useState, type ReactNode } from 'react'
+import { getPipMultiplier, type LimitChartDraft, type TradePriceField, type TradePricePreview } from '../contracts/entry-trade-types'
 import { StopFields } from './StopFields'
-import { cashStopsAvailable, changeStopUnit, emptyStops, snapTradePrice, stopInput, stopPrice, type StopBasis, type StopField } from './trade-stop-units'
-import type { EntryOrder, TradeSnapshot } from './use-mt5-trading'
+import { cashStopsAvailable, changeStopUnit, emptyStops, snapTradePrice, stopInput, stopPrice, type StopBasis, type StopField, type StopUnit } from './trade-stop-units'
+import type { EntryOrder, LimitRow, TradeSnapshot, WorkingLimitEdit } from './use-mt5-trading'
 
 type OrderMode = 'market' | 'buy-limit' | 'sell-limit'
+type TicketRequest = EntryOrder | WorkingLimitEdit
 const limitLabel = { buy: 'Buy Limit', sell: 'Sell Limit' } as const
 const sideLabel = { buy: 'LONG', sell: 'SHORT' } as const
+const stopFields = ['sl', 'tp'] as const
 
-export function OrderTicket({ symbol, snapshot, synthetic, oneClick, blocked, submit, onChartDraft }: {
+export function OrderTicket({ symbol, snapshot, synthetic, oneClick, blocked, submit, onChartDraft, accountControls, edit }: {
   symbol: string; snapshot: TradeSnapshot | null; synthetic: boolean; oneClick: boolean; blocked: boolean
-  submit: (order: EntryOrder) => void; onChartDraft?: (draft: LimitChartDraft | null) => void
+  submit: (order: TicketRequest) => void; onChartDraft?: (draft: LimitChartDraft | null) => void; accountControls: ReactNode
+  edit?: { original: LimitRow; current: LimitRow | undefined; close: () => void }
 }) {
-  const quote = synthetic ? null : snapshot?.quote
-  const [mode, setMode] = useState<OrderMode>('market')
-  const [entry, setEntry] = useState('')
-  const [stops, setStops] = useState(emptyStops)
+  const original = edit?.original
+  const quote = !synthetic && snapshot?.symbol === symbol ? snapshot.quote : null
+  const [mode, setMode] = useState<OrderMode>(original ? (original.side === 'buy' ? 'buy-limit' : 'sell-limit') : 'market')
+  const [entry, setEntry] = useState(original ? String(original.entry) : '')
+  const [limitLevels, setLimitLevels] = useState({ sl: original?.sl ?? 0, tp: original?.tp ?? 0 })
+  const [limitUnit, setLimitUnit] = useState<StopUnit>('price')
+  const [limitInputs, setLimitInputs] = useState<Partial<Record<StopField, string>>>({})
+  const [preview, setPreview] = useState<TradePricePreview | null>(null)
+  const [marketStops, setMarketStops] = useState(emptyStops)
   const [volumeDraft, setVolume] = useState<string | null>(null)
-  const [comment, setComment] = useState('')
-  const [review, setReview] = useState<EntryOrder | null>(null)
+  const [comment, setComment] = useState(original?.comment ?? '')
+  const [review, setReview] = useState<TicketRequest | null>(null)
   const [previousOneClick, setPreviousOneClick] = useState(oneClick)
   if (previousOneClick !== oneClick) {
     setPreviousOneClick(oneClick)
     setReview(null)
   }
-  const volumeText = volumeDraft ?? (quote ? String(quote.volume_min) : '')
+
+  const volumeText = original ? String(edit?.current?.volume ?? original.volume) : volumeDraft ?? (quote ? String(quote.volume_min) : '')
   const volume = Number(volumeText)
   const volumeSteps = quote ? (volume - quote.volume_min) / quote.volume_step : NaN
-  const validVolume = !!quote && volume >= quote.volume_min && volume <= quote.volume_max
-    && Math.abs(volumeSteps - Math.round(volumeSteps)) < 0.000001
+  const validVolume = !!original || (!!quote && volume >= quote.volume_min && volume <= quote.volume_max
+    && Math.abs(volumeSteps - Math.round(volumeSteps)) < 0.000001)
   const limitSide: EntryOrder['side'] | null = mode === 'market' ? null : mode === 'buy-limit' ? 'buy' : 'sell'
   const entryPrice = Number(entry)
-  const ready = !blocked && !!snapshot?.can_trade && !!quote?.fresh
-  const disabled = !quote || blocked || !!review
   const priceStep = quote?.price_step ?? 0
-  const digits = quote?.digits ?? 5
-  const tickProfit = quote?.tick_profit
-  const tickLoss = quote?.tick_loss
+  const digits = quote?.digits ?? original?.digits ?? 5
   const stopDistance = quote?.stop_distance ?? 0
+  const current = edit?.current
+  const editChanged = original && current && (current.entry !== original.entry || current.sl !== original.sl || current.tp !== original.tp)
+  const editUnavailable = !!edit && (!current || !!editChanged)
+  const ready = !blocked && !editUnavailable && !!snapshot?.can_trade && !!quote?.fresh
+  const disabled = !quote || blocked || !!review || editUnavailable
   const nettingPosition = snapshot?.netting && snapshot.positions.find(position => position.symbol === symbol)
-
-  const marketBasis = (side: EntryOrder['side']): StopBasis | undefined => quote
-    ? { entry: side === 'buy' ? quote.ask : quote.bid, volume, symbol, side, format: quote } : undefined
   const chartEntry = limitSide && quote && Number.isFinite(entryPrice) && entryPrice > 0 ? entryPrice : null
-  const limitBasis: StopBasis | undefined = chartEntry && limitSide && quote
-    ? { entry: chartEntry, volume, symbol, side: limitSide, format: quote } : undefined
 
-  const stopSl = stopPrice(stops, 'sl', limitBasis)
-  const stopTp = stopPrice(stops, 'tp', limitBasis)
-  const chartSl = Number.isFinite(stopSl) && stopSl > 0 ? stopSl : null
-  const chartTp = Number.isFinite(stopTp) && stopTp > 0 ? stopTp : null
-  const draggable = !disabled
+  const basisAt = (price: number, side: EntryOrder['side']): StopBasis | undefined =>
+    quote && price > 0 ? { entry: price, volume, symbol, side, format: quote } : undefined
+  const limitBasis = limitSide && chartEntry ? basisAt(chartEntry, limitSide) : undefined
+  const displayedEntry = preview?.field === 'entryPrice' ? String(preview.price) : entry
+  const displayBasis = limitSide ? basisAt(Number(displayedEntry), limitSide) : undefined
+  const displayStops = { unit: limitUnit, sl: '', tp: '' }
+  for (const field of stopFields) {
+    const draggingStop = preview?.field === (field === 'sl' ? 'slPrice' : 'tpPrice')
+    const value = draggingStop ? preview.price : limitLevels[field]
+    displayStops[field] = !preview && limitInputs[field] !== undefined ? limitInputs[field]
+      : displayBasis ? stopInput(value, limitUnit, field, { ...displayBasis, allowSigned: true })
+        : limitUnit === 'price' && value ? String(value) : ''
+  }
 
-  const changeChartPrice = useCallback((field: TradePriceField, value: number) => {
-    if (!limitSide || !chartEntry || priceStep <= 0) return
-    const snapped = snapTradePrice(value, priceStep, digits)
-    if (snapped <= 0) return
+  const moveLevel = useCallback((field: TradePriceField, price: number) => {
     if (field === 'entryPrice') {
-      setEntry(String(snapped))
-      return
+      setEntry(String(price))
+      setLimitInputs({})
+    } else {
+      const key = field === 'slPrice' ? 'sl' : 'tp'
+      setLimitLevels(levels => ({ ...levels, [key]: price }))
+      setLimitInputs(inputs => ({ ...inputs, [key]: undefined }))
     }
-    const key = field === 'slPrice' ? 'sl' : 'tp'
-    const basis: StopBasis = { entry: chartEntry, volume, symbol, side: limitSide,
-      format: { digits, price_step: priceStep, tick_profit: tickProfit, tick_loss: tickLoss } }
-    setStops(draft => {
-      const result = stopInput(snapped, draft.unit, key, basis)
-      return result ? { ...draft, [key]: result } : draft
-    })
-  }, [chartEntry, limitSide, digits, priceStep, symbol, tickLoss, tickProfit, volume])
-
+  }, [])
+  const draggable = !disabled
+  const chartTicket = original?.ticket
+  const { sl: slPrice, tp: tpPrice } = limitLevels
   useLayoutEffect(() => () => onChartDraft?.(null), [onChartDraft])
   useLayoutEffect(() => {
-    onChartDraft?.(chartEntry && limitSide ? {
-      symbol, precision: digits, priceStep, draggable, onPriceChange: changeChartPrice,
-      plan: { direction: limitSide === 'buy' ? 'long' : 'short', entryPrice: chartEntry, slPrice: chartSl, tpPrice: chartTp, showOnChart: true },
-    } : null)
-  }, [onChartDraft, chartEntry, chartSl, chartTp, changeChartPrice, digits, draggable, limitSide, priceStep, symbol])
+    onChartDraft?.(chartEntry && limitSide && !editUnavailable ? { symbol, side: limitSide, ticket: chartTicket,
+      entryPrice: chartEntry, slPrice, tpPrice, precision: digits, priceStep, draggable,
+      onPriceChange: moveLevel, onPreview: setPreview } : null)
+  }, [onChartDraft, chartEntry, slPrice, tpPrice, moveLevel, digits, draggable, limitSide, priceStep, symbol, chartTicket, editUnavailable])
 
   function chooseMode(next: OrderMode) {
     setMode(next)
+    setLimitInputs({})
     if (next === 'market' || !quote || !priceStep) return
+    if (mode !== next) setLimitLevels({ sl: 0, tp: 0 })
     const distance = Math.max(1 / getPipMultiplier(symbol, digits), stopDistance + priceStep)
     const seeded = next === 'buy-limit' ? quote.ask - distance : quote.bid + distance
     setEntry(seeded > 0 ? String(snapTradePrice(seeded, priceStep, digits)) : '')
+  }
+
+  function updateStop(field: StopField, value: string) {
+    if (!limitSide) {
+      setMarketStops(draft => ({ ...draft, [field]: value }))
+      return
+    }
+    const price = stopPrice({ ...emptyStops, unit: limitUnit, [field]: value }, field, limitBasis)
+    setLimitInputs(inputs => ({ ...inputs, [field]: value }))
+    if (Number.isFinite(price)) setLimitLevels(levels => ({ ...levels, [field]: price }))
   }
 
   function addStop(field: StopField) {
     if (!limitBasis || !priceStep) return
     const distance = Math.max(stopDistance + priceStep, priceStep * 10, 1 / getPipMultiplier(symbol, digits))
     const raise = (limitSide === 'buy') === (field === 'tp')
-    changeChartPrice(field === 'sl' ? 'slPrice' : 'tpPrice', entryPrice + (raise ? distance : -distance))
+    const price = snapTradePrice(entryPrice + (raise ? distance : -distance), priceStep, digits)
+    if (price > 0) moveLevel(field === 'sl' ? 'slPrice' : 'tpPrice', price)
   }
 
   function makeLevels(side: EntryOrder['side']) {
-    const basis = limitSide ? limitBasis : marketBasis(side)
-    return { sl: stopPrice(stops, 'sl', basis), tp: stopPrice(stops, 'tp', basis) }
+    if (limitSide) return limitLevels
+    const basis = basisAt(side === 'buy' ? quote?.ask ?? 0 : quote?.bid ?? 0, side)
+    return { sl: stopPrice(marketStops, 'sl', basis), tp: stopPrice(marketStops, 'tp', basis) }
   }
 
   function stopSideValid(side: EntryOrder['side'], sl: number, tp: number) {
@@ -102,81 +124,97 @@ export function OrderTicket({ symbol, snapshot, synthetic, oneClick, blocked, su
     if (!limitSide) return true
     const sign = side === 'buy' ? 1 : -1
     const min = Math.max(priceStep, stopDistance) - priceStep / 1000
-    return (!sl || (entryPrice - sl) * sign >= min) && (!tp || (tp - entryPrice) * sign >= min)
+    const invalidInput = stopFields.some(field => !Number.isFinite(stopPrice({ ...emptyStops, unit: limitUnit,
+      [field]: limitInputs[field] ?? '' }, field, limitBasis)))
+    return !invalidInput && (!sl || (entryPrice - sl) * sign >= min) && (!tp || (tp - entryPrice) * sign >= min)
   }
 
   const limitGap = limitSide === 'buy' ? (quote?.ask ?? 0) - entryPrice : entryPrice - (quote?.bid ?? 0)
-  const validLimit = !limitSide || (!!limitBasis && !!quote?.limit_time && limitGap > 0 && limitGap + priceStep / 1000 >= stopDistance)
+  const validLimit = !limitSide || (!!limitBasis && (!!original || !!quote?.limit_time) && limitGap > 0 && limitGap + priceStep / 1000 >= stopDistance)
+  const changed = !original || original.entry !== entryPrice || original.sl !== slPrice || original.tp !== tpPrice
   const submittable = (side: EntryOrder['side']) => {
     const { sl, tp } = makeLevels(side)
-    return ready && validVolume && validLimit && quote?.[side] && stopSideValid(side, sl, tp)
+    return ready && !preview && validVolume && validLimit && changed && (!!original || quote?.[side]) && stopSideValid(side, sl, tp)
   }
 
   function prepare(side: EntryOrder['side']) {
     if (!snapshot || !submittable(side)) return
     const { sl, tp } = makeLevels(side)
-    const order: EntryOrder = { request_id: crypto.randomUUID(), login: snapshot.login, server: snapshot.server,
-      symbol, side, volume, sl, tp, comment, ...(limitSide ? { limit_price: entryPrice } : {}) }
+    const request = { request_id: crypto.randomUUID(), login: snapshot.login, server: snapshot.server, symbol, side, sl, tp }
+    if (original) {
+      setReview({ ...request, order_ticket: original.ticket, limit_price: entryPrice,
+        previous_price: original.entry, previous_sl: original.sl, previous_tp: original.tp })
+      return
+    }
+    const order: EntryOrder = { ...request, volume, comment, ...(limitSide ? { limit_price: entryPrice } : {}) }
     if (oneClick) submit(order)
     else setReview(order)
   }
 
-  function quoteLabel(side: EntryOrder['side']) {
-    return quote?.fresh ? (side === 'buy' ? quote.ask : quote.bid).toFixed(digits) : '—'
-  }
-
+  const quoteLabel = (side: EntryOrder['side']) => quote?.fresh ? (side === 'buy' ? quote.ask : quote.bid).toFixed(digits) : '—'
+  const stops = limitSide ? displayStops : marketStops
   return <div className="mt5-ticket">
     <div className="mt5-ticket-primary">
       <strong className="mt5-ticket-symbol" title={symbol}>{symbol || 'Select a symbol'}</strong>
       <label htmlFor="mt5-volume">Lots <input id="mt5-volume" type="number" value={volumeText}
         min={quote?.volume_min} max={quote?.volume_max} step={quote?.volume_step ?? 'any'}
-        aria-invalid={!!quote && !validVolume} disabled={disabled} onChange={event => setVolume(event.target.value)} /></label>
-      <label htmlFor="mt5-order-mode">Order <select id="mt5-order-mode" value={mode} disabled={disabled}
-        onChange={event => chooseMode(event.target.value as OrderMode)}>
-        <option value="market">Market</option>
-        <option value="buy-limit" disabled={!quote?.limit_time || !quote.buy}>Buy Limit</option>
-        <option value="sell-limit" disabled={!quote?.limit_time || !quote.sell}>Sell Limit</option>
-      </select></label>
+        aria-invalid={!!quote && !validVolume} disabled={disabled || !!original}
+        onChange={event => { setVolume(event.target.value); setLimitInputs({}) }} /></label>
+      {original ? <span>{limitLabel[original.side]} #{original.ticket}</span> : <label htmlFor="mt5-order-mode">Order
+        <select id="mt5-order-mode" value={mode} disabled={disabled} onChange={event => chooseMode(event.target.value as OrderMode)}>
+          <option value="market">Market</option>
+          <option value="buy-limit" disabled={!quote?.limit_time || !quote.buy}>Buy Limit</option>
+          <option value="sell-limit" disabled={!quote?.limit_time || !quote.sell}>Sell Limit</option>
+        </select></label>}
       {limitSide ? <>
         <label htmlFor="mt5-limit-entry">Entry <input id="mt5-limit-entry" type="number" min="0" step={priceStep || 'any'}
-          value={entry} disabled={disabled} aria-invalid={!!entry && !validLimit} onChange={event => setEntry(event.target.value)} /></label>
+          value={displayedEntry} disabled={disabled} aria-invalid={!!entry && !validLimit}
+          onChange={event => { setEntry(event.target.value); setLimitInputs({}) }} /></label>
         <button type="button" className={limitSide === 'buy' ? 'mt5-buy' : 'mt5-sell'}
-          disabled={!submittable(limitSide) || !!review} onClick={() => prepare(limitSide)}>Place {limitLabel[limitSide]}</button>
+          disabled={!submittable(limitSide) || !!review} onClick={() => prepare(limitSide)}>
+          {original ? 'Review changes' : 'Place ' + limitLabel[limitSide]}</button>
+        {edit && <button type="button" onClick={edit.close}>Cancel edit</button>}
       </> : <>
         <button type="button" className="mt5-buy" disabled={!submittable('buy') || !!review}
           onClick={() => prepare('buy')}>LONG · ASK {quoteLabel('buy')}</button>
         <button type="button" className="mt5-sell" disabled={!submittable('sell') || !!review}
           onClick={() => prepare('sell')}>SHORT · BID {quoteLabel('sell')}</button>
       </>}
+      {accountControls}
     </div>
     <div className="mt5-ticket-secondary">
       <StopFields id="mt5-ticket" draft={stops} currency={snapshot?.currency} cashAvailable={cashStopsAvailable(quote)}
-        step={priceStep} update={(field, value) => setStops(draft => ({ ...draft, [field]: value }))}
-        changeUnit={unit => setStops(draft => changeStopUnit(draft, unit, limitBasis))}
-        disabled={disabled} addOnChart={limitBasis ? addStop : undefined} />
+        step={priceStep} update={updateStop} changeUnit={unit => {
+          if (limitSide) { setLimitUnit(unit); setLimitInputs({}) }
+          else setMarketStops(draft => changeStopUnit(draft, unit))
+        }} disabled={disabled} addOnChart={limitBasis ? addStop : undefined} />
       <label htmlFor="mt5-comment">Comment <input id="mt5-comment" value={comment} maxLength={31}
-        disabled={disabled} onChange={event => setComment(event.target.value)} /></label>
+        disabled={disabled || !!original} onChange={event => setComment(event.target.value)} /></label>
     </div>
     <div className="mt5-ticket-status" role="status">
-      {synthetic ? 'Synthetic symbols are unavailable for trading.'
+      {editChanged ? 'This order changed in MT5. Select its row again to review the latest levels.'
+        : edit && snapshot && !current ? 'This limit order is unavailable or no longer working.'
+        : synthetic ? 'Synthetic symbols are unavailable for trading.'
         : snapshot && !snapshot.can_trade ? (snapshot.trade_block ?? 'Check the Algo Trading switch in the MT5 toolbar.')
         : snapshot && !quote ? 'This symbol is unavailable for trading.'
         : quote && !quote.fresh ? 'Waiting for a fresh MT5 quote.'
         : quote && !validVolume ? `Volume ${quote.volume_min}–${quote.volume_max} lots, step ${quote.volume_step}.`
         : limitSide && !validLimit ? `Entry must be ${limitSide === 'buy' ? 'below Ask' : 'above Bid'} and meet the broker’s minimum distance.`
-        : limitSide && !stopSideValid(limitSide, stopSl, stopTp) ? 'S/L and T/P must be on the correct sides of the entry and meet the broker’s minimum distance.'
+        : limitSide && !stopSideValid(limitSide, slPrice, tpPrice) ? 'S/L and T/P must be on the correct sides of the entry and meet the broker’s minimum distance.'
         : nettingPosition ? 'This order can change the existing net position and its S/L or T/P.'
         : stops.unit === 'cash' ? 'Cash estimates use MT5 tick values and exclude trading costs.' : null}
     </div>
-    {review && <div className="mt5-trade-review" role="group" aria-label={review.limit_price ? 'Confirm limit order' : 'Confirm market order'}>
-      <span><strong>{review.limit_price ? limitLabel[review.side] : sideLabel[review.side]} {review.volume} lots · {review.symbol}</strong>
-        {review.limit_price ? ` · ${review.limit_price.toFixed(digits)} · ${quote?.limit_time === 'day' ? 'Day' : 'GTC'}` : ' · Market'}
+    {review && <div className="mt5-trade-review" role="group"
+      aria-label={original ? 'Confirm limit changes' : review.limit_price ? 'Confirm limit order' : 'Confirm market order'}>
+      <span><strong>{review.limit_price ? limitLabel[review.side] : sideLabel[review.side]} {volume} lots · {review.symbol}</strong>
+        {review.limit_price ? ` · ${review.limit_price.toFixed(digits)}` : ' · Market'}
+        {original ? ` · #${original.ticket}` : review.limit_price && ` · ${quote?.limit_time === 'day' ? 'Day' : 'GTC'}`}
         {review.sl > 0 && ` · S/L ${review.sl}`}{review.tp > 0 && ` · T/P ${review.tp}`}
-        {review.comment && ` · “${review.comment}”`}
+        {'comment' in review && review.comment && ` · “${review.comment}”`}
         {' · '}{review.server} #{review.login}
       </span>
       <button type="button" disabled={!submittable(review.side) || snapshot?.login !== review.login || snapshot?.server !== review.server}
-        onClick={() => { setReview(null); submit(review) }}>{review.limit_price ? 'Send limit order' : 'Send market order'}</button>
+        onClick={() => { setReview(null); submit(review) }}>{original ? 'Save limit changes' : review.limit_price ? 'Send limit order' : 'Send market order'}</button>
       <button type="button" onClick={() => setReview(null)}>Cancel</button>
     </div>}
   </div>

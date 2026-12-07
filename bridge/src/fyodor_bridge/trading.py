@@ -57,6 +57,15 @@ class LimitOrder(MarketOrder):
     limit_price: FiniteFloat = Field(gt=0)
 
 
+class WorkingLimitEdit(TradeRequest):
+    order_ticket: str = Field(pattern=r"^\d{1,20}$")
+    side: Literal["buy", "sell"]
+    limit_price: FiniteFloat = Field(gt=0)
+    previous_price: FiniteFloat = Field(gt=0)
+    previous_sl: FiniteFloat = Field(ge=0)
+    previous_tp: FiniteFloat = Field(ge=0)
+
+
 def outcome(status, message, **details):
     return {"status": status, "message": message, **details}
 
@@ -227,6 +236,24 @@ def _limit_entry_error(info, tick, buy, entry):
     return None
 
 
+def _working_limit(mt5, request, *, history=False):
+    read = mt5.history_orders_get if history else mt5.orders_get
+    orders = read(ticket=int(request["order_ticket"]))
+    if orders is None:
+        raise RuntimeError("Unable to verify the MT5 limit order.")
+    kind = mt5.ORDER_TYPE_BUY_LIMIT if request["side"] == "buy" else mt5.ORDER_TYPE_SELL_LIMIT
+    return next((row for row in orders if row.ticket == int(request["order_ticket"]) and row.symbol == request["symbol"]
+                 and row.type == kind), None)
+
+
+def _limit_terms(order):
+    return order.price_open, order.sl, order.tp
+
+
+def _limit_order_version(order):
+    return _limit_terms(order), order.type_time, order.time_expiration
+
+
 def submit_trade(mt5, request, created_at):
     def rejected(message, **details):
         return outcome("rejected", message, **details)
@@ -247,6 +274,7 @@ def submit_trade(mt5, request, created_at):
     sl, tp = request["sl"], request["tp"]
     entry = request.get("limit_price")
     editing = "ticket" in request
+    editing_limit = "order_ticket" in request
     if editing:
         position = _position(mt5, request)
         if position is None:
@@ -257,6 +285,19 @@ def submit_trade(mt5, request, created_at):
             return outcome("done", "Position levels are already set.")
         buy = position.type == mt5.POSITION_TYPE_BUY
         trade = {"action": mt5.TRADE_ACTION_SLTP, "position": position.ticket, "symbol": symbol, "sl": sl, "tp": tp}
+    elif editing_limit:
+        order = _working_limit(mt5, request)
+        if order is None:
+            return rejected("The MT5 limit order is no longer working.")
+        if _limit_terms(order) != (request["previous_price"], request["previous_sl"], request["previous_tp"]):
+            return rejected("The limit order changed in MT5. Reopen the editor to review it.")
+        if _limit_terms(order) == (entry, sl, tp):
+            return outcome("done", "Limit order already has those levels.", order=request["order_ticket"])
+        buy = request["side"] == "buy"
+        if error := _limit_entry_error(info, tick, buy, entry):
+            return rejected(error)
+        trade = {"action": mt5.TRADE_ACTION_MODIFY, "order": order.ticket, "price": entry, "sl": sl, "tp": tp,
+                 "type_time": order.type_time, "expiration": order.time_expiration}
     else:
         buy = request["side"] == "buy"
         if info.trade_mode not in ((1, 4) if buy else (2, 4)):
@@ -320,6 +361,10 @@ def submit_trade(mt5, request, created_at):
         latest = _position(mt5, request)
         if latest is None or (latest.sl, latest.tp) != (position.sl, position.tp):
             return rejected("The MT5 position changed before submission. Reopen the editor to review it.")
+    if editing_limit:
+        latest_order = _working_limit(mt5, request)
+        if latest_order is None or _limit_order_version(latest_order) != _limit_order_version(order):
+            return rejected("The MT5 limit order changed before submission. Reopen the editor to review it.")
     latest_tick = mt5.symbol_info_tick(symbol)
     if time() - created_at >= DISPATCH_MAX_AGE or not _fresh_tick(latest_tick, account.server):
         return rejected("The trade request expired before submission. Review the latest quote and try again.")
@@ -331,7 +376,11 @@ def submit_trade(mt5, request, created_at):
     code = result.retcode
     details = {"retcode": code, "order": str(result.order) if result.order else None,
                "deal": str(result.deal) if result.deal else None, "volume": result.volume, "price": result.price}
-    if entry is not None and code in (mt5.TRADE_RETCODE_PLACED, mt5.TRADE_RETCODE_DONE, mt5.TRADE_RETCODE_DONE_PARTIAL):
+    if editing_limit and code == mt5.TRADE_RETCODE_DONE:
+        return outcome("done", "Limit order updated.", retcode=code, order=request["order_ticket"])
+    if editing_limit and code == mt5.TRADE_RETCODE_PLACED:
+        return outcome("placed", "MT5 accepted the edit. Check the order for the final levels.", order=request["order_ticket"])
+    if entry is not None and not editing_limit and code in (mt5.TRADE_RETCODE_PLACED, mt5.TRADE_RETCODE_DONE, mt5.TRADE_RETCODE_DONE_PARTIAL):
         if not (result.order or result.deal):
             return outcome("placed", "MT5 accepted the limit request. Check its order ticket in MT5.", **details)
         return outcome("done", "Limit order accepted by MT5.", **details)
@@ -349,6 +398,11 @@ def submit_trade(mt5, request, created_at):
 def reconcile_trade(mt5, request, created_at):
     _, account = _account(mt5)
     if not _matches(account, request):
+        return None
+    if "order_ticket" in request:
+        order = _working_limit(mt5, request) or _working_limit(mt5, request, history=True)
+        if order and _limit_terms(order) == (request["limit_price"], request["sl"], request["tp"]):
+            return outcome("done", "Updated limit levels verified in MT5.", order=request["order_ticket"])
         return None
     if "ticket" in request:
         position = _position(mt5, request)
