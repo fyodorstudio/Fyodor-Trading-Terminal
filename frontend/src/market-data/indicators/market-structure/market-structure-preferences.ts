@@ -4,6 +4,7 @@ export const marketStructureMarkerLabels = {
   pending: 'Pending',
   failed: 'Failed breakout',
   reclaim: 'Reclaim',
+  rejection: 'Level rejection',
 } as const
 
 type MarkerKind = keyof typeof marketStructureMarkerLabels
@@ -17,12 +18,20 @@ export type MarketStructurePreferences = {
   failureWindow: number
   atrBufferPercent: number
   zoneTolerancePercent: number
+  decisiveClosePercent: number
+  rejectionTouchPercent: number
+  rejectionMovePercent: number
+  rejectionWindow: number
+  keepOuterLevels: boolean
+  secondarySwingStrength: number
   highColor: string
   lowColor: string
   lineWidth: number
   showDashedLines: boolean
   showSolidLines: boolean
   showUnbroken: boolean
+  levelHistory: 'active' | 'tested' | 'all'
+  groupNearbyZones: boolean
   extendLines: boolean
   showAutoTrendlines: boolean
   showMajorTrendlines: boolean
@@ -36,8 +45,10 @@ export const swingStrengthLimits = { min: 1, max: 200 }
 export const trendlineLookbackLimits = { min: 100, max: 20000, step: 100 }
 export const maxAtrBufferPercent = 100
 export const maxZoneTolerancePercent = 100
-export const confirmationCloseOptions = [2, 3, 4, 5]
+export const confirmationCloseOptions = [1, 2, 3, 4, 5]
 export const failureWindowOptions = [0, 1, 2, 3, 4, 5]
+export const maxAtrMovePercent = 300
+export const levelHistoryLabels = { active: 'Active only', tested: 'Tested', all: 'All confirmed' } as const
 export const lineWidths = [1, 2, 3, 4]
 
 export const defaultMarketStructurePreferences: MarketStructurePreferences = {
@@ -48,12 +59,20 @@ export const defaultMarketStructurePreferences: MarketStructurePreferences = {
   failureWindow: 3,
   atrBufferPercent: 10,
   zoneTolerancePercent: 25,
+  decisiveClosePercent: 50,
+  rejectionTouchPercent: 10,
+  rejectionMovePercent: 50,
+  rejectionWindow: 3,
+  keepOuterLevels: false,
+  secondarySwingStrength: 0,
   highColor: '#e6bd45',
   lowColor: '#e24848',
   lineWidth: 2,
   showDashedLines: true,
   showSolidLines: true,
   showUnbroken: true,
+  levelHistory: 'tested',
+  groupNearbyZones: true,
   extendLines: false,
   showAutoTrendlines: false,
   showMajorTrendlines: true,
@@ -66,12 +85,40 @@ export const defaultMarketStructurePreferences: MarketStructurePreferences = {
     pending: '#3b82f6',
     failed: '#dc2626',
     reclaim: '#c27803',
+    rejection: '#db3992',
   },
 }
 
 const storageKey = 'fyodor.indicators.market-structure.v2'
 const legacyStorageKey = 'fyodor.indicators.market-structure.v1'
 const isColor = (value: unknown): value is string => typeof value === 'string' && /^#[\da-f]{6}$/i.test(value)
+const wholeNumber = (value: unknown, min: number, max: number): value is number =>
+  typeof value === 'number' && Number.isInteger(value) && value >= min && value <= max
+
+export type MarketStructureSignalOptions = Pick<MarketStructurePreferences,
+  'decisiveClosePercent' | 'rejectionTouchPercent' | 'rejectionMovePercent' | 'rejectionWindow' | 'keepOuterLevels' | 'secondarySwingStrength'>
+
+export function validMarketStructureSignalOptions(settings: MarketStructureSignalOptions & { confirmationCloses: number }) {
+  return (settings.confirmationCloses !== 1 || wholeNumber(settings.decisiveClosePercent, 1, maxAtrMovePercent)) &&
+    (settings.rejectionWindow === 0 || (wholeNumber(settings.rejectionTouchPercent, 0, maxAtrBufferPercent) &&
+      wholeNumber(settings.rejectionMovePercent, 1, maxAtrMovePercent))) &&
+    failureWindowOptions.includes(settings.rejectionWindow) &&
+    wholeNumber(settings.secondarySwingStrength, 0, swingStrengthLimits.max)
+}
+
+export function marketStructureSignalOptions(settings: Partial<MarketStructureSignalOptions>): MarketStructureSignalOptions {
+  const defaults = defaultMarketStructurePreferences
+  return {
+    decisiveClosePercent: wholeNumber(settings.decisiveClosePercent, 1, maxAtrMovePercent) ? settings.decisiveClosePercent : defaults.decisiveClosePercent,
+    rejectionTouchPercent: wholeNumber(settings.rejectionTouchPercent, 0, maxAtrBufferPercent) ? settings.rejectionTouchPercent : defaults.rejectionTouchPercent,
+    rejectionMovePercent: wholeNumber(settings.rejectionMovePercent, 1, maxAtrMovePercent) ? settings.rejectionMovePercent : defaults.rejectionMovePercent,
+    rejectionWindow: settings.rejectionWindow !== undefined && failureWindowOptions.includes(settings.rejectionWindow)
+      ? settings.rejectionWindow : defaults.rejectionWindow,
+    keepOuterLevels: settings.keepOuterLevels === true,
+    secondarySwingStrength: wholeNumber(settings.secondarySwingStrength, 0, swingStrengthLimits.max)
+      ? settings.secondarySwingStrength : defaults.secondarySwingStrength,
+  }
+}
 
 export function readMarketStructurePreferences(): MarketStructurePreferences {
   const defaults = defaultMarketStructurePreferences
@@ -99,12 +146,15 @@ export function readMarketStructurePreferences(): MarketStructurePreferences {
         ? stored.atrBufferPercent : defaults.atrBufferPercent,
       zoneTolerancePercent: Number.isInteger(stored.zoneTolerancePercent) && stored.zoneTolerancePercent >= 0 &&
         stored.zoneTolerancePercent <= maxZoneTolerancePercent ? stored.zoneTolerancePercent : defaults.zoneTolerancePercent,
+      ...marketStructureSignalOptions(stored),
       highColor: isColor(stored.highColor) ? stored.highColor : defaults.highColor,
       lowColor: isColor(stored.lowColor) ? stored.lowColor : defaults.lowColor,
       lineWidth: lineWidths.includes(stored.lineWidth) ? stored.lineWidth : defaults.lineWidth,
       showDashedLines: stored.showDashedLines !== false,
       showSolidLines: stored.showSolidLines !== false,
       showUnbroken: stored.showUnbroken !== false,
+      levelHistory: stored.levelHistory === 'active' || stored.levelHistory === 'all' ? stored.levelHistory : defaults.levelHistory,
+      groupNearbyZones: stored.groupNearbyZones !== false,
       extendLines: stored.extendLines === true,
       showAutoTrendlines: stored.showAutoTrendlines === true,
       showMajorTrendlines: stored.showMajorTrendlines !== false,

@@ -40,6 +40,15 @@ export function BacktestDock({ backtest, symbol, timeframe, precision, onPickSta
       (run.settings.zoneTolerancePercent ? `Zone tolerance ${run.settings.zoneTolerancePercent}% ATR` : 'Single-price levels'),
     run.settings.atrBufferPercent !== settings.atrBufferPercent && `ATR buffer ${run.settings.atrBufferPercent}%`,
     run.settings.confirmationCloses !== settings.confirmationCloses && `${run.settings.confirmationCloses} confirming closes`,
+    run.settings.confirmationCloses === 1 && run.settings.decisiveClosePercent !== settings.decisiveClosePercent &&
+      `Decisive close ${run.settings.decisiveClosePercent}% ATR`,
+    run.settings.keepOuterLevels !== settings.keepOuterLevels && `Older outer levels ${run.settings.keepOuterLevels ? 'on' : 'off'}`,
+    run.settings.secondarySwingStrength !== settings.secondarySwingStrength && `Secondary strength ${run.settings.secondarySwingStrength || 'off'}`,
+    run.settings.rejectionWindow !== settings.rejectionWindow && `Rejection window ${run.settings.rejectionWindow || 'off'}`,
+    run.settings.rejectionWindow > 0 && run.settings.rejectionTouchPercent !== settings.rejectionTouchPercent &&
+      `Rejection touch ${run.settings.rejectionTouchPercent}% ATR`,
+    run.settings.rejectionWindow > 0 && run.settings.rejectionMovePercent !== settings.rejectionMovePercent &&
+      `Reversal ${run.settings.rejectionMovePercent}% ATR`,
     run.settings.failureWindow !== settings.failureWindow && `Failure window ${run.settings.failureWindow || 'off'}`,
     run.settings.stopAtrMultiplier !== settings.stopAtrMultiplier && `Risk ×${run.settings.stopAtrMultiplier} ATR`,
     run.settings.stopAtrPeriod !== settings.stopAtrPeriod && `ATR period ${run.settings.stopAtrPeriod}`,

@@ -1,14 +1,15 @@
 import type { OhlcBar } from '../market-data/contracts/OhlcBar'
 import { createAtrCalculator } from '../market-data/indicators/atr/atr-calculation'
-import { calculateMarketStructure } from '../market-data/indicators/market-structure/market-structure-calculation'
-import { defaultMarketStructurePreferences, type MarketStructurePreferences } from '../market-data/indicators/market-structure/market-structure-preferences'
+import { calculateMarketStructure, swingKey } from '../market-data/indicators/market-structure/market-structure-calculation'
+import { defaultMarketStructurePreferences, type MarketStructurePreferences, type MarketStructureSignalOptions } from '../market-data/indicators/market-structure/market-structure-preferences'
 
 export type BacktestSettings = Pick<MarketStructurePreferences,
-  'swingStrength' | 'atrBufferPercent' | 'zoneTolerancePercent' | 'confirmationCloses' | 'failureWindow'> & {
+  'swingStrength' | 'atrBufferPercent' | 'zoneTolerancePercent' | 'confirmationCloses' | 'failureWindow'> & MarketStructureSignalOptions & {
   stopAtrPeriod: number
   stopAtrMultiplier: number
   enterBreakout: boolean
   enterSweep: boolean
+  enterRejection: boolean
   exitOppositeBreakout: boolean
   exitFailedBreakouts: boolean
   failedBreakoutLimit: number
@@ -18,8 +19,14 @@ export type BacktestSettings = Pick<MarketStructurePreferences,
 }
 export const defaultBacktestSettings: BacktestSettings = {
   swingStrength: 13, atrBufferPercent: 10, zoneTolerancePercent: defaultMarketStructurePreferences.zoneTolerancePercent,
+  decisiveClosePercent: defaultMarketStructurePreferences.decisiveClosePercent,
+  rejectionTouchPercent: defaultMarketStructurePreferences.rejectionTouchPercent,
+  rejectionMovePercent: defaultMarketStructurePreferences.rejectionMovePercent,
+  rejectionWindow: defaultMarketStructurePreferences.rejectionWindow,
+  keepOuterLevels: false, secondarySwingStrength: 0,
   confirmationCloses: 2, failureWindow: 3, stopAtrPeriod: 14, stopAtrMultiplier: 2,
-  enterBreakout: true, enterSweep: false, exitOppositeBreakout: true, exitFailedBreakouts: true, useAtrStop: true, useAtrStepTrail: false,
+  enterBreakout: true, enterSweep: false, enterRejection: false, exitOppositeBreakout: true, exitFailedBreakouts: true,
+  useAtrStop: true, useAtrStepTrail: false,
   failedBreakoutLimit: 3, atrStepR: 1,
 }
 type Signal = ReturnType<typeof calculateMarketStructure>['signals'][number]
@@ -29,7 +36,7 @@ type Fill = { time: number; price: number }
 
 export type BacktestTrade = {
   side: 'long' | 'short'
-  entry: Fill & { signalTime: number; reason?: 'breakout' | 'sweep' }
+  entry: Fill & { signalTime: number; reason?: 'breakout' | 'sweep' | 'rejection' }
   stop?: number
   atrRisk?: number
   stopSteps?: Fill[]
@@ -54,7 +61,7 @@ export function backtestProfitR(trade: BacktestTrade, price: number) {
 
 export function runMarketStructureBacktest(bars: OhlcBar[], start: number, settings: BacktestSettings) {
   const trades: BacktestTrade[] = []
-  if (!settings.enterBreakout && !settings.enterSweep) return { trades }
+  if (!settings.enterBreakout && !settings.enterSweep && !settings.enterRejection) return { trades }
   const { signals } = calculateMarketStructure(bars, {
     ...defaultMarketStructurePreferences, ...settings, showAutoTrendlines: false,
   }, { allBarsClosed: true })
@@ -62,7 +69,9 @@ export function runMarketStructureBacktest(bars: OhlcBar[], start: number, setti
   let position: BacktestTrade | undefined
   let entryOrder: Signal | undefined
   let exitOrder: SignalExit | undefined
-  let attempt: { level: number; failures: number } | undefined
+  const trackMultiple = settings.keepOuterLevels || settings.secondarySwingStrength > settings.swingStrength
+  const failuresByLevel = new Map<string, number>()
+  let latestAttempt = -Infinity
 
   function closePosition(time: number, price: number, reason: NonNullable<BacktestTrade['exit']>['reason'], signalTime?: number) {
     if (!position) return
@@ -71,7 +80,8 @@ export function runMarketStructureBacktest(bars: OhlcBar[], start: number, setti
     if (profitR !== undefined && position.stop !== undefined) position.favorableR = Math.max(position.favorableR ?? 0, profitR)
     position = undefined
     exitOrder = undefined
-    attempt = undefined
+    failuresByLevel.clear()
+    latestAttempt = -Infinity
   }
 
   let signalIndex = signals.findIndex(signal => signal.time >= start)
@@ -89,9 +99,9 @@ export function runMarketStructureBacktest(bars: OhlcBar[], start: number, setti
       const risk = previousAtr && 'value' in previousAtr ? previousAtr.value * settings.stopAtrMultiplier : 0
       const atrRisk = Number.isFinite(risk) && risk > 0 ? risk : undefined
       if (!settings.useAtrStop || atrRisk !== undefined) {
-        const sweep = entryOrder.kind === 'sweep'
-        const side = entryOrder.side === (sweep ? 'low' : 'high') ? 'long' : 'short'
-        position = { side, entry: { signalTime: entryOrder.time, time: bar.time, price: bar.open, reason: sweep ? 'sweep' : 'breakout' },
+        const reason = entryOrder.kind === 'sweep' ? 'sweep' : entryOrder.kind === 'rejection' ? 'rejection' : 'breakout'
+        const side = entryOrder.side === (reason === 'breakout' ? 'high' : 'low') ? 'long' : 'short'
+        position = { side, entry: { signalTime: entryOrder.time, time: bar.time, price: bar.open, reason },
           stop: settings.useAtrStop ? bar.open + (side === 'long' ? -risk : risk) : undefined,
           atrRisk: settings.useAtrStop ? undefined : atrRisk,
           favorableR: settings.useAtrStop ? 0 : undefined }
@@ -130,8 +140,13 @@ export function runMarketStructureBacktest(bars: OhlcBar[], start: number, setti
     const candleSignals = signals.slice(first, signalIndex)
     if (!position) {
       const confirmed = settings.enterBreakout ? candleSignals.filter(signal => signal.kind === 'confirmed') : []
-      const entries = confirmed.length || !settings.enterSweep ? confirmed : candleSignals.filter(signal => signal.kind === 'sweep')
-      if (entries.length === 1) entryOrder = entries[0]
+      const sweeps = settings.enterSweep ? candleSignals.filter(signal => signal.kind === 'sweep') : []
+      const entries = confirmed.length ? confirmed : sweeps.length ? sweeps :
+        settings.enterRejection ? candleSignals.filter(signal => signal.kind === 'rejection') : []
+      if (entries.length && entries.every(signal => signal.side === entries[0].side)) {
+        const direction = entries[0].side === 'high' ? 1 : -1
+        entryOrder = entries.reduce((outer, signal) => (signal.price - outer.price) * direction > 0 ? signal : outer)
+      }
       continue
     }
 
@@ -142,11 +157,18 @@ export function runMarketStructureBacktest(bars: OhlcBar[], start: number, setti
     }
     if (!settings.exitFailedBreakouts) continue
     for (const signal of candleSignals) {
-      if (signal.side !== side || signal.kind === 'sweep' || signal.kind === 'reclaim') continue
-      if (attempt && signal.start < attempt.level) continue
-      if (attempt?.level !== signal.start || signal.kind === 'confirmed') attempt = { level: signal.start, failures: 0 }
-      if ((signal.kind === 'failed' || signal.kind === 'invalidated') && ++attempt.failures === settings.failedBreakoutLimit) {
-        exitOrder = { reason: 'failed-breakouts', signalTime: bar.time }
+      if (signal.side !== side || signal.kind === 'sweep' || signal.kind === 'reclaim' || signal.kind === 'rejection') continue
+      if (!trackMultiple) {
+        if (signal.start < latestAttempt) continue
+        if (signal.start > latestAttempt) failuresByLevel.clear()
+        latestAttempt = signal.start
+      }
+      const key = swingKey(signal)
+      if (signal.kind === 'confirmed') failuresByLevel.delete(key)
+      if (signal.kind === 'failed' || signal.kind === 'invalidated') {
+        const failures = (failuresByLevel.get(key) ?? 0) + 1
+        failuresByLevel.set(key, failures)
+        if (failures === settings.failedBreakoutLimit) exitOrder = { reason: 'failed-breakouts', signalTime: bar.time }
       }
     }
   }

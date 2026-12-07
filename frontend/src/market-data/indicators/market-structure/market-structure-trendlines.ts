@@ -21,7 +21,7 @@ type Candidate = {
   brokenAt?: number
 }
 type CandleValue = (index: number) => number | undefined
-type TrendlineOptions = { includeHistory: boolean; showMajor: boolean; showMinor: boolean; touchSpacing: number; lookback: number }
+type TrendlineOptions = { includeHistory: boolean; showMajor: boolean; showMinor: boolean; touchSpacing: number; lookback: number; allBarsClosed?: boolean }
 
 const maxPivots = 12
 const touchAtrFraction = 0.1
@@ -64,7 +64,7 @@ function toTrendline(candidate: Candidate, side: Side, index: number): Trendline
 export function calculateTrendlines(
   bars: OhlcBar[], side: Side, pivots: TrendlinePivot[], confirmationCloses: number,
   breakoutBuffer: CandleValue, previousAtr: CandleValue,
-  { includeHistory, showMajor, showMinor, touchSpacing, lookback }: TrendlineOptions,
+  { includeHistory, showMajor, showMinor, touchSpacing, lookback, allBarsClosed = false }: TrendlineOptions,
 ) {
   const history: Trendline[] = []
   const direction = side === 'high' ? 1 : -1
@@ -117,7 +117,8 @@ export function calculateTrendlines(
     }
   }
 
-  for (let index = pivots[0]?.confirmedAt ?? lastIndex; index < lastIndex; index++) {
+  const closedCount = bars.length - Number(!allBarsClosed)
+  for (let index = pivots[0]?.confirmedAt ?? closedCount; index < closedCount; index++) {
     const pivot = pivots[nextPivot]?.confirmedAt === index ? pivots[nextPivot++] : undefined
     const buffer = breakoutBuffer(index)
     for (const candidate of candidates) {

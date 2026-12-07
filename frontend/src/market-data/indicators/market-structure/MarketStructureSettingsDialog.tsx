@@ -1,10 +1,11 @@
 import { useEffect, useId, useRef, useState } from 'react'
 import {
   confirmationCloseOptions, defaultMarketStructurePreferences, failureWindowOptions, lineWidths, maxAtrBufferPercent,
-  maxZoneTolerancePercent, swingStrengthLimits,
+  levelHistoryLabels, marketStructureSignalOptions, maxZoneTolerancePercent, swingStrengthLimits, validMarketStructureSignalOptions,
   marketStructureMarkerKinds, marketStructureMarkerLabels,
   type MarketStructurePreferences,
 } from './market-structure-preferences'
+import { MarketStructureSignalControls } from './MarketStructureSignalControls'
 import '../rsi/rsi.css'
 import './market-structure.css'
 
@@ -64,12 +65,13 @@ export function MarketStructureSettingsDialog({ preferences, onSave, onClose }: 
           const zoneTolerance = draft.zoneTolerancePercent
           if (!Number.isInteger(strength) || strength < swingStrengthLimits.min || strength > swingStrengthLimits.max ||
             !Number.isInteger(buffer) || buffer < 0 || buffer > maxAtrBufferPercent ||
-            !Number.isInteger(zoneTolerance) || zoneTolerance < 0 || zoneTolerance > maxZoneTolerancePercent) {
-            setInputError('Check the allowed ranges for swing strength, zone tolerance, and ATR buffer.')
+            !Number.isInteger(zoneTolerance) || zoneTolerance < 0 || zoneTolerance > maxZoneTolerancePercent ||
+            !validMarketStructureSignalOptions(draft)) {
+            setInputError('Check the allowed ranges in Detection.')
             setTab('inputs')
             return
           }
-          onSave({ ...draft, enabled: preferences.enabled })
+          onSave({ ...draft, ...marketStructureSignalOptions(draft), enabled: preferences.enabled })
           onClose()
         }}>
         <header>
@@ -115,7 +117,7 @@ export function MarketStructureSettingsDialog({ preferences, onSave, onClose }: 
             <label>Confirming closes
               <select aria-describedby={confirmationHelpId} value={draft.confirmationCloses}
                 onChange={event => setDraft({ ...draft, confirmationCloses: Number(event.target.value) })}>
-                {confirmationCloseOptions.map(count => <option key={count} value={count}>{count} in a row</option>)}
+                {confirmationCloseOptions.map(count => <option key={count} value={count}>{count === 1 ? '1 decisive close' : `${count} in a row`}</option>)}
               </select>
             </label>
             <p id={confirmationHelpId}>Consecutive closes beyond the outer edge needed to confirm a breakout.</p>
@@ -128,11 +130,26 @@ export function MarketStructureSettingsDialog({ preferences, onSave, onClose }: 
               </select>
             </label>
             <p id={failureHelpId}>A close back through the level within this many candles after confirmation marks the breakout as failed.</p>
+            <MarketStructureSignalControls settings={draft} onChange={changes => {
+              setDraft(current => ({ ...current, ...changes })); setInputError('')
+            }} />
           </fieldset>
           {inputError && <p role="alert">{inputError}</p>}
           </> : <>
           <fieldset>
             <legend>Visibility</legend>
+            <label>Level history
+              <select value={draft.levelHistory} onChange={event => {
+                const levelHistory = event.currentTarget.value as MarketStructurePreferences['levelHistory']
+                setDraft(current => ({ ...current, levelHistory }))
+              }}>
+                {Object.entries(levelHistoryLabels).map(([mode, label]) => <option key={mode} value={mode}>{label}</option>)}
+              </select>
+            </label>
+            <label>Group nearby zones
+              <input type="checkbox" checked={draft.groupNearbyZones}
+                onChange={event => setDraft({ ...draft, groupNearbyZones: event.target.checked })} />
+            </label>
             <label>
               <span className="market-structure-line-setting"><span className="market-structure-line-sample dashed" aria-hidden="true" />Dashed outlines</span>
               <input type="checkbox" aria-describedby={`${titleId}-dashed`} checked={draft.showDashedLines}

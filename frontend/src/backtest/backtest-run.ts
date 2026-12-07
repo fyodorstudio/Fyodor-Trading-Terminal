@@ -5,6 +5,7 @@ import { backtestPriceMove, backtestProfitR, defaultBacktestSettings, type Backt
 export const backtestRuleLabels = {
   enterBreakout: 'Entry at confirmed breakout',
   enterSweep: 'Entry at sweep',
+  enterRejection: 'Entry at rejection',
   exitOppositeBreakout: 'Exit on opposite confirmed breakout',
   exitFailedBreakouts: 'Exit after failed breaks',
   useAtrStop: 'Exit at ATR stop',
@@ -39,7 +40,7 @@ export function readBacktestRuns(): BacktestRun[] {
           (Omit<BacktestRun, 'settings'> & { settings: Partial<BacktestSettings> }) | null
         if (run?.id && run.settings && run.clock && Array.isArray(run.result?.trades)) {
           // Older runs used single prices and three closes by default.
-          runs.push({ ...run, settings: { ...defaultBacktestSettings, confirmationCloses: 3, zoneTolerancePercent: 0, ...run.settings } })
+          runs.push({ ...run, settings: { ...defaultBacktestSettings, confirmationCloses: 3, zoneTolerancePercent: 0, rejectionWindow: 0, ...run.settings } })
         }
       } catch {
         // A damaged record should not prevent loading other runs.

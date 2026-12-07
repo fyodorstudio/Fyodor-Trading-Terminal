@@ -15,6 +15,7 @@ try {
   const { calculateMarketStructure } = await server.ssrLoadModule(`${root}/market-structure-calculation.ts`)
   const { calculateTrendlines } = await server.ssrLoadModule(`${root}/market-structure-trendlines.ts`)
   const { createMarketStructureOverlay } = await server.ssrLoadModule(`${root}/market-structure-overlay.ts`)
+  const { marketStructureSegments } = await server.ssrLoadModule(`${root}/market-structure-display.ts`)
   const { defaultMarketStructurePreferences: defaults, readMarketStructurePreferences, saveMarketStructurePreferences } =
     await server.ssrLoadModule(`${root}/market-structure-preferences.ts`)
 
@@ -23,10 +24,11 @@ try {
     [13, 6, 10], [12, 3, 5], [11, 2, 3], [10, 5, 6],
   ].map(([high, low, close], index) => ({ time: index + 1, open: close, high, low, close }))
   const highBreak = { side: 'high', price: 15, start: 2, end: 5 }
-  const settings = { ...defaults, enabled: true, swingStrength: 1, showUnbroken: true, zoneTolerancePercent: 0 }
+  const settings = { ...defaults, enabled: true, swingStrength: 1, showUnbroken: true, zoneTolerancePercent: 0, rejectionWindow: 0 }
   assert.deepEqual(calculateMarketStructure(bars.slice(0, 3), settings), {
     broken: [], replacedTestedLevels: [], signals: [], trendlines: [], historicalTrendlines: [],
     pending: [], activeTestedLevels: [], activeZoneSegments: [], high: undefined, low: undefined,
+    replacedUntouchedLevels: [], outerLevels: [], levelTiming: new Map(),
   }, 'Forming candles cannot confirm a swing')
   const plateau = bars.slice(0, 5).map((bar, index) => ({ ...bar, high: [10, 15, 15, 12, 11][index] }))
   assert.deepEqual(calculateMarketStructure(plateau, settings).high, { side: 'high', price: 15, start: 3 })
@@ -119,6 +121,54 @@ try {
   const fizzled = zones([...crossingRows, [110.7, 100, 109.5]], threeCloses)
   assert.deepEqual(events(fizzled).at(-1), ['failed', 22, 15], 'The failure is recorded at the frozen edge')
   assert.deepEqual(fizzled.high.zone, { lower: 106, upper: 111, from: 22 }, 'A compatible queued pivot merges after the attempt resolves')
+
+  const rejectionSettings = { ...zoned, rejectionWindow: 3 }
+  const rejectionRows = [...zoneRows, [105.85, 98, 104], [105, 98, 100]]
+  assert.deepEqual(events(zones(rejectionRows, rejectionSettings)), [['rejection', 20, 15]], 'An inside touch needs a later close away')
+  assert.deepEqual(events(calculateMarketStructure(fixture(rejectionRows), rejectionSettings)), [],
+    'A reversal on the forming candle is hidden until close')
+  assert.deepEqual(events(calculateMarketStructure(mirror(fixture(rejectionRows)), rejectionSettings, { allBarsClosed: true }), 'low'),
+    [['rejection', 20, 15]], 'The rejection rule mirrors for support')
+  assert.deepEqual(events(zones([...rejectionRows.slice(0, -1), [110.2, 98, 100]], rejectionSettings)), [['sweep', 20, 15]],
+    'A wick outside the zone cancels the rejection even if the candle reverses')
+  assert.deepEqual(events(zones([...rejectionRows.slice(0, -1), [105, 98, 104], [104.5, 97, 99]],
+    { ...rejectionSettings, rejectionWindow: 1 })), [], 'A late reversal cannot confirm an expired touch')
+
+  const oneClose = { ...zoned, confirmationCloses: 1, decisiveClosePercent: 50 }
+  assert.deepEqual(events(zones([...zoneRows, [111, 100, 110.5]], oneClose)), [],
+    'One close barely beyond the zone is insufficient')
+  assert.deepEqual(events(zones([...zoneRows, [117, 100, 116]], oneClose)), [['confirmed', 19, 15]],
+    'A decisive close confirms on that candle without a pending event')
+  assert.deepEqual(events(zones([...zoneRows, [117, 100, 116]], { ...oneClose, atrBufferPercent: 100 })), [],
+    'The regular buffer can set a higher threshold than the decisive close')
+
+  const outerRows = [[10, 5, 7], [10, 5, 7], [10, 5, 7], [10, 5, 7], [20, 5, 10],
+    [12, 5, 9], [15, 5, 10], [13, 5, 9], [12, 5, 8]]
+  const retainOuter = { ...withoutBuffer, keepOuterLevels: true }
+  assert.equal(zones(outerRows, retainOuter).high.price, 15)
+  assert.deepEqual(zones(outerRows, retainOuter).outerLevels.map(level => level.price), [20])
+  const slower = { ...withoutBuffer, secondarySwingStrength: 4 }
+  assert.equal(zones(outerRows.slice(0, -1), slower).outerLevels.length, 0)
+  assert.equal(zones(outerRows, slower).outerLevels[0]?.price, 20, 'The secondary wick waits for its longer confirmation window')
+  assert.equal(zones(outerRows, { ...slower, keepOuterLevels: true }).outerLevels.length, 1, 'A shared wick does not duplicate the outer level')
+  const outerBreak = zones([...outerRows, [22, 6, 21], [23, 7, 22]], retainOuter)
+  assert.deepEqual(outerBreak.broken.map(level => level.price), [15, 20], 'Local and older outer levels can each emit a breakout')
+  const original = zones(outerRows, withoutBuffer)
+  assert.ok(original.replacedUntouchedLevels.some(level => level.price === 20))
+  assert.ok(!marketStructureSegments(original, withoutBuffer, 9).some(segment => segment.level.price === 20))
+  assert.ok(marketStructureSegments(original, { ...withoutBuffer, levelHistory: 'all' }, 9).some(segment => segment.level.price === 20 && segment.faint))
+  assert.ok(!marketStructureSegments(outerBreak, { ...retainOuter, levelHistory: 'active' }, 11)
+    .some(segment => segment.level.price === 15 || segment.level.price === 20))
+
+  const successiveRows = [...zoneRows, [111, 100, 110.25], [112, 100, 110.5], [110, 100, 108], [110, 99, 105]]
+  const successive = zones(successiveRows)
+  const group = marketStructureSegments(successive, zoned, 22)
+  const ungrouped = marketStructureSegments(successive, { ...zoned, groupNearbyZones: false }, 22)
+  assert.ok(group.some(segment => segment.start === 21 && segment.band?.lower === 106 && segment.band.upper === 112),
+    'Nearby episodes share a band from the later activation')
+  assert.ok(!ungrouped.some(segment => segment.band?.lower === 106 && segment.band.upper === 112))
+  assert.deepEqual(events(successive), [['pending', 19, 15], ['confirmed', 20, 15], ['invalidated', 21, 15]],
+    'Grouping leaves the earlier confirmed event on its original level and candle')
 
   const trendlineSettings = { ...withoutBuffer, showAutoTrendlines: true }
   const trendBars = fixture([
@@ -225,10 +275,13 @@ try {
     ...defaults, showMarkers: false, markerColors: { ...defaults.markerColors, sweep: '#123456' },
   })
   assert.equal(defaults.showUnbroken, true)
-  const savedSettings = { ...extendedLookback, failureWindow: 0, showUnbroken: false, extendLines: true, showDashedLines: false, showSolidLines: false }
+  const savedSettings = { ...extendedLookback, failureWindow: 0, showUnbroken: false, extendLines: true, showDashedLines: false, showSolidLines: false,
+    confirmationCloses: 1, decisiveClosePercent: 60, rejectionWindow: 2, secondarySwingStrength: 70, keepOuterLevels: true,
+    levelHistory: 'all', groupNearbyZones: false,
+  }
   saveMarketStructurePreferences(savedSettings)
   assert.deepEqual(readMarketStructurePreferences(), savedSettings)
-  dom.localStorage.setItem(currentKey, '{"swingStrength":201,"trendlineLookback":20100,"highColor":"red","lineWidth":0,"atrBufferPercent":101,"confirmationCloses":1,"failureWindow":6}')
+  dom.localStorage.setItem(currentKey, '{"swingStrength":201,"trendlineLookback":20100,"highColor":"red","lineWidth":0,"atrBufferPercent":101,"confirmationCloses":0,"failureWindow":6}')
   assert.deepEqual(readMarketStructurePreferences(), defaults)
 
   let attached
@@ -291,6 +344,14 @@ try {
     [[20, 85], [60, 85], settings.highColor, []],
   ])
   assert.deepEqual(dots, [[40, 85, colors.sweep], [60, 85, colors.confirmed]], 'Events use their own colors, away from the line palette')
+  const replayPrefix = sequence.slice(0, -1)
+  overlay.sync(replayPrefix, withoutBuffer)
+  drawOverlay()
+  assert.deepEqual(dots, [[40, 85, colors.sweep], [50, 85, colors.pending]])
+  overlay.sync(replayPrefix, withoutBuffer, true)
+  drawOverlay()
+  assert.deepEqual(dots, [[40, 85, colors.sweep], [60, 85, colors.confirmed]], 'A completed Replay candle confirms immediately')
+  overlay.sync(sequence, withoutBuffer)
   strokes.length = 0
   overlay.sync(sequence, { ...withoutBuffer, showDashedLines: false })
   drawOverlay()

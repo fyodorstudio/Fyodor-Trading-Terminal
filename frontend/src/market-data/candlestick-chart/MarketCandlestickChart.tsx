@@ -807,8 +807,9 @@ function MarketCandlestickChartComponent({
       return
     }
     marketStructureRef.current ??= createMarketStructureOverlay(chart, series)
-    marketStructureRef.current.sync(marketStructureClosedBars ?? candles, marketStructure, marketStructureClosedBars !== undefined)
-  }, [candles, marketStructure, marketStructureClosedBars])
+    marketStructureRef.current.sync(marketStructureClosedBars ?? candles, marketStructure,
+      marketStructureClosedBars !== undefined || replayEnd != null)
+  }, [candles, marketStructure, marketStructureClosedBars, replayEnd])
 
   const indicatorReplaying = replayEnd != null
   useLayoutEffect(() => {

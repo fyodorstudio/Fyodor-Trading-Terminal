@@ -109,7 +109,7 @@ export function BacktestTradeTable({ run, result, markPrice, formatTime, canJump
         const keyboardRow = canJump && hidden.has('entryFill')
         const cells: Record<Column, ReactNode> = {
           side: side === 'long' ? 'Long' : 'Short',
-          entryReason: entry.reason === 'sweep' ? 'Sweep' : 'Confirmed breakout',
+          entryReason: entry.reason === 'sweep' ? 'Sweep' : entry.reason === 'rejection' ? 'Level rejection' : 'Confirmed breakout',
           entrySignal: formatTime(entry.signalTime),
           entryFill: <button type="button" className="backtest-entry-link" disabled={!canJump} title="Go to entry on chart"
             onClick={event => { event.stopPropagation(); jump() }}>{formatTime(entry.time)}</button>,

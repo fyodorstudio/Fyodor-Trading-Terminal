@@ -1,12 +1,13 @@
 import {
   confirmationCloseOptions, failureWindowOptions, maxAtrBufferPercent, maxZoneTolerancePercent, swingStrengthLimits,
 } from '../market-data/indicators/market-structure/market-structure-preferences'
+import { MarketStructureSignalControls } from '../market-data/indicators/market-structure/MarketStructureSignalControls'
 import { backtestRuleLabels } from './backtest-run'
 import type { BacktestSettings } from './market-structure-backtest'
 import type { useBacktest } from './use-backtest'
 
 type Rule = keyof typeof backtestRuleLabels
-type NumericSetting = Exclude<keyof BacktestSettings, Rule>
+type NumericSetting = Exclude<keyof BacktestSettings, Rule | 'keepOuterLevels'>
 
 export function BacktestStrategyRules({ id, settings, setSettings }: Pick<ReturnType<typeof useBacktest>, 'settings' | 'setSettings'> & { id: string }) {
   function toggle(key: Rule, disabled = false) {
@@ -35,7 +36,9 @@ export function BacktestStrategyRules({ id, settings, setSettings }: Pick<Return
       const value = Number(event.currentTarget.value)
       setSettings(current => ({ ...current, [key]: value }))
     }}>
-      {options.map(count => <option key={count} value={count}>{count || 'Off'}</option>)}
+      {options.map(count => <option key={count} value={count}>
+        {key === 'confirmationCloses' && count === 1 ? '1 decisive close' : count || 'Off'}
+      </option>)}
     </select></label>
   }
 
@@ -49,6 +52,9 @@ export function BacktestStrategyRules({ id, settings, setSettings }: Pick<Return
         <div className="backtest-rule-row">{toggle('enterSweep')}
           <RuleHelp rule="enterSweep">Go long after a wick crosses the bottom of support and closes back above that edge. Short entries mirror this at resistance.</RuleHelp>
         </div>
+        <div className="backtest-rule-row">{toggle('enterRejection', settings.rejectionWindow === 0)}
+          <RuleHelp rule="enterRejection">Enter after a touch reverses away from an active level. Enable a rejection window to use this rule.</RuleHelp>
+        </div>
       </fieldset>
       <fieldset>
         <legend>Exit rules</legend>
@@ -57,7 +63,7 @@ export function BacktestStrategyRules({ id, settings, setSettings }: Pick<Return
         </div>
         <div className="backtest-rule-row">{toggle('exitFailedBreakouts')}
           {numberInput('failedBreakoutLimit', 'Count', { min: 1, disabled: !settings.exitFailedBreakouts })}
-          <RuleHelp rule="exitFailedBreakouts">Count failed attempts in the trade’s direction at the same swing level. Sweeps and reclaims leave the count alone.</RuleHelp>
+          <RuleHelp rule="exitFailedBreakouts">Count failed attempts in the trade’s direction at the same swing level.</RuleHelp>
         </div>
         <div className="backtest-rule-row">{toggle('useAtrStop')}
           {numberInput('stopAtrMultiplier', 'Risk (× ATR)', { min: 0, step: 'any' })}
@@ -80,6 +86,7 @@ export function BacktestStrategyRules({ id, settings, setSettings }: Pick<Return
           {selectInput('confirmationCloses', 'Confirming closes', confirmationCloseOptions)}
           {selectInput('failureWindow', 'Failure window', failureWindowOptions)}
         </div>
+        <MarketStructureSignalControls compact settings={settings} onChange={changes => setSettings(current => ({ ...current, ...changes }))} />
       </fieldset>
     </div>
     <p>Signal orders fill at the next candle’s open. One position at a time. No take-profit.</p>

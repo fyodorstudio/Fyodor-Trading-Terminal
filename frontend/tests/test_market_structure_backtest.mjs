@@ -84,6 +84,17 @@ try {
   assert.equal(run(zoneRows.slice(0, 20), 15, zoneRules).trades.length, 0, 'Closes inside the zone do not open a trade')
   const [zoneBreakout] = run(zoneRows, 15, zoneRules).trades
   assert.deepEqual(zoneBreakout.entry, { signalTime: 22, time: 23, price: 110.8, reason: 'breakout' })
+  const rejectionRows = [...zoneRows.slice(0, 18),
+    [101, 105.85, 98, 104], [104, 105, 98, 100], [100, 104, 95, 99]]
+  const rejectionRules = { ...zoneRules, enterBreakout: false, enterRejection: true, rejectionWindow: 3 }
+  assert.equal(run(rejectionRows.slice(0, -1), 20, rejectionRules).pendingEntry, 20)
+  const [rejection] = run(rejectionRows, 20, rejectionRules).trades
+  assert.equal(rejection.side, 'short')
+  assert.deepEqual(rejection.entry, { signalTime: 20, time: 21, price: 100, reason: 'rejection' })
+  assert.equal(run(rejectionRows, 20, { ...rejectionRules, rejectionWindow: 0 }).trades.length, 0)
+  const decisiveRows = [...zoneRows.slice(0, 18), [101, 117, 98, 116], [116, 118, 115, 117]]
+  const [decisiveTrade] = run(decisiveRows, 15, { ...zoneRules, confirmationCloses: 1, decisiveClosePercent: 50 }).trades
+  assert.deepEqual(decisiveTrade.entry, { signalTime: 19, time: 20, price: 116, reason: 'breakout' })
 
   const upsideBreak = [...rows, [100, 107, 99, 106], [106, 108, 101, 107], [107, 109, 102, 108], [109, 110, 105, 107]]
   const [opposite] = run(upsideBreak).trades
