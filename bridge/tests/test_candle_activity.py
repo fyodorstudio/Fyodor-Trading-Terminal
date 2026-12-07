@@ -4,7 +4,7 @@ from types import SimpleNamespace
 
 import numpy as np
 
-from fyodor_bridge.candle_activity import CandleTickReader, basket_moves, count_moves, read_currency_activity
+from fyodor_bridge.candle_activity import CandleTickReader, basket_moves, count_moves, read_candle_replay, read_currency_activity
 from fyodor_bridge.currency_indices import ANCHOR, CURRENCIES, CurrencyIndexHistory
 from fyodor_bridge.volume_profile import VolumeProfileReader, read_volume_profile
 
@@ -53,6 +53,28 @@ class FakeMt5:
 
 
 class CandleActivityTest(unittest.TestCase):
+    def test_replay_preserves_cumulative_extremes_and_excludes_next_candle(self):
+        self.assertEqual(read_candle_replay(FakeMt5(), "EURUSD", "M1", START),
+                         {"open": 1.10001, "frames": [(1, 1.10002, 1.10001, 1.10001, 3)]})
+
+    def test_replay_uses_last_for_trade_price_charts_and_bounds_the_payload(self):
+        class ExchangeMt5(FakeMt5):
+            COPY_TICKS_TRADE = 2
+
+            def symbol_info(self, symbol):
+                return SimpleNamespace(chart_mode=1)
+
+            def copy_ticks_range(self, symbol, start, end, kind):
+                if kind != self.COPY_TICKS_TRADE:
+                    raise AssertionError("Trade price candles must use trade ticks")
+                return np.array([(START * 1000 + offset, 20, 21, 25 + offset / 1_000_000)
+                                 for offset in range(0, 60_000, 100)], dtype=TICKS + [("last", "f8")])
+
+        replay = read_candle_replay(ExchangeMt5(), "EXCHANGE", "M1", START)
+        self.assertEqual(replay["open"], 25)
+        self.assertEqual(len(replay["frames"]), 32)
+        self.assertEqual(replay["frames"][-1], (59900, 25.0599, 25, 25.0599, 600))
+
     def test_counts_use_previous_quote_and_exclude_next_candle_boundary(self):
         result = CandleTickReader().read(FakeMt5(), "EURUSD", "M1", START, "first", True)
         self.assertEqual(result, dict(up=1, down=1, flat=1, unknown=0, synthetic=False))

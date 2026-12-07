@@ -31,6 +31,10 @@ const tradeHeaders = { 'X-Fyodor-Trade': '1' }
 const pendingKey = 'fyodor.mt5.pending-trade.v1'
 const isFinal = (receipt: Receipt) => ['done', 'partial', 'rejected'].includes(receipt.status)
 
+export function readTradingSnapshot(symbol: string, signal: AbortSignal) {
+  return bridgeRequest<TradeSnapshot>('/trading?symbol=' + encodeURIComponent(symbol), signal, 'GET', { headers: tradeHeaders })
+}
+
 export function useTradingSnapshot(symbol: string, generation: number | undefined) {
   const [state, setState] = useState<{ symbol: string; generation: number; snapshot: TradeSnapshot | null; error: string | null }>()
   const [revision, setRevision] = useState(0)
@@ -42,7 +46,7 @@ export function useTradingSnapshot(symbol: string, generation: number | undefine
     const poll = async () => {
       controller = new AbortController()
       try {
-        const snapshot = await bridgeRequest<TradeSnapshot>('/trading?symbol=' + encodeURIComponent(symbol), controller.signal, 'GET', { headers: tradeHeaders })
+        const snapshot = await readTradingSnapshot(symbol, controller.signal)
         if (!closed) setState({ symbol, generation, snapshot, error: null })
       } catch (error) {
         if (!closed) setState({ symbol, generation, snapshot: null, error: String(error instanceof Error ? error.message : error) })

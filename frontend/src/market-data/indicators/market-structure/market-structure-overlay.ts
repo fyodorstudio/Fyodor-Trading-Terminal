@@ -50,6 +50,7 @@ export function createMarketStructureOverlay(chart: IChartApi, series: ISeriesAp
   tooltip.hidden = true
   container.append(tooltip)
   let bars: OhlcBar[] = []
+  let allBarsClosed = false
   let preferences: MarketStructurePreferences | undefined
   let result = calculateMarketStructure([], defaultMarketStructurePreferences)
   let markers: Marker[] = []
@@ -228,21 +229,22 @@ export function createMarketStructureOverlay(chart: IChartApi, series: ISeriesAp
   series.attachPrimitive(primitive)
 
   return {
-    sync(nextBars: OhlcBar[], next: MarketStructurePreferences) {
-      const unchangedClosedBars = nextBars === bars || (nextBars.length === bars.length &&
+    sync(nextBars: OhlcBar[], next: MarketStructurePreferences, nextAllBarsClosed = false) {
+      const unchangedClosedBars = nextBars === bars || (!nextAllBarsClosed && nextBars.length === bars.length &&
         (changedRecentBarStart(nextBars, bars) ?? -1) >= nextBars.length - 1)
-      if (!unchangedClosedBars || preferences?.swingStrength !== next.swingStrength ||
+      if (!unchangedClosedBars || allBarsClosed !== nextAllBarsClosed || preferences?.swingStrength !== next.swingStrength ||
         preferences.trendlineLookback !== next.trendlineLookback ||
         preferences.confirmationCloses !== next.confirmationCloses || preferences.atrBufferPercent !== next.atrBufferPercent ||
         preferences.failureWindow !== next.failureWindow || preferences.showAutoTrendlines !== next.showAutoTrendlines ||
         preferences.showHistoricalTrendlines !== next.showHistoricalTrendlines ||
         preferences.showMajorTrendlines !== next.showMajorTrendlines || preferences.showMinorTrendlines !== next.showMinorTrendlines) {
-        result = calculateMarketStructure(nextBars, next)
+        result = calculateMarketStructure(nextBars, next, { allBarsClosed: nextAllBarsClosed })
         markers = buildMarkers(result.signals)
       } else if (preferences === next && nextBars === bars) {
         return
       }
       bars = nextBars
+      allBarsClosed = nextAllBarsClosed
       preferences = next
       requestUpdate?.()
     },

@@ -107,6 +107,7 @@ type MarketCandlestickChartProps = {
   onToggleVolumeLayer?: (layer: VolumeLayer) => void
   rsi?: RsiPreferences
   marketStructure?: MarketStructurePreferences
+  marketStructureClosedBars?: OhlcBar[]
   msv2Enabled?: boolean
   msv2AlertsAvailable?: boolean
   pctlSwingStrength?: number
@@ -177,6 +178,7 @@ function MarketCandlestickChartComponent({
   onToggleVolumeLayer,
   rsi,
   marketStructure,
+  marketStructureClosedBars,
   msv2Enabled,
   msv2AlertsAvailable = false,
   pctlSwingStrength,
@@ -688,6 +690,7 @@ function MarketCandlestickChartComponent({
         return
       }
       let replaced = false
+      const changedBarStart = priceDataChanged && !isNewKey ? changedRecentBarStart(bars, prevBars) : null
       const priceData = () => sharedTimeline ? candlesOnSharedTimeline(sharedTimeline, bars, hasDailyCloseHistory) :
         hasDailyCloseHistory ? bars.map(bar => bar.closeOnly ? { time: bar.time } : bar) : bars
       if (isNewKey) {
@@ -703,10 +706,12 @@ function MarketCandlestickChartComponent({
         onDataApplied(bars.length)
       } else if (priceDataChanged && !timelineChanged && prevBars.length && bars[0]?.time === prevBars[0]?.time &&
         (!sharedTimeline || bars.at(-1)?.time === sharedTimeline.at(-1)?.time) &&
-        (bars.length === prevBars.length || bars.length === prevBars.length + 1) &&
-        (changedRecentBarStart(bars, prevBars) ?? -1) >= bars.length - 1) {
-        const last = bars.at(-1)!
-        series.update(hasDailyCloseHistory && last.closeOnly ? { time: last.time } : last)
+        bars[prevBars.length - 1]?.time === prevBars.at(-1)?.time &&
+        changedBarStart !== null && changedBarStart >= prevBars.length - 1) {
+        for (let i = changedBarStart; i < bars.length; i++) {
+          const bar = bars[i]
+          series.update(hasDailyCloseHistory && bar.closeOnly ? { time: bar.time } : bar)
+        }
       } else if (priceDataChanged) {
         replaced = true
         series.setData(priceData())
@@ -755,9 +760,10 @@ function MarketCandlestickChartComponent({
       const newCandle = (replayEnd == null ? !replaySeeked : replayAdvanced) && !replayRefocused && !isNewKey &&
         !pendingWindowRef.current && previousLast && last && last.time > previousLast.time
       const scrollForward = newCandle && scrollOnNewCandle
-      const followingSharedView = newCandle && sharedTimeline && liveFollowingRef.current && previousRange &&
+      const followingView = newCandle && (sharedTimeline || (replayAdvanced && bars.length > prevBars.length + 1)) &&
+        liveFollowingRef.current && previousRange &&
         previousLastSlot !== null && previousRange.from <= previousLastSlot && previousRange.to >= previousLastSlot
-      if ((scrollForward || followingSharedView) && previousRange) {
+      if ((scrollForward || followingView) && previousRange) {
         // A response can include backfill or multiple new candles. Translate by
         // the latest candle's change in logical index so it keeps its screen position.
         const oldIndex = previousLastSlot ?? prevBars.length - 1
@@ -800,8 +806,8 @@ function MarketCandlestickChartComponent({
       return
     }
     marketStructureRef.current ??= createMarketStructureOverlay(chart, series)
-    marketStructureRef.current.sync(candles, marketStructure)
-  }, [candles, marketStructure])
+    marketStructureRef.current.sync(marketStructureClosedBars ?? candles, marketStructure, marketStructureClosedBars !== undefined)
+  }, [candles, marketStructure, marketStructureClosedBars])
 
   const indicatorReplaying = replayEnd != null
   useLayoutEffect(() => {

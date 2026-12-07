@@ -8,15 +8,16 @@ type ReplayPosition = {
   scope: string; time: number; playing: boolean; seekRevision: number; focusRevision: number | null; advanceRevision?: number; anchor?: number
 }
 
-export function useChartReplay(open: boolean, scope: string, source: OhlcBar[], step: number, offset: number) {
+export function useChartReplay(open: boolean, scope: string, source: OhlcBar[], step: number, offset: number, suspended = false) {
   const [position, setPosition] = useState<ReplayPosition | null>(null)
   const [pickerScope, setPickerScope] = useState<string | null>(null)
   const [speed, setSpeed] = useState<ReplaySpeed>(1)
   const [jump, setJump] = useState(1)
   const [observed, setObserved] = useState(Date.now)
   const now = observed / 1000 + offset
-  const cursor = position?.scope === scope ? position : null
-  if (position && !cursor) setPosition(null)
+  const scopedPosition = position?.scope === scope ? position : null
+  const cursor = suspended ? null : scopedPosition
+  if (position && !scopedPosition) setPosition(null)
   const picking = open && pickerScope === scope
   if (pickerScope && !picking) setPickerScope(null)
   const last = source.at(-1)
@@ -30,7 +31,7 @@ export function useChartReplay(open: boolean, scope: string, source: OhlcBar[], 
   const end = cursor && index >= 0 ? source[index].time + step : null
   const bars = useMemo(() => end === null ? source : source.slice(0, index + 1), [end, source, index])
 
-  const watchClock = open || cursor !== null
+  const watchClock = open || suspended || cursor !== null
   useEffect(() => {
     if (!watchClock) return
     const timer = window.setInterval(() => setObserved(Date.now()), 1000)

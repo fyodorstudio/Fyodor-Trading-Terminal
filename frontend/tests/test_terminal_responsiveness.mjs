@@ -211,6 +211,7 @@ const health = () => ({ api_version: '1', bridge: { status: 'running', started_a
   calendar: { status: 'live', instance_id: 'fixture', server_utc_offset_seconds: 10800 }, operations: {} })
 let wildcardFixture = { schema: 1, revision: 0, items: [] }
 let holdProfileRange = false, finishProfileRange, profileLivePeak = 111000
+let replayTickStart, retryReplayTicks = false
 let replayProfileChangeAt = null
 let preloadJob = null
 const preloadCommands = []
@@ -226,6 +227,7 @@ globalThis.fetch = (url, options = {}) => {
     const quote = quotes.find(row => row.symbol === symbol)
     return Promise.resolve({ ok: true, json: async () => ({ login: '123', server: 'Pepperstone-Demo', currency: 'USD', can_trade: true,
       symbol, positions: [], limits: [], quote: quote ? { bid: quote.bid, ask: quote.ask, digits: quote.precision, price_step: 0.00001,
+        tick_profit: 1, tick_loss: 1,
         stop_distance: 0.0001, volume_min: 0.01, volume_max: 10, volume_step: 0.01, buy: true, sell: true, fresh: true, limit_time: 'gtc' } : null }) })
   }
   if (u.startsWith('/api/v1/volume-profile/preload')) {
@@ -245,6 +247,19 @@ globalThis.fetch = (url, options = {}) => {
   }
   if (u.startsWith('/api/v1/candle-ticks?')) return Promise.resolve({ ok: true,
     json: async () => ({ up: 62, down: 38, flat: 7, unknown: 2, synthetic: false }) })
+  if (u.startsWith('/api/v1/candle-replay?')) {
+    const query = new URL(u, 'http://localhost').searchParams
+    assert.equal(query.get('generation'), String(generation))
+    const candle = bars.find(row => row.time === Number(query.get('start')))
+    if (candle.time === replayTickStart) return Promise.resolve({ ok: true,
+      json: async () => ({ open: candle.open, frames: [[900000, candle.open, candle.open, candle.open, 1],
+        [2700000, candle.high, candle.low, candle.close, candle.tick_volume]] }) })
+    if (!retryReplayTicks) {
+      retryReplayTicks = true
+      return Promise.resolve({ ok: false, status: 502, json: async () => ({ detail: { message: 'Tick read interrupted' } }) })
+    }
+    return Promise.resolve({ ok: true, json: async () => ({ frames: [] }) })
+  }
   if (u.startsWith('/api/v1/volume-profile?')) {
     const end = Number(new URL(u, 'http://localhost').searchParams.get('end'))
     const peak = replayProfileChangeAt !== null && end >= replayProfileChangeAt && end < replayProfileChangeAt + 4 * 3600
@@ -1011,7 +1026,109 @@ try {
   await React.act(async () => props(followDock.querySelector('[aria-label="Replay playhead"]')).onChange({ target: { valueAsNumber: replayIndex } }))
   await click(button('Inspector'))
   assert.equal(plotted.at(-1).time, bars[replayIndex].time, 'Inspector retains the replay position')
+  await click(button('Backtest'))
+  const backtestDock = container.querySelector('[aria-label="Backtest"]')
+  const pickBacktestStart = backtestDock.querySelector('[aria-label="Choose backtest start on chart"]')
+  assert.equal(plotted.at(-1).time, liveEnd, 'Backtest can pick from the full chart while Replay is paused')
+  await click(pickBacktestStart)
+  await pickCandle(liveEnd + 3600)
+  assert.equal(pickBacktestStart.getAttribute('aria-pressed'), 'true')
+  await pickCandle(bars[replayIndex].time)
+  assert.equal(pickBacktestStart.getAttribute('aria-pressed'), 'false')
+  assert.equal(plotted.at(-1).time, liveEnd, 'Choosing a backtest start leaves the chart on full history')
+  await React.act(async () => backtestDock.querySelector('form').dispatchEvent(new dom.Event('submit', { bubbles: true, cancelable: true })))
+  const bufferInput = backtestDock.querySelector('input[max="100"]')
+  const inputFor = name => [...backtestDock.querySelectorAll('label')].find(node => node.textContent.trim() === name).querySelector('input')
+  await React.act(async () => {
+    props(bufferInput).onChange({ target: { valueAsNumber: 20 } })
+    props(inputFor('Lots')).onChange({ target: { valueAsNumber: 0.03 } })
+  })
+  await React.act(async () => props(inputFor('Stop (× ATR)')).onChange({ target: { valueAsNumber: 2.5 } }))
+  await React.act(async () => backtestDock.querySelector('form').dispatchEvent(new dom.Event('submit', { bubbles: true, cancelable: true })))
+  const savedRuns = Object.keys(localStorage).filter(key => key.startsWith('fyodor.backtest.ms.v1.'))
+    .map(key => JSON.parse(localStorage.getItem(key)))
+  assert.deepEqual(savedRuns.map(run => run.settings.atrBufferPercent), [10, 20])
+  assert.equal(savedRuns[0].start, bars[replayIndex].time)
+  assert.deepEqual(savedRuns.map(run => run.lots), [0.01, 0.03])
+  assert.deepEqual(savedRuns[1].usd, { step: 0.00001, profit: 1, loss: 1 })
+  assert.equal(savedRuns[1].settings.stopAtrMultiplier, 2.5)
+  assert.equal(savedRuns[1].end, savedRuns[0].end, 'Parameter changes keep the same backtest range')
+  // Happy DOM uses raw floating-point remainder for step validity.
+  await React.act(async () => props(inputFor('Lots')).onChange({ target: { valueAsNumber: 0.02 } }))
+  await click(button('True Replay'))
+  assert.equal(button('True Replay').getAttribute('aria-pressed'), 'true')
+  replayTickStart = bars.at(-3).time
+  await click(pickBacktestStart)
+  await pickCandle(replayTickStart)
+  let prePlayback = new Set(timers.keys())
+  const playFrame = async ms => {
+    const frame = [...timers].find(([id, timer]) => !prePlayback.has(id) && timer.ms === ms)
+    assert.ok(frame, `Expected a backtest frame after ${ms} ms`)
+    timers.delete(frame[0])
+    prePlayback = new Set(timers.keys())
+    await React.act(async () => frame[1].fn())
+    return frame[0]
+  }
+  await click(button('Start replay'))
+  assert.ok(plotted.at(-1).time < replayTickStart, 'Replay hides the picked candle and everything after it until a tick arrives')
+  await playFrame(500)
+  assert.equal(plotted.at(-1).time, replayTickStart)
+  assert.equal(plotted.at(-1).high, bars.at(-3).open, 'The first frame reveals only observed prices')
+  const nextFrame = [...timers].find(([id, timer]) => !prePlayback.has(id) && timer.ms === 1000)
+  assert.ok(nextFrame)
+  await click(button('Pause'))
+  assert.ok(!timers.has(nextFrame[0]), 'Pausing cancels the current candle timer')
+  const speedControl = [...backtestDock.querySelectorAll('label')].find(node => node.textContent.startsWith('Candle speed')).querySelector('select')
+  const changeBacktestSpeed = value => React.act(async () => {
+    speedControl.value = value
+    speedControl.dispatchEvent(new dom.Event('change', { bubbles: true }))
+  })
+  await changeBacktestSpeed('5')
+  await click(button('Play'))
+  await playFrame(2500)
+  assert.equal(plotted.at(-1).high, bars.at(-3).high)
+  await playFrame(1250)
+  assert.match(backtestDock.textContent, /Tick read interrupted/)
+  await click(button('Retry ticks'))
+  assert.match(backtestDock.textContent, /This candle appears at close/)
+  assert.equal(plotted.at(-1).time, replayTickStart, 'Missing ticks do not reveal the next candle early')
+  await playFrame(5000)
+  assert.match(backtestDock.textContent, /Replay complete.*1 candle shown at close/)
+  assert.equal(plotted.at(-1).time, bars.at(-2).time)
+  assert.equal(Object.keys(localStorage).filter(key => key.startsWith('fyodor.backtest.ms.v1.')).length, 3,
+    'A completed replay saves one run')
+
+  await click(pickBacktestStart)
+  const acceleratedStart = bars.length - 30
+  await pickCandle(bars[acceleratedStart].time)
+  const candleTickRequests = () => requests.filter(url => url.startsWith('/api/v1/candle-replay?')).length
+  const beforeFastForward = candleTickRequests()
+  await changeBacktestSpeed('fast-120')
+  prePlayback = new Set(timers.keys())
+  await click(button('Start replay'))
+  const fastStartRange = { ...logicalRange }
+  await playFrame(100)
+  assert.equal(plotted.at(-1).time, bars[acceleratedStart + 11].time, 'Fast-forward draws 12 completed candles per update at 120/s')
+  assert.deepEqual(logicalRange, { from: fastStartRange.from + 12, to: fastStartRange.to + 12 },
+    'The viewport follows a fast-forward batch when following the previous candle')
+  assert.equal(candleTickRequests(), beforeFastForward, 'Fast-forward does not ask MT5 for candle ticks')
+
+  replayTickStart = bars[acceleratedStart + 12].time
+  assert.ok([...speedControl.options].some(option => option.textContent === '0.10 s / candle'))
+  await changeBacktestSpeed('0.1')
+  await playFrame(25)
+  assert.equal(plotted.at(-1).time, replayTickStart, 'Switching to ticks continues at the same playhead')
+  assert.equal(plotted.at(-1).high, bars[acceleratedStart + 12].open)
+  await changeBacktestSpeed('fast-120')
+  await playFrame(100)
+  await playFrame(100)
+  assert.equal(plotted.at(-1).time, bars.at(-2).time)
+  assert.match(backtestDock.textContent, /Replay complete/)
+  assert.equal(candleTickRequests(), beforeFastForward + 1, 'Only the candle viewed in tick mode needs an MT5 request')
+  await click(button('Instant'))
+  assert.equal(plotted.at(-1).time, liveEnd, 'Instant mode restores the full chart')
   await click(button('Replay'))
+  assert.equal(plotted.at(-1).time, bars[replayIndex].time, 'Returning to Replay restores its previous playhead')
   await click(button('Return to live'))
   assert.equal(plotted.at(-1).time, liveEnd, 'Return to live restores the newest candle')
   const liveKeyboardRange = { ...logicalRange }
@@ -1578,7 +1695,7 @@ try {
     scale.setVisibleLogicalRange(beforeNumbersLogical)
   })
   assert.deepEqual([...container.querySelectorAll('[aria-label="App features"] button')].map(node => node.textContent.trim().replace(/\s+\d+$/, '')),
-    ['Profile', 'Alert', 'Wildcards', 'Ledger', 'Heatmap', 'Inspector', 'Entry Trade', 'Activity', 'Replay', '⚙ Settings'])
+    ['Profile', 'Alert', 'Wildcards', 'Ledger', 'Heatmap', 'Inspector', 'Entry Trade', 'Activity', 'Replay', 'Backtest', '⚙ Settings'])
   await click(button('Settings'))
   const sessionSetting = title => [...container.querySelectorAll('.chart-settings-popover label')]
     .find(label => label.querySelector('strong')?.textContent === title)?.querySelector('input')

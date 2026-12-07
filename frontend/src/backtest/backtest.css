@@ -1,0 +1,33 @@
+.backtest-dock {
+  box-sizing: border-box;
+  height: 100%;
+  overflow: auto;
+  padding: 10px 16px;
+  color: var(--text-strong);
+  font-size: 12px;
+}
+
+.backtest-controls { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; }
+.backtest-controls label { display: inline-flex; align-items: center; gap: 5px; max-width: 100%; }
+.backtest-controls input { width: 5em; }
+.backtest-controls select { min-width: 0; }
+.backtest-modes { display: inline-flex; gap: 4px; }
+.backtest-modes [aria-pressed="true"] { color: var(--accent); border-color: var(--accent); }
+.backtest-playback { margin-top: 8px; color: var(--text-muted); }
+.backtest-results { margin-top: 10px; border-top: 1px solid var(--border-strong); padding-top: 8px; }
+.backtest-results table { margin-top: 8px; width: 100%; border-collapse: collapse; font-variant-numeric: tabular-nums; }
+.backtest-results :is(th, td) { padding: 5px 8px; text-align: left; white-space: nowrap; border-bottom: 1px solid var(--border-strong); }
+.backtest-results th { color: var(--text-muted); }
+.backtest-run-settings { margin-top: 8px; color: var(--text-muted); }
+.backtest-profit[data-sign="1"] { color: var(--positive); }
+.backtest-profit[data-sign="-1"] { color: var(--negative); }
+.backtest-profit small { color: var(--text-muted); }
+
+.backtest-chart-layer { position: absolute; inset: 0 auto auto 0; z-index: 4; pointer-events: none; overflow: hidden; }
+.backtest-entry-dot { cursor: pointer; pointer-events: all; stroke: var(--surface-panel); stroke-width: 1.5; }
+.backtest-entry-dot[data-side="long"] { fill: var(--positive); }
+.backtest-entry-dot[data-side="short"] { fill: var(--negative); }
+.backtest-entry-dot[aria-pressed="true"] { stroke: var(--text-strong); }
+.backtest-risk { fill: var(--negative); fill-opacity: 0.2; }
+.backtest-stop { stroke: var(--negative); stroke-width: 2; }
+.backtest-stop-label { fill: var(--negative); font-size: 11px; }

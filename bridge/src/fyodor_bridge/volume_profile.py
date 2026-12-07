@@ -5,12 +5,11 @@ from itertools import groupby
 
 import numpy as np
 
-from .candle_activity import (account_identity, basket_moves, candle_time, previous_minute_ticks,
+from .candle_activity import (CHART_MODE_LAST, account_identity, basket_moves, candle_time, previous_minute_ticks,
                               quote_prices, quote_series, read_ticks)
 from .currency_indices import INDEX_DIGITS, MEMBERS, SERVER, index_price
 
 MAX_PROFILE_PAGE_SECONDS = 86_400
-CHART_MODE_LAST = 1
 
 
 def profile_instrument(mt5, symbol):

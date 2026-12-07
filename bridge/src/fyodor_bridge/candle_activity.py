@@ -11,6 +11,8 @@ from .market_data import TIMEFRAME_NAMES
 
 MAX_TICK_HISTORY_CANDLES = 32
 MAX_TICK_HISTORY_SECONDS = 4 * 3600
+CHART_MODE_LAST = 1
+REPLAY_FRAMES = 32
 
 
 def candle_time(seconds):
@@ -105,6 +107,38 @@ def account_identity(mt5):
     if account is None:
         raise RuntimeError("MT5 account is unavailable")
     return account.server, account.login
+
+
+def read_candle_replay(mt5, symbol, timeframe, start):
+    account = account_identity(mt5)
+    info = mt5.symbol_info(symbol)
+    if info is None or not mt5.symbol_select(symbol, True):
+        raise RuntimeError(f"Unable to select {symbol} for candle replay")
+    duration = STEPS[timeframe]
+    use_last = getattr(info, "chart_mode", 0) == CHART_MODE_LAST
+    try:
+        ticks = read_ticks(mt5, symbol, start, start + duration, mt5.COPY_TICKS_TRADE if use_last else None)
+    except RuntimeError:
+        if mt5.last_error()[0] != -4:
+            raise
+        ticks = None
+    if account_identity(mt5) != account:
+        raise RuntimeError("MT5 account changed during the candle replay read")
+    if ticks is None or not len(ticks):
+        return {"frames": []}
+
+    prices = ticks["last" if use_last else "bid"]
+    valid = np.isfinite(prices) & (prices > 0)
+    prices, offsets = prices[valid], ticks["time_msc"][valid] - start * 1000
+    if not len(prices):
+        return {"frames": []}
+    # Retain each interval's last quote and cumulative extremes while bounding
+    # the response size even for a high-volume daily candle.
+    intervals = offsets * REPLAY_FRAMES // (duration * 1000)
+    ends = np.r_[np.flatnonzero(np.diff(intervals)), len(prices) - 1]
+    highs, lows = np.maximum.accumulate(prices), np.minimum.accumulate(prices)
+    return {"frames": list(zip(offsets[ends].tolist(), highs[ends].tolist(), lows[ends].tolist(),
+                               prices[ends].tolist(), (ends + 1).tolist())), "open": float(prices[0])}
 
 
 @dataclass

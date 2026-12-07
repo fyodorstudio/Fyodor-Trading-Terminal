@@ -278,6 +278,26 @@ CandleTimeframe = Literal["M1", "M5", "M15", "M30", "H1", "H4", "D1"]
 CandleStart = Annotated[int, Query(ge=1, le=253402214399)]
 
 
+@app.get("/api/v1/candle-replay")
+def get_candle_replay(
+    symbol: Annotated[str, Query(min_length=1, max_length=64)],
+    timeframe: CandleTimeframe,
+    start: CandleStart,
+    generation: Annotated[int, Query(ge=0)],
+) -> dict[str, object]:
+    if mt5_worker.snapshot()["generation"] != generation:
+        raise bridge_error(Mt5UnavailableError("MT5 session changed before the candle read"))
+    try:
+        result = mt5_worker.submit("candle-replay", "candle-replay",
+                                   dict(symbol=symbol, timeframe=timeframe, start=start),
+                                   priority=8, supersede=False)
+        if mt5_worker.snapshot()["generation"] != generation:
+            raise Mt5UnavailableError("MT5 session changed during the candle read")
+        return result
+    except Exception as error:
+        raise bridge_error(error) from error
+
+
 @app.get("/api/v1/candle-ticks")
 async def get_candle_ticks(
     request: Request,

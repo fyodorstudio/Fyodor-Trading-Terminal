@@ -49,6 +49,7 @@ export function calculateMarketStructure(
     swingStrength: strength, trendlineLookback, confirmationCloses, atrBufferPercent, failureWindow,
     showAutoTrendlines, showHistoricalTrendlines, showMajorTrendlines, showMinorTrendlines,
   }: MarketStructurePreferences,
+  { allBarsClosed = false } = {},
 ) {
   const broken: StructureSegment[] = []
   const replacedTestedLevels: StructureSegment[] = []
@@ -79,8 +80,9 @@ export function calculateMarketStructure(
     setSwing(slot, swing)
   }
 
-  // The feed can revise the last candle until its successor arrives.
-  for (let i = strength * 2; i < bars.length - 1; i++) {
+  // The live feed can revise the last candle until its successor arrives.
+  const closedCount = allBarsClosed ? bars.length : bars.length - 1
+  for (let i = strength * 2; i < closedCount; i++) {
     const bar = bars[i]
     for (let j = recentBreakouts.length - 1; j >= 0; j--) {
       const { level, expires } = recentBreakouts[j]
