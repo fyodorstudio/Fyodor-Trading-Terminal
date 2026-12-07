@@ -9,42 +9,46 @@ import {
 import './market-structure.css'
 
 type Signal = ReturnType<typeof calculateMarketStructure>['signals'][number]
-type Marker = { signal: Signal; events: Signal[] }
+type Marker = { signal: Signal; events: Signal[]; eventIndex: number }
 type Point = { x: number; y: number }
-type Hit = Point & { marker: Marker }
+type Hit = Point & { marker: Marker; levelY: number }
 type Segment = ReturnType<typeof marketStructureSegments>[number]
 type BandHit = { level: Segment['level']; bounds: NonNullable<Segment['band']>; left: number; right: number; top: number; bottom: number }
 const noEvents: Signal[] = []
+const markerRadius = 3.5
+const markerSpacing = 8
+const markerOffsets = [0, -8, 8, -16, 16, -24, 24, -32, 32]
 
 const markerKind = (signal: Signal) => signal.kind === 'invalidated' ? 'failed' : signal.kind
 
 function buildMarkers(signals: Signal[]) {
-  const levels = new Map<string, { events: Signal[]; firstSweep?: Signal; lastRejection?: Signal; lastCrossing?: Signal }>()
-  for (const signal of signals) {
+  const levels = new Map<string, Signal[]>()
+  return signals.map(signal => {
     const key = swingKey(signal)
-    const level = levels.get(key) ?? { events: [] }
-    level.events.push(signal)
-    if (signal.kind === 'sweep') level.firstSweep ??= signal
-    if (signal.kind === 'rejection') level.lastRejection = signal
-    else level.lastCrossing = signal
-    levels.set(key, level)
-  }
+    const events = levels.get(key) ?? []
+    const eventIndex = events.length
+    events.push(signal)
+    levels.set(key, events)
+    return { signal, events, eventIndex }
+  })
+}
 
-  const outcomes: Marker[] = []
-  const sweeps: Marker[] = []
-  for (const { events, firstSweep, lastRejection, lastCrossing: latest } of levels.values()) {
-    if (lastRejection) sweeps.push({ signal: lastRejection, events })
-    if (latest?.kind === 'pending' || latest?.kind === 'confirmed' || latest?.kind === 'invalidated') {
-      outcomes.push({ signal: latest, events })
+function displayMarkerY(x: number, levelY: number, height: number, hits: Hit[], firstNearby: number) {
+  const spacingSquared = markerSpacing ** 2
+  for (const offset of markerOffsets) {
+    const y = levelY + offset
+    if (y < 0 || y > height) continue
+    let overlaps = false
+    for (let i = firstNearby; i < hits.length; i++) {
+      const hit = hits[i]
+      if ((hit.x - x) ** 2 + (hit.y - y) ** 2 < spacingSquared) {
+        overlaps = true
+        break
+      }
     }
-    if (firstSweep) {
-      sweeps.push({ signal: firstSweep, events })
-    } else if (latest?.kind === 'failed' || latest?.kind === 'reclaim') {
-      sweeps.push({ signal: latest, events })
-    }
+    if (!overlaps) return y
   }
-  const newestFirst = (a: Marker, b: Marker) => b.signal.time - a.signal.time
-  return [...outcomes.sort(newestFirst), ...sweeps.sort(newestFirst)]
+  return levelY
 }
 
 export function createMarketStructureOverlay(chart: IChartApi, series: ISeriesApi<'Candlestick', Time>) {
@@ -131,19 +135,25 @@ export function createMarketStructureOverlay(chart: IChartApi, series: ISeriesAp
         tooltip.append(dates)
       }
       const list = tooltip.ownerDocument.createElement('ul')
-      const visibleEvents = events.slice(-10)
+      const selectedIndex = hit?.marker.eventIndex ?? 0
+      const firstEvent = Math.max(0, Math.min(events.length - 10, selectedIndex - 4))
+      const visibleEvents = events.slice(firstEvent, firstEvent + 10)
+      const eventCountRow = (count: number, when: 'earlier' | 'later') => {
+        const row = tooltip.ownerDocument.createElement('li')
+        row.textContent = `${count} ${when} ${count === 1 ? 'event' : 'events'}`
+        return row
+      }
+      if (firstEvent > 0) list.append(eventCountRow(firstEvent, 'earlier'))
       for (const event of visibleEvents) {
         const row = tooltip.ownerDocument.createElement('li')
         const bounds = event.zone && (event.zone.lower !== selected.zone?.lower || event.zone.upper !== selected.zone?.upper)
           ? ` · ${zoneLabel(event.zone)}` : ''
         row.textContent = `${formatter?.(event.time) ?? String(event.time)} · ${marketStructureMarkerLabels[markerKind(event)]}${bounds}`
+        if (event === level) row.setAttribute('aria-current', 'true')
         list.append(row)
       }
-      if (events.length > visibleEvents.length) {
-        const row = tooltip.ownerDocument.createElement('li')
-        row.textContent = `${events.length - visibleEvents.length} earlier events`
-        list.prepend(row)
-      }
+      const laterEvents = events.length - firstEvent - visibleEvents.length
+      if (laterEvents > 0) list.append(eventCountRow(laterEvents, 'later'))
       if (events.length) tooltip.append(list)
     }
     tooltip.hidden = false
@@ -255,21 +265,44 @@ export function createMarketStructureOverlay(chart: IChartApi, series: ISeriesAp
           result.trendlines.forEach(drawTrendline)
         }
         if (showMarkers) {
-          // Paint newer outcomes above older sweep markers when they overlap.
-          for (let i = markers.length - 1; i >= 0; i--) {
+          let first = 0, limit = markers.length
+          while (first < limit) {
+            const middle = Math.floor((first + limit) / 2)
+            if (markers[middle].signal.time < from) first = middle + 1
+            else limit = middle
+          }
+          let firstNearby = 0
+          for (let i = first; i < markers.length; i++) {
             const marker = markers[i]
             const { signal } = marker
+            if (signal.time > to) break
             if (levelHistory === 'active' && !activeKeys.has(swingKey(signal))) continue
-            if (signal.time < from || signal.time > to) continue
             const x = scale.timeToCoordinate(signal.time)
-            const y = series.priceToCoordinate(signal.price)
-            if (x === null || y === null || x < 0 || x > mediaSize.width || y < 0 || y > mediaSize.height) continue
+            const levelY = series.priceToCoordinate(signal.price)
+            if (x === null || levelY === null || x < 0 || x > mediaSize.width || levelY < 0 || levelY > mediaSize.height) continue
 
-            context.fillStyle = markerColors[markerKind(signal)]
+            while (firstNearby < hits.length && x - hits[firstNearby].x >= markerSpacing) firstNearby++
+            const y = displayMarkerY(x, levelY, mediaSize.height, hits, firstNearby)
+            hits.push({ x, y, levelY, marker })
+          }
+
+          context.setLineDash([])
+          context.lineWidth = 1
+          context.globalAlpha = 0.5
+          for (const { x, y, levelY, marker } of hits) {
+            if (y === levelY) continue
+            context.strokeStyle = markerColors[markerKind(marker.signal)]
             context.beginPath()
-            context.arc(x, y, 3.5, 0, Math.PI * 2)
+            context.moveTo(x, levelY)
+            context.lineTo(x, y)
+            context.stroke()
+          }
+          context.globalAlpha = 1
+          for (const { x, y, marker } of hits) {
+            context.fillStyle = markerColors[markerKind(marker.signal)]
+            context.beginPath()
+            context.arc(x, y, markerRadius, 0, Math.PI * 2)
             context.fill()
-            hits.push({ x, y, marker })
           }
         }
         context.restore()

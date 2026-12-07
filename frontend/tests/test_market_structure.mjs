@@ -303,7 +303,8 @@ try {
   let hover
   const container = dom.document.createElement('div')
   let visibleRange = { from: 3, to: 8 }
-  const scale = { getVisibleRange: () => visibleRange, timeToCoordinate: time => time * 10 }
+  let candleSpacing = 10
+  const scale = { getVisibleRange: () => visibleRange, timeToCoordinate: time => time * candleSpacing }
   const chart = {
     timeScale: () => scale,
     chartElement: () => container,
@@ -357,20 +358,21 @@ try {
     [[50, 83], [70, 83], settings.highColor, [4, 3]],
     [[20, 85], [60, 85], settings.highColor, []],
   ])
-  assert.deepEqual(dots, [[40, 85, colors.sweep], [60, 85, colors.confirmed]], 'Events use their own colors, away from the line palette')
+  const breakoutDots = [[40, 85, colors.sweep], [50, 85, colors.pending], [60, 85, colors.confirmed]]
+  assert.deepEqual(dots, breakoutDots, 'Each event retains its own marker, candle, and color')
   const replayPrefix = sequence.slice(0, -1)
   overlay.sync(replayPrefix, withoutBuffer)
   drawOverlay()
   assert.deepEqual(dots, [[40, 85, colors.sweep], [50, 85, colors.pending]])
   overlay.sync(replayPrefix, withoutBuffer, true)
   drawOverlay()
-  assert.deepEqual(dots, [[40, 85, colors.sweep], [60, 85, colors.confirmed]], 'A completed Replay candle confirms immediately')
+  assert.deepEqual(dots, breakoutDots, 'A completed Replay candle confirms immediately and keeps earlier events')
   overlay.sync(sequence, withoutBuffer)
   strokes.length = 0
   overlay.sync(sequence, { ...withoutBuffer, showDashedLines: false })
   drawOverlay()
   assert.deepEqual(strokes, [[[20, 85], [60, 85], settings.highColor, []]], 'Hiding dashed lines keeps confirmed lines')
-  assert.deepEqual(dots, [[40, 85, colors.sweep], [60, 85, colors.confirmed]], 'Line visibility is independent of markers')
+  assert.deepEqual(dots, breakoutDots, 'Line visibility is independent of markers')
   strokes.length = 0
   overlay.sync(sequence, { ...withoutBuffer, showSolidLines: false })
   drawOverlay()
@@ -379,12 +381,13 @@ try {
   overlay.sync(sequence, { ...withoutBuffer, extendLines: true, markerColors: { ...colors, sweep: '#123456' } })
   drawOverlay()
   assert.deepEqual(strokes.at(-1), [[20, 85], [70, 85], settings.highColor, []], 'Extend keeps the breakout line solid through the latest candle')
-  assert.deepEqual(dots, [[40, 85, '#123456'], [60, 85, colors.confirmed]])
+  assert.deepEqual(dots, [[40, 85, '#123456'], ...breakoutDots.slice(1)])
   overlay.sync(rapidFailure, withoutBuffer)
   drawOverlay()
-  assert.deepEqual(dots, [[40, 85, colors.sweep], [70, 85, colors.failed]], 'Quick failure replaces the confirmed marker')
+  assert.deepEqual(dots, [...breakoutDots, [70, 85, colors.failed]], 'Quick failure gets its own marker on the failure candle')
   const tooltip = container.querySelector('[role="tooltip"]')
   hover({ paneIndex: 0, point: { x: 70, y: 85 } })
+  assert.equal(tooltip.querySelector('[aria-current="true"]').textContent, 'Candle 7 · Failed breakout')
   assert.deepEqual([...tooltip.querySelectorAll('li')].slice(-2).map(row => row.textContent), [
     'Candle 6 · Breakout confirmed', 'Candle 7 · Failed breakout',
   ])
@@ -404,7 +407,8 @@ try {
   overlay.sync(sweptAndReplaced, hideUntouched)
   drawOverlay()
   assert.deepEqual(strokes, [[[20, 85], [60, 85], settings.highColor, [4, 3]]], 'A retired swept line ends at replacement')
-  assert.deepEqual(dots, [[40, 85, colors.sweep]], 'Repeated sweeps share one marker')
+  assert.deepEqual(dots, [[40, 85, colors.sweep], [50, 85, colors.sweep], [60, 85, colors.sweep]],
+    'Repeated sweeps have one marker per event candle')
   strokes.length = 0
   overlay.sync(sweptAndReplaced, { ...hideUntouched, extendLines: true })
   drawOverlay()
@@ -414,7 +418,7 @@ try {
   overlay.sync(repeated.slice(0, -1), hideUntouched)
   drawOverlay()
   assert.deepEqual(strokes, [[[20, 85], [70, 85], settings.highColor, [4, 3]]], 'A pending level is visible even with unbroken levels hidden')
-  assert.deepEqual(dots, [[40, 85, colors.sweep], [60, 85, colors.pending]])
+  assert.deepEqual(dots, [[40, 85, colors.sweep], [50, 85, colors.sweep], [60, 85, colors.pending]])
   hover({ paneIndex: 0, point: { x: 40, y: 85 } })
   assert.equal(tooltip.hidden, false)
   assert.match(tooltip.textContent, /2 sweeps/)
@@ -425,14 +429,14 @@ try {
   assert.equal(tooltip.hidden, true)
   overlay.sync(failed, withoutBuffer)
   drawOverlay()
-  assert.deepEqual(dots, [[40, 85, colors.sweep]], 'A sweep marker includes subsequent failed attempts in its history')
+  assert.deepEqual(dots, [[40, 85, colors.sweep], [50, 85, colors.pending], [60, 85, colors.failed]])
   hover({ paneIndex: 0, point: { x: 40, y: 85 } })
   assert.match(tooltip.textContent, /Candle 6 · Failed breakout/)
   strokes.length = 0
   const failedWithoutSweep = fixture([[10, 5, 7], [15, 6, 10], [12, 7, 10], [16, 8, 15.5], [12, 9, 14], [11, 10, 10]])
   overlay.sync(failedWithoutSweep, hideUntouched)
   drawOverlay()
-  assert.deepEqual(dots, [[50, 85, colors.failed]])
+  assert.deepEqual(dots, [[40, 85, colors.pending], [50, 85, colors.failed]])
   assert.deepEqual(strokes, [[[20, 85], [50, 85], settings.highColor, [4, 3]]], 'A failed attempt keeps its level line even without a sweep')
   hover({ paneIndex: 0, point: { x: 50, y: 85 } })
   assert.equal(tooltip.hidden, false)
@@ -502,6 +506,40 @@ try {
   assert.deepEqual(outlines.filter(outline => outline[4] === settings.highColor), [[150, 39, 60, 5, settings.highColor, [4, 3]]])
   assert.deepEqual(dots.filter(dot => dot[2] === colors.sweep && dot[1] === 40), [[190, 40, colors.sweep]],
     'Grouping does not move the sweep marker')
+  overlay.sync(marginal, settings)
+  drawOverlay()
+  assert.ok(dots.some(([x, y, color]) => x === 180 && y === 138 && color === colors.reclaim), 'Reclaim appears on its own candle')
+  overlay.sync(fixture(rejectionRows), rejectionSettings, true)
+  drawOverlay()
+  assert.ok(dots.some(([x, y, color]) => x === 200 && y === 40 && color === colors.rejection), 'Rejection appears on its confirmation candle')
+
+  priceOrigin = 100
+  visibleRange = { from: 4, to: 16 }
+  const longHistory = fixture([[10, 5, 7], [15, 6, 10], [12, 7, 10],
+    ...Array.from({ length: 13 }, (_, index) => [16, 8, index % 2 === 0 ? 15.5 : 14])])
+  overlay.sync(longHistory, withoutBuffer, true)
+  drawOverlay()
+  assert.deepEqual(dots, Array.from({ length: 13 }, (_, index) => [
+    (index + 4) * 10, 85, index % 2 === 0 ? colors.pending : colors.failed,
+  ]), 'Every event stays visible even when the tooltip history needs truncation')
+  hover({ paneIndex: 0, point: { x: 40, y: 85 } })
+  assert.equal(tooltip.querySelector('[aria-current="true"]').textContent, 'Candle 4 · Pending')
+  assert.match(tooltip.textContent, /3 later events/)
+  hover({ paneIndex: 0, point: { x: 160, y: 85 } })
+  assert.equal(tooltip.querySelector('[aria-current="true"]').textContent, 'Candle 16 · Pending')
+  assert.match(tooltip.textContent, /3 earlier events/)
+
+  candleSpacing = 4
+  strokes.length = 0
+  drawOverlay()
+  assert.deepEqual(dots.map(dot => dot[0]), Array.from({ length: 13 }, (_, index) => (index + 4) * 4),
+    'Crowded dots keep their exact candle coordinates')
+  assert.deepEqual(dots[1], [20, 77, colors.failed])
+  assert.ok(strokes.some(([start, end]) => start[0] === 20 && start[1] === 85 && end[0] === 20 && end[1] === 77),
+    'A vertically offset marker remains connected to its level')
+  hover({ paneIndex: 0, point: { x: 20, y: 77 } })
+  assert.equal(tooltip.querySelector('[aria-current="true"]').textContent, 'Candle 5 · Failed breakout')
+
   overlay.destroy()
   assert.equal(attached, undefined)
   assert.equal(hover, undefined)
