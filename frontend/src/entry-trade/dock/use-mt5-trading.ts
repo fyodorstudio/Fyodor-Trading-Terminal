@@ -2,17 +2,23 @@ import { useEffect, useRef, useState } from 'react'
 import { BridgeRequestError, bridgeRequest } from '../../system-connectivity/bridge-status/bridge-client'
 
 type Account = { login: string; server: string }
-export type Position = {
-  ticket: string; identifier: string; symbol: string; time: number; side: 'buy' | 'sell'
-  volume: number; entry: number; current: number; sl: number; tp: number; profit: number; comment: string; digits: number; price_step: number | null
+export type PriceFormat = { digits: number; price_step: number | null; tick_profit?: number | null; tick_loss?: number | null }
+export type LimitRow = {
+  ticket: string; symbol: string; time: number; side: 'buy' | 'sell'
+  volume: number; entry: number; current: number; sl: number; tp: number; comment: string; digits: number
+}
+export type Position = LimitRow & PriceFormat & {
+  identifier: string; profit: number
 }
 export type TradeSnapshot = Account & {
-  currency: string; netting: boolean; can_trade: boolean; symbol: string
-  quote: { bid: number; ask: number; digits: number; price_step: number; fresh: boolean; volume_min: number; volume_max: number; volume_step: number; buy: boolean; sell: boolean } | null
+  currency: string; netting: boolean; can_trade: boolean; trade_block?: string | null; symbol: string
+  quote: PriceFormat & { bid: number; ask: number; price_step: number; fresh: boolean; volume_min: number; volume_max: number; volume_step: number;
+    buy: boolean; sell: boolean; limit_time?: 'gtc' | 'day' | null; stop_distance?: number } | null
   positions: Position[]
+  limits?: LimitRow[] | null
 }
 type TradeRequest = Account & { request_id: string; symbol: string; sl: number; tp: number }
-export type MarketOrder = TradeRequest & { side: 'buy' | 'sell'; volume: number; comment: string }
+export type EntryOrder = TradeRequest & { side: 'buy' | 'sell'; volume: number; comment: string; limit_price?: number }
 export type PositionStops = TradeRequest & { ticket: string; identifier: string; previous_sl: number; previous_tp: number }
 type Receipt = {
   status: 'pending' | 'unknown' | 'placed' | 'done' | 'partial' | 'rejected'
@@ -86,7 +92,7 @@ export function useTradeSubmission(refresh: () => void) {
     if (mounted.current) refresh()
   }
 
-  async function submit(request: MarketOrder | PositionStops) {
+  async function submit(request: EntryOrder | PositionStops) {
     if (active.current) return
     const existing = readPending()
     if (existing) {

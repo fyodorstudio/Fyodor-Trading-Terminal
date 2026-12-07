@@ -33,6 +33,15 @@ export type PlannedTradeState = {
   showOnChart: boolean
 }
 
+export type LimitChartDraft = {
+  symbol: string
+  plan: PlannedTradeState
+  priceStep: number
+  precision: number
+  draggable: boolean
+  onPriceChange: (field: TradePriceField, price: number) => void
+}
+
 export function getPipMultiplier(symbol: string, precision: number): number {
   if (symbol.toUpperCase().includes('XAU')) return 10
   if (symbol.toUpperCase().includes('BTC')) return 1

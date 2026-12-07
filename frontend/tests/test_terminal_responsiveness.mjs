@@ -74,7 +74,8 @@ const scale = {
     for (const notify of rangeListeners) notify(next)
   }, setVisibleRange: next => { range = next }, fitContent: () => {},
 }
-const series = { applyOptions: () => {},
+let candlePriceLineColor
+const series = { applyOptions: options => { if (options.priceLineColor) candlePriceLineColor = options.priceLineColor },
   setData: bars => { count('setData'); plotted = [...bars] },
   update: bar => { count('update'); if (plotted.at(-1)?.time === bar.time) plotted[plotted.length - 1] = bar; else plotted.push(bar) },
   priceToCoordinate: price => price * 100 + priceShift, coordinateToPrice: coordinate => { pointerPrices.push(coordinate); return (coordinate - priceShift) / 100 },
@@ -221,6 +222,13 @@ const preloadSymbolGroups = {
 }
 globalThis.fetch = (url, options = {}) => {
   const u = String(url); requests.push(u)
+  if (u.startsWith('/api/v1/trading?')) {
+    const symbol = new URL(u, 'http://localhost').searchParams.get('symbol')
+    const quote = quotes.find(row => row.symbol === symbol)
+    return Promise.resolve({ ok: true, json: async () => ({ login: '123', server: 'Pepperstone-Demo', currency: 'USD', can_trade: true,
+      symbol, positions: [], limits: [], quote: quote ? { bid: quote.bid, ask: quote.ask, digits: quote.precision, price_step: 0.00001,
+        stop_distance: 0.0001, volume_min: 0.01, volume_max: 10, volume_step: 0.01, buy: true, sell: true, fresh: true, limit_time: 'gtc' } : null }) })
+  }
   if (u.startsWith('/api/v1/volume-profile/preload')) {
     if (options.method === 'POST') {
       const parsed = new URL(u, 'http://localhost')
@@ -1761,6 +1769,13 @@ try {
   assert.ok(container.querySelector('[aria-label="Chart settings"]'))
   assert.equal(container.querySelector('.workspace-transfer'), null)
   assert.ok(!container.querySelector('[aria-label="Chart settings"]').textContent.includes('Workspace backup'))
+  const priceLineSetting = () => [...container.querySelectorAll('.color-setting')].find(label => label.textContent.includes('Current price line')).querySelector('input')
+  const lightPriceLine = priceLineSetting().value
+  await click(container.querySelector('[aria-label="Use dark theme"]'))
+  assert.equal(candlePriceLineColor, '#ffffff')
+  assert.equal(priceLineSetting().disabled, true)
+  await click(container.querySelector('[aria-label="Use light theme"]'))
+  assert.equal(candlePriceLineColor, lightPriceLine)
   const grid = container.querySelector('.toggle-setting input')
   await React.act(async () => props(grid).onChange({ target: { checked: false } }))
   assert.equal(JSON.parse(localStorage.getItem('fyodor.chart-appearance.v1')).showGrid, false)
@@ -1935,7 +1950,11 @@ try {
   const entryPanel = () => container.querySelector('[aria-label="Entry Trade"]')
   assert.ok(entryPanel())
   assert.ok(entryPanel().querySelector('#mt5-volume'), 'Entry Trade opens on the MT5 ticket')
+  await change(entryPanel().querySelector('#mt5-order-mode'), 'buy-limit')
+  assert.ok([...tradeLines].some(line => line.options.title.startsWith('BUY LIMIT DRAFT')), 'Selecting Buy Limit draws a line on the current chart')
+  assert.ok(container.querySelector('[aria-label="Drag Limit entry price"]'))
   await click(button('Legacy journal'))
+  assert.ok(![...tradeLines].some(line => line.options.title.startsWith('BUY LIMIT DRAFT')), 'Switching away from Trading removes the draft line')
   assert.equal(entryPanel().querySelector('.entry-trade-panel').children.length, 3)
   const journal = () => entryPanel().querySelector('.entry-trade-journal-col')
   assert.equal(journal().children.length, 2, 'Journal has only its text box and Save action')

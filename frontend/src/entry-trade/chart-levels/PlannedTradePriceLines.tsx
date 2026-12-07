@@ -12,7 +12,7 @@ import {
 } from 'lightweight-charts'
 import { hasArrowCandle } from './arrow-time'
 import { TradeLevelHandles } from './TradeLevelHandles'
-import type { PlannedTradeState, RegisteredTradeArrow, TradePriceField } from '../contracts/entry-trade-types'
+import type { LimitChartDraft, PlannedTradeState, RegisteredTradeArrow, TradePriceField } from '../contracts/entry-trade-types'
 import type { OhlcBar } from '../../market-data/contracts/OhlcBar'
 import type { ChartTimeframe } from '../../market-data/contracts/ChartTimeframe'
 
@@ -29,6 +29,7 @@ type PlannedTradePriceLinesProps = {
   scopeKey: string
   bars: OhlcBar[]
   timeframe: ChartTimeframe
+  limitDraft?: LimitChartDraft | null
   onTimeChange: (id: string, time: number) => void
 }
 
@@ -38,7 +39,7 @@ export function PlannedTradePriceLines({
   arrows,
   selectedArrowId,
   draftPlan,
-  onSelectArrow, onPriceChange, precision, dragEnabled, scopeKey, bars, timeframe, onTimeChange,
+  onSelectArrow, onPriceChange, precision, dragEnabled, scopeKey, bars, timeframe, onTimeChange, limitDraft,
 }: PlannedTradePriceLinesProps) {
   const lines = useRef<Partial<Record<TradePriceField, IPriceLine>>>({})
   const markerApiRef = useRef<ISeriesMarkersPluginApi<Time> | null>(null)
@@ -51,10 +52,12 @@ export function PlannedTradePriceLines({
     markerApiRef.current?.setMarkers(markers.filter(marker => hasArrowCandle(Number(marker.time), barsRef.current)).sort((a, b) => Number(a.time) - Number(b.time)))
   }, [])
   const selectedArrow = arrows.find(arrow => arrow.id === selectedArrowId)
-  const visible = Boolean(selectedArrow || draftPlan.showOnChart)
-  const plan = selectedArrow ?? draftPlan
+  const visible = Boolean(limitDraft || selectedArrow || draftPlan.showOnChart)
+  const plan = limitDraft?.plan ?? selectedArrow ?? draftPlan
   const { direction, entryPrice, tpPrice, slPrice } = plan
-  const prefix = selectedArrow?.rrRatio != null ? `[${selectedArrow.rrRatio.toFixed(2)}R] ` : '[PLAN] '
+  const pricePrecision = limitDraft?.precision ?? precision
+  const prefix = limitDraft ? '' : selectedArrow?.rrRatio != null ? `[${selectedArrow.rrRatio.toFixed(2)}R] ` : '[PLAN] '
+  const entryLabel = limitDraft ? (direction === 'long' ? 'BUY LIMIT DRAFT' : 'SELL LIMIT DRAFT') : `ENTRY (${direction.toUpperCase()})`
   // 1. Render Registered Arrow Markers on the Candlestick Chart
   useEffect(() => {
     const markers: SeriesMarker<Time>[] = arrows.filter(arrow => arrow.entryPrice != null && Number.isFinite(arrow.entryPrice) && arrow.entryPrice > 0 && arrow.time > 0).map((arrow) => {
@@ -96,22 +99,23 @@ export function PlannedTradePriceLines({
   useEffect(() => {
     if (!visible) return
     const values = [
-      ['entryPrice', entryPrice, '#0284c7', `ENTRY (${direction.toUpperCase()})`, 1, LineStyle.Dotted],
+      ['entryPrice', entryPrice, '#0284c7', entryLabel, 1, LineStyle.Dotted],
       ['tpPrice', tpPrice, '#10b981', 'TP', 2, LineStyle.Dashed],
       ['slPrice', slPrice, '#e11d48', 'SL', 2, LineStyle.Dashed],
     ] as const
     for (const [field, price, color, label, lineWidth, lineStyle] of values) {
       if (price == null || !Number.isFinite(price) || price <= 0) continue
       lines.current[field] = seriesApi.createPriceLine({ price, color, lineWidth, lineStyle,
-        lineVisible: true, axisLabelVisible: true, title: `${prefix}${label}: ${price.toFixed(precision)}` })
+        lineVisible: true, axisLabelVisible: true, title: `${prefix}${label}: ${price.toFixed(pricePrecision)}` })
     }
     return () => {
       for (const line of Object.values(lines.current)) seriesApi.removePriceLine(line)
       lines.current = {}
     }
-  }, [visible, direction, entryPrice, tpPrice, slPrice, prefix, precision, seriesApi])
+  }, [visible, entryLabel, entryPrice, tpPrice, slPrice, prefix, pricePrecision, seriesApi])
 
-  return (visible || arrows.length > 0) ? <TradeLevelHandles key={`${scopeKey}:${selectedArrowId ?? 'draft'}`}
-    chartApi={chartApi} seriesApi={seriesApi} dragEnabled={dragEnabled} selectedArrowId={selectedArrowId} plan={visible ? plan : null} precision={precision} lines={lines}
-    arrows={arrows} bars={bars} timeframe={timeframe} onPriceChange={onPriceChange} onTimeChange={onTimeChange} previewTime={previewTime} /> : null
+  return (visible || arrows.length > 0) ? <TradeLevelHandles key={`${scopeKey}:${limitDraft ? 'limit' : selectedArrowId ?? 'draft'}`}
+    chartApi={chartApi} seriesApi={seriesApi} dragEnabled={dragEnabled && (!limitDraft || limitDraft.draggable)} selectedArrowId={selectedArrowId}
+    plan={visible ? plan : null} precision={pricePrecision} priceStep={limitDraft?.priceStep} lines={lines}
+    arrows={arrows} bars={bars} timeframe={timeframe} onPriceChange={limitDraft?.onPriceChange ?? onPriceChange} onTimeChange={onTimeChange} previewTime={previewTime} /> : null
 }

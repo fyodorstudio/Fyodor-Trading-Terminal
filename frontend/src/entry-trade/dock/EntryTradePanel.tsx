@@ -5,9 +5,12 @@ import { ExecutionPlanColumn } from './ExecutionPlanColumn'
 import { PinnedArrowsColumn } from './PinnedArrowsColumn'
 import { JournalColumn } from './JournalColumn'
 import { Mt5TradeDock } from './Mt5TradeDock'
+import type { LimitChartDraft } from '../contracts/entry-trade-types'
 import './entry-trade-panel.css'
 
-export function EntryTradePanel({ tradeGeneration, ...props }: EntryTradePanelProps & { tradeGeneration?: number }) {
+export function EntryTradePanel({ tradeGeneration, onChartDraft, ...props }: EntryTradePanelProps & {
+  tradeGeneration?: number; onChartDraft?: (draft: LimitChartDraft | null) => void
+}) {
   const [tab, setTab] = useState(props.selectedArrowId ? 'journal' : 'trading')
   const [selectedArrow, setSelectedArrow] = useState(props.selectedArrowId)
   if (selectedArrow !== props.selectedArrowId) {
@@ -20,7 +23,7 @@ export function EntryTradePanel({ tradeGeneration, ...props }: EntryTradePanelPr
       <button type="button" aria-pressed={tab === 'journal'} onClick={() => setTab('journal')}>Legacy journal</button>
     </div>
     {tab === 'journal' ? <LegacyJournal {...props} />
-      : <Mt5TradeDock symbol={props.selectedSymbol} generation={tradeGeneration} synthetic={props.quote?.synthetic === true} />}
+      : <Mt5TradeDock symbol={props.selectedSymbol} generation={tradeGeneration} synthetic={props.quote?.synthetic === true} onChartDraft={onChartDraft} />}
   </section>
 }
 

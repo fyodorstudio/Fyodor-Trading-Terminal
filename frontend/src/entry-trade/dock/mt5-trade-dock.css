@@ -14,7 +14,7 @@
   border-bottom: 1px solid var(--border);
 }
 
-.entry-trade-tabs button, .mt5-trade-dock button, .mt5-trade-dock input {
+.entry-trade-tabs button, .mt5-trade-dock button, .mt5-trade-dock input, .mt5-trade-dock select {
   border: 1px solid var(--border);
   border-radius: 4px;
   background: var(--surface-raised);
@@ -57,6 +57,8 @@
 .mt5-ticket-primary { margin-bottom: 4px; }
 .mt5-ticket-symbol { min-width: 6ch; overflow-wrap: anywhere; }
 .mt5-ticket-primary input { width: 9ch; }
+.mt5-ticket-primary input#mt5-limit-entry { width: 13ch; }
+.mt5-stop-input { display: inline-flex; align-items: center; gap: 2px; }
 .mt5-ticket-primary button { min-width: 19ch; font-weight: 700; text-align: center; }
 .mt5-ticket-primary .mt5-buy { color: var(--mt5-buy); border-color: currentColor; }
 .mt5-ticket-primary .mt5-sell { color: var(--mt5-sell); border-color: currentColor; }

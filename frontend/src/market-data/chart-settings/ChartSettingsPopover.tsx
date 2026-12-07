@@ -12,6 +12,7 @@ import {
 import { symbolLabelSuffixLimit } from '../candlestick-chart/chart-tabs'
 import {
   chartAttribution,
+  currentPriceLineColor,
   defaultChartAppearance,
   defaultSymbolLabelPosition,
   type ChartAppearance,
@@ -24,6 +25,7 @@ type SymbolLabelTarget = { key: string; pane: number; symbol: string; suffix?: s
 
 type ChartSettingsPopoverProps = {
   appearance: ChartAppearance
+  theme: ColorTheme
   timeDisplay: TimeDisplayPreference
   onChange: (appearance: ChartAppearance) => void
   symbolLabelPosition: SymbolLabelPosition
@@ -86,6 +88,7 @@ function SymbolLabelSettings({ position, labelRef, target, onPositionChange, onS
 
 export function ChartSettingsPopover({
   appearance,
+  theme,
   timeDisplay,
   onChange,
   symbolLabelPosition,
@@ -128,8 +131,9 @@ export function ChartSettingsPopover({
             <input type="color" value={appearance.downCandleColor} onChange={(event) => onChange({ ...appearance, downCandleColor: event.target.value })} />
           </label>
           <label className="color-setting">
-            <span><strong>Current price line</strong><small>Latest candle guide</small></span>
-            <input type="color" value={appearance.priceLineColor} onChange={(event) => onChange({ ...appearance, priceLineColor: event.target.value })} />
+            <span><strong>Current price line</strong><small>{theme === 'dark' ? 'White in dark mode' : 'Latest candle guide'}</small></span>
+            <input type="color" disabled={theme === 'dark'} value={currentPriceLineColor(appearance, theme)}
+              onChange={(event) => onChange({ ...appearance, priceLineColor: event.target.value })} />
           </label>
           <SymbolLabelSettings key={symbolLabelTarget?.key} position={symbolLabelPosition} labelRef={symbolLabelRef} target={symbolLabelTarget}
             onPositionChange={onSymbolLabelPositionChange} onSuffixChange={onSymbolLabelSuffixChange} />

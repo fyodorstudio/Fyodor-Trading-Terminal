@@ -1,4 +1,5 @@
 import readme from '../../../../README.md?raw'
+import type { ColorTheme } from '../../appearance/color-theme/color-theme-preference'
 
 const notice = readme.match(/^## Chart attribution\r?\n\r?\n([^\r\n]+)\r?\n\r?\n([^\r\n]+) <(https:\/\/www\.tradingview\.com\/)>/m)
 export const chartAttribution = notice ? { name: notice[1], copyright: notice[2], url: notice[3] } : null
@@ -16,6 +17,10 @@ export type ChartAppearance = {
   vpPreloadTimeout?: number
   barSpacing: number
   scrollbarStyle: ScrollbarStyle
+}
+
+export function currentPriceLineColor(appearance: ChartAppearance, theme: ColorTheme) {
+  return theme === 'dark' ? '#ffffff' : appearance.priceLineColor
 }
 
 export const defaultChartAppearance: ChartAppearance = {

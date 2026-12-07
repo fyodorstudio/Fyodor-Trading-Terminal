@@ -97,9 +97,28 @@ try {
   assert.equal(hasArrowCandle(targetTime, bars), true)
   assert.equal(glyph(), null, 'A real candle takes over without a duplicate future glyph')
   assert.equal(arrows[0].time, targetTime)
+  const pending = []
+  const limitDraft = { symbol: 'EURUSD', precision: 2, priceStep: 0.1, draggable: true,
+    plan: { direction: 'long', entryPrice: 10, slPrice: 9, tpPrice: 11, showOnChart: true },
+    onPriceChange: (field, value) => pending.push([field, value]) }
+  await render({ limitDraft })
+  for (const [label, field, target] of [['Limit entry', 'entryPrice', 10.34], ['Take Profit', 'tpPrice', 11.56], ['Stop Loss', 'slPrice', 8.87]]) {
+    const line = overlayHost.querySelector(`[aria-label="Drag ${label} price"]`)
+    assert.ok(line)
+    const from = Number(line.getAttribute('y1'))
+    await pointer(line, 'pointerdown', 30, from)
+    await pointer(line.closest('svg'), 'pointermove', 30, price.priceToCoordinate(target)); await paint()
+    await pointer(line.closest('svg'), 'pointerup', 30, price.priceToCoordinate(target)); await paint()
+    assert.deepEqual(pending.at(-1), [field, Number(target.toFixed(1))])
+  }
+  assert.equal(captures.size, 0)
+  await render({ limitDraft: { ...limitDraft, draggable: false } })
+  assert.equal(overlayHost.querySelector('[aria-label="Drag Limit entry price"]'), null)
+  await render()
+  assert.equal(overlayHost.querySelector('[aria-label="Drag Limit entry price"]'), null)
   await React.act(async () => root.unmount()); await paint()
   assert.equal(captures.size, 0)
-  console.log('Trade arrows: real future projection without candles, native crosshair/time labels during drag, anchor independence, cancellation, seven timeframes and cleanup passed.')
+  console.log('Trade levels: projected arrows, native drag preview, tick-aligned limit entry and stops, cancellation and cleanup passed.')
 } finally {
   await React.act(async () => root.unmount()); chart?.remove(); await server.close(); await dom.happyDOM.close()
   for (const [key, value] of old) { if (value) Object.defineProperty(globalThis, key, value); else delete globalThis[key] }

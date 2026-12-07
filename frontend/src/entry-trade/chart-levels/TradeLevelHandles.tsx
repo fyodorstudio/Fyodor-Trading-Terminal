@@ -20,13 +20,14 @@ type Props = {
   bars: OhlcBar[]
   timeframe: ChartTimeframe
   precision: number
+  priceStep?: number
   lines: RefObject<Partial<Record<TradePriceField, IPriceLine>>>
   onPriceChange: (field: TradePriceField, price: number) => void
   onTimeChange: (id: string, time: number) => void
   previewTime: (id: string, time: number | null) => void
 }
 
-export function TradeLevelHandles({ chartApi, seriesApi, plan, arrows, bars, timeframe, dragEnabled, selectedArrowId, precision, lines, onPriceChange, onTimeChange, previewTime }: Props) {
+export function TradeLevelHandles({ chartApi, seriesApi, plan, arrows, bars, timeframe, dragEnabled, selectedArrowId, precision, priceStep, lines, onPriceChange, onTimeChange, previewTime }: Props) {
   const overlayRef = useRef<SVGSVGElement>(null)
   const viewport = useDrawingViewport(chartApi, seriesApi, overlayRef)
   const drag = useRef<{ field: TradePriceField | 'time'; arrowId?: string; element: SVGSVGElement; pointerId: number; startClientY: number; startY: number; original: number; clientY: number } | null>(null)
@@ -35,6 +36,7 @@ export function TradeLevelHandles({ chartApi, seriesApi, plan, arrows, bars, tim
   const crosshair = useDrawingCrosshair(chartApi)
   const coordinates = drawingCoordinates(chartApi, seriesApi, bars, timeframe)
   const firstBarTime = bars[0]?.time
+  const roundPrice = (price: number) => Number((priceStep ? Math.round(price / priceStep) * priceStep : price).toFixed(precision))
 
   const priceAt = () => {
     const current = drag.current
@@ -45,7 +47,7 @@ export function TradeLevelHandles({ chartApi, seriesApi, plan, arrows, bars, tim
     }
     const y = Math.max(0, Math.min(viewport.height, current.startY + current.clientY - current.startClientY))
     const price = seriesApi.coordinateToPrice(y)
-    return price != null && Number.isFinite(price) && price > 0 ? Number(price.toFixed(precision)) : null
+    return price != null && Number.isFinite(price) && price > 0 ? roundPrice(price) : null
   }
   const paint = () => {
     frame.current = null
@@ -73,7 +75,7 @@ export function TradeLevelHandles({ chartApi, seriesApi, plan, arrows, bars, tim
     const blur = () => cancel()
     window.addEventListener('keydown', key); window.addEventListener('blur', blur)
     return () => { cancel(false); window.removeEventListener('keydown', key); window.removeEventListener('blur', blur) }
-  }, [cancel, seriesApi, plan?.entryPrice, plan?.tpPrice, plan?.slPrice, precision, arrows, bars.length, firstBarTime, dragEnabled])
+  }, [cancel, seriesApi, plan?.entryPrice, plan?.tpPrice, plan?.slPrice, precision, priceStep, arrows, bars.length, firstBarTime, dragEnabled])
 
   const move = (event: PointerEvent<SVGSVGElement>) => {
     crosshair.move(event)
@@ -101,7 +103,7 @@ export function TradeLevelHandles({ chartApi, seriesApi, plan, arrows, bars, tim
       const y = price != null ? seriesApi.priceToCoordinate(price) : null
       if (price == null || price <= 0 || y == null || y < 0 || y > viewport.height) return null
       return <line key={field} className="trade-level-handle" x1={0} x2={viewport.width} y1={y} y2={y}
-        role="slider" tabIndex={0} aria-label={`Drag ${label} price`} aria-valuenow={price} aria-valuemin={0}
+        role="slider" tabIndex={0} aria-label={`Drag ${priceStep && field === 'entryPrice' ? 'Limit entry' : label} price`} aria-valuenow={price} aria-valuemin={0}
         onPointerDown={event => {
           if (event.button !== 0 || !overlayRef.current) return
           event.preventDefault(); event.stopPropagation()
@@ -112,7 +114,7 @@ export function TradeLevelHandles({ chartApi, seriesApi, plan, arrows, bars, tim
         onKeyDown={event => {
           if (event.key !== 'ArrowUp' && event.key !== 'ArrowDown') return
           event.preventDefault(); event.stopPropagation()
-          onPriceChange(field, Number((price + (event.key === 'ArrowUp' ? 1 : -1) * 10 ** -precision).toFixed(precision)))
+          onPriceChange(field, roundPrice(price + (event.key === 'ArrowUp' ? 1 : -1) * (priceStep ?? 10 ** -precision)))
         }} />
     })}
     {arrows.map(arrow => {

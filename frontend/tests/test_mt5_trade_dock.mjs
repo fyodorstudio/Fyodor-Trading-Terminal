@@ -21,7 +21,11 @@ const click = (element) => React.act(async () => { assert.ok(element); element.c
 const change = (id, value) => React.act(async () => {
   const element = container.querySelector('#' + id)
   const props = element[Object.getOwnPropertyNames(element).find(key => key.startsWith('__reactProps$'))]
-  props.onChange({ target: { value } })
+  if (props) props.onChange({ target: { value } })
+  else {
+    element.value = value
+    element.dispatchEvent(new dom.Event('change', { bubbles: true }))
+  }
 })
 
 const login = '12345'
@@ -30,10 +34,11 @@ const position = { ticket: '9007199254741002', identifier: '42', symbol: 'BTCUSD
   side: 'buy', volume: 0.01, entry: 45908.86, current: 45695.44, sl: 45353.31, tp: 46464.41, digits: 2, profit: -2.13,
   comment: 'MT5 position', price_step: 0.01 }
 const quote = { bid: 1.10001, ask: 1.10011, digits: 5, price_step: 0.00001, fresh: true, buy: true, sell: true,
-  volume_min: 0.01, volume_step: 0.01, volume_max: 2 }
+  volume_min: 0.01, volume_step: 0.01, volume_max: 2, limit_time: 'gtc', stop_distance: 0.0001, tick_profit: 1, tick_loss: 1 }
 const submits = []
 let lost = false
 let checked = null
+let limits = []
 const response = body => ({ ok: true, json: async () => structuredClone(body) })
 globalThis.fetch = async (url, options) => {
   assert.equal(options.headers['X-Fyodor-Trade'], '1')
@@ -42,6 +47,10 @@ globalThis.fetch = async (url, options) => {
     submits.push({ url, payload })
     if (lost) throw new Error('Connection lost')
     if (url.endsWith('/stops')) return response({ status: 'done', message: 'Position levels updated.' })
+    if (payload.limit_price) {
+      limits = [{ ...position, ...payload, digits: quote.digits, ticket: '789', entry: payload.limit_price }]
+      return response({ status: 'done', message: 'Limit order accepted by MT5.', order: '789' })
+    }
     return response({ status: 'done', message: 'Order filled.', volume: payload.volume, price: quote.ask, deal: '98' })
   }
   if (url.startsWith('/api/v1/trading/receipts/')) {
@@ -49,13 +58,15 @@ globalThis.fetch = async (url, options) => {
     return response({ status: 'partial', message: 'Partial fill verified in MT5.', volume: 0.01, price: quote.bid })
   }
   const symbol = new URL(url, 'http://localhost').searchParams.get('symbol')
-  return response({ ...account, symbol, quote, positions: [position] })
+  return response({ ...account, symbol, quote, positions: [position], limits })
 }
 
 try {
   const { Mt5TradeDock } = await server.ssrLoadModule('./src/entry-trade/dock/Mt5TradeDock.tsx')
+  let draft = null
+  const onChartDraft = value => { draft = value }
   const render = (symbol = 'EURUSD', generation = 1, synthetic = false) =>
-    React.act(async () => root.render(React.createElement(Mt5TradeDock, { symbol, generation: generation ?? undefined, synthetic })))
+    React.act(async () => root.render(React.createElement(Mt5TradeDock, { symbol, generation: generation ?? undefined, synthetic, onChartDraft })))
   await render()
   assert.ok(container.textContent.includes(position.ticket))
   assert.ok(container.textContent.includes(position.comment))
@@ -102,11 +113,45 @@ try {
   assert.ok(container.textContent.includes('Partial fill verified in MT5.'))
   assert.equal(button('LONG · ASK 1.10011').disabled, false)
 
+  lost = false
+  await click(container.querySelector('input[type="checkbox"]'))
+  await change('mt5-order-mode', 'buy-limit')
+  assert.ok(draft.plan.entryPrice < quote.ask)
+  await React.act(async () => draft.onPriceChange('entryPrice', 1.099004))
+  assert.equal(Number(container.querySelector('#mt5-limit-entry').value), 1.099)
+  await click(container.querySelector('[aria-label="Add S/L on chart"]'))
+  assert.ok(draft.plan.slPrice < draft.plan.entryPrice)
+  await change('mt5-volume', '0.1')
+  await change('mt5-ticket-units', 'pips')
+  await change('mt5-ticket-sl', '10')
+  await change('mt5-ticket-tp', '20')
+  assert.equal(draft.plan.slPrice, 1.098)
+  assert.equal(draft.plan.tpPrice, 1.101)
+  await change('mt5-ticket-units', 'cash')
+  assert.equal(Number(container.querySelector('#mt5-ticket-sl').value), 10)
+  await change('mt5-ticket-tp', '15')
+  assert.equal(draft.plan.tpPrice, 1.1005)
+  await React.act(async () => draft.onPriceChange('entryPrice', 1.0985))
+  assert.equal(draft.plan.tpPrice, 1.1, 'Relative stop moves with the entry')
+  await click(button('Place Buy Limit'))
+  assert.equal(submits.length, 3)
+  assert.equal(draft.draggable, false)
+  await click(button('Send limit order'))
+  assert.equal(submits[3].payload.limit_price, 1.0985)
+  assert.equal(submits[3].payload.sl, 1.0975)
+  assert.equal(submits[3].payload.tp, 1.1)
+  assert.ok(container.textContent.includes('Working'))
+  await change('mt5-order-mode', 'sell-limit')
+  assert.ok(draft.plan.entryPrice > quote.bid)
+  assert.ok(draft.plan.slPrice > draft.plan.entryPrice)
+  await change('mt5-order-mode', 'market')
+  assert.equal(draft, null)
+
   await render('USD', 1, true)
   assert.equal(button('LONG · ASK —').disabled, true)
   await render('EURUSD', null)
   assert.equal(button('LONG · ASK —').disabled, true)
-  console.log('MT5 dock: confirmed orders, one-click, stop edits, receipt recovery, and unavailable symbols passed.')
+  console.log('MT5 dock: market and limit orders, stop units, chart draft, receipt recovery and unavailable symbols passed.')
 } finally {
   await React.act(async () => root.unmount())
   await server.close()

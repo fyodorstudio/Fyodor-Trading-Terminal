@@ -16,6 +16,9 @@ from .currency_indices import SERVER, SYMBOLS
 
 QUOTE_MAX_AGE = 20
 DISPATCH_MAX_AGE = 15
+SYMBOL_ORDER_LIMIT = 2
+SYMBOL_EXPIRATION_GTC = 1
+SYMBOL_EXPIRATION_DAY = 2
 CLOCK_PROFILES = json.loads((Path(__file__).resolve().parents[3] / "config" / "broker-clock-profiles.json").read_text())
 
 
@@ -50,6 +53,10 @@ class PositionStops(TradeRequest):
     previous_tp: FiniteFloat = Field(ge=0)
 
 
+class LimitOrder(MarketOrder):
+    limit_price: FiniteFloat = Field(gt=0)
+
+
 def outcome(status, message, **details):
     return {"status": status, "message": message, **details}
 
@@ -66,8 +73,16 @@ def _matches(account, request):
     return str(account.login) == request["login"] and account.server == request["server"]
 
 
-def _can_trade(terminal, account):
-    return terminal.trade_allowed and not terminal.tradeapi_disabled and account.trade_allowed and account.trade_expert
+def _trade_block(terminal, account):
+    if not account.trade_allowed:
+        return "The connected MT5 account is read-only or the broker has disabled trading."
+    if not account.trade_expert:
+        return "The broker blocks algorithmic trading on this MT5 account."
+    if terminal.tradeapi_disabled:
+        return "In MT5, open Tools → Options → Expert Advisors and uncheck ‘Disable automatic trading through the external Python API’."
+    if not terminal.trade_allowed:
+        return "Turn on Algo Trading in the MT5 toolbar to send orders from Fyodor. Manual MT5 trades can still work with this switch off."
+    return None
 
 
 def _broker_offset(server, now):
@@ -106,40 +121,64 @@ def _symbol_info(mt5, account, symbol):
     return mt5.symbol_info(symbol)
 
 
+def _format_info(info):
+    return {"digits": info.digits, "price_step": info.trade_tick_size or info.point,
+            "tick_profit": info.trade_tick_value_profit, "tick_loss": info.trade_tick_value_loss} if info else {
+                "digits": 8, "price_step": None, "tick_profit": None, "tick_loss": None}
+
+
+def _limit_time(info):
+    if not info.order_mode & SYMBOL_ORDER_LIMIT:
+        return None
+    if info.expiration_mode & SYMBOL_EXPIRATION_GTC:
+        return "day" if info.order_gtc_mode else "gtc"
+    return "day" if info.expiration_mode & SYMBOL_EXPIRATION_DAY else None
+
+
 def trade_snapshot(mt5, symbol):
     terminal, account = _account(mt5)
     positions = mt5.positions_get()
     if positions is None:
         raise RuntimeError("MT5 positions are unavailable")
+    orders = mt5.orders_get()
     info = _symbol_info(mt5, account, symbol) if symbol else None
     tick = mt5.symbol_info_tick(symbol) if info else None
     quote = None
     if tick and all(isfinite(value) for value in (tick.bid, tick.ask)):
-        quote = {"bid": tick.bid, "ask": tick.ask, "digits": info.digits, "fresh": _fresh_tick(tick, account.server),
-                 "price_step": info.trade_tick_size or info.point,
+        quote = {**_format_info(info), "bid": tick.bid, "ask": tick.ask, "fresh": _fresh_tick(tick, account.server),
+                 "limit_time": _limit_time(info), "stop_distance": info.trade_stops_level * info.point,
                  "volume_min": info.volume_min, "volume_max": info.volume_max, "volume_step": info.volume_step,
                  "buy": info.trade_mode in (1, 4), "sell": info.trade_mode in (2, 4)}
-    formats = {}
+    formats = {symbol: _format_info(info)} if info else {}
+
+    def format_symbol(name):
+        if name not in formats:
+            formats[name] = _format_info(mt5.symbol_info(name))
+        return formats[name]
+
     rows = []
     for position in positions:
-        if position.symbol not in formats:
-            position_info = mt5.symbol_info(position.symbol)
-            formats[position.symbol] = (position_info.digits, position_info.trade_tick_size or position_info.point) if position_info else (8, None)
-        digits, price_step = formats[position.symbol]
         rows.append({
             "ticket": str(position.ticket), "identifier": str(position.identifier), "symbol": position.symbol,
             "time": position.time, "side": "buy" if position.type == mt5.POSITION_TYPE_BUY else "sell",
             "volume": position.volume, "entry": position.price_open, "current": position.price_current,
             "sl": position.sl, "tp": position.tp, "profit": position.profit, "comment": position.comment,
-            "digits": digits, "price_step": price_step,
+            **format_symbol(position.symbol),
         })
+    pending = [{"ticket": str(order.ticket), "symbol": order.symbol, "time": order.time_setup,
+                "side": "buy" if order.type == mt5.ORDER_TYPE_BUY_LIMIT else "sell", "volume": order.volume_current,
+                "entry": order.price_open, "current": order.price_current, "sl": order.sl, "tp": order.tp,
+                "comment": order.comment, "digits": format_symbol(order.symbol)["digits"]}
+               for order in orders or () if order.type in (mt5.ORDER_TYPE_BUY_LIMIT, mt5.ORDER_TYPE_SELL_LIMIT)]
     current = mt5.account_info()
     if not current or not _matches(current, {"login": str(account.login), "server": account.server}):
         raise RuntimeError("MT5 account changed while reading positions")
+    block = _trade_block(terminal, account)
     return {
         "login": str(account.login), "server": account.server, "currency": account.currency,
         "netting": account.margin_mode != mt5.ACCOUNT_MARGIN_MODE_RETAIL_HEDGING,
-        "can_trade": _can_trade(terminal, account), "symbol": symbol, "quote": quote, "positions": rows,
+        "can_trade": not block, "trade_block": block, "symbol": symbol, "quote": quote, "positions": rows,
+        "limits": pending if orders is not None else None,
     }
 
 
@@ -150,20 +189,19 @@ def _aligned(value, step):
     return abs(ticks - round(ticks)) <= Decimal("0.000001")
 
 
-def _stop_error(info, tick, buy, sl, tp, freeze=False):
-    reference = tick.bid if buy else tick.ask
+def _stop_error(info, reference, buy, sl, tp, label, freeze=False):
     distance = info.trade_stops_level * info.point
     freeze_distance = info.trade_freeze_level * info.point if freeze else 0
-    for label, price, sign in (("S/L", sl, -1 if buy else 1), ("T/P", tp, 1 if buy else -1)):
+    for field, price, sign in (("S/L", sl, -1 if buy else 1), ("T/P", tp, 1 if buy else -1)):
         if not price:
             continue
         if not _aligned(price, info.trade_tick_size or info.point):
-            return f"{label} must match the broker's price tick size."
+            return f"{field} must match the broker's price tick size."
         gap = (price - reference) * sign
         if gap <= 0 or (gap < distance and not isclose(gap, distance, abs_tol=info.point / 1000)):
-            return f"{label} must be on the correct side of {'Bid' if buy else 'Ask'} and at least {info.trade_stops_level} points away."
+            return f"{field} must be on the correct side of {label} and at least {info.trade_stops_level} points away."
         if freeze_distance and (gap <= freeze_distance or isclose(gap, freeze_distance, abs_tol=info.point / 1000)):
-            return f"{label} is within the broker's freeze distance."
+            return f"{field} is within the broker's freeze distance."
     return None
 
 
@@ -179,6 +217,16 @@ def _position(mt5, request):
     return next((row for row in positions if str(row.identifier) == request["identifier"] and row.symbol == request["symbol"]), None)
 
 
+def _limit_entry_error(info, tick, buy, entry):
+    if not _aligned(entry, info.trade_tick_size or info.point):
+        return "Limit entry must match the broker's price tick size."
+    gap = tick.ask - entry if buy else entry - tick.bid
+    distance = info.trade_stops_level * info.point
+    if gap <= 0 or (gap < distance and not isclose(gap, distance, abs_tol=info.point / 1000)):
+        return f"Limit entry must be {'below Ask' if buy else 'above Bid'} by at least {info.trade_stops_level} points."
+    return None
+
+
 def submit_trade(mt5, request, created_at):
     def rejected(message, **details):
         return outcome("rejected", message, **details)
@@ -186,8 +234,8 @@ def submit_trade(mt5, request, created_at):
     terminal, account = _account(mt5)
     if not _matches(account, request):
         return rejected("The MT5 account changed. Review the ticket again.")
-    if not _can_trade(terminal, account):
-        return rejected("MT5 is blocking trading through its Python API. Check terminal and account trading permissions.")
+    if block := _trade_block(terminal, account):
+        return rejected(block)
     symbol = request["symbol"]
     info = _symbol_info(mt5, account, symbol)
     if not info or not mt5.symbol_select(symbol, True):
@@ -197,6 +245,7 @@ def submit_trade(mt5, request, created_at):
         return rejected("MT5 has no fresh Bid/Ask quote for this symbol.")
 
     sl, tp = request["sl"], request["tp"]
+    entry = request.get("limit_price")
     editing = "ticket" in request
     if editing:
         position = _position(mt5, request)
@@ -216,7 +265,7 @@ def submit_trade(mt5, request, created_at):
         if not info.volume_min <= volume <= info.volume_max or not _aligned(volume - info.volume_min, info.volume_step):
             return rejected(f"Volume must be {info.volume_min:g}–{info.volume_max:g} lots in {info.volume_step:g} increments.")
         # On a netting account, increasing exposure would otherwise clear existing protection.
-        if account.margin_mode != mt5.ACCOUNT_MARGIN_MODE_RETAIL_HEDGING:
+        if entry is None and account.margin_mode != mt5.ACCOUNT_MARGIN_MODE_RETAIL_HEDGING:
             positions = mt5.positions_get(symbol=symbol)
             if positions is None:
                 return rejected("Unable to verify the existing netting position.")
@@ -225,7 +274,14 @@ def submit_trade(mt5, request, created_at):
         execution = info.trade_exemode
         # Request/instant accept FOK regardless of the symbol flags. Flags 1 and 2
         # represent FOK and IOC respectively, and differ from ORDER_FILLING values.
-        if execution in (0, 1) or info.filling_mode & 1:
+        if entry is not None:
+            limit_time = _limit_time(info)
+            if limit_time is None:
+                return rejected("The broker does not support limit orders with an available expiration for this symbol.")
+            if error := _limit_entry_error(info, tick, buy, entry):
+                return rejected(error)
+            filling = mt5.ORDER_FILLING_RETURN
+        elif execution in (0, 1) or info.filling_mode & 1:
             filling = mt5.ORDER_FILLING_FOK
         elif info.filling_mode & 2:
             filling = mt5.ORDER_FILLING_IOC
@@ -236,12 +292,18 @@ def submit_trade(mt5, request, created_at):
         trade = {"action": mt5.TRADE_ACTION_DEAL, "symbol": symbol, "volume": volume,
                  "type": mt5.ORDER_TYPE_BUY if buy else mt5.ORDER_TYPE_SELL, "type_filling": filling,
                  "sl": sl, "tp": tp, "comment": request["comment"], "magic": _magic(request)}
-        if execution != mt5.SYMBOL_TRADE_EXECUTION_MARKET:
+        if entry is not None:
+            expiration = mt5.ORDER_TIME_GTC if info.expiration_mode & SYMBOL_EXPIRATION_GTC else mt5.ORDER_TIME_DAY
+            trade.update(action=mt5.TRADE_ACTION_PENDING, price=entry, type_time=expiration,
+                         type=mt5.ORDER_TYPE_BUY_LIMIT if buy else mt5.ORDER_TYPE_SELL_LIMIT)
+        elif execution != mt5.SYMBOL_TRADE_EXECUTION_MARKET:
             trade["price"] = tick.ask if buy else tick.bid
 
     validated_sl = 0 if editing and sl == position.sl else sl
     validated_tp = 0 if editing and tp == position.tp else tp
-    error = _stop_error(info, tick, buy, validated_sl, validated_tp, freeze=editing)
+    reference = entry if entry is not None else (tick.bid if buy else tick.ask)
+    reference_label = "the limit entry" if entry is not None else ("Bid" if buy else "Ask")
+    error = _stop_error(info, reference, buy, validated_sl, validated_tp, reference_label, freeze=editing)
     if error:
         return rejected(error)
     check = mt5.order_check(trade)
@@ -250,20 +312,29 @@ def submit_trade(mt5, request, created_at):
     if check.retcode != 0:
         return rejected(f"MT5 check: {check.comment} ({check.retcode}).", retcode=check.retcode)
     terminal, account = _account(mt5)
-    if not _matches(account, request) or not _can_trade(terminal, account):
-        return rejected("MT5 account or trading permissions changed before submission.")
+    if not _matches(account, request):
+        return rejected("The MT5 account changed before submission.")
+    if block := _trade_block(terminal, account):
+        return rejected(block)
     if editing:
         latest = _position(mt5, request)
         if latest is None or (latest.sl, latest.tp) != (position.sl, position.tp):
             return rejected("The MT5 position changed before submission. Reopen the editor to review it.")
-    if time() - created_at >= DISPATCH_MAX_AGE or not _fresh_tick(tick, account.server):
+    latest_tick = mt5.symbol_info_tick(symbol)
+    if time() - created_at >= DISPATCH_MAX_AGE or not _fresh_tick(latest_tick, account.server):
         return rejected("The trade request expired before submission. Review the latest quote and try again.")
+    if entry is not None and (error := _limit_entry_error(info, latest_tick, buy, entry)):
+        return rejected(error)
     result = mt5.order_send(trade)
     if result is None:
         return outcome("unknown", f"MT5 did not confirm the result: {mt5.last_error()}")
     code = result.retcode
     details = {"retcode": code, "order": str(result.order) if result.order else None,
                "deal": str(result.deal) if result.deal else None, "volume": result.volume, "price": result.price}
+    if entry is not None and code in (mt5.TRADE_RETCODE_PLACED, mt5.TRADE_RETCODE_DONE, mt5.TRADE_RETCODE_DONE_PARTIAL):
+        if not (result.order or result.deal):
+            return outcome("placed", "MT5 accepted the limit request. Check its order ticket in MT5.", **details)
+        return outcome("done", "Limit order accepted by MT5.", **details)
     if code == mt5.TRADE_RETCODE_DONE:
         return outcome("done", "Position levels updated." if editing else "Order filled.", **details)
     if code == mt5.TRADE_RETCODE_DONE_PARTIAL and trade.get("type_filling") != mt5.ORDER_FILLING_RETURN:
@@ -288,9 +359,21 @@ def reconcile_trade(mt5, request, created_at):
     # Include both UTC and broker wall-clock history timestamps in the search.
     first, last = int(created_at) - 86400, int(time()) + 86400
     magic = _magic(request)
-    kind = mt5.ORDER_TYPE_BUY if request["side"] == "buy" else mt5.ORDER_TYPE_SELL
+    buy = request["side"] == "buy"
+    deal_kind = mt5.DEAL_TYPE_BUY if buy else mt5.DEAL_TYPE_SELL
+    limit = "limit_price" in request
+    kind = ((mt5.ORDER_TYPE_BUY_LIMIT if buy else mt5.ORDER_TYPE_SELL_LIMIT) if limit
+            else (mt5.ORDER_TYPE_BUY if buy else mt5.ORDER_TYPE_SELL))
+
+    def matches_order(row):
+        return row.magic == magic and row.symbol == request["symbol"] and row.type == kind
+
+    if limit:
+        active = next((row for row in mt5.orders_get(symbol=request["symbol"]) or () if matches_order(row)), None)
+        if active is not None:
+            return outcome("done", "Working limit order verified in MT5.", order=str(active.ticket))
     orders = mt5.history_orders_get(first, last)
-    order = next((row for row in orders or () if row.magic == magic and row.symbol == request["symbol"] and row.type == kind), None)
+    order = next((row for row in orders or () if matches_order(row)), None)
     if order is None:
         return None
     deals = mt5.history_deals_get(ticket=order.ticket)
@@ -300,7 +383,7 @@ def reconcile_trade(mt5, request, created_at):
         return None
     if order.state not in (mt5.ORDER_STATE_FILLED, mt5.ORDER_STATE_CANCELED, mt5.ORDER_STATE_EXPIRED):
         return None
-    fills = [deal for deal in deals if deal.symbol == request["symbol"] and deal.type == kind and deal.volume > 0]
+    fills = [deal for deal in deals if deal.symbol == request["symbol"] and deal.type == deal_kind and deal.volume > 0]
     if not fills:
         if order.state != mt5.ORDER_STATE_FILLED and order.volume_current == order.volume_initial:
             return outcome("rejected", "Order ended without a fill in MT5.", order=str(order.ticket))

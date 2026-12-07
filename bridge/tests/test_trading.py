@@ -9,7 +9,7 @@ from uuid import uuid4
 import MetaTrader5 as constants
 
 from fyodor_bridge.trade_receipts import TradeReceipts
-from fyodor_bridge.trading import MarketOrder, _magic, outcome, reconcile_trade, submit_trade, trade_snapshot
+from fyodor_bridge.trading import LimitOrder, MarketOrder, _magic, outcome, reconcile_trade, submit_trade, trade_snapshot
 
 
 class TradingTest(unittest.TestCase):
@@ -24,12 +24,14 @@ class TradingTest(unittest.TestCase):
         self.mt5.account_info.return_value = self.account
         self.info = SimpleNamespace(digits=5, volume_min=0.01, volume_max=10, volume_step=0.01, trade_tick_size=0.00001,
                                     point=0.00001, trade_stops_level=10, trade_freeze_level=5, trade_mode=4, trade_exemode=2,
-                                    filling_mode=2)
+                                    filling_mode=2, trade_tick_value_profit=1.0, trade_tick_value_loss=1.0,
+                                    order_mode=127, expiration_mode=1, order_gtc_mode=0)
         self.mt5.symbol_info.return_value = self.info
         self.mt5.symbol_select.return_value = True
         self.tick = SimpleNamespace(time_msc=int(time() * 1000), bid=1.1, ask=1.1002)
         self.mt5.symbol_info_tick.return_value = self.tick
         self.mt5.positions_get.return_value = ()
+        self.mt5.orders_get.return_value = ()
         self.mt5.order_check.return_value = SimpleNamespace(retcode=0)
         self.mt5.order_send.return_value = SimpleNamespace(retcode=constants.TRADE_RETCODE_DONE, order=25, deal=26,
                                                            volume=0.02, price=1.1002, comment="Test broker result")
@@ -54,6 +56,49 @@ class TradingTest(unittest.TestCase):
         trade = self.mt5.order_send.call_args.args[0]
         self.assertEqual(trade["price"], self.tick.bid)
         self.assertEqual(trade["type"], constants.ORDER_TYPE_SELL)
+
+    def test_limit_orders_submit_pending_requests_with_protection(self):
+        self.mt5.order_send.return_value.retcode = constants.TRADE_RETCODE_PLACED
+        for side, entry, sl, tp, kind in (("buy", 1.098, 1.097, 1.099, constants.ORDER_TYPE_BUY_LIMIT),
+                                           ("sell", 1.101, 1.102, 1.1005, constants.ORDER_TYPE_SELL_LIMIT)):
+            with self.subTest(side=side):
+                payload = LimitOrder(**dict(self.order, side=side, limit_price=entry, sl=sl, tp=tp)).model_dump(mode="json")
+                result = submit_trade(self.mt5, payload, time())
+                self.assertEqual(result["status"], "done")
+                self.assertEqual(result["message"], "Limit order accepted by MT5.")
+                trade = self.mt5.order_send.call_args.args[0]
+                self.assertEqual((trade["action"], trade["type"], trade["type_filling"], trade["type_time"]),
+                                 (constants.TRADE_ACTION_PENDING, kind, constants.ORDER_FILLING_RETURN, constants.ORDER_TIME_GTC))
+                self.assertEqual((trade["price"], trade["sl"], trade["tp"]), (entry, sl, tp))
+
+    def test_limit_checks_entry_and_stops_and_rechecks_quote_before_sending(self):
+        payload = dict(self.order, limit_price=1.098, sl=1.097, tp=1.099)
+        for change in ({"limit_price": 1.101}, {"limit_price": 1.098001}, {"sl": 1.0981}, {"tp": 1.09801}):
+            with self.subTest(change=change):
+                self.assertEqual(submit_trade(self.mt5, dict(payload, **change), time())["status"], "rejected")
+        self.mt5.symbol_info_tick.side_effect = [self.tick, SimpleNamespace(**dict(vars(self.tick), bid=1.097, ask=1.0975))]
+        self.assertEqual(submit_trade(self.mt5, payload, time())["status"], "rejected")
+        self.mt5.order_send.assert_not_called()
+
+    def test_working_limit_can_be_listed_and_recovered_after_lost_response(self):
+        payload = dict(self.order, limit_price=1.098)
+        self.mt5.orders_get.return_value = (SimpleNamespace(ticket=25, magic=_magic(payload), symbol="EURUSD",
+            type=constants.ORDER_TYPE_BUY_LIMIT, time_setup=1770000000, volume_current=0.02, price_open=1.098,
+            price_current=1.1002, sl=1.097, tp=1.099, comment="limit"),)
+        self.assertEqual(trade_snapshot(self.mt5, "EURUSD")["limits"][0]["entry"], 1.098)
+        receipt = reconcile_trade(self.mt5, payload, time())
+        self.assertEqual((receipt["status"], receipt["order"]), ("done", "25"))
+        self.mt5.order_send.assert_not_called()
+
+    def test_manual_trading_can_coexist_with_blocked_api_trading(self):
+        self.mt5.terminal_info.return_value.trade_allowed = False
+        snapshot = trade_snapshot(self.mt5, "EURUSD")
+        self.assertFalse(snapshot["can_trade"])
+        self.assertIn("Algo Trading in the MT5 toolbar", snapshot["trade_block"])
+        self.assertIn("Manual MT5 trades", snapshot["trade_block"])
+        self.mt5.terminal_info.return_value.tradeapi_disabled = True
+        self.assertIn("external Python API", submit_trade(self.mt5, self.order, time())["message"])
+        self.mt5.order_send.assert_not_called()
 
     def test_account_volume_stale_quotes_and_invalid_stops_prevent_dispatch(self):
         for change in ({"login": "456"}, {"volume": 0.025}, {"sl": 1.1001}, {"tp": 1.101235}):

@@ -11,6 +11,7 @@ import {
   type Time,
 } from 'lightweight-charts'
 import type { ColorTheme } from '../../appearance/color-theme/color-theme-preference'
+import { currentPriceLineColor } from '../chart-settings/chart-appearance-preference'
 import { chartClockToUtc } from '../../appearance/time-display/chart-clock'
 import { createSessionBreaks } from '../market-watch/session-breaks'
 import { formatChartTick, type TimeDisplayPreference } from '../../appearance/time-display/time-display-preference'
@@ -215,6 +216,7 @@ function MarketCandlestickChartComponent({
   const macroEnabled = Boolean(macro?.enabled && supportsMacro(symbol ?? ''))
   const initialClock = useRef(clock)
   const initialAppearanceRef = useRef(appearance)
+  const initialThemeRef = useRef(theme)
   const initialTimeDisplayRef = useRef(timeDisplay)
   const chartRef = useRef<IChartApi | null>(null)
   const seriesRef = useRef<ISeriesApi<'Candlestick', Time> | null>(null)
@@ -379,7 +381,7 @@ function MarketCandlestickChartComponent({
       borderDownColor: initialAppearance.downCandleColor,
       wickUpColor: initialAppearance.upCandleColor,
       wickDownColor: initialAppearance.downCandleColor,
-      priceLineColor: initialAppearance.priceLineColor,
+      priceLineColor: currentPriceLineColor(initialAppearance, initialThemeRef.current),
     })
     const timeSeries = chart.addSeries(LineSeries, {
       priceScaleId: 'right', lineVisible: false, priceLineVisible: false,
@@ -577,7 +579,7 @@ function MarketCandlestickChartComponent({
       borderDownColor: appearance.downCandleColor,
       wickUpColor: appearance.upCandleColor,
       wickDownColor: appearance.downCandleColor,
-      priceLineColor: appearance.priceLineColor,
+      priceLineColor: currentPriceLineColor(appearance, theme),
     })
 
     if (!barSpacingChanged && currentLogicalRange) {
