@@ -93,8 +93,9 @@ try {
   ]
   const zoneBars = fixture(zoneRows)
   const zones = (rows, prefs = zoned) => calculateMarketStructure(fixture(rows), prefs, { allBarsClosed: true })
-  const singleSwing = zones(zoneRows.slice(0, 17)).high
-  assert.equal(singleSwing.zone.from, 16, 'A zone starts when its pivot is confirmed')
+  assert.equal(zones(zoneRows.slice(0, 15)).high, undefined, 'The wick alone cannot activate the zone')
+  const singleSwing = zones(zoneRows.slice(0, 16)).high
+  assert.equal(singleSwing.zone.from, 15, 'A confirmed zone draws back to the swing wick')
   assert.ok(singleSwing.zone.lower > 106 && singleSwing.zone.lower < 110, 'A single wick creates an inward band')
   const merged = zones(zoneRows)
   assert.deepEqual(merged.high, { side: 'high', price: 110, start: 15, zone: { lower: 106, upper: 110, from: 18 } })
@@ -414,8 +415,8 @@ try {
   drawOverlay()
   assert.deepEqual(fills.find(fill => fill[0] === 180 && fill[1] === 40), [180, 40, 30, 4, settings.highColor, 0.18])
   assert.deepEqual(outlines.find(outline => outline[0] === 180 && outline[1] === 40), [180, 40, 30, 4, settings.highColor, []])
-  assert.ok(outlines.some(outline => outline[0] === 160 && outline[2] === 20),
-    'An earlier band ends when it resized even when Extend is on')
+  assert.ok(outlines.some(outline => outline[0] === 150 && outline[2] === 30),
+    'The first band starts at its wick and ends when it resizes even when Extend is on')
   hover({ paneIndex: 0, point: { x: 190, y: 40 } })
   assert.match(tooltip.textContent, /Resistance zone · 106–110/)
   overlay.destroy()

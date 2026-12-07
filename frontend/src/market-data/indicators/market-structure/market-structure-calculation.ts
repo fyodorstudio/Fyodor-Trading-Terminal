@@ -22,11 +22,12 @@ function zoneBounds(side: Pivot['side'], { min, max, tolerance }: Cluster, from:
     : { lower: min, upper: Math.max(max, min + minimumWidth), from }
 }
 
-function setSwing(slot: SwingSlot, time: OhlcBar['time'], candidate?: Candidate) {
+function setSwing(slot: SwingSlot, candidate?: Candidate) {
   const { pivot, tolerance } = candidate ?? {}
   slot.cluster = pivot && tolerance && Number.isFinite(tolerance) && tolerance > 0
     ? { min: pivot.price, max: pivot.price, tolerance, earlier: [] } : undefined
-  slot.level = pivot && (slot.cluster ? { ...pivot, zone: zoneBounds(pivot.side, slot.cluster, time) } : pivot)
+  // The initial band is anchored to the wick after the swing becomes known.
+  slot.level = pivot && (slot.cluster ? { ...pivot, zone: zoneBounds(pivot.side, slot.cluster, pivot.start) } : pivot)
   slot.queued = undefined
   slot.closes = 0
   slot.marginal = false
@@ -114,7 +115,7 @@ export function calculateMarketStructure(
       for (const segment of slot.cluster?.earlier ?? []) replacedTestedLevels.push(segment)
       replacedTestedLevels.push({ ...slot.level, end: time })
     }
-    setSwing(slot, time, candidate)
+    setSwing(slot, candidate)
   }
 
   const confirmPivot = (slot: SwingSlot, pivot: Pivot, index: number) => {
@@ -154,7 +155,7 @@ export function calculateMarketStructure(
         for (const segment of slot.cluster?.earlier ?? []) replacedTestedLevels.push(segment)
         broken.push({ ...level, end: bar.time })
         if (failureWindow > 0) recentBreakouts.push({ level, expires: i + failureWindow })
-        setSwing(slot, bar.time, slot.queued)
+        setSwing(slot, slot.queued)
       }
     }
 
