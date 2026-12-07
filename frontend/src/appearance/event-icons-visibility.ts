@@ -2,8 +2,9 @@ const eventIconsVisibilityKey = 'fyodor.chart-event-icons-visible.v1'
 const eventIconModes = ['off', 'wildcards', 'inspector', 'all', 'special'] as const
 export type EventIconMode = typeof eventIconModes[number]
 
-export function nextEventIconMode(mode: EventIconMode): EventIconMode {
-  return eventIconModes[(eventIconModes.indexOf(mode) + 1) % eventIconModes.length]
+export function cycleEventIconMode(mode: EventIconMode, direction: 1 | -1): EventIconMode {
+  const count = eventIconModes.length
+  return eventIconModes[(eventIconModes.indexOf(mode) + direction + count) % count]
 }
 
 export function readEventIconMode(): EventIconMode {

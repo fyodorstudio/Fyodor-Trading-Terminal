@@ -2,7 +2,7 @@ import { useCallback, useEffect, useMemo, useReducer, useRef, useState } from 'r
 import { applyColorTheme, readColorTheme, type ColorTheme } from '../../appearance/color-theme/color-theme-preference'
 import { readTimeDisplayPreference, saveTimeDisplayPreference, timeDisplayLabel, type TimeDisplayPreference } from '../../appearance/time-display/time-display-preference'
 import { useInspector } from '../../inspector'
-import { nextEventIconMode, readEventIconMode, saveEventIconMode } from '../../appearance/event-icons-visibility'
+import { cycleEventIconMode, readEventIconMode, saveEventIconMode } from '../../appearance/event-icons-visibility'
 import { readDrawingToolbarVisible, saveDrawingToolbarVisible } from '../../market-data/chart-drawings/drawing-toolbar-visibility'
 import type { ChartDrawingPoint } from '../../market-data/chart-drawings/chart-drawing-record'
 import type { DrawingTimeline } from '../../market-data/chart-drawings/drawing-coordinates'
@@ -62,7 +62,7 @@ export function useTerminalWorkspace() {
   const [drawingToolbarVisible, setDrawingToolbarVisible] = useState<boolean>(readDrawingToolbarVisible)
   const [eventIconMode, setEventIconMode] = useState(readEventIconMode)
   useEffect(() => saveEventIconMode(eventIconMode), [eventIconMode])
-  const cycleEventIcons = useCallback(() => setEventIconMode(nextEventIconMode), [])
+  const cycleEventIcons = useCallback((direction: 1 | -1) => setEventIconMode(mode => cycleEventIconMode(mode, direction)), [])
   const specialActive = eventIconMode === 'special'
   const inspectorIconsVisible = eventIconMode === 'inspector' || eventIconMode === 'all' || specialActive
   const [bottomDockWindow, setBottomDockWindow] = useState<BottomDockWindow | null>(() => new URLSearchParams(window.location.search).get('events') === 'alarms' ? 'alert' : null)

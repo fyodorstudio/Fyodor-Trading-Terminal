@@ -25,6 +25,29 @@ function sameBar(a: OhlcBar | undefined, b: OhlcBar) {
     && a.tickVolume === b.tickVolume && a.closeOnly === b.closeOnly
 }
 
+/** Older pages are chronological and can overlap the current snapshot when the live bar advances. */
+export function mergeOlderBars(current: OhlcBar[], older: OhlcBar[]) {
+  if (!older.length) return current
+  if (!current.length) return older
+  if (older[older.length - 1].time < current[0].time) return older.concat(current)
+
+  const prefix: OhlcBar[] = []
+  let i = 0, j = 0, added = false
+  while (i < older.length && j < current.length) {
+    const previous = older[i], existing = current[j]
+    if (previous.time < existing.time) {
+      prefix.push(previous)
+      i++
+      added = true
+    } else {
+      prefix.push(existing)
+      j++
+      if (previous.time === existing.time) i++
+    }
+  }
+  return added || i < older.length ? prefix.concat(current.slice(j), older.slice(i)) : current
+}
+
 /** Sorted MT5 windows replace the recent tail. An unchanged three-bar reply
  * reads only that window plus a binary boundary, regardless of loaded history. */
 export function replaceRecentBars(current: OhlcBar[], incoming: OhlcBar[]) {

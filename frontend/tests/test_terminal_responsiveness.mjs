@@ -1675,6 +1675,12 @@ try {
     assert.equal(Boolean(container.querySelector('.inspector-chart-markers')), inspector)
   }
   const cycleEventIcons = async () => { await click(container.querySelector('.chart-event-toggle')); await flush() }
+  const reverseEventIcons = async () => {
+    const event = new dom.MouseEvent('contextmenu', { bubbles: true, cancelable: true, button: 2 })
+    await React.act(async () => container.querySelector('.chart-event-toggle').dispatchEvent(event))
+    assert.ok(event.defaultPrevented, 'Right-clicking Event icons suppresses the context menu')
+    await flush()
+  }
   assertEventIconMode('wildcards', 'Wildcards only', true, false)
   await cycleEventIcons()
   assertEventIconMode('inspector', 'Inspector only', false, true)
@@ -1682,6 +1688,13 @@ try {
   assertEventIconMode('all', 'All', true, true)
   await cycleEventIcons()
   assertEventIconMode('special', 'Special filter', false, true)
+  await cycleEventIcons()
+  assertEventIconMode('off', 'Off', false, false)
+  await reverseEventIcons()
+  assertEventIconMode('special', 'Special filter', false, true)
+  await reverseEventIcons()
+  assertEventIconMode('all', 'All', true, true)
+  await cycleEventIcons()
   await cycleEventIcons()
   assertEventIconMode('off', 'Off', false, false)
   assert.deepEqual(logicalRange, visibleWindow)

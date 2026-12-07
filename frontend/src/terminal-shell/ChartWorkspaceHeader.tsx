@@ -7,7 +7,7 @@ import { isNdfSymbol } from '../market-data/market-watch/symbol-classification'
 import { supportsMacro } from '../market-data/indicators/macro/macro-data'
 import { swingStrengthLimits, trendlineLookbackLimits, type MarketStructurePreferences } from '../market-data/indicators/market-structure/market-structure-preferences'
 import { pctlSwingStrengthLimits, type PctlPreferences } from '../market-data/indicators/pctl/pctl-preferences'
-import { nextEventIconMode, type EventIconMode } from '../appearance/event-icons-visibility'
+import { cycleEventIconMode, type EventIconMode } from '../appearance/event-icons-visibility'
 import '../market-data/indicators/rsi/rsi.css'
 
 const eventIconLabels: Record<EventIconMode, string> = {
@@ -57,7 +57,7 @@ type ChartWorkspaceHeaderProps = {
   onToggleMacro?: () => void
   onOpenMacroSettings?: () => void
   eventIconMode?: EventIconMode
-  onCycleEventIcons?: () => void
+  onCycleEventIcons?: (direction: 1 | -1) => void
   recentEventsOpen?: boolean
   onToggleRecentEvents?: () => void
   rankingOpen?: boolean
@@ -317,8 +317,9 @@ export function ChartWorkspaceHeader({
         {onCycleEventIcons && (
           <button type="button" className={`chart-event-toggle${eventIconMode === 'off' ? '' : ' active'}`}
             aria-label={`Event icons: ${eventIconLabels[eventIconMode]}`}
-            title={`Event icons: ${eventIconLabels[eventIconMode]} · Next: ${eventIconLabels[nextEventIconMode(eventIconMode)]}`}
-            onClick={onCycleEventIcons}>
+            title={`Event icons: ${eventIconLabels[eventIconMode]} · Click: ${eventIconLabels[cycleEventIconMode(eventIconMode, 1)]} · Right-click: ${eventIconLabels[cycleEventIconMode(eventIconMode, -1)]}`}
+            onClick={() => onCycleEventIcons(1)}
+            onContextMenu={event => { event.preventDefault(); onCycleEventIcons(-1) }}>
             <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
               {eventIconMode === 'wildcards' ? <path d="M12 3c0 5-4 9-9 9 5 0 9 4 9 9 0-5 4-9 9-9-5 0-9-4-9-9Z" /> : <>
                 <rect x="3" y="5" width="18" height="16" rx="2" />

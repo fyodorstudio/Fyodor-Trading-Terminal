@@ -17,7 +17,7 @@
     "storage:calendar-audit": "bridge\\.venv\\Scripts\\python.exe storage\\run.py calendar-audit",
     "install:frontend": "pnpm --dir frontend install --frozen-lockfile",
     "clean-ports": "pnpm --dir frontend run clean-ports",
-    "dev:all": "pnpm --dir frontend run dev:all",
+    "dev:all": "node frontend/scripts/dev-all.mjs",
     "test:frontend": "pnpm --dir frontend test",
     "test:bridge": "bridge\\.venv\\Scripts\\python.exe -m unittest discover bridge/tests -v",
     "test:storage": "bridge\\.venv\\Scripts\\python.exe -m unittest discover storage/tests -v",

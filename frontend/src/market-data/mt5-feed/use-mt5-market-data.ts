@@ -3,7 +3,7 @@ import type { UTCTimestamp } from 'lightweight-charts'
 import { brokerClockProfile, chartClockToUtc } from '../../appearance/time-display/chart-clock'
 import { BridgeRequestError, bridgeRequest } from '../../system-connectivity/bridge-status/bridge-client'
 import { useActivityActions } from '../../system-observability/activity-log/use-activity-log'
-import { replaceRecentBars } from './market-snapshots'
+import { mergeOlderBars, replaceRecentBars } from './market-snapshots'
 import type { ChartSlot, ChartTab, ChartTabsState } from '../candlestick-chart/chart-tabs'
 import type { ChartTimeframe } from '../contracts/ChartTimeframe'
 import type { OhlcBar } from '../contracts/OhlcBar'
@@ -101,13 +101,6 @@ function toBars(response: OhlcResponse): OhlcBar[] {
     tickVolume: bar.tick_volume != null && Number.isFinite(bar.tick_volume) && bar.tick_volume >= 0 ? bar.tick_volume : undefined,
     closeOnly: bar.close_only,
   }))
-}
-
-function mergeBars(older: OhlcBar[], current: OhlcBar[]) {
-  const byTime = new Map<number, OhlcBar>()
-  for (const bar of older) byTime.set(bar.time as number, bar)
-  for (const bar of current) byTime.set(bar.time as number, bar)
-  return [...byTime.values()].sort((left, right) => (left.time as number) - (right.time as number))
 }
 
 function useMarketWatchFeed(connected: boolean, sourceGeneration: number, selectedSymbol: string, brokerId: string | null,
@@ -262,9 +255,11 @@ function useTabCandleFeed(connected: boolean, sourceGeneration: number, symbols:
         }
         const previousFirst = barsRef.current[0]?.time
         const receivedBars = toBars(response)
-        const nextBars = mergeBars(receivedBars, barsRef.current)
-        barsRef.current = nextBars
-        setBars(nextBars)
+        const nextBars = mergeOlderBars(barsRef.current, receivedBars)
+        if (nextBars !== barsRef.current) {
+          barsRef.current = nextBars
+          setBars(nextBars)
+        }
         page.nextHistoryStart = response.next_start_pos
         page.nextBefore = response.next_before ?? null
         page.hasOlder = response.has_older && (!synthetic || page.nextBefore != null)

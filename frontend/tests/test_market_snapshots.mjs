@@ -6,7 +6,7 @@ import { createServer } from 'vite'
 const server = await createServer({ root: path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..'),
   server: { middlewareMode: true, hmr: false } })
 try {
-  const { replaceRecentBars, changedRecentBarStart, retainSymbolQuotes } = await server.ssrLoadModule('./src/market-data/mt5-feed/market-snapshots.ts')
+  const { mergeOlderBars, replaceRecentBars, changedRecentBarStart, retainSymbolQuotes } = await server.ssrLoadModule('./src/market-data/mt5-feed/market-snapshots.ts')
   let reads = 0
   const bars = Array.from({ length: 100_000 }, (_, i) => ({ get time() { reads++; return i }, open: 1, high: 2, low: 0, close: 1 }))
   const tail = [99_997, 99_998, 99_999].map(time => ({ time, open: 1, high: 2, low: 0, close: 1 }))
@@ -36,6 +36,20 @@ try {
   const gap = replaceRecentBars(bars, tail.filter(bar => bar.time !== 99_998))
   assert.deepEqual(gap.slice(-2).map(bar => bar.time), [99_997, 99_999])
 
+  const older = Array.from({ length: 5000 }, (_, i) => ({ ...tail[0], time: i - 5000 }))
+  reads = 0
+  const prepended = mergeOlderBars(bars, older)
+  assert.equal(prepended.length, 105_000)
+  assert.equal(prepended[5000], bars[0])
+  assert.ok(reads < 5, 'A disjoint history page does not inspect the existing candles')
+  const sparse = [1, 3, 5].map(time => ({ ...tail[0], time, close: 2 }))
+  const overlap = [-1, 1, 2, 5, 6].map(time => ({ ...tail[0], time, close: 1 }))
+  const combined = mergeOlderBars(sparse, overlap)
+  assert.deepEqual(combined.map(bar => bar.time), [-1, 1, 2, 3, 5, 6])
+  assert.equal(combined[1], sparse[0], 'Already loaded candles win over overlapping history')
+  assert.equal(combined[4], sparse[2])
+  assert.equal(mergeOlderBars(sparse, [overlap[1], overlap[3]]), sparse, 'An overlap-only reply preserves chart data identity')
+
   const quotes = ['EURUSD', 'GBPUSD'].map(symbol => ({ symbol, description: symbol, bid: 1, ask: 2, dailyChange: 0, precision: 5 }))
   assert.equal(retainSymbolQuotes(quotes, quotes.map(quote => ({ ...quote }))), quotes)
   for (const patch of [{ bid: 1.1 }, { ask: 2.1 }, { dailyChange: -.1 }, { dailyChange: null }, { dailyHigh: 1.3 }, { dailyLow: 0.9 }, { description: 'Updated' }, { precision: 3 }]) {
@@ -45,5 +59,5 @@ try {
   assert.deepEqual(retainSymbolQuotes(quotes, [...quotes].reverse()), [...quotes].reverse(), 'Order changes are preserved')
   assert.equal(retainSymbolQuotes(quotes, [quotes[1]])[0], quotes[1], 'Removed symbols do not discard retained row identities')
   assert.deepEqual(retainSymbolQuotes(quotes, []), [])
-  console.log(`✓ 100,000-candle unchanged tail uses ${unchangedReads} time reads; live/appended/interior corrected windows and exact quote identity`)
+  console.log(`✓ 100,000-candle unchanged tail uses ${unchangedReads} time reads; history prepend avoids scanning loaded candles, overlaps preserve live data`)
 } finally { await server.close() }
