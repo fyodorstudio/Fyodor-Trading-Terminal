@@ -1144,6 +1144,9 @@ try {
   await React.act(async () => props(inputFor('Lots')).onChange({ target: { valueAsNumber: 0.02 } }))
   await click(button('True Replay'))
   assert.equal(button('True Replay').getAttribute('aria-pressed'), 'true')
+  const replayControls = backtestDock.querySelector('.backtest-toolbar').lastElementChild
+  assert.equal(replayControls.getAttribute('aria-label'), 'Replay controls')
+  assert.ok(replayControls.contains(button('Start replay')))
   replayTickStart = bars.at(-3).time
   await click(pickBacktestStart)
   await pickCandle(replayTickStart)
@@ -1161,10 +1164,17 @@ try {
   await playFrame(500)
   assert.equal(plotted.at(-1).time, replayTickStart)
   assert.equal(plotted.at(-1).high, bars.at(-3).open, 'The first frame reveals only observed prices')
+  await click(ruleButton)
+  assert.equal(ruleButton.getAttribute('aria-expanded'), 'true')
+  assert.ok(replayControls.contains(button('Restart replay')))
   const nextFrame = [...timers].find(([id, timer]) => !prePlayback.has(id) && timer.ms === 1000)
   assert.ok(nextFrame)
+  assert.ok(replayControls.contains(button('Pause')))
   await click(button('Pause'))
   assert.ok(!timers.has(nextFrame[0]), 'Pausing cancels the current candle timer')
+  assert.equal(ruleButton.getAttribute('aria-expanded'), 'true', 'Pausing keeps Strategy rules open')
+  assert.ok(replayControls.contains(button('Play')))
+  await click(ruleButton)
   const speedControl = [...backtestDock.querySelectorAll('label')].find(node => node.textContent.startsWith('Candle speed')).querySelector('select')
   const changeBacktestSpeed = value => React.act(async () => {
     speedControl.value = value

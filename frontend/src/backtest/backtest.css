@@ -8,8 +8,9 @@
 }
 
 .backtest-controls { display: flex; flex-wrap: wrap; align-items: center; gap: 5px 10px; }
-.backtest-toolbar { flex-wrap: nowrap; overflow-x: auto; white-space: nowrap; }
-.backtest-toolbar > * { flex: 0 0 auto; }
+.backtest-toolbar { position: sticky; top: 0; z-index: 1; flex-wrap: nowrap; white-space: nowrap; background: var(--surface-panel); }
+.backtest-toolbar-fields { flex: 1; min-width: 0; flex-wrap: nowrap; overflow-x: auto; }
+.backtest-toolbar-fields > *, .backtest-toolbar > .backtest-run-actions { flex: 0 0 auto; }
 .backtest-toolbar label, .backtest-rules label { display: inline-flex; align-items: center; gap: 5px; }
 .backtest-toolbar input[type="number"] { width: 5em; }
 .backtest-toolbar input[type="checkbox"], .backtest-rules input[type="checkbox"] { margin: 0; }

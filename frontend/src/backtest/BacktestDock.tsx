@@ -23,6 +23,8 @@ export function BacktestDock({ backtest, symbol, timeframe, precision, onPickSta
   const rulesId = useId()
   const { anchor, end, picking, settings, setTradeSettings, changeDetectionSettings, runs, selectedRun, mode, replay, replayUnavailable } = backtest
   const replayMode = mode === 'replay'
+  const runDisabled = anchor === null || picking || backtest.metadataLoading || !backtest.validLots ||
+    Boolean(backtest.settingsError || (replayMode && replayUnavailable))
   const fastForward = replay.speed.kind === 'fast-forward'
   const view = replay.view
   const run = replayMode ? view?.run : selectedRun
@@ -67,75 +69,81 @@ export function BacktestDock({ backtest, symbol, timeframe, precision, onPickSta
       backtest.run({ symbol, timeframe, precision, clock: scope })
     }}>
       <div className="backtest-controls backtest-toolbar">
-        <strong>MS Backtest</strong>
-        <div className="backtest-modes" role="group" aria-label="Backtest mode">
-          <button type="button" aria-pressed={!replayMode} onClick={() => backtest.setMode('instant')}>Instant</button>
-          <button type="button" aria-pressed={replayMode} onClick={() => backtest.setMode('replay')}>True Replay</button>
-        </div>
-        <button type="button" aria-label="Choose backtest start on chart" title="Choose backtest start on chart"
-          aria-pressed={picking} disabled={!backtest.canPick}
-          onClick={picking ? backtest.cancelPicking : onPickStart}>⌖</button>
-        <label>Lots <input type="number" required min={backtest.lotQuote?.volume_min ?? Number.EPSILON}
-          max={backtest.lotQuote?.volume_max} step={backtest.lotQuote?.volume_step ?? 'any'}
-          aria-invalid={!backtest.validLots} value={Number.isNaN(backtest.lots) ? '' : backtest.lots}
-          onChange={event => backtest.setLots(event.target.valueAsNumber)} /></label>
-        {replayMode && <label>Candle speed <select value={fastForward ? `fast-${replay.speed.value}` : replay.speed.value} onChange={event => {
-          const value = event.target.value
-          const ticks = tickSpeeds.find(speed => String(speed) === value)
-          if (ticks !== undefined) replay.setSpeed({ kind: 'ticks', value: ticks })
-          const fast = fastForwardSpeeds.find(speed => `fast-${speed}` === value)
-          if (fast !== undefined) replay.setSpeed({ kind: 'fast-forward', value: fast })
-        }}>
-          <optgroup label="Historical ticks">
-            {tickSpeeds.map(speed => <option key={speed} value={speed}>{speed === 0.10 ? speed.toFixed(2) : speed} s / candle</option>)}
-          </optgroup>
-          <optgroup label="Fast-forward · completed candles">
-            {fastForwardSpeeds.map(speed => <option key={speed} value={`fast-${speed}`}>{speed} candles / s</option>)}
-          </optgroup>
-        </select></label>}
-        <label className="backtest-save-run" title="Keep completed runs in saved history">
-          <input type="checkbox" checked={backtest.saveRuns} onChange={event => backtest.setSaveRuns(event.currentTarget.checked)} />Save run
-        </label>
-        <div className="backtest-run-actions">
-          <button type="button" aria-expanded={rulesOpen} aria-controls={rulesId} onClick={() => setRulesOpen(open => !open)}>Strategy rules</button>
-          <button type="submit" disabled={anchor === null || picking || backtest.metadataLoading || !backtest.validLots ||
-            Boolean(backtest.settingsError || (replayMode && replayUnavailable))}>
-            {replayMode ? view ? 'Restart replay' : 'Start replay' : 'Run backtest'}
-          </button>
-        </div>
-        {!replayMode && run && <label>Run <select value={run.id} onChange={event => backtest.selectRun(event.target.value)}>
-          {unsaved && <option value={run.id}>Unsaved run</option>}
-          {runs.map((run, index) => <option key={run.id} value={run.id}>
-            #{runs.length - index} · {run.symbol} · {run.timeframe}
-          </option>)}
-        </select></label>}
-        <button type="button" className="backtest-trash" disabled={!runs.length} aria-label="Delete all saved backtest runs"
-          title={runs.length ? 'Delete all saved backtest runs' : 'No saved backtest runs'}
-          onClick={() => {
-            if (window.confirm('Delete all saved backtest runs?')) backtest.clearRuns()
-          }}>
-          <svg aria-hidden="true" width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" strokeLinejoin="round">
-            <path d="M2.5 4h11M6 4V2h4v2M4 4l.7 10h6.6L12 4M6.5 7v4.5M9.5 7v4.5" />
-          </svg>
-        </button>
-        {run && summary &&
-          <div className="backtest-summary" role="group" aria-label="Backtest run summary">
-            <span title={summary.totalR === undefined ? 'Initial ATR risk is missing for one or more closed trades' : 'Total realized R'}>
-              {summary.totalR?.toFixed(2) ?? 'N/A'} R
-            </span>
-            <span className="backtest-profit" data-sign={summary.totalUsd === undefined ? undefined : Math.sign(summary.totalUsd)}
-              title={summary.totalUsd === undefined ? 'USD tick values or lot size are missing for this run' : 'Total realized P/L in USD before costs'}>
-              {summary.totalUsd === undefined ? 'N/A' : backtestUsdFormatter.format(summary.totalUsd)} USD
-            </span>
-            <span title="Wins divided by all closed trades">{summary.winRate === undefined ? '—' : percent.format(summary.winRate)}</span>
-            <span>{summary.wins} Win · {summary.losses} Lose{summary.flat > 0 && ` · ${summary.flat} BE`}</span>
-            <span>{summary.closed} closed · {summary.open} open</span>
-            <span>{resultLabel(run.start)} → {resultLabel(run.end)}</span>
+        <div className="backtest-controls backtest-toolbar-fields">
+          <strong>MS Backtest</strong>
+          <div className="backtest-modes" role="group" aria-label="Backtest mode">
+            <button type="button" aria-pressed={!replayMode} onClick={() => backtest.setMode('instant')}>Instant</button>
+            <button type="button" aria-pressed={replayMode} onClick={() => backtest.setMode('replay')}>True Replay</button>
           </div>
-        }
-        {picking ? <output>Click a completed candle · Esc cancels</output> :
-          !sameRange && <output>{anchor === null ? 'Choose a start candle' :
-            `${run ? 'Next run · ' : ''}${label(anchor)} → ${end === undefined ? '—' : label(end)}`}</output>}
+          <button type="button" aria-label="Choose backtest start on chart" title="Choose backtest start on chart"
+            aria-pressed={picking} disabled={!backtest.canPick}
+            onClick={picking ? backtest.cancelPicking : onPickStart}>⌖</button>
+          <label>Lots <input type="number" required min={backtest.lotQuote?.volume_min ?? Number.EPSILON}
+            max={backtest.lotQuote?.volume_max} step={backtest.lotQuote?.volume_step ?? 'any'}
+            aria-invalid={!backtest.validLots} value={Number.isNaN(backtest.lots) ? '' : backtest.lots}
+            onChange={event => backtest.setLots(event.target.valueAsNumber)} /></label>
+          {replayMode && <label>Candle speed <select value={fastForward ? `fast-${replay.speed.value}` : replay.speed.value} onChange={event => {
+            const value = event.target.value
+            const ticks = tickSpeeds.find(speed => String(speed) === value)
+            if (ticks !== undefined) replay.setSpeed({ kind: 'ticks', value: ticks })
+            const fast = fastForwardSpeeds.find(speed => `fast-${speed}` === value)
+            if (fast !== undefined) replay.setSpeed({ kind: 'fast-forward', value: fast })
+          }}>
+            <optgroup label="Historical ticks">
+              {tickSpeeds.map(speed => <option key={speed} value={speed}>{speed === 0.10 ? speed.toFixed(2) : speed} s / candle</option>)}
+            </optgroup>
+            <optgroup label="Fast-forward · completed candles">
+              {fastForwardSpeeds.map(speed => <option key={speed} value={`fast-${speed}`}>{speed} candles / s</option>)}
+            </optgroup>
+          </select></label>}
+          <label className="backtest-save-run" title="Keep completed runs in saved history">
+            <input type="checkbox" checked={backtest.saveRuns} onChange={event => backtest.setSaveRuns(event.currentTarget.checked)} />Save run
+          </label>
+          <div className="backtest-run-actions">
+            <button type="button" aria-expanded={rulesOpen} aria-controls={rulesId} onClick={() => setRulesOpen(open => !open)}>Strategy rules</button>
+            {!replayMode && <button type="submit" disabled={runDisabled}>Run backtest</button>}
+          </div>
+          {!replayMode && run && <label>Run <select value={run.id} onChange={event => backtest.selectRun(event.target.value)}>
+            {unsaved && <option value={run.id}>Unsaved run</option>}
+            {runs.map((run, index) => <option key={run.id} value={run.id}>
+              #{runs.length - index} · {run.symbol} · {run.timeframe}
+            </option>)}
+          </select></label>}
+          <button type="button" className="backtest-trash" disabled={!runs.length} aria-label="Delete all saved backtest runs"
+            title={runs.length ? 'Delete all saved backtest runs' : 'No saved backtest runs'}
+            onClick={() => {
+              if (window.confirm('Delete all saved backtest runs?')) backtest.clearRuns()
+            }}>
+            <svg aria-hidden="true" width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" strokeLinejoin="round">
+              <path d="M2.5 4h11M6 4V2h4v2M4 4l.7 10h6.6L12 4M6.5 7v4.5M9.5 7v4.5" />
+            </svg>
+          </button>
+          {run && summary &&
+            <div className="backtest-summary" role="group" aria-label="Backtest run summary">
+              <span title={summary.totalR === undefined ? 'Initial ATR risk is missing for one or more closed trades' : 'Total realized R'}>
+                {summary.totalR?.toFixed(2) ?? 'N/A'} R
+              </span>
+              <span className="backtest-profit" data-sign={summary.totalUsd === undefined ? undefined : Math.sign(summary.totalUsd)}
+                title={summary.totalUsd === undefined ? 'USD tick values or lot size are missing for this run' : 'Total realized P/L in USD before costs'}>
+                {summary.totalUsd === undefined ? 'N/A' : backtestUsdFormatter.format(summary.totalUsd)} USD
+              </span>
+              <span title="Wins divided by all closed trades">{summary.winRate === undefined ? '—' : percent.format(summary.winRate)}</span>
+              <span>{summary.wins} Win · {summary.losses} Lose{summary.flat > 0 && ` · ${summary.flat} BE`}</span>
+              <span>{summary.closed} closed · {summary.open} open</span>
+              <span>{resultLabel(run.start)} → {resultLabel(run.end)}</span>
+            </div>
+          }
+          {picking ? <output>Click a completed candle · Esc cancels</output> :
+            !sameRange && <output>{anchor === null ? 'Choose a start candle' :
+              `${run ? 'Next run · ' : ''}${label(anchor)} → ${end === undefined ? '—' : label(end)}`}</output>}
+        </div>
+        {replayMode && <div className="backtest-run-actions" role="group" aria-label="Replay controls">
+          {view?.error && <button type="button" onClick={replay.retry} disabled={Boolean(replayUnavailable)}>Retry ticks</button>}
+          <button type="submit" disabled={runDisabled}>{view ? 'Restart replay' : 'Start replay'}</button>
+          {view && !view.finished && <button type="button" onClick={replay.togglePlaying} disabled={Boolean(view.error || replayUnavailable)}>
+            {view.playing ? 'Pause' : 'Play'}
+          </button>}
+        </div>}
       </div>
       {rulesOpen && <BacktestStrategyRules id={rulesId} settings={settings}
         setTradeSettings={setTradeSettings} changeDetectionSettings={changeDetectionSettings} />}
@@ -147,10 +155,6 @@ export function BacktestDock({ backtest, symbol, timeframe, precision, onPickSta
       `Enter ${backtest.lotQuote.volume_min}–${backtest.lotQuote.volume_max} lots in steps of ${backtest.lotQuote.volume_step}.` :
       'Enter a positive lot size.'}</p>}
     {replayMode && <div className="backtest-controls backtest-playback">
-      {view && !view.finished && <button type="button" onClick={replay.togglePlaying} disabled={Boolean(view.error || replayUnavailable)}>
-        {view.playing ? 'Pause' : 'Play'}
-      </button>}
-      {view?.error && <button type="button" onClick={replay.retry} disabled={Boolean(replayUnavailable)}>Retry ticks</button>}
       {view?.time !== undefined && <span>{label(view.time)}</span>}
       <span role="status">{replayUnavailable ?? (view?.error ? `Tick load failed. ${view.error}` :
         view?.finished ? 'Replay complete' : view?.loading ? 'Loading historical ticks…' :
