@@ -24,7 +24,7 @@ try {
     [13, 6, 10], [12, 3, 5], [11, 2, 3], [10, 5, 6],
   ].map(([high, low, close], index) => ({ time: index + 1, open: close, high, low, close }))
   const highBreak = { side: 'high', price: 15, start: 2, end: 5 }
-  const settings = { ...defaults, enabled: true, swingStrength: 1, showUnbroken: true, zoneTolerancePercent: 0, rejectionWindow: 0 }
+  const settings = { ...defaults, enabled: true, swingStrength: 1, showUnbroken: true, zoneTolerancePercent: 0, rejectionMode: 'off' }
   assert.deepEqual(calculateMarketStructure(bars.slice(0, 3), settings), {
     broken: [], replacedTestedLevels: [], signals: [], trendlines: [], historicalTrendlines: [],
     pending: [], activeTestedLevels: [], activeZoneSegments: [], high: undefined, low: undefined,
@@ -122,7 +122,7 @@ try {
   assert.deepEqual(events(fizzled).at(-1), ['failed', 22, 15], 'The failure is recorded at the frozen edge')
   assert.deepEqual(fizzled.high.zone, { lower: 106, upper: 111, from: 22 }, 'A compatible queued pivot merges after the attempt resolves')
 
-  const rejectionSettings = { ...zoned, rejectionWindow: 3 }
+  const rejectionSettings = { ...zoned, rejectionMode: 'atr', rejectionWindow: 3 }
   const rejectionRows = [...zoneRows, [105.85, 98, 104], [105, 98, 100]]
   assert.deepEqual(events(zones(rejectionRows, rejectionSettings)), [['rejection', 20, 15]], 'An inside touch needs a later close away')
   assert.deepEqual(events(calculateMarketStructure(fixture(rejectionRows), rejectionSettings)), [],
@@ -133,6 +133,15 @@ try {
     'A wick outside the zone cancels the rejection even if the candle reverses')
   assert.deepEqual(events(zones([...rejectionRows.slice(0, -1), [105, 98, 104], [104.5, 97, 99]],
     { ...rejectionSettings, rejectionWindow: 1 })), [], 'A late reversal cannot confirm an expired touch')
+  const simple = { ...rejectionSettings, rejectionMode: 'simple' }
+  assert.deepEqual(events(zones(rejectionRows, simple)), [], 'Simple mode needs an actual touch rather than an ATR near miss')
+  const touchRows = [...zoneRows, [106.1, 98, 104], [106, 98, 105.9]]
+  assert.deepEqual(events(zones(touchRows, simple)), [['rejection', 20, 15]], 'Any next close away qualifies after a touch')
+  assert.deepEqual(events(zones(touchRows, rejectionSettings)), [], 'The same close is too near for the optional ATR filter')
+  assert.deepEqual(events(zones([...touchRows.slice(0, -1), [106.05, 98, 106], [105.9, 97, 99]], simple)), [],
+    'A close on the edge does not qualify, and a later close cannot use the expired touch')
+  assert.deepEqual(events(zones([[10, 5, 7], [15, 6, 10], [12, 7, 10], [15, 8, 14], [14.5, 8, 14]],
+    { ...withoutBuffer, rejectionMode: 'simple' })), [['rejection', 5, 2]], 'Simple rejection works before ATR is available')
 
   const oneClose = { ...zoned, confirmationCloses: 1, decisiveClosePercent: 50 }
   assert.deepEqual(events(zones([...zoneRows, [111, 100, 110.5]], oneClose)), [],
@@ -164,8 +173,9 @@ try {
   const successive = zones(successiveRows)
   const group = marketStructureSegments(successive, zoned, 22)
   const ungrouped = marketStructureSegments(successive, { ...zoned, groupNearbyZones: false }, 22)
-  assert.ok(group.some(segment => segment.start === 21 && segment.band?.lower === 106 && segment.band.upper === 112),
-    'Nearby episodes share a band from the later activation')
+  const resistanceBands = group.filter(segment => segment.level.side === 'high' && segment.band)
+  assert.equal(resistanceBands.length, 1, 'Nearby episodes and their earlier steps draw as a single rectangle')
+  assert.deepEqual([resistanceBands[0].start, resistanceBands[0].end, resistanceBands[0].band], [15, 22, { lower: 106, upper: 112 }])
   assert.ok(!ungrouped.some(segment => segment.band?.lower === 106 && segment.band.upper === 112))
   assert.deepEqual(events(successive), [['pending', 19, 15], ['confirmed', 20, 15], ['invalidated', 21, 15]],
     'Grouping leaves the earlier confirmed event on its original level and candle')
@@ -270,13 +280,17 @@ try {
   assert.deepEqual(readMarketStructurePreferences(), { ...defaults, enabled: true, swingStrength: 12 })
   dom.localStorage.setItem(currentKey, '{"breakBy":"wick","enabled":true,"confirmationCloses":3}')
   assert.deepEqual(readMarketStructurePreferences(), { ...defaults, enabled: true, confirmationCloses: 3 })
+  dom.localStorage.setItem(currentKey, '{"rejectionTouchPercent":15,"rejectionMovePercent":70,"rejectionWindow":2}')
+  assert.deepEqual(readMarketStructurePreferences(), {
+    ...defaults, rejectionMode: 'atr', rejectionTouchPercent: 15, rejectionMovePercent: 70, rejectionWindow: 2,
+  }, 'Custom ATR rejection settings select the ATR mode during migration')
   dom.localStorage.setItem(currentKey, '{"showLabels":false,"markerColors":{"sweep":"#123456","confirmed":"bad"}}')
   assert.deepEqual(readMarketStructurePreferences(), {
     ...defaults, showMarkers: false, markerColors: { ...defaults.markerColors, sweep: '#123456' },
   })
   assert.equal(defaults.showUnbroken, true)
   const savedSettings = { ...extendedLookback, failureWindow: 0, showUnbroken: false, extendLines: true, showDashedLines: false, showSolidLines: false,
-    confirmationCloses: 1, decisiveClosePercent: 60, rejectionWindow: 2, secondarySwingStrength: 70, keepOuterLevels: true,
+    confirmationCloses: 1, decisiveClosePercent: 60, rejectionMode: 'atr', rejectionWindow: 2, secondarySwingStrength: 70, keepOuterLevels: true,
     levelHistory: 'all', groupNearbyZones: false,
   }
   saveMarketStructurePreferences(savedSettings)
@@ -472,7 +486,8 @@ try {
     'Changing only the lookback redraws the visible start of a long historical line')
   visibleRange = { from: 15, to: 21 }
   priceOrigin = 150
-  overlay.sync(fixture(crossingRows), { ...zoned, extendLines: true }, true)
+  const outlineBars = fixture(crossingRows)
+  overlay.sync(outlineBars, { ...zoned, extendLines: true, groupNearbyZones: false }, true)
   drawOverlay()
   assert.deepEqual(fills.find(fill => fill[0] === 180 && fill[1] === 40), [180, 40, 30, 4, settings.highColor, 0.18])
   assert.deepEqual(outlines.find(outline => outline[0] === 180 && outline[1] === 40), [180, 40, 30, 4, settings.highColor, []])
@@ -480,6 +495,13 @@ try {
     'The first band starts at its wick and ends when it resizes even when Extend is on')
   hover({ paneIndex: 0, point: { x: 190, y: 40 } })
   assert.match(tooltip.textContent, /Resistance zone · 106–110/)
+  fills.length = 0
+  outlines.length = 0
+  overlay.sync(outlineBars, { ...zoned, extendLines: true }, true)
+  drawOverlay()
+  assert.deepEqual(outlines.filter(outline => outline[4] === settings.highColor), [[150, 39, 60, 5, settings.highColor, [4, 3]]])
+  assert.deepEqual(dots.filter(dot => dot[2] === colors.sweep && dot[1] === 40), [[190, 40, colors.sweep]],
+    'Grouping does not move the sweep marker')
   overlay.destroy()
   assert.equal(attached, undefined)
   assert.equal(hover, undefined)

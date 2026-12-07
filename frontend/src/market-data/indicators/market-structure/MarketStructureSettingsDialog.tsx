@@ -3,9 +3,10 @@ import {
   confirmationCloseOptions, defaultMarketStructurePreferences, failureWindowOptions, lineWidths, maxAtrBufferPercent,
   levelHistoryLabels, marketStructureSignalOptions, maxZoneTolerancePercent, swingStrengthLimits, validMarketStructureSignalOptions,
   marketStructureMarkerKinds, marketStructureMarkerLabels,
-  type MarketStructurePreferences,
+  type MarketStructurePreferences, type MarketStructureSignalOptions,
 } from './market-structure-preferences'
 import { MarketStructureSignalControls } from './MarketStructureSignalControls'
+import { MarketStructureExamples } from './MarketStructureExamples'
 import '../rsi/rsi.css'
 import './market-structure.css'
 
@@ -24,6 +25,10 @@ export function MarketStructureSettingsDialog({ preferences, onSave, onClose }: 
   const zoneHelpId = useId()
   const confirmationHelpId = useId()
   const failureHelpId = useId()
+  const changeSignals = (changes: Partial<MarketStructureSignalOptions>) => {
+    setDraft(current => ({ ...current, ...changes }))
+    setInputError('')
+  }
 
   useEffect(() => {
     const previousFocus = document.activeElement as HTMLElement | null
@@ -57,7 +62,7 @@ export function MarketStructureSettingsDialog({ preferences, onSave, onClose }: 
 
   return (
     <div className="rsi-dialog-backdrop" onPointerDown={event => { if (event.target === event.currentTarget) onClose() }}>
-      <form ref={dialog} className="rsi-settings-dialog" role="dialog" aria-modal="true" aria-labelledby={titleId}
+      <form ref={dialog} className="rsi-settings-dialog market-structure-dialog" role="dialog" aria-modal="true" aria-labelledby={titleId}
         onSubmit={event => {
           event.preventDefault()
           const buffer = draft.atrBufferPercent
@@ -67,7 +72,7 @@ export function MarketStructureSettingsDialog({ preferences, onSave, onClose }: 
             !Number.isInteger(buffer) || buffer < 0 || buffer > maxAtrBufferPercent ||
             !Number.isInteger(zoneTolerance) || zoneTolerance < 0 || zoneTolerance > maxZoneTolerancePercent ||
             !validMarketStructureSignalOptions(draft)) {
-            setInputError('Check the allowed ranges in Detection.')
+            setInputError('Check the allowed ranges in Inputs.')
             setTab('inputs')
             return
           }
@@ -93,9 +98,11 @@ export function MarketStructureSettingsDialog({ preferences, onSave, onClose }: 
           ))}
         </div>
         <div className="rsi-settings-body market-structure-settings" role="tabpanel" id={`${titleId}-panel`} aria-labelledby={`${titleId}-${tab}`}>
+          <div className="market-structure-settings-grid">
+          <div>
           {tab === 'inputs' ? <>
           <fieldset>
-            <legend>Detection</legend>
+            <legend>Swing levels</legend>
             <label>Swing strength
               <input type="number" min={swingStrengthLimits.min} max={swingStrengthLimits.max} step={1} required
                 aria-describedby={swingHelpId} value={draft.swingStrength || ''}
@@ -108,6 +115,10 @@ export function MarketStructureSettingsDialog({ preferences, onSave, onClose }: 
                 onChange={event => { setDraft({ ...draft, zoneTolerancePercent: event.target.valueAsNumber }); setInputError('') }} />
             </label>
             <p id={zoneHelpId}>Maximum span between swing wicks in a zone, based on 14-period ATR when the zone forms. Set to 0 for single-price levels.</p>
+            <MarketStructureSignalControls section="levels" settings={draft} onChange={changeSignals} />
+          </fieldset>
+          <fieldset>
+            <legend>Breakouts</legend>
             <label>ATR buffer (%)
               <input type="number" aria-describedby={bufferHelpId} min={0} max={maxAtrBufferPercent} step={1} required
                 value={Number.isNaN(draft.atrBufferPercent) ? '' : draft.atrBufferPercent}
@@ -130,9 +141,11 @@ export function MarketStructureSettingsDialog({ preferences, onSave, onClose }: 
               </select>
             </label>
             <p id={failureHelpId}>A close back through the level within this many candles after confirmation marks the breakout as failed.</p>
-            <MarketStructureSignalControls settings={draft} onChange={changes => {
-              setDraft(current => ({ ...current, ...changes })); setInputError('')
-            }} />
+            <MarketStructureSignalControls section="breakout" settings={draft} onChange={changeSignals} />
+          </fieldset>
+          <fieldset>
+            <legend>Rejections</legend>
+            <MarketStructureSignalControls section="rejection" settings={draft} onChange={changeSignals} />
           </fieldset>
           {inputError && <p role="alert">{inputError}</p>}
           </> : <>
@@ -214,6 +227,9 @@ export function MarketStructureSettingsDialog({ preferences, onSave, onClose }: 
             ))}
           </fieldset>
           </>}
+          </div>
+          <MarketStructureExamples settings={draft} tab={tab} />
+          </div>
         </div>
         <footer>
           <button type="button" onClick={() => { setDraft({ ...defaultMarketStructurePreferences, enabled: preferences.enabled }); setInputError('') }}>Reset defaults</button>

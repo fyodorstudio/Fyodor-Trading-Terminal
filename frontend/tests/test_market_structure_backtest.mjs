@@ -86,12 +86,16 @@ try {
   assert.deepEqual(zoneBreakout.entry, { signalTime: 22, time: 23, price: 110.8, reason: 'breakout' })
   const rejectionRows = [...zoneRows.slice(0, 18),
     [101, 105.85, 98, 104], [104, 105, 98, 100], [100, 104, 95, 99]]
-  const rejectionRules = { ...zoneRules, enterBreakout: false, enterRejection: true, rejectionWindow: 3 }
+  const rejectionRules = { ...zoneRules, enterBreakout: false, enterRejection: true, rejectionMode: 'atr', rejectionWindow: 3 }
   assert.equal(run(rejectionRows.slice(0, -1), 20, rejectionRules).pendingEntry, 20)
   const [rejection] = run(rejectionRows, 20, rejectionRules).trades
   assert.equal(rejection.side, 'short')
   assert.deepEqual(rejection.entry, { signalTime: 20, time: 21, price: 100, reason: 'rejection' })
-  assert.equal(run(rejectionRows, 20, { ...rejectionRules, rejectionWindow: 0 }).trades.length, 0)
+  assert.equal(run(rejectionRows, 20, { ...rejectionRules, rejectionMode: 'off' }).trades.length, 0)
+  const simpleRejectionRows = [...zoneRows.slice(0, 18),
+    [101, 106.1, 98, 104], [104, 106, 98, 105.9], [105.9, 106, 95, 99]]
+  assert.deepEqual(run(simpleRejectionRows, 20, { ...rejectionRules, rejectionMode: 'simple' }).trades[0].entry,
+    { signalTime: 20, time: 21, price: 105.9, reason: 'rejection' })
   const decisiveRows = [...zoneRows.slice(0, 18), [101, 117, 98, 116], [116, 118, 115, 117]]
   const [decisiveTrade] = run(decisiveRows, 15, { ...zoneRules, confirmationCloses: 1, decisiveClosePercent: 50 }).trades
   assert.deepEqual(decisiveTrade.entry, { signalTime: 19, time: 20, price: 116, reason: 'breakout' })

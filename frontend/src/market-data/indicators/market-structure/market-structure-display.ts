@@ -42,40 +42,43 @@ export function marketStructureSegments(result: Structure, preferences: MarketSt
     return Math.max(activeFrom, segment.start)
   }
 
-  type Group = {
-    key: string; min: number; max: number; tolerance: number; band: Bounds; tail: Segment; grouped: boolean
-  }
-  const groups: Partial<Record<Level['side'], Group>> = {}
+  type Group = { anchor: Segment; segment: Segment; actualEnd: number }
+  const groups = new Map<Level['side'], Group>()
   const drawn: Segment[] = []
-  for (const segment of [...segments].sort((a, b) => knownAt(a) - knownAt(b) || a.start - b.start)) {
+  for (const segment of segments.sort((a, b) => knownAt(a) - knownAt(b) || a.start - b.start)) {
     const { level, band } = segment
-    if (!band || segment.outer) {
+    if (!band) {
       drawn.push(segment)
       continue
     }
-    const key = swingKey(level)
-    const previous = groups[level.side]
-    const join = knownAt(segment)
-    if (previous && (key !== previous.key || previous.grouped)) {
-      const min = Math.min(previous.min, level.price), max = Math.max(previous.max, level.price)
-      const rounding = Number.EPSILON * Math.max(Math.abs(min), Math.abs(max)) * 2
-      if (previous.tolerance > 0 && max - min <= previous.tolerance + rounding && join <= segment.end) {
-        // The earlier segment and its markers retain the geometry they had before the join.
-        previous.tail.end = Math.min(previous.tail.end, join)
-        if (segment.start < join) drawn.push({ ...segment, end: join })
-        const combined = { lower: Math.min(previous.band.lower, band.lower), upper: Math.max(previous.band.upper, band.upper) }
-        const tail = { ...segment, start: join, band: combined }
-        drawn.push(tail)
-        groups[level.side] = { ...previous, key, min, max, band: combined, tail, grouped: true }
+    const group = groups.get(level.side)
+    const anchorBand = group?.anchor.band
+    const bounds = group?.segment.band
+    if (group && anchorBand && bounds && segment.start <= group.actualEnd) {
+      const anchorLevel = group.anchor.level
+      const tolerance = result.levelTiming.get(swingKey(anchorLevel))?.tolerance ?? 0
+      const bandGap = Math.max(band.lower - anchorBand.upper, anchorBand.lower - band.upper)
+      const rounding = Number.EPSILON * Math.max(Math.abs(level.price), Math.abs(anchorLevel.price)) * 2
+      const sameSwing = swingKey(level) === swingKey(group.segment.level)
+      const nearby = bandGap <= rounding || Math.abs(level.price - anchorLevel.price) <= tolerance + rounding
+      if (sameSwing || nearby) {
+        // Combine the artwork only. Signals still carry the original bounds and timestamps.
+        group.actualEnd = Math.max(group.actualEnd, level.end ?? lastTime)
+        Object.assign(group.segment, {
+          level,
+          start: Math.min(group.segment.start, segment.start),
+          end: Math.max(group.segment.end, segment.end),
+          band: { lower: Math.min(bounds.lower, band.lower), upper: Math.max(bounds.upper, band.upper) },
+          dashed: segment.dashed,
+          faint: group.segment.faint && segment.faint,
+          outer: group.segment.outer && segment.outer,
+        })
         continue
       }
     }
-    const same = previous?.key === key ? previous : undefined
-    drawn.push(segment)
-    groups[level.side] = { key,
-      min: Math.min(level.price, same?.min ?? level.price), max: Math.max(level.price, same?.max ?? level.price),
-      tolerance: result.levelTiming.get(key)?.tolerance ?? 0, band, tail: segment, grouped: false,
-    }
+    const rectangle = { ...segment }
+    groups.set(level.side, { anchor: segment, segment: rectangle, actualEnd: level.end ?? lastTime })
+    drawn.push(rectangle)
   }
   return drawn
 }

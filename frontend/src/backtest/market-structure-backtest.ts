@@ -20,6 +20,7 @@ export type BacktestSettings = Pick<MarketStructurePreferences,
 export const defaultBacktestSettings: BacktestSettings = {
   swingStrength: 13, atrBufferPercent: 10, zoneTolerancePercent: defaultMarketStructurePreferences.zoneTolerancePercent,
   decisiveClosePercent: defaultMarketStructurePreferences.decisiveClosePercent,
+  rejectionMode: defaultMarketStructurePreferences.rejectionMode,
   rejectionTouchPercent: defaultMarketStructurePreferences.rejectionTouchPercent,
   rejectionMovePercent: defaultMarketStructurePreferences.rejectionMovePercent,
   rejectionWindow: defaultMarketStructurePreferences.rejectionWindow,

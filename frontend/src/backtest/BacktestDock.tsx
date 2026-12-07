@@ -3,6 +3,7 @@ import type { UTCTimestamp } from 'lightweight-charts'
 import { useDisplayClock } from '../appearance/time-display/useDisplayClock'
 import { formatChartCrosshairTime } from '../appearance/time-display/time-display-preference'
 import type { ChartTimeframe } from '../market-data/contracts/ChartTimeframe'
+import { rejectionModeLabels } from '../market-data/indicators/market-structure/market-structure-preferences'
 import type { useBacktest } from './use-backtest'
 import { backtestRuleLabels, backtestUsdFormatter, summarizeBacktest, type BacktestRun } from './backtest-run'
 import type { BacktestTrade } from './market-structure-backtest'
@@ -44,10 +45,11 @@ export function BacktestDock({ backtest, symbol, timeframe, precision, onPickSta
       `Decisive close ${run.settings.decisiveClosePercent}% ATR`,
     run.settings.keepOuterLevels !== settings.keepOuterLevels && `Older outer levels ${run.settings.keepOuterLevels ? 'on' : 'off'}`,
     run.settings.secondarySwingStrength !== settings.secondarySwingStrength && `Secondary strength ${run.settings.secondarySwingStrength || 'off'}`,
-    run.settings.rejectionWindow !== settings.rejectionWindow && `Rejection window ${run.settings.rejectionWindow || 'off'}`,
-    run.settings.rejectionWindow > 0 && run.settings.rejectionTouchPercent !== settings.rejectionTouchPercent &&
+    run.settings.rejectionMode !== settings.rejectionMode && `Rejection ${rejectionModeLabels[run.settings.rejectionMode]}`,
+    run.settings.rejectionMode === 'atr' && run.settings.rejectionWindow !== settings.rejectionWindow && `Rejection window ${run.settings.rejectionWindow}`,
+    run.settings.rejectionMode === 'atr' && run.settings.rejectionTouchPercent !== settings.rejectionTouchPercent &&
       `Rejection touch ${run.settings.rejectionTouchPercent}% ATR`,
-    run.settings.rejectionWindow > 0 && run.settings.rejectionMovePercent !== settings.rejectionMovePercent &&
+    run.settings.rejectionMode === 'atr' && run.settings.rejectionMovePercent !== settings.rejectionMovePercent &&
       `Reversal ${run.settings.rejectionMovePercent}% ATR`,
     run.settings.failureWindow !== settings.failureWindow && `Failure window ${run.settings.failureWindow || 'off'}`,
     run.settings.stopAtrMultiplier !== settings.stopAtrMultiplier && `Risk ×${run.settings.stopAtrMultiplier} ATR`,

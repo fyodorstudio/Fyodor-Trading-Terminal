@@ -19,6 +19,7 @@ export type MarketStructurePreferences = {
   atrBufferPercent: number
   zoneTolerancePercent: number
   decisiveClosePercent: number
+  rejectionMode: 'off' | 'simple' | 'atr'
   rejectionTouchPercent: number
   rejectionMovePercent: number
   rejectionWindow: number
@@ -47,6 +48,8 @@ export const maxAtrBufferPercent = 100
 export const maxZoneTolerancePercent = 100
 export const confirmationCloseOptions = [1, 2, 3, 4, 5]
 export const failureWindowOptions = [0, 1, 2, 3, 4, 5]
+export const rejectionWindowOptions = failureWindowOptions.slice(1)
+export const rejectionModeLabels = { off: 'Off', simple: 'Touch + next close', atr: 'ATR filtered' } as const
 export const maxAtrMovePercent = 300
 export const levelHistoryLabels = { active: 'Active only', tested: 'Tested', all: 'All confirmed' } as const
 export const lineWidths = [1, 2, 3, 4]
@@ -60,6 +63,7 @@ export const defaultMarketStructurePreferences: MarketStructurePreferences = {
   atrBufferPercent: 10,
   zoneTolerancePercent: 25,
   decisiveClosePercent: 50,
+  rejectionMode: 'simple',
   rejectionTouchPercent: 10,
   rejectionMovePercent: 50,
   rejectionWindow: 3,
@@ -96,24 +100,31 @@ const wholeNumber = (value: unknown, min: number, max: number): value is number 
   typeof value === 'number' && Number.isInteger(value) && value >= min && value <= max
 
 export type MarketStructureSignalOptions = Pick<MarketStructurePreferences,
-  'decisiveClosePercent' | 'rejectionTouchPercent' | 'rejectionMovePercent' | 'rejectionWindow' | 'keepOuterLevels' | 'secondarySwingStrength'>
+  'decisiveClosePercent' | 'rejectionMode' | 'rejectionTouchPercent' | 'rejectionMovePercent' | 'rejectionWindow' | 'keepOuterLevels' | 'secondarySwingStrength'>
 
 export function validMarketStructureSignalOptions(settings: MarketStructureSignalOptions & { confirmationCloses: number }) {
   return (settings.confirmationCloses !== 1 || wholeNumber(settings.decisiveClosePercent, 1, maxAtrMovePercent)) &&
-    (settings.rejectionWindow === 0 || (wholeNumber(settings.rejectionTouchPercent, 0, maxAtrBufferPercent) &&
-      wholeNumber(settings.rejectionMovePercent, 1, maxAtrMovePercent))) &&
-    failureWindowOptions.includes(settings.rejectionWindow) &&
+    (settings.rejectionMode !== 'atr' || (wholeNumber(settings.rejectionTouchPercent, 0, maxAtrBufferPercent) &&
+      wholeNumber(settings.rejectionMovePercent, 1, maxAtrMovePercent) && rejectionWindowOptions.includes(settings.rejectionWindow))) &&
     wholeNumber(settings.secondarySwingStrength, 0, swingStrengthLimits.max)
 }
 
 export function marketStructureSignalOptions(settings: Partial<MarketStructureSignalOptions>): MarketStructureSignalOptions {
   const defaults = defaultMarketStructurePreferences
+  const rejectionTouchPercent = wholeNumber(settings.rejectionTouchPercent, 0, maxAtrBufferPercent)
+    ? settings.rejectionTouchPercent : defaults.rejectionTouchPercent
+  const rejectionMovePercent = wholeNumber(settings.rejectionMovePercent, 1, maxAtrMovePercent)
+    ? settings.rejectionMovePercent : defaults.rejectionMovePercent
+  const rejectionWindow = settings.rejectionWindow !== undefined && rejectionWindowOptions.includes(settings.rejectionWindow)
+    ? settings.rejectionWindow : defaults.rejectionWindow
+  const customizedRejection = rejectionTouchPercent !== defaults.rejectionTouchPercent ||
+    rejectionMovePercent !== defaults.rejectionMovePercent || rejectionWindow !== defaults.rejectionWindow
+  const legacyRejectionMode = settings.rejectionWindow === 0 ? 'off' : customizedRejection ? 'atr' : defaults.rejectionMode
   return {
     decisiveClosePercent: wholeNumber(settings.decisiveClosePercent, 1, maxAtrMovePercent) ? settings.decisiveClosePercent : defaults.decisiveClosePercent,
-    rejectionTouchPercent: wholeNumber(settings.rejectionTouchPercent, 0, maxAtrBufferPercent) ? settings.rejectionTouchPercent : defaults.rejectionTouchPercent,
-    rejectionMovePercent: wholeNumber(settings.rejectionMovePercent, 1, maxAtrMovePercent) ? settings.rejectionMovePercent : defaults.rejectionMovePercent,
-    rejectionWindow: settings.rejectionWindow !== undefined && failureWindowOptions.includes(settings.rejectionWindow)
-      ? settings.rejectionWindow : defaults.rejectionWindow,
+    rejectionTouchPercent, rejectionMovePercent, rejectionWindow,
+    rejectionMode: settings.rejectionMode === 'off' || settings.rejectionMode === 'simple' || settings.rejectionMode === 'atr'
+      ? settings.rejectionMode : legacyRejectionMode,
     keepOuterLevels: settings.keepOuterLevels === true,
     secondarySwingStrength: wholeNumber(settings.secondarySwingStrength, 0, swingStrengthLimits.max)
       ? settings.secondarySwingStrength : defaults.secondarySwingStrength,

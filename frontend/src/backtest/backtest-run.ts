@@ -1,5 +1,6 @@
 import type { ChartClockScope } from '../appearance/time-display/chart-clock'
 import type { ChartTimeframe } from '../market-data/contracts/ChartTimeframe'
+import { marketStructureSignalOptions } from '../market-data/indicators/market-structure/market-structure-preferences'
 import { backtestPriceMove, backtestProfitR, defaultBacktestSettings, type BacktestSettings, type BacktestTrade, type runMarketStructureBacktest } from './market-structure-backtest'
 
 export const backtestRuleLabels = {
@@ -40,7 +41,10 @@ export function readBacktestRuns(): BacktestRun[] {
           (Omit<BacktestRun, 'settings'> & { settings: Partial<BacktestSettings> }) | null
         if (run?.id && run.settings && run.clock && Array.isArray(run.result?.trades)) {
           // Older runs used single prices and three closes by default.
-          runs.push({ ...run, settings: { ...defaultBacktestSettings, confirmationCloses: 3, zoneTolerancePercent: 0, rejectionWindow: 0, ...run.settings } })
+          const signalOptions = marketStructureSignalOptions({ ...run.settings,
+            rejectionMode: run.settings.rejectionMode ?? ((run.settings.rejectionWindow ?? 0) > 0 ? 'atr' : 'off'),
+          })
+          runs.push({ ...run, settings: { ...defaultBacktestSettings, confirmationCloses: 3, zoneTolerancePercent: 0, ...run.settings, ...signalOptions } })
         }
       } catch {
         // A damaged record should not prevent loading other runs.

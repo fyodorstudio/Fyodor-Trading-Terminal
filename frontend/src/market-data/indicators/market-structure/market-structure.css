@@ -65,3 +65,75 @@
   display: block;
   color: var(--text-muted);
 }
+.rsi-settings-dialog.market-structure-dialog {
+  width: min(880px, 100%);
+}
+
+.market-structure-settings-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1.12fr) minmax(0, 0.88fr);
+  gap: 24px;
+}
+
+.market-structure-examples {
+  display: grid;
+  align-content: start;
+  gap: 10px;
+  margin-block: 10px 16px;
+}
+
+.market-structure-examples section {
+  padding: 10px 12px;
+  border: 1px solid var(--border-strong);
+  border-radius: 6px;
+  background: var(--surface-inset);
+}
+
+.market-structure-examples h3 {
+  margin: 0;
+  color: var(--text-strong);
+  font-size: 12px;
+}
+
+.market-structure-examples strong {
+  color: var(--text-strong);
+}
+
+.market-structure-example-chart {
+  position: relative;
+  height: 42px;
+  margin-top: 8px;
+}
+
+.market-structure-example-box {
+  position: absolute;
+  border: 1px solid #ca9c25;
+  background: rgb(202 156 37 / 18%);
+}
+
+.market-structure-example-box.first { inset: 4px 50% 20px 8%; }
+.market-structure-example-box.second { inset: 4px 8% 8px 50%; }
+.market-structure-example-box.joined { inset: 4px 8% 8px; }
+.market-structure-example-chart.rejection { height: 54px; }
+.rejection .market-structure-example-box.joined { bottom: 34px; }
+
+.market-structure-example-candle {
+  position: absolute;
+  width: 6px;
+  background: var(--text-muted);
+}
+
+.market-structure-example-candle::after {
+  position: absolute;
+  inset: -6px 2px;
+  border-left: 1px solid currentColor;
+  color: inherit;
+  content: '';
+}
+
+.market-structure-example-candle.touch { left: 37%; top: 19px; height: 12px; color: var(--positive); background: var(--positive); }
+.market-structure-example-candle.reverse { left: 58%; top: 29px; height: 15px; color: var(--negative); background: var(--negative); }
+
+@media (max-width: 700px) {
+  .market-structure-settings-grid { grid-template-columns: minmax(0, 1fr); gap: 4px; }
+}

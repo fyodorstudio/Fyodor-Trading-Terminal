@@ -52,8 +52,8 @@ export function BacktestStrategyRules({ id, settings, setSettings }: Pick<Return
         <div className="backtest-rule-row">{toggle('enterSweep')}
           <RuleHelp rule="enterSweep">Go long after a wick crosses the bottom of support and closes back above that edge. Short entries mirror this at resistance.</RuleHelp>
         </div>
-        <div className="backtest-rule-row">{toggle('enterRejection', settings.rejectionWindow === 0)}
-          <RuleHelp rule="enterRejection">Enter after a touch reverses away from an active level. Enable a rejection window to use this rule.</RuleHelp>
+        <div className="backtest-rule-row">{toggle('enterRejection', settings.rejectionMode === 'off')}
+          <RuleHelp rule="enterRejection">Enter after a touch reverses away from an active level. Choose a rejection rule under Market structure.</RuleHelp>
         </div>
       </fieldset>
       <fieldset>

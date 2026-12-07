@@ -292,7 +292,8 @@ export function createMarketStructureOverlay(chart: IChartApi, series: ISeriesAp
         preferences.trendlineLookback !== next.trendlineLookback ||
         preferences.confirmationCloses !== next.confirmationCloses || preferences.atrBufferPercent !== next.atrBufferPercent ||
         preferences.zoneTolerancePercent !== next.zoneTolerancePercent ||
-        preferences.decisiveClosePercent !== next.decisiveClosePercent || preferences.rejectionWindow !== next.rejectionWindow ||
+        preferences.decisiveClosePercent !== next.decisiveClosePercent || preferences.rejectionMode !== next.rejectionMode ||
+        preferences.rejectionWindow !== next.rejectionWindow ||
         preferences.rejectionTouchPercent !== next.rejectionTouchPercent || preferences.rejectionMovePercent !== next.rejectionMovePercent ||
         preferences.keepOuterLevels !== next.keepOuterLevels || preferences.secondarySwingStrength !== next.secondarySwingStrength ||
         preferences.failureWindow !== next.failureWindow || preferences.showAutoTrendlines !== next.showAutoTrendlines ||

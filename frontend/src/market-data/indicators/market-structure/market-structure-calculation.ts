@@ -12,7 +12,8 @@ type SignalKind = 'sweep' | 'pending' | 'confirmed' | 'failed' | 'invalidated' |
 type Signal = Swing & { time: OhlcBar['time']; kind: SignalKind }
 type Candidate = { pivot: Pivot; tolerance: number; confirmedAt: OhlcBar['time'] }
 type Cluster = { min: number; max: number; tolerance: number; earlier: StructureSegment[] }
-type Rejection = { expires: number; move: number }
+type Rejection = { expires: number; move: number; level: Swing }
+type RejectionThresholds = { touch: number; move: number; window: number }
 type SwingSlot = {
   level?: Swing; cluster?: Cluster; queued?: Candidate; closes: number; marginal: boolean; tested: boolean; rejection?: Rejection
 }
@@ -21,6 +22,7 @@ export const swingKey = ({ side, start, secondary }: Pivot) => secondary ? `${si
 const justInside = (side: Pivot['side']) => side === 'high' ? 1 : -1
 const isAttempting = (slot: SwingSlot) => slot.closes > 0 || (slot.cluster !== undefined && slot.marginal)
 const emptySlot = (): SwingSlot => ({ closes: 0, marginal: false, tested: false })
+const simpleRejection: RejectionThresholds = { touch: 0, move: 0, window: 1 }
 
 function zoneBounds(side: Pivot['side'], { min, max, tolerance }: Cluster, from: OhlcBar['time']): Zone {
   // Pad toward the inside so the outer edge stays on an observed wick.
@@ -57,7 +59,6 @@ function mergeSwing(slot: SwingSlot, pivot: Pivot, time: OhlcBar['time']) {
     cluster.earlier.push({ ...level, end: time, beforeResize: true })
     const price = level.side === 'high' ? zone.upper : zone.lower
     slot.level = { ...level, price, zone }
-    slot.rejection = undefined
   }
   return true
 }
@@ -87,38 +88,36 @@ function classifyCrossing(slot: SwingSlot, level: Swing, closeDistance: number, 
   if (closeDistance < 0 && wickDistance > 0) return 'sweep'
 }
 
-function detectRejection(slot: SwingSlot, level: Swing, bar: OhlcBar, index: number, previousClose: number,
-  atr: number | undefined, touchPercent: number, movePercent: number, window: number) {
-  const direction = justInside(level.side)
-  const wick = level.side === 'high' ? bar.high : bar.low
-  const inner = (level.side === 'high' ? level.zone?.lower : level.zone?.upper) ?? level.price
-  if (isAttempting(slot) || (wick - level.price) * direction > 0) {
-    slot.rejection = undefined
-    return false
-  }
+function detectRejection(slot: SwingSlot, level: Swing, bar: OhlcBar, index: number, previousClose: number, thresholds: RejectionThresholds) {
   const candidate = slot.rejection
+  const testedLevel = candidate?.level ?? level
+  const direction = justInside(testedLevel.side)
+  const wick = testedLevel.side === 'high' ? bar.high : bar.low
+  const inner = (testedLevel.side === 'high' ? testedLevel.zone?.lower : testedLevel.zone?.upper) ?? testedLevel.price
+  if (isAttempting(slot) || (wick - testedLevel.price) * direction > 0) {
+    slot.rejection = undefined
+    return
+  }
   if (candidate) {
     const distance = (inner - bar.close) * direction
     const allowance = Number.EPSILON * Math.abs(inner) * 2
-    if (index <= candidate.expires && distance + allowance >= candidate.move) {
+    if (index <= candidate.expires && distance > 0 && distance + allowance >= candidate.move) {
       slot.rejection = undefined
-      return true
+      return testedLevel
     }
     if (index >= candidate.expires) slot.rejection = undefined
-    return false
+    return
   }
-  if (atr && (inner - previousClose) * direction > 0 &&
-    (inner - wick) * direction <= atr * touchPercent / 100) {
-    slot.rejection = { expires: index + window, move: atr * movePercent / 100 }
+  if ((inner - previousClose) * direction > 0 && (inner - wick) * direction <= thresholds.touch) {
+    slot.rejection = { expires: index + thresholds.window, move: thresholds.move, level }
   }
-  return false
 }
 
 export function calculateMarketStructure(
   bars: OhlcBar[],
   {
     swingStrength: strength, trendlineLookback, confirmationCloses, atrBufferPercent, zoneTolerancePercent, failureWindow,
-    decisiveClosePercent, rejectionTouchPercent, rejectionMovePercent, rejectionWindow, keepOuterLevels, secondarySwingStrength,
+    decisiveClosePercent, rejectionMode, rejectionTouchPercent, rejectionMovePercent, rejectionWindow, keepOuterLevels, secondarySwingStrength,
     showAutoTrendlines, showHistoricalTrendlines, showMajorTrendlines, showMinorTrendlines,
   }: MarketStructurePreferences,
   { allBarsClosed = false } = {},
@@ -141,7 +140,7 @@ export function calculateMarketStructure(
   const replayTrendlines = showHistoricalTrendlines || !showMinorTrendlines
   const firstTrendlineIndex = replayTrendlines ? 0 : Math.max(0, bars.length - 1 - trendlineLookback)
   const closeBufferPercent = confirmationCloses === 1 ? Math.max(atrBufferPercent, decisiveClosePercent) : atrBufferPercent
-  const atr = closeBufferPercent > 0 || zoneTolerancePercent > 0 || rejectionWindow > 0 || detectTrendlines
+  const atr = closeBufferPercent > 0 || zoneTolerancePercent > 0 || rejectionMode === 'atr' || detectTrendlines
     ? createAtrCalculator().sync(bars, 14, 'market-structure').atr
     : undefined
   const previousAtr = (index: number) => {
@@ -216,18 +215,30 @@ export function calculateMarketStructure(
       if (backThrough || i === expires) recentBreakouts.splice(j, 1)
     }
     const buffer = breakoutBuffer(i)
+    const rejectionAtr = rejectionMode === 'atr' ? previousAtr(i) : undefined
+    const thresholds = rejectionMode === 'simple' ? simpleRejection : rejectionAtr ? {
+      touch: rejectionAtr * rejectionTouchPercent / 100,
+      move: rejectionAtr * rejectionMovePercent / 100,
+      window: rejectionWindow,
+    } : undefined
     for (const slot of sides) {
       const level = slot.level
       if (!level) continue
       const isHigh = level.side === 'high'
       const closeDistance = isHigh ? bar.close - level.price : level.price - bar.close
       const wickDistance = isHigh ? bar.high - level.price : level.price - bar.low
-      let kind = classifyCrossing(slot, level, closeDistance, wickDistance, buffer, confirmationCloses)
-      if (kind) slot.rejection = undefined
-      else if (rejectionWindow > 0 && detectRejection(slot, level, bar, i, bars[i - 1].close, previousAtr(i),
-        rejectionTouchPercent, rejectionMovePercent, rejectionWindow)) kind = 'rejection'
-      if (kind) signals.push({ ...level, time: bar.time, kind })
-      if (kind === 'sweep' || kind === 'failed' || kind === 'reclaim' || kind === 'rejection') slot.tested = true
+      const kind = classifyCrossing(slot, level, closeDistance, wickDistance, buffer, confirmationCloses)
+      if (kind) {
+        slot.rejection = undefined
+        signals.push({ ...level, time: bar.time, kind })
+      } else if (thresholds) {
+        const testedLevel = detectRejection(slot, level, bar, i, bars[i - 1].close, thresholds)
+        if (testedLevel) {
+          slot.tested = true
+          signals.push({ ...testedLevel, time: bar.time, kind: 'rejection' })
+        }
+      }
+      if (kind === 'sweep' || kind === 'failed' || kind === 'reclaim') slot.tested = true
       if (kind === 'failed' || kind === 'reclaim') {
         slot.closes = 0
         if (slot.queued) {
