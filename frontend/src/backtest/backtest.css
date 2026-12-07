@@ -11,7 +11,7 @@
 .backtest-toolbar { flex-wrap: nowrap; overflow-x: auto; white-space: nowrap; }
 .backtest-toolbar > * { flex: 0 0 auto; }
 .backtest-toolbar label, .backtest-rules label { display: inline-flex; align-items: center; gap: 5px; }
-.backtest-toolbar input[type="number"], .backtest-rules input[type="number"] { width: 5em; }
+.backtest-toolbar input[type="number"] { width: 5em; }
 .backtest-toolbar input[type="checkbox"], .backtest-rules input[type="checkbox"] { margin: 0; }
 .backtest-summary { display: flex; align-items: center; font-variant-numeric: tabular-nums; }
 .backtest-summary span { padding-inline: 8px; border-inline-start: 1px solid var(--border-strong); }
@@ -19,21 +19,47 @@
 .backtest-trash { display: inline-grid; place-items: center; }
 .backtest-trash:not(:disabled):hover { color: var(--negative); }
 .backtest-modes [aria-pressed="true"] { color: var(--accent); border-color: var(--accent); }
-.backtest-rules { container-type: inline-size; margin-top: 6px; padding: 6px 8px; border: 1px solid var(--border-strong); }
-.backtest-rule-groups { display: grid; grid-template-columns: minmax(0, 2fr) minmax(0, 4fr) minmax(0, 3fr); }
-.backtest-rule-groups fieldset { min-width: 0; margin: 0; padding: 3px 10px 0; border: 0; }
+.backtest-rules { container-type: inline-size; max-width: 92rem; margin-top: 6px; padding: 8px; border: 1px solid var(--border-strong); }
+.backtest-rule-groups { display: grid; grid-template-columns: minmax(11rem, 0.62fr) minmax(21rem, 1.2fr) minmax(26rem, 1.6fr); }
+.backtest-rule-groups fieldset { min-width: 0; margin: 0; padding: 4px 10px 0; border: 0; }
 .backtest-rule-groups fieldset + fieldset { border-inline-start: 1px solid var(--border-strong); }
-.backtest-rule-groups legend { padding: 0; font-weight: 600; color: var(--text-muted); }
-.backtest-rule-row { display: flex; flex-wrap: wrap; align-items: center; gap: 5px 8px; min-height: 22px; }
+.backtest-rule-groups legend { padding: 0; color: var(--text-strong); font-weight: 600; }
+.backtest-exit-controls, .backtest-structure-controls { display: grid; align-items: start; gap: 8px 14px; }
+.backtest-exit-controls { grid-template-columns: minmax(0, 1.25fr) minmax(0, 1fr); --backtest-field-width: min(4.5rem, 45%); }
+.backtest-structure-controls { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+.backtest-rule-fields { display: grid; align-content: start; gap: 3px; }
+.backtest-rule-fields h3 { margin: 0 0 2px; color: var(--text-muted); font-size: 11px; font-weight: 600; }
+.backtest-rule-fields label {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) var(--backtest-field-width, min(8.5rem, 52%));
+  gap: 8px;
+  min-height: 24px;
+}
+.backtest-rule-fields :is(input[type="number"], select) {
+  box-sizing: border-box;
+  inline-size: 100%;
+  min-inline-size: 0;
+  min-height: 22px;
+  font: inherit;
+}
+.backtest-rule-fields input[type="checkbox"] { justify-self: start; }
+.backtest-rule-row { display: flex; flex-wrap: wrap; align-items: center; gap: 3px 6px; min-height: 24px; }
 .backtest-rule-row + .backtest-rule-row { margin-top: 3px; }
 .backtest-rule-help > summary { list-style: none; cursor: pointer; color: var(--text-muted); border: 1px solid var(--border-strong);
   border-radius: 50%; width: 1.2em; line-height: 1.2; text-align: center; }
 .backtest-rule-help[open] { flex-basis: 100%; }
 .backtest-rule-help small { display: block; margin-block: 2px; color: var(--text-muted); }
-.backtest-rules p { margin: 6px 10px 0; color: var(--text-muted); }
-@container (max-width: 720px) {
+.backtest-rules p { margin: 8px 10px 0; color: var(--text-muted); }
+@container (max-width: 1000px) {
+  .backtest-rule-groups { grid-template-columns: minmax(11rem, 0.6fr) minmax(0, 1.4fr); row-gap: 8px; }
+  .backtest-rule-groups fieldset:last-child { grid-column: 1 / -1; border-inline-start: 0; border-block-start: 1px solid var(--border-strong); }
+}
+@container (max-width: 620px) {
   .backtest-rule-groups { grid-template-columns: minmax(0, 1fr); gap: 6px; }
   .backtest-rule-groups fieldset + fieldset { border-inline-start: 0; border-block-start: 1px solid var(--border-strong); }
+}
+@container (max-width: 470px) {
+  .backtest-exit-controls, .backtest-structure-controls { grid-template-columns: minmax(0, 1fr); }
 }
 .backtest-playback { margin-top: 8px; color: var(--text-muted); }
 .backtest-results { margin-top: 7px; border-top: 1px solid var(--border-strong); padding-top: 5px; }

@@ -9,7 +9,7 @@ export function MarketStructureSignalControls({ settings, onChange, compact = fa
   compact?: boolean
   section?: 'all' | 'levels' | 'breakout' | 'rejection'
 }) {
-  const row = compact ? 'backtest-rule-row' : undefined
+  const row = compact ? 'backtest-rule-fields' : undefined
   const shows = (item: 'levels' | 'breakout' | 'rejection') => section === 'all' || section === item
   function numberInput(key: 'decisiveClosePercent' | 'rejectionTouchPercent' | 'rejectionMovePercent' | 'secondarySwingStrength',
     label: string, min: number, max: number) {
@@ -26,7 +26,7 @@ export function MarketStructureSignalControls({ settings, onChange, compact = fa
       {!compact && <p>A single close must clear the edge by the larger of this distance and the ATR buffer.</p>}
     </div>}
     {shows('levels') && <div className={row}>
-      <label>{compact && keepOuter}Keep older outer levels{!compact && keepOuter}</label>
+      <label>Keep older outer levels{keepOuter}</label>
       {numberInput('secondarySwingStrength', 'Secondary strength (0 off)', 0, swingStrengthLimits.max)}
       {!compact && <p>Keep one farther resistance and one farther support eligible for signals. A secondary strength above the primary strength can supply those levels.</p>}
     </div>}

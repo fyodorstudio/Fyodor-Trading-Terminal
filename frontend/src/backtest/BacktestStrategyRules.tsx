@@ -1,5 +1,6 @@
 import {
   confirmationCloseOptions, failureWindowOptions, maxAtrBufferPercent, maxZoneTolerancePercent, swingStrengthLimits,
+  type MarketStructureSignalOptions,
 } from '../market-data/indicators/market-structure/market-structure-preferences'
 import { MarketStructureSignalControls } from '../market-data/indicators/market-structure/MarketStructureSignalControls'
 import { backtestRuleLabels } from './backtest-run'
@@ -10,6 +11,8 @@ type Rule = keyof typeof backtestRuleLabels
 type NumericSetting = Exclude<keyof BacktestSettings, Rule | 'keepOuterLevels'>
 
 export function BacktestStrategyRules({ id, settings, setSettings }: Pick<ReturnType<typeof useBacktest>, 'settings' | 'setSettings'> & { id: string }) {
+  const changeSignalOptions = (changes: Partial<MarketStructureSignalOptions>) => setSettings(current => ({ ...current, ...changes }))
+
   function toggle(key: Rule, disabled = false) {
     return <label><input type="checkbox" checked={settings[key]} disabled={disabled}
       onChange={event => {
@@ -58,35 +61,47 @@ export function BacktestStrategyRules({ id, settings, setSettings }: Pick<Return
       </fieldset>
       <fieldset>
         <legend>Exit rules</legend>
-        <div className="backtest-rule-row">{toggle('exitOppositeBreakout')}
-          <RuleHelp rule="exitOppositeBreakout">Close the open trade without reversing it.</RuleHelp>
-        </div>
-        <div className="backtest-rule-row">{toggle('exitFailedBreakouts')}
-          {numberInput('failedBreakoutLimit', 'Count', { min: 1, disabled: !settings.exitFailedBreakouts })}
-          <RuleHelp rule="exitFailedBreakouts">Count failed attempts in the trade’s direction at the same swing level.</RuleHelp>
-        </div>
-        <div className="backtest-rule-row">{toggle('useAtrStop')}
-          {numberInput('stopAtrMultiplier', 'Risk (× ATR)', { min: 0, step: 'any' })}
-          {numberInput('stopAtrPeriod', 'ATR period', { min: 1, max: 1000 })}
-          <RuleHelp rule="useAtrStop">The ATR risk at entry defines 1R for every run. Turn on the ATR stop to place a stop at that distance and check for hits intrabar.</RuleHelp>
-        </div>
-        <div className="backtest-rule-row">{toggle('useAtrStepTrail', !settings.useAtrStop)}
-          {numberInput('atrStepR', 'Step (R)', { min: 0, step: 'any', disabled: !settings.useAtrStop || !settings.useAtrStepTrail })}
-          <RuleHelp rule="useAtrStepTrail">Move the stop to breakeven after a completed candle reaches one step of profit. Each additional step locks in another step. R is the distance from entry to the original stop.</RuleHelp>
+        <div className="backtest-exit-controls">
+          <div>
+            <div className="backtest-rule-row">{toggle('exitOppositeBreakout')}
+              <RuleHelp rule="exitOppositeBreakout">Close the open trade without reversing it.</RuleHelp>
+            </div>
+            <div className="backtest-rule-row">{toggle('exitFailedBreakouts')}
+              <RuleHelp rule="exitFailedBreakouts">Count failed attempts in the trade’s direction at the same swing level.</RuleHelp>
+            </div>
+            <div className="backtest-rule-row">{toggle('useAtrStop')}
+              <RuleHelp rule="useAtrStop">The ATR risk at entry defines 1R for every run. Turn on the ATR stop to place a stop at that distance and check for hits intrabar.</RuleHelp>
+            </div>
+            <div className="backtest-rule-row">{toggle('useAtrStepTrail', !settings.useAtrStop)}
+              <RuleHelp rule="useAtrStepTrail">Move the stop to breakeven after a completed candle reaches one step of profit. Each additional step locks in another step. R is the distance from entry to the original stop.</RuleHelp>
+            </div>
+          </div>
+          <div className="backtest-rule-fields">
+            {numberInput('failedBreakoutLimit', 'Failed-break count', { min: 1, disabled: !settings.exitFailedBreakouts })}
+            {numberInput('stopAtrMultiplier', 'Risk (× ATR)', { min: 0, step: 'any' })}
+            {numberInput('stopAtrPeriod', 'ATR period', { min: 1, max: 1000 })}
+            {numberInput('atrStepR', 'Trail step (R)', { min: 0, step: 'any', disabled: !settings.useAtrStop || !settings.useAtrStepTrail })}
+          </div>
         </div>
       </fieldset>
       <fieldset>
         <legend>Market structure</legend>
-        <div className="backtest-rule-row">
-          {numberInput('swingStrength', 'Swing strength', swingStrengthLimits)}
-          {numberInput('zoneTolerancePercent', 'Zone tolerance (% ATR)', { min: 0, max: maxZoneTolerancePercent })}
-          {numberInput('atrBufferPercent', 'ATR buffer (%)', { min: 0, max: maxAtrBufferPercent })}
+        <div className="backtest-structure-controls">
+          <section className="backtest-rule-fields" aria-label="Swing levels">
+            <h3>Swing levels</h3>
+            {numberInput('swingStrength', 'Swing strength', swingStrengthLimits)}
+            {numberInput('zoneTolerancePercent', 'Zone tolerance (% ATR)', { min: 0, max: maxZoneTolerancePercent })}
+            <MarketStructureSignalControls compact section="levels" settings={settings} onChange={changeSignalOptions} />
+          </section>
+          <section className="backtest-rule-fields" aria-label="Signals">
+            <h3>Signals</h3>
+            {numberInput('atrBufferPercent', 'ATR buffer (%)', { min: 0, max: maxAtrBufferPercent })}
+            {selectInput('confirmationCloses', 'Confirming closes', confirmationCloseOptions)}
+            {selectInput('failureWindow', 'Failure window', failureWindowOptions)}
+            <MarketStructureSignalControls compact section="breakout" settings={settings} onChange={changeSignalOptions} />
+            <MarketStructureSignalControls compact section="rejection" settings={settings} onChange={changeSignalOptions} />
+          </section>
         </div>
-        <div className="backtest-rule-row">
-          {selectInput('confirmationCloses', 'Confirming closes', confirmationCloseOptions)}
-          {selectInput('failureWindow', 'Failure window', failureWindowOptions)}
-        </div>
-        <MarketStructureSignalControls compact settings={settings} onChange={changes => setSettings(current => ({ ...current, ...changes }))} />
       </fieldset>
     </div>
     <p>Signal orders fill at the next candle’s open. One position at a time. No take-profit.</p>

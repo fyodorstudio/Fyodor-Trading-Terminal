@@ -615,7 +615,8 @@ function TerminalWorkspaceContent() {
             loadEarlier={marketData.requestOlderBars} onPickStart={() => {
               selectCrosshair(); wildcards.setPlacing(false); replay.startPicking()
             }} />}
-          {backtestOpen && <BacktestDock backtest={backtest} symbol={activeSymbol} timeframe={timeframe} onJumpToEntry={jumpToBacktestEntry}
+          {backtestOpen && <BacktestDock backtest={backtest} chartMsSettings={marketStructure} symbol={activeSymbol}
+            timeframe={timeframe} onJumpToEntry={jumpToBacktestEntry}
             precision={quote?.precision ?? 5} onPickStart={() => {
               selectCrosshair(); wildcards.setPlacing(false); backtest.startPicking()
             }} />}

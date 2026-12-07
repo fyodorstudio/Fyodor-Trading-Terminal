@@ -3,7 +3,9 @@ import type { UTCTimestamp } from 'lightweight-charts'
 import { useDisplayClock } from '../appearance/time-display/useDisplayClock'
 import { formatChartCrosshairTime } from '../appearance/time-display/time-display-preference'
 import type { ChartTimeframe } from '../market-data/contracts/ChartTimeframe'
-import { rejectionModeLabels } from '../market-data/indicators/market-structure/market-structure-preferences'
+import {
+  marketStructureSignalOptions, rejectionModeLabels, type MarketStructurePreferences,
+} from '../market-data/indicators/market-structure/market-structure-preferences'
 import type { useBacktest } from './use-backtest'
 import { backtestRuleLabels, backtestUsdFormatter, summarizeBacktest, type BacktestRun } from './backtest-run'
 import type { BacktestTrade } from './market-structure-backtest'
@@ -14,8 +16,9 @@ import './backtest.css'
 
 const percent = new Intl.NumberFormat('en-US', { style: 'percent', maximumFractionDigits: 1 })
 
-export function BacktestDock({ backtest, symbol, timeframe, precision, onPickStart, onJumpToEntry }: {
+export function BacktestDock({ backtest, chartMsSettings, symbol, timeframe, precision, onPickStart, onJumpToEntry }: {
   backtest: ReturnType<typeof useBacktest>; symbol: string; timeframe: ChartTimeframe; precision: number; onPickStart: () => void
+  chartMsSettings: MarketStructurePreferences
   onJumpToEntry: (run: BacktestRun, entry: BacktestTrade['entry']) => void
 }) {
   const { preference, scope } = useDisplayClock()
@@ -61,6 +64,15 @@ export function BacktestDock({ backtest, symbol, timeframe, precision, onPickSta
       run.settings[key] !== settings[key] && `${backtestRuleLabels[key]} ${run.settings[key] ? 'on' : 'off'}`),
   ].filter(Boolean).join(' · ') : ''
 
+  function copyChartMs() {
+    const { swingStrength, atrBufferPercent, zoneTolerancePercent, confirmationCloses, failureWindow } = chartMsSettings
+    setSettings(current => ({
+      ...current, swingStrength, atrBufferPercent, zoneTolerancePercent, confirmationCloses, failureWindow,
+      ...marketStructureSignalOptions(chartMsSettings),
+    }))
+    setRulesOpen(true)
+  }
+
   return <section className="backtest-dock" aria-label="Backtest">
     <form onSubmit={event => {
       event.preventDefault()
@@ -97,6 +109,8 @@ export function BacktestDock({ backtest, symbol, timeframe, precision, onPickSta
           <input type="checkbox" checked={backtest.saveRuns} onChange={event => backtest.setSaveRuns(event.currentTarget.checked)} />Save run
         </label>
         <div className="backtest-run-actions">
+          <button type="button" aria-controls={rulesId} title="Copy the chart header’s MS detection settings to this backtest"
+            onClick={copyChartMs}>Copy chart MS</button>
           <button type="button" aria-expanded={rulesOpen} aria-controls={rulesId} onClick={() => setRulesOpen(open => !open)}>Strategy rules</button>
           <button type="submit" disabled={anchor === null || picking || backtest.metadataLoading || !backtest.validLots ||
             Boolean(backtest.settingsError || (replayMode && replayUnavailable))}>
