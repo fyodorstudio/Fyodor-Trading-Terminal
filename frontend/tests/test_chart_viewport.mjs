@@ -29,6 +29,7 @@ const scale = {
   subscribeVisibleLogicalRangeChange: fn => listeners.add(fn), unsubscribeVisibleLogicalRangeChange: fn => listeners.delete(fn),
 }
 const series = { applyOptions() {}, attachPrimitive() {}, detachPrimitive() {}, setData(bars) { plotted = bars; emit(bars.length ? { from: 0, to: bars.length } : null) }, update(bar) { plotted = [...plotted.slice(0, -1), bar] },
+  priceToCoordinate: price => priceRange ? (priceRange.to - price) / (priceRange.to - priceRange.from) * 400 : null,
   coordinateToPrice: y => priceRange ? priceRange.to - (priceRange.to - priceRange.from) * y / 400 : null }
 const futureSeries = { setData(rows) { futureSets++; future = rows }, update(row) { futureUpdates++; future = [...future, row] },
   applyOptions() {}, attachPrimitive() {}, detachPrimitive() {}, createPriceLine() {}, removePriceLine() {} }
@@ -398,6 +399,7 @@ try {
   await pan({ from: 1, to: 12.5 })
   priceRange = { from: 1.47, to: 1.56 }
   const matched = timeViewport.current.readView()
+  assert.deepEqual(matched.priceViewport, { range: priceRange, top: 0, bottom: 400, height: 400 })
   const syncedDates = matched.dates
   assert.deepEqual(syncedDates, { from: base + 1800, to: base + 15 * 3600 }, 'Read fractional boundaries and future space from the source chart')
   assert.equal(matched.price.closedAt, base + 14 * 3600, 'Price zoom uses the close in the visible window')

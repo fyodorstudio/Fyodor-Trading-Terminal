@@ -155,11 +155,15 @@ try {
   assert.deepEqual(calculateMarketStructure(majorBars, majorSettings).historicalTrendlines, [
     { side: 'low', startIndex: 1, startPrice: 10, endIndex: 15, endPrice: 17, broken: true },
   ], 'A retired major line ends at its confirmed break')
-  const wideSwings = fixture(Array.from({ length: 597 }, (_, index) => [40, { 100: 10, 298: 12, 496: 14 }[index] ?? 25, 30]))
-  const wideMajor = calculateMarketStructure(wideSwings, { ...majorSettings, swingStrength: 99, showHistoricalTrendlines: false }).trendlines
+  const wideSwings = fixture(Array.from({ length: 1312 }, (_, index) => [40, { 210: 10, 610: 12, 1010: 14 }[index] ?? 25, 30]))
+  const wideStrength = { ...majorSettings, swingStrength: 200, showHistoricalTrendlines: false }
+  const liveSwings = wideSwings.slice(0, 1212)
+  assert.deepEqual(calculateMarketStructure(liveSwings, wideStrength).trendlines, [], 'The default window expires the first anchor before confirmation')
+  const extendedLookback = { ...wideStrength, trendlineLookback: 1100 }
+  const wideMajor = calculateMarketStructure(liveSwings, extendedLookback).trendlines
   assert.deepEqual(wideMajor, [
-    { side: 'low', startIndex: 100, startPrice: 10, endIndex: 596, endPrice: 10 + (2 / 198) * 496, broken: false },
-  ], 'At the slider maximum a major line can still confirm inside the detection window')
+    { side: 'low', startIndex: 210, startPrice: 10, endIndex: 1211, endPrice: 10 + (2 / 400) * 1001, broken: false },
+  ], 'A longer window confirms a major line at swing strength 200')
   const minorHistory = calculateMarketStructure(majorBars, { ...historySettings, showMajorTrendlines: false }).historicalTrendlines
   assert.ok(minorHistory.length > 0)
   assert.ok(!minorHistory.some(line => line.broken && line.endIndex === 15 && line.endPrice === 17),
@@ -169,7 +173,7 @@ try {
   const challenge = length => calculateTrendlines(
     Array.from({ length }, () => ({ close: 100 })), 'low',
     challengerPivots.filter(pivot => pivot.confirmedAt < length - 1), 2, () => 0, () => 0,
-    { includeHistory: true, showMajor: true, showMinor: false, touchSpacing: 4 },
+    { includeHistory: true, showMajor: true, showMinor: false, touchSpacing: 4, lookback: 500 },
   )
   assert.equal(challenge(25).current.endPrice, 21.5, 'A wider equally confirmed major line cannot displace the active line')
   assert.equal(challenge(28).current.endPrice, 49, 'A challenger with more spaced touches replaces the active line')
@@ -187,10 +191,10 @@ try {
     ...defaults, showMarkers: false, markerColors: { ...defaults.markerColors, sweep: '#123456' },
   })
   assert.equal(defaults.showUnbroken, true)
-  const savedSettings = { ...majorSettings, failureWindow: 0, showUnbroken: false, extendLines: true, showDashedLines: false, showSolidLines: false }
+  const savedSettings = { ...extendedLookback, failureWindow: 0, showUnbroken: false, extendLines: true, showDashedLines: false, showSolidLines: false }
   saveMarketStructurePreferences(savedSettings)
   assert.deepEqual(readMarketStructurePreferences(), savedSettings)
-  dom.localStorage.setItem(currentKey, '{"swingStrength":100,"highColor":"red","lineWidth":0,"atrBufferPercent":101,"confirmationCloses":1,"failureWindow":6}')
+  dom.localStorage.setItem(currentKey, '{"swingStrength":201,"trendlineLookback":20100,"highColor":"red","lineWidth":0,"atrBufferPercent":101,"confirmationCloses":1,"failureWindow":6}')
   assert.deepEqual(readMarketStructurePreferences(), defaults)
 
   let attached
@@ -357,6 +361,15 @@ try {
   overlay.sync(oldTrendBars, trendlineOnly)
   drawOverlay()
   assert.deepEqual(strokes, [], 'Turning history back off hides old segments')
+  visibleRange = { from: 211, to: 250 }
+  const wideHistory = { ...trendlineOnly, ...wideStrength, showDashedLines: false, showSolidLines: false, showMarkers: false, showHistoricalTrendlines: true }
+  overlay.sync(wideSwings, wideHistory)
+  drawOverlay()
+  assert.deepEqual(strokes, [])
+  overlay.sync(wideSwings, { ...wideHistory, trendlineLookback: 1100 })
+  drawOverlay()
+  assert.deepEqual(strokes, [[[2110, 90], [13110, 84.5], settings.lowColor, [8, 4]]],
+    'Changing only the lookback redraws the visible start of a long historical line')
   overlay.destroy()
   assert.equal(attached, undefined)
   assert.equal(hover, undefined)

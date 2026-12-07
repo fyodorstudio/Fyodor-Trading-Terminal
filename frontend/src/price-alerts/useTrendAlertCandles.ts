@@ -5,7 +5,7 @@ import type { ChartTimeframe } from '../market-data/contracts/ChartTimeframe'
 import type { SymbolQuote } from '../market-data/contracts/SymbolQuote'
 import { bridgeRequest } from '../system-connectivity/bridge-status/bridge-client'
 import { priceAlertQuote, type PriceAlert } from './price-alert-store'
-import { maxTrendQuoteGapMs, trendAlertSample } from './trend-alert'
+import { maxTrendQuoteGapMs, trendAlertEndTime, trendAlertSample } from './trend-alert'
 import { extendTrendAlertScale, trendScaleCovers } from './trend-alert-scale'
 
 export type TrendAlertChart = { symbol: string; timeframe: ChartTimeframe; bars: DrawingTimeline }
@@ -74,8 +74,9 @@ export function useTrendAlertCandles(alerts: PriceAlert[], quotes: SymbolQuote[]
     for (const alert of alerts) {
       if (alert.brokerId !== brokerId || alert.status !== 'armed' || !alert.trend || !alert.trendScale) continue
       const quote = bySymbol.get(alert.symbol), sample = trendAlertSample(quote, priceAlertQuote(quote, now), now)
-      if (!sample || sample.chartTime > alert.trend[1].time + maxTrendQuoteGapMs / 1000) continue
-      const time = Math.min(sample.chartTime, alert.trend[1].time)
+      const endTime = trendAlertEndTime(alert.trend, alert.trendRay)
+      if (!sample || sample.chartTime > endTime + maxTrendQuoteGapMs / 1000) continue
+      const time = Math.min(sample.chartTime, endTime)
       const scale = chart?.symbol === alert.symbol && chart.timeframe === alert.trendScale.timeframe
         ? extendTrendAlertScale(alert.trendScale, chart.bars) : alert.trendScale
       if (trendScaleCovers(scale, time)) continue

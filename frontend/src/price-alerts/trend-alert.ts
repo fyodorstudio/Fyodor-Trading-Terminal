@@ -4,6 +4,9 @@ import { trendScaleDistance, type TrendAlertScale } from './trend-alert-scale'
 
 export type TrendAlert = readonly [ChartDrawingPoint, ChartDrawingPoint]
 export type TrendSample = { chartTime: number; at: number; bid: number }
+export type TrendAlertOptions = { name?: string; trendRay?: boolean }
+
+export const trendAlertEndTime = (trend: TrendAlert, trendRay?: boolean) => trendRay ? Infinity : trend[1].time
 
 export const maxTrendQuoteGapMs = 15_000
 
@@ -27,10 +30,10 @@ export function trendAlertSample(quote: SymbolQuote | undefined, bid: number | u
 }
 
 export function reachesTrendAlert(trend: TrendAlert, previous: TrendSample | undefined, sample: TrendSample,
-  armedAt: number, precision: number, scale?: TrendAlertScale) {
-  const [start, end] = trend
+  armedAt: number, precision: number, scale?: TrendAlertScale, endTime = trendAlertEndTime(trend)) {
+  const [start] = trend
   const tolerance = 0.5 * 10 ** -precision
-  const inside = sample.chartTime >= start.time && sample.chartTime <= end.time
+  const inside = sample.chartTime >= start.time && sample.chartTime <= endTime
   if (sample.at < armedAt) return false
   const currentDistance = sample.bid - trendAlertPrice(trend, sample.chartTime, scale)
   if (inside && Math.abs(currentDistance) <= tolerance) return true
@@ -43,7 +46,7 @@ export function reachesTrendAlert(trend: TrendAlert, previous: TrendSample | und
   // Clip the observed quote interval to the armed segment. Circling back after
   // the end or crossing before the start cannot fire an alert.
   const from = Math.max(start.time, previous.chartTime + armedFraction * timeSpan)
-  const to = Math.min(end.time, sample.chartTime)
+  const to = Math.min(endTime, sample.chartTime)
   if (from > to) return false
   const distanceAt = (time: number) =>
     previous.bid + (sample.bid - previous.bid) * (time - previous.chartTime) / timeSpan - trendAlertPrice(trend, time, scale)

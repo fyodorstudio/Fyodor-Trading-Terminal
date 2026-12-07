@@ -2,7 +2,6 @@ import type { IChartApi, ISeriesApi, ISeriesPrimitive, IPrimitivePaneRenderer, M
 import type { OhlcBar } from '../../contracts/OhlcBar'
 import { changedRecentBarStart } from '../../mt5-feed/market-snapshots'
 import { calculateMarketStructure } from './market-structure-calculation'
-import { trendlineLookback } from './market-structure-trendlines'
 import {
   defaultMarketStructurePreferences, marketStructureMarkerLabels, type MarketStructurePreferences,
 } from './market-structure-preferences'
@@ -160,6 +159,7 @@ export function createMarketStructureOverlay(chart: IChartApi, series: ISeriesAp
           result.broken.forEach(drawSegment)
         }
         if (preferences?.showAutoTrendlines) {
+          const { trendlineLookback } = preferences
           const drawTrendline = (line: (typeof result.trendlines)[number]) => {
             const start = bars[line.startIndex].time
             const end = bars[line.endIndex].time
@@ -232,6 +232,7 @@ export function createMarketStructureOverlay(chart: IChartApi, series: ISeriesAp
       const unchangedClosedBars = nextBars === bars || (nextBars.length === bars.length &&
         (changedRecentBarStart(nextBars, bars) ?? -1) >= nextBars.length - 1)
       if (!unchangedClosedBars || preferences?.swingStrength !== next.swingStrength ||
+        preferences.trendlineLookback !== next.trendlineLookback ||
         preferences.confirmationCloses !== next.confirmationCloses || preferences.atrBufferPercent !== next.atrBufferPercent ||
         preferences.failureWindow !== next.failureWindow || preferences.showAutoTrendlines !== next.showAutoTrendlines ||
         preferences.showHistoricalTrendlines !== next.showHistoricalTrendlines ||

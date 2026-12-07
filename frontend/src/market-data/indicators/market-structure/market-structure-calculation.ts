@@ -1,7 +1,8 @@
 import type { OhlcBar } from '../../contracts/OhlcBar'
 import { createAtrCalculator } from '../atr/atr-calculation'
+import { confirmedSwing } from '../confirmed-swing'
 import type { MarketStructurePreferences } from './market-structure-preferences'
-import { calculateTrendlines, trendlineLookback, type TrendlinePivot } from './market-structure-trendlines'
+import { calculateTrendlines, type TrendlinePivot } from './market-structure-trendlines'
 
 type Swing = { side: 'high' | 'low'; start: OhlcBar['time']; price: number }
 type StructureSegment = Swing & { end?: OhlcBar['time'] }
@@ -45,7 +46,7 @@ function classifyCrossing(slot: SwingSlot, level: Swing, closeDistance: number, 
 export function calculateMarketStructure(
   bars: OhlcBar[],
   {
-    swingStrength: strength, confirmationCloses, atrBufferPercent, failureWindow,
+    swingStrength: strength, trendlineLookback, confirmationCloses, atrBufferPercent, failureWindow,
     showAutoTrendlines, showHistoricalTrendlines, showMajorTrendlines, showMinorTrendlines,
   }: MarketStructurePreferences,
 ) {
@@ -108,15 +109,7 @@ export function calculateMarketStructure(
     }
 
     const pivot = bars[i - strength]
-    let isHigh = true
-    let isLow = true
-    // Prefer the last candle of an equal-price plateau.
-    for (let offset = 1; offset <= strength && (isHigh || isLow); offset++) {
-      const left = bars[i - strength - offset]
-      const right = bars[i - strength + offset]
-      isHigh = isHigh && pivot.high >= left.high && pivot.high > right.high
-      isLow = isLow && pivot.low <= left.low && pivot.low < right.low
-    }
+    const { isHigh, isLow } = confirmedSwing(bars, i - strength, strength)
     if (isHigh) {
       const swing = { side: 'high', start: pivot.time, price: pivot.high } as const
       if (detectTrendlines && i - strength >= firstTrendlineIndex) {
@@ -138,7 +131,7 @@ export function calculateMarketStructure(
   const diagonals = (['high', 'low'] as const).map(side =>
     calculateTrendlines(bars, side, pivots[side], confirmationCloses, breakoutBuffer, previousAtr, {
       includeHistory: showHistoricalTrendlines, showMajor: showMajorTrendlines, showMinor: showMinorTrendlines,
-      touchSpacing: Math.max(4, strength * 2),
+      touchSpacing: Math.max(4, strength * 2), lookback: trendlineLookback,
     }))
   return {
     broken, replacedTestedLevels, signals,

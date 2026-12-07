@@ -12,6 +12,7 @@ export const marketStructureMarkerKinds = Object.keys(marketStructureMarkerLabel
 export type MarketStructurePreferences = {
   enabled: boolean
   swingStrength: number
+  trendlineLookback: number
   confirmationCloses: number
   failureWindow: number
   atrBufferPercent: number
@@ -30,8 +31,8 @@ export type MarketStructurePreferences = {
   markerColors: Record<MarkerKind, string>
 }
 
-// A major line needs two gaps of 2 × strength and another strength bars to confirm the last touch within 500 bars.
-export const swingStrengthLimits = { min: 1, max: 99 }
+export const swingStrengthLimits = { min: 1, max: 200 }
+export const trendlineLookbackLimits = { min: 100, max: 20000, step: 100 }
 export const maxAtrBufferPercent = 100
 export const confirmationCloseOptions = [2, 3, 4, 5]
 export const failureWindowOptions = [0, 1, 2, 3, 4, 5]
@@ -40,6 +41,7 @@ export const lineWidths = [1, 2, 3, 4]
 export const defaultMarketStructurePreferences: MarketStructurePreferences = {
   enabled: false,
   swingStrength: 8,
+  trendlineLookback: 500,
   confirmationCloses: 2,
   failureWindow: 3,
   atrBufferPercent: 10,
@@ -79,11 +81,15 @@ export function readMarketStructurePreferences(): MarketStructurePreferences {
       if (isColor(color)) markerColors[kind] = color
     }
 
+    const lookback = stored.trendlineLookback
+    const { min, max, step } = trendlineLookbackLimits
     return {
       enabled: stored.enabled === true,
       swingStrength: Number.isInteger(stored.swingStrength) &&
         stored.swingStrength >= swingStrengthLimits.min && stored.swingStrength <= swingStrengthLimits.max
         ? stored.swingStrength : defaults.swingStrength,
+      trendlineLookback: Number.isInteger(lookback) && lookback >= min && lookback <= max && (lookback - min) % step === 0
+        ? lookback : defaults.trendlineLookback,
       confirmationCloses: confirmationCloseOptions.includes(stored.confirmationCloses) ? stored.confirmationCloses : defaults.confirmationCloses,
       failureWindow: failureWindowOptions.includes(stored.failureWindow) ? stored.failureWindow : defaults.failureWindow,
       atrBufferPercent: Number.isInteger(stored.atrBufferPercent) && stored.atrBufferPercent >= 0 && stored.atrBufferPercent <= maxAtrBufferPercent

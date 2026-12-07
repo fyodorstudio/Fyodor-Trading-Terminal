@@ -6,7 +6,7 @@ import { drawingTools, isHorizontalDrawingTool, type DrawingToolId } from '../dr
 import { normalizeDrawingPoints, timeframeToSeconds } from '../position-drawing-geometry'
 import { defaultChannelOffset, editParallelChannel } from '../parallel-channel-geometry'
 import { useDrawingViewport } from '../useDrawingViewport'
-import { drawingCoordinates, emptyDrawingTimeline } from '../drawing-coordinates'
+import { chartDrawingTimeline, drawingCoordinates, emptyDrawingTimeline } from '../drawing-coordinates'
 import { editRectangleCorner } from '../rectangle-drawing-geometry'
 import { useDrawingCrosshair } from '../useDrawingCrosshair'
 import type { ChartDrawingOverlayProps, EditingHandle } from './drawing-overlay-contract'
@@ -102,7 +102,7 @@ export function useDrawingInteraction({
     // Skip price projection for shapes entirely outside the horizontal pane.
     const padding = drawing.tool.includes('position') ? 2 : drawing.tool === 'text' ? 220 : drawing.tool === 'price-note' ? 100 : 24
     if (viewport.width > 0
-      && (Math.max(...xs as number[]) < -padding || Math.min(...xs as number[]) > viewport.width + padding)) return []
+      && ((!drawing.trendRay && Math.max(...xs as number[]) < -padding) || Math.min(...xs as number[]) > viewport.width + padding)) return []
     const points = dataPoints.map((point, index) => {
       const x = xs[index]
       const y = seriesApi.priceToCoordinate(point.price)
@@ -118,7 +118,7 @@ export function useDrawingInteraction({
     const start = coordinates.timeToLogical(trend[0].time), end = coordinates.timeToLogical(trend[1].time)
     const visible = chartApi.timeScale().getVisibleLogicalRange()
     if (start === null || end === null || !visible) return
-    const from = Math.max(start, visible.from - 1), to = Math.min(end, visible.to + 1)
+    const from = Math.max(start, visible.from - 1), to = drawing.trendRay ? visible.to + 1 : Math.min(end, visible.to + 1)
     if (from >= to) return
     const firstTime = coordinates.logicalToTime(from), lastTime = coordinates.logicalToTime(to)
     if (firstTime === null || lastTime === null) return
@@ -129,9 +129,10 @@ export function useDrawingInteraction({
     // Changes in either timeline can bend the projected line. On the alert's
     // own timeframe these cancel when both timelines have the same candles.
     const step = timeframeToSeconds(timeframe)
-    for (let index = Math.max(1, Math.floor(from) + 1); index <= Math.min(Math.ceil(to), bars.length - 1); index++) {
-      if (bars[index].time - bars[index - 1].time === step) continue
-      addTime(bars[index - 1].time); addTime(bars[index].time)
+    const timeline = chartDrawingTimeline(chartApi, bars)
+    for (let index = Math.max(1, Math.floor(from) + 1); index <= Math.min(Math.ceil(to), timeline.length - 1); index++) {
+      if (timeline[index].time - timeline[index - 1].time === step) continue
+      addTime(timeline[index - 1].time); addTime(timeline[index].time)
     }
     for (const [before, after] of drawing.trendScale?.intervals ?? []) {
       addTime(before); addTime(after)
@@ -141,7 +142,8 @@ export function useDrawingInteraction({
       const x = coordinates.timeToX(time), y = seriesApi.priceToCoordinate(trendAlertPrice(trend, time, drawing.trendScale))
       return x === null || y === null ? [] : [{ x, y }]
     })
-    if (a.x !== b.x && projected.some(({ x, y }) => Math.abs(y - (a.y + (b.y - a.y) * (x - a.x) / (b.x - a.x))) > 0.01)) {
+    if (projected.length >= 2 && (drawing.trendRay ||
+      (a.x !== b.x && projected.some(({ x, y }) => Math.abs(y - (a.y + (b.y - a.y) * (x - a.x) / (b.x - a.x))) > 0.01)))) {
       return projected.map(({ x, y }) => `${x},${y}`).join(' ')
     }
   }

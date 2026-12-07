@@ -64,6 +64,7 @@ type ChartHistoryState = {
   key: string | null
   loading: boolean
   complete: boolean
+  stalled?: boolean
 }
 const noSymbols: SymbolQuote[] = []
 const noBars: OhlcBar[] = []
@@ -77,6 +78,7 @@ type ChartFeed = {
   chartError: string | null
   chartHistoryLoading: boolean
   chartHistoryComplete: boolean
+  chartHistoryStalled: boolean
   requestOlderBars: () => void
 }
 
@@ -255,9 +257,10 @@ function useTabCandleFeed(connected: boolean, sourceGeneration: number, symbols:
           || response.start_pos !== requestedStart
           || (synthetic && response.source_generation !== sourceGeneration)
         ) {
-          setHistoryState({ key: requestedChartKey, loading: false, complete: false })
+          setHistoryState({ key: requestedChartKey, loading: false, complete: false, stalled: true })
           return
         }
+        const previousFirst = barsRef.current[0]?.time
         const receivedBars = toBars(response)
         const nextBars = mergeBars(receivedBars, barsRef.current)
         barsRef.current = nextBars
@@ -265,7 +268,8 @@ function useTabCandleFeed(connected: boolean, sourceGeneration: number, symbols:
         page.nextHistoryStart = response.next_start_pos
         page.nextBefore = response.next_before ?? null
         page.hasOlder = response.has_older && (!synthetic || page.nextBefore != null)
-        setHistoryState({ key: requestedChartKey, loading: false, complete: !page.hasOlder })
+        setHistoryState({ key: requestedChartKey, loading: false, complete: !page.hasOlder,
+          stalled: page.hasOlder && nextBars[0]?.time === previousFirst })
         appendActivity(
           'Chart',
           page.hasOlder ? 'Older chart history loaded' : 'Beginning of available chart history reached',
@@ -274,7 +278,7 @@ function useTabCandleFeed(connected: boolean, sourceGeneration: number, symbols:
         )
       } catch (error) {
         if (disposed || (error instanceof DOMException && error.name === 'AbortError')) return
-        setHistoryState({ key: requestedChartKey, loading: false, complete: false })
+        setHistoryState({ key: requestedChartKey, loading: false, complete: false, stalled: true })
         if (error instanceof BridgeRequestError && error.code === 'superseded') return
         appendActivity(
           'Chart',
@@ -359,6 +363,7 @@ function useTabCandleFeed(connected: boolean, sourceGeneration: number, symbols:
     chartError: chartIsCurrent || chartFailureIsCurrent ? chartError : null,
     chartHistoryLoading: chartIsCurrent && historyIsCurrent && historyState.loading,
     chartHistoryComplete: chartIsCurrent && historyIsCurrent && historyState.complete,
+    chartHistoryStalled: chartIsCurrent && historyIsCurrent && historyState.stalled === true,
     requestOlderBars,
   }
 }

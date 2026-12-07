@@ -3,7 +3,7 @@ import type { IChartApi, ISeriesApi, Time } from 'lightweight-charts'
 import { drawingTimeToLogical } from '../../chart-drawings/drawing-coordinates'
 import { useDrawingViewport } from '../../chart-drawings/useDrawingViewport'
 import type { OhlcBar } from '../../contracts/OhlcBar'
-import { profileTimeCoordinate } from './volume-profile-overlay'
+import { profileBarAt, profileTimeCoordinate } from './volume-profile-overlay'
 
 export function VolumeProfileCutoff({ chart, series, bars, step, cutoff, placing, interactive, onSelect, onCancel }: {
   chart: IChartApi; series: ISeriesApi<'Candlestick', Time>; bars: readonly OhlcBar[]; step: number
@@ -21,7 +21,7 @@ export function VolumeProfileCutoff({ chart, series, bars, step, cutoff, placing
 
   function timeAt(event: PointerEvent<SVGSVGElement>) {
     const x = Math.max(0, Math.min(width, event.clientX - event.currentTarget.getBoundingClientRect().left))
-    const index = chart.timeScale().coordinateToLogical(x)
+    const index = profileBarAt(chart, bars, step, x, true)
     return index === null ? undefined : bars[Math.max(0, Math.min(bars.length - 1, Math.round(index)))]?.time
   }
   function cancel() { pointer.current = null; setDraft(null) }

@@ -3,7 +3,7 @@ import type { IChartApi, ISeriesApi, Time } from 'lightweight-charts'
 import { useDrawingViewport } from '../../chart-drawings/useDrawingViewport'
 import type { OhlcBar } from '../../contracts/OhlcBar'
 import { movingProfileWindow } from './volume-profile'
-import { cameraProfileWindow, profileLogicalAt, profileLogicalCoordinate } from './volume-profile-overlay'
+import { cameraProfileWindow, profileBarAt, profileBarCoordinate } from './volume-profile-overlay'
 import type { VolumeProfilePreferences, VolumeProfileStyle } from './volume-profile-preferences'
 
 type WindowSettings = Pick<VolumeProfilePreferences, 'lookbackMinutes' | 'anchorRatio'>
@@ -22,13 +22,13 @@ export function VolumeProfileMovingRange({ chart, series, bars, step, settings, 
   const { lookbackMinutes, anchorRatio } = { ...settings, ...draft }
   const paneWidth = chart.timeScale().width()
   const range = automatic ? movingProfileWindow(bars, step, lookbackMinutes) : cameraProfileWindow(chart, bars, step, lookbackMinutes, anchorRatio)
-  const right = range && profileLogicalCoordinate(chart, range.right)
-  const left = range && profileLogicalCoordinate(chart, range.left)
+  const right = range && profileBarCoordinate(chart, bars, step, range.right)
+  const left = range && profileBarCoordinate(chart, bars, step, range.left)
 
   function change(event: PointerEvent<SVGSVGElement>, edge: Edge): Partial<WindowSettings> | null {
     const x = event.clientX - event.currentTarget.getBoundingClientRect().left
     if (edge === 'anchorRatio') return paneWidth > 0 ? { anchorRatio: Math.min(1, Math.max(0, x / paneWidth)) } : null
-    const logical = profileLogicalAt(chart, x)
+    const logical = profileBarAt(chart, bars, step, x)
     return logical === null || !range ? null
       : { lookbackMinutes: Math.max(1, Math.round((range.right - logical) * step / 60)) }
   }
@@ -72,7 +72,7 @@ export function VolumeProfileMovingRange({ chart, series, bars, step, settings, 
           event.preventDefault()
           event.stopPropagation()
           if (edge === 'anchorRatio') {
-            const nextX = range && profileLogicalCoordinate(chart, range.right + direction)
+            const nextX = range && profileBarCoordinate(chart, bars, step, range.right + direction)
             if (nextX !== null && paneWidth > 0) onChange({ anchorRatio: Math.max(0, Math.min(1, nextX / paneWidth)) })
           }
           else onChange({ lookbackMinutes: Math.max(1, lookbackMinutes - direction * step / 60) })

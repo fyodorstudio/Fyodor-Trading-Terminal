@@ -2,6 +2,7 @@ import { useMemo, useRef, useState } from 'react'
 import type { ChartTimeframe } from '../market-data/contracts/ChartTimeframe'
 import type { PriceAlert } from './price-alert-store'
 import { trendScaleCovers } from './trend-alert-scale'
+import { trendAlertEndTime } from './trend-alert'
 import type { PriceAlertsController } from './usePriceAlerts'
 import { AlertSoundControls } from './AlertSoundControls'
 import './price-alerts.css'
@@ -19,7 +20,7 @@ function AlertRow({ alert, controller, onSelectSymbol, brokerId }: {
   const chartTime = controller.trendQuoteTimes.get(alert.symbol)
   const waitingForQuote = !controller.live || (alert.trend ? chartTime === undefined : !controller.liveSymbols.has(alert.symbol))
   const segmentStatus = alert.trend && chartTime !== undefined
-    ? chartTime < alert.trend[0].time ? 'Waiting for segment' : chartTime > alert.trend[1].time ? 'Segment ended' : null
+    ? chartTime < alert.trend[0].time ? 'Waiting for segment' : chartTime > trendAlertEndTime(alert.trend, alert.trendRay) ? 'Segment ended' : null
     : null
   const waitingForCandles = alert.trendScale && chartTime !== undefined && !trendScaleCovers(alert.trendScale, chartTime)
   const status = alert.status === 'triggered' ? 'Stopped — Triggered' : alert.status === 'paused' ? 'Stopped — Paused'

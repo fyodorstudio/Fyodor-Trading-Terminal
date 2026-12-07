@@ -1,10 +1,6 @@
-import { useEffect, useRef, useState, type PointerEvent as ReactPointerEvent } from 'react'
+import { useEffect, useState } from 'react'
 import { drawingTools, isPriceAlertTool, type DrawingToolId } from './drawing-tool'
-import {
-  readFloatingToolbarPosition,
-  saveFloatingToolbarPosition,
-  type FloatingToolbarPosition,
-} from './floating-toolbar-position'
+import { useFloatingToolbar } from './use-floating-toolbar'
 import './floating-drawing-toolbar.css'
 
 type FloatingDrawingToolbarProps = {
@@ -38,34 +34,8 @@ export function FloatingDrawingToolbar({
   wildcardDisabled = false,
   onAddWildcard,
 }: FloatingDrawingToolbarProps) {
-  const toolbarRef = useRef<HTMLDivElement>(null)
-  const [position, setPosition] = useState<FloatingToolbarPosition>(readFloatingToolbarPosition)
+  const { toolbarRef, position, startDragging } = useFloatingToolbar('fyodor.drawing-toolbar-position.v1', { x: 14, y: 14 })
   const [deleteConfirmationOpen, setDeleteConfirmationOpen] = useState(false)
-
-  useEffect(() => {
-    const toolbar = toolbarRef.current
-    const container = toolbar?.parentElement
-    if (!toolbar || !container) return
-
-    const keepToolbarVisible = () => {
-      const containerRect = container.getBoundingClientRect()
-      const toolbarRect = toolbar.getBoundingClientRect()
-      setPosition((current) => {
-        const next = {
-          x: Math.min(Math.max(0, current.x), Math.max(0, containerRect.width - toolbarRect.width)),
-          y: Math.min(Math.max(0, current.y), Math.max(0, containerRect.height - toolbarRect.height)),
-        }
-        if (next.x === current.x && next.y === current.y) return current
-        saveFloatingToolbarPosition(next)
-        return next
-      })
-    }
-
-    const resizeObserver = new ResizeObserver(keepToolbarVisible)
-    resizeObserver.observe(container)
-    resizeObserver.observe(toolbar)
-    return () => resizeObserver.disconnect()
-  }, [])
 
   useEffect(() => {
     if (!deleteConfirmationOpen) return
@@ -75,49 +45,6 @@ export function FloatingDrawingToolbar({
     window.addEventListener('keydown', closeOnEscape)
     return () => window.removeEventListener('keydown', closeOnEscape)
   }, [deleteConfirmationOpen])
-
-  const startDragging = (event: ReactPointerEvent<HTMLButtonElement>) => {
-    const toolbar = toolbarRef.current
-    const container = toolbar?.parentElement
-    if (!toolbar || !container) return
-
-    event.preventDefault()
-    const pointerId = event.pointerId
-    const startPointer = { x: event.clientX, y: event.clientY }
-    const startPosition = position
-    const containerRect = container.getBoundingClientRect()
-    const toolbarRect = toolbar.getBoundingClientRect()
-    event.currentTarget.setPointerCapture(pointerId)
-
-    const move = (moveEvent: PointerEvent) => {
-      if (moveEvent.pointerId !== pointerId) return
-      setPosition({
-        x: Math.min(
-          Math.max(0, startPosition.x + moveEvent.clientX - startPointer.x),
-          Math.max(0, containerRect.width - toolbarRect.width),
-        ),
-        y: Math.min(
-          Math.max(0, startPosition.y + moveEvent.clientY - startPointer.y),
-          Math.max(0, containerRect.height - toolbarRect.height),
-        ),
-      })
-    }
-
-    const finish = (finishEvent: PointerEvent) => {
-      if (finishEvent.pointerId !== pointerId) return
-      window.removeEventListener('pointermove', move)
-      window.removeEventListener('pointerup', finish)
-      window.removeEventListener('pointercancel', finish)
-      setPosition((current) => {
-        saveFloatingToolbarPosition(current)
-        return current
-      })
-    }
-
-    window.addEventListener('pointermove', move)
-    window.addEventListener('pointerup', finish)
-    window.addEventListener('pointercancel', finish)
-  }
 
   const clearDrawings = () => {
     onClearPair()

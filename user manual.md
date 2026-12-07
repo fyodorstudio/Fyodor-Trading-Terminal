@@ -27,6 +27,13 @@ selected series. A last known schedule may differ from the final publication tim
 The Inspector release heading shows the sources for its schedule and readings.
 The MFDI box tooltip identifies the forecast provider and shows Actual minus Forecast.
 Pan or zoom to browse history. **Refocus** returns to the latest candles.
+**Refocus Multi-Pane** matches the visible panes to the focused chart's
+timeframe and date window. Each pane uses the same time slots, with gaps where
+its symbol has no candle. The latest candle closed across all panes in that
+window sets the vertical reference. Equal percentage moves from each symbol's
+reference price occupy equal pixel distances. If the panes have no common
+closed candle in view, the button aligns their dates and leaves each pane's
+price scaling in effect.
 Scroll over the chart to zoom time. Hold **Shift** to zoom price or **Ctrl** to
 zoom both axes.
 Timeframe changes retain the selected dates and price bounds in either direction.
@@ -308,6 +315,27 @@ On Pepperstone-Demo, **Currency Activity** ranks all eight major currencies by t
 sum of broker ticks in each currency's seven FX pairs over the selected candle.
 A pair's count contributes to both currencies. A currency with missing pair data
 shows **Unavailable**.
+
+Select **MSV2** to the left of **PCTL** to scan the visible time range for one
+trendline that price broke and then retested from the other side. The line
+appears after the retest confirms on closed candles. At the right edge the scan
+follows new closes and a stronger confirmed setup can replace the displayed one.
+Upper and lower parallel guides appear independently after two spaced swing
+rejections on that side. Toggling **MSV2** preserves the scan and only shows or
+hides its lines. Zoom or pan the chart to scan a different range.
+The floating MSV2 toolbar can be dragged. **Save** copies a line into your chart
+drawings. **Alert** arms a live Trend Price Alert that follows the same slope
+past the last candle. Saved drawings and alerts stay in place as MSV2 updates.
+
+Select **PCTL** to the left of **VP** to show Parallel Channel Trend Lines on the
+focused chart. Drag its **Swing strength** slider to redraw the channels in the
+loaded history. A channel stays at the same angle and width when price crosses
+it, so later visits from the other side can extend the same band.
+
+With **MS** on, click **Swing strength** to switch the slider to **Lookback**.
+Click **Lookback** to switch back. The lookback sets the maximum age of diagonal
+trendline anchors and defaults to 500 candles. At a swing strength of 200, set
+the lookback to at least 1,100 candles for major trendlines to qualify.
 
 Select **VP** beside **MS** to show the Tick Volume Profile on the price chart.
 Select **M** (Manual) or **A** (Automatic) in the VP toolbar above the focused chart.

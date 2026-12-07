@@ -21,9 +21,8 @@ type Candidate = {
   brokenAt?: number
 }
 type CandleValue = (index: number) => number | undefined
-type TrendlineOptions = { includeHistory: boolean; showMajor: boolean; showMinor: boolean; touchSpacing: number }
+type TrendlineOptions = { includeHistory: boolean; showMajor: boolean; showMinor: boolean; touchSpacing: number; lookback: number }
 
-export const trendlineLookback = 500
 const maxPivots = 12
 const touchAtrFraction = 0.1
 
@@ -47,11 +46,11 @@ function outranks(candidate: Candidate, current: Candidate | undefined) {
   return candidate.first.index > current.first.index
 }
 
-function sameGeometry(first: Candidate, second: Candidate) {
+function sameGeometry(first: Candidate, second: Candidate, lookback: number) {
   const price = priceAt(first, second.first.index)
   const tolerance = Math.max(rounding(price), rounding(second.first.price))
   return Math.abs(price - second.first.price) <= tolerance &&
-    Math.abs(first.slope - second.slope) <= tolerance / trendlineLookback
+    Math.abs(first.slope - second.slope) <= tolerance / lookback
 }
 
 function toTrendline(candidate: Candidate, side: Side, index: number): Trendline {
@@ -65,7 +64,7 @@ function toTrendline(candidate: Candidate, side: Side, index: number): Trendline
 export function calculateTrendlines(
   bars: OhlcBar[], side: Side, pivots: TrendlinePivot[], confirmationCloses: number,
   breakoutBuffer: CandleValue, previousAtr: CandleValue,
-  { includeHistory, showMajor, showMinor, touchSpacing }: TrendlineOptions,
+  { includeHistory, showMajor, showMinor, touchSpacing, lookback }: TrendlineOptions,
 ) {
   const history: Trendline[] = []
   const direction = side === 'high' ? 1 : -1
@@ -81,7 +80,7 @@ export function calculateTrendlines(
     if (!showMinor) return false
     // A later anchor pair can describe the same major line with fewer touches.
     return showMajor || !candidates.some(major => major.spacedTouches >= 3 &&
-      major.brokenAt === candidate.brokenAt && sameGeometry(major, candidate))
+      major.brokenAt === candidate.brokenAt && sameGeometry(major, candidate, lookback))
   }
 
   function addSpacedTouch(candidate: Candidate, index: number) {
@@ -132,7 +131,7 @@ export function calculateTrendlines(
 
     const previousFirst = firstPivot
     firstPivot = Math.max(firstPivot, nextPivot - maxPivots)
-    while (firstPivot < nextPivot && pivots[firstPivot].index < index + 1 - trendlineLookback) firstPivot++
+    while (firstPivot < nextPivot && pivots[firstPivot].index < index + 1 - lookback) firstPivot++
     if (firstPivot !== previousFirst) {
       const earliest = firstPivot < nextPivot ? pivots[firstPivot].index : Infinity
       candidates = candidates.filter(candidate => candidate.first.index >= earliest)
@@ -168,7 +167,7 @@ export function calculateTrendlines(
 
     if (includeHistory || majorOnly) {
       const next = bestActive()
-      const sameLine = active && next && active.first.index === next.first.index && sameGeometry(active, next)
+      const sameLine = active && next && active.first.index === next.first.index && sameGeometry(active, next, lookback)
       if (includeHistory && active && active !== next && !sameLine) history.push(toTrendline(active, side, index))
       active = next
     }

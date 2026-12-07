@@ -1,5 +1,6 @@
 import type { IChartApi, IPrimitivePaneRenderer, ISeriesApi, ISeriesPrimitive, MouseEventParams, Time } from 'lightweight-charts'
 import type { OhlcBar } from '../../contracts/OhlcBar'
+import { chartDrawingTimeline, projectLogicalSlot } from '../../chart-drawings/drawing-coordinates'
 import type { TickDeltaPoint } from './tick-delta-pane'
 import { defaultVolumePreferences, type TickDeltaLabels } from './volume-preferences'
 
@@ -9,6 +10,7 @@ const emptyRows = new Map<number, TickDeltaPoint>()
 export function createTickDeltaLabels(chart: IChartApi, series: ISeriesApi<'Candlestick', Time>) {
   let rows: ReadonlyMap<number, TickDeltaPoint> = emptyRows
   let bars: readonly OhlcBar[] = []
+  let step = 60
   let options = defaultVolumePreferences.tickDeltaLabels
   let hover: number | null = null
   let refresh: (() => void) | undefined
@@ -18,8 +20,11 @@ export function createTickDeltaLabels(chart: IChartApi, series: ISeriesApi<'Cand
       const range = scale.getVisibleLogicalRange()
       const hoverOnly = options.display === 'hover'
       if (!range || options.position === 'off' || !rows.size || (hoverOnly && hover === null)) return
-      const first = Math.max(0, Math.ceil(range.from))
-      const last = Math.min(bars.length - 1, Math.floor(range.to))
+      const timeline = chartDrawingTimeline(chart, bars)
+      const from = projectLogicalSlot(range.from, timeline, bars, step), to = projectLogicalSlot(range.to, timeline, bars, step)
+      if (from === null || to === null) return
+      const first = Math.max(0, Math.ceil(from))
+      const last = Math.min(bars.length - 1, Math.floor(to))
       const above = options.position === 'above'
       target.useMediaCoordinateSpace(({ context, mediaSize }) => {
         context.save()
@@ -63,10 +68,11 @@ export function createTickDeltaLabels(chart: IChartApi, series: ISeriesApi<'Cand
   series.attachPrimitive(primitive)
   chart.subscribeCrosshairMove(follow)
   return {
-    update(nextRows: ReadonlyMap<number, TickDeltaPoint>, candles: readonly OhlcBar[], style: TickDeltaLabels) {
+    update(nextRows: ReadonlyMap<number, TickDeltaPoint>, candles: readonly OhlcBar[], style: TickDeltaLabels, nextStep = 60) {
       rows = nextRows
       bars = candles
       options = style
+      step = nextStep
       refresh?.()
     },
     destroy() {

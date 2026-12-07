@@ -5,6 +5,7 @@ import { chartClockToUtc } from '../../../appearance/time-display/chart-clock'
 import { useDisplayClock } from '../../../appearance/time-display/useDisplayClock'
 import { bridgeRequest } from '../../../system-connectivity/bridge-status/bridge-client'
 import { timeframeToSeconds } from '../../chart-drawings/position-drawing-geometry'
+import { projectLogicalSlot, type DrawingTimeline } from '../../chart-drawings/drawing-coordinates'
 import type { ChartTimeframe } from '../../contracts/ChartTimeframe'
 import type { OhlcBar } from '../../contracts/OhlcBar'
 import type { TickDeltaPlotOptions, TickDeltaPoint } from './tick-delta-pane'
@@ -53,12 +54,12 @@ export type CandleActivityProps = TickDeltaStyle & {
   tickDeltaAxis: TickDeltaLine; onTickDeltaAxisChange: (line: TickDeltaLine) => void
 }
 
-export function CandleActivityControls({ chart, bars, symbol, timeframe, synthetic, canRank,
+export function CandleActivityControls({ chart, bars, timeline = bars, symbol, timeframe, synthetic, canRank,
   connected, upColor, downColor, totalTicksColor, tickDeltaColor, redCandleDivergenceColor, greenCandleDivergenceColor,
   tickDeltaDotsVisible, totalTicksDotsVisible,
   tickDeltaView, onTickDeltaViewChange, tickDeltaLines, onToggleTickDeltaLine,
   tickDeltaAxis, onTickDeltaAxisChange, legend, labelDisplay, onPlot }: CandleActivityProps & {
-  chart: IChartApi; legend: HTMLDivElement | null; labelDisplay?: TickDeltaLabels['display']
+  chart: IChartApi; timeline?: DrawingTimeline; legend: HTMLDivElement | null; labelDisplay?: TickDeltaLabels['display']
   onPlot: (rows: ReadonlyMap<number, TickDeltaPoint>, options: TickDeltaPlotOptions, candles: readonly OhlcBar[]) => void
 }) {
   const clock = useDisplayClock()
@@ -79,7 +80,7 @@ export function CandleActivityControls({ chart, bars, symbol, timeframe, synthet
     const scale = chart.timeScale()
     const readViewport = (range: LogicalRange | null) => {
       if (!range) return
-      const from = Math.floor(range.from), to = Math.ceil(range.to)
+      const { from, to } = range
       setViewport(current => current?.from === from && current.to === to ? current : { from, to })
     }
     const follow = (event: MouseEventParams<Time>) => setHover(event.point && typeof event.time === 'number'
@@ -99,12 +100,14 @@ export function CandleActivityControls({ chart, bars, symbol, timeframe, synthet
   const end = last === undefined ? undefined : chartClockToUtc((last + step) * 1000, clock.scope)
   const path = `symbol=${encodeURIComponent(symbol)}&timeframe=${timeframe}`
   const wanted = useMemo(() => {
-    const from = Math.max(0, Math.min(viewport?.from ?? bars.length - 32, bars.length - 1) - 8)
-    const to = Math.max(from, Math.min(bars.length - 1, (viewport?.to ?? bars.length - 1) + 3))
+    const first = viewport && projectLogicalSlot(viewport.from, timeline, bars, step)
+    const lastVisible = viewport && projectLogicalSlot(viewport.to, timeline, bars, step)
+    const from = Math.max(0, Math.min(first === null ? bars.length - 32 : Math.floor(first), bars.length - 1) - 8)
+    const to = Math.max(from, Math.min(bars.length - 1, (lastVisible === null ? bars.length - 1 : Math.ceil(lastVisible)) + 3))
     const times = readViewportTicks ? bars.slice(from, to).map(bar => Number(bar.time)) : []
     if (tickTarget !== undefined && tickTarget !== last && !times.includes(tickTarget)) times.push(tickTarget)
     return times.sort((a, b) => a - b)
-  }, [bars, viewport, readViewportTicks, tickTarget, last])
+  }, [bars, timeline, step, viewport, readViewportTicks, tickTarget, last])
   const { history, save } = useTickDeltaHistory(connected && (readViewportTicks || readHoverTicks) ? path : null, wanted, tickTarget ?? null, step)
   const live = useCandleReading<TickCounts>(connected && last !== undefined && (readViewportTicks || tickTarget === last)
     ? `/candle-ticks?${path}&start=${last}` : null, end)

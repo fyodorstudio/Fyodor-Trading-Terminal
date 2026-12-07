@@ -3,7 +3,7 @@ import { createPortal } from 'react-dom'
 import type { IChartApi, ISeriesApi, LogicalRange, Time } from 'lightweight-charts'
 import { useDrawingViewport } from '../../chart-drawings/useDrawingViewport'
 import type { OhlcBar } from '../../contracts/OhlcBar'
-import { cameraProfileWindow, createVolumeProfileOverlay, profileLogicalCoordinate, type FixedProfileWindow } from './volume-profile-overlay'
+import { cameraProfileWindow, createVolumeProfileOverlay, profileBarAt, profileBarCoordinate, type FixedProfileWindow } from './volume-profile-overlay'
 import { applyProfileSensitivity, movingProfileWindow, profileCandleWindow, profileFromCutoff, type ProfileMode } from './volume-profile'
 import { useVolumeProfile } from './useVolumeProfile'
 import { VolumeProfileCutoff } from './VolumeProfileCutoff'
@@ -240,13 +240,13 @@ function FixedProfilePicker({ chart, series, bars, step, rangeBox, onSelect, onC
     if (event.currentTarget.hasPointerCapture(event.pointerId)) event.currentTarget.releasePointerCapture(event.pointerId)
     const end = point(event)
     const scale = chart.timeScale()
-    const first = scale.coordinateToLogical(origin.point.x), last = scale.coordinateToLogical(end.x)
+    const first = profileBarAt(chart, bars, step, origin.point.x, true), last = profileBarAt(chart, bars, step, end.x, true)
     if (first === null || last === null) return
     const range = profileCandleWindow(bars, Math.round(first), Math.round(last), step)
     const price1 = series.coordinateToPrice(origin.point.y), price2 = series.coordinateToPrice(end.y)
     const right = Math.min(bars.length - 1, Math.round(Math.max(first, last)))
     const left = Math.max(0, Math.round(Math.min(first, last)))
-    const rightX = profileLogicalCoordinate(chart, right + 0.5)
+    const rightX = profileBarCoordinate(chart, bars, step, right + 0.5)
     if (range && price1 !== null && price2 !== null && rightX !== null && scale.width() > 0) onSelect({ ...range, price1, price2 }, {
       lookbackMinutes: (right - left + 1) * step / 60,
       anchorRatio: Math.min(1, Math.max(0, rightX / scale.width())),

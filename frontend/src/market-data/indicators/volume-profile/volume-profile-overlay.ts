@@ -1,5 +1,5 @@
 import type { IChartApi, IPrimitivePaneRenderer, ISeriesApi, ISeriesPrimitive, Logical, Time } from 'lightweight-charts'
-import { drawingTimeToLogical, type DrawingTimeline } from '../../chart-drawings/drawing-coordinates'
+import { chartDrawingTimeline, drawingTimeToLogical, projectLogicalSlot, type DrawingTimeline } from '../../chart-drawings/drawing-coordinates'
 import type { OhlcBar } from '../../contracts/OhlcBar'
 import { movingProfileWindow, type ProfileRow, type ProfileSide, type ProfileWindow, type TickProfile } from './volume-profile'
 import { defaultVolumeProfilePreferences, type VolumeProfileStyle } from './volume-profile-preferences'
@@ -11,7 +11,7 @@ const tickDelta = new Intl.NumberFormat(undefined, { signDisplay: 'exceptZero' }
 const tickDeltaPercent = new Intl.NumberFormat(undefined, { style: 'percent', minimumFractionDigits: 2, maximumFractionDigits: 2, signDisplay: 'exceptZero' })
 
 export function profileTimeCoordinate(chart: IChartApi, bars: DrawingTimeline, step: number, time: number, offset = 0) {
-  const logical = drawingTimeToLogical(time, bars, step)
+  const logical = drawingTimeToLogical(time, chartDrawingTimeline(chart, bars), step)
   return logical === null ? null : profileLogicalCoordinate(chart, logical + offset)
 }
 
@@ -28,11 +28,24 @@ export function profileLogicalAt(chart: IChartApi, x: number) {
   return zero === null || one === null || one === zero ? null : (x - zero) / (one - zero)
 }
 
+export function profileBarAt(chart: IChartApi, bars: DrawingTimeline, step: number, x: number, snap = false) {
+  const logical = snap ? chart.timeScale().coordinateToLogical(x) : profileLogicalAt(chart, x)
+  return logical === null ? null : projectLogicalSlot(logical, chartDrawingTimeline(chart, bars), bars, step)
+}
+
+export function profileBarCoordinate(chart: IChartApi, bars: DrawingTimeline, step: number, index: number) {
+  const slot = projectLogicalSlot(index, bars, chartDrawingTimeline(chart, bars), step)
+  return slot === null ? null : profileLogicalCoordinate(chart, slot)
+}
+
 export function cameraProfileWindow(chart: IChartApi, bars: readonly OhlcBar[], step: number, lookbackMinutes: number, anchorRatio: number) {
   const scale = chart.timeScale()
   const visible = scale.getVisibleLogicalRange()
-  if (!visible || visible.from > bars.length - 1 || visible.to < 0) return null
-  const right = profileLogicalAt(chart, scale.width() * anchorRatio)
+  if (!visible) return null
+  const timeline = chartDrawingTimeline(chart, bars)
+  const from = projectLogicalSlot(visible.from, timeline, bars, step), to = projectLogicalSlot(visible.to, timeline, bars, step)
+  if (from === null || to === null || from > bars.length - 1 || to < 0) return null
+  const right = profileBarAt(chart, bars, step, scale.width() * anchorRatio)
   return right === null ? null : movingProfileWindow(bars, step, lookbackMinutes, right)
 }
 

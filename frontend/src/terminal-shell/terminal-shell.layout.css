@@ -92,7 +92,7 @@
 
 .chart-header-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-left: auto; max-width: 100%; }
 
-.market-structure-toolbar-slider {
+.chart-swing-strength-slider {
   display: flex;
   align-items: center;
   gap: 6px;
@@ -105,11 +105,20 @@
   white-space: nowrap;
 }
 
-.market-structure-toolbar-slider input {
+.chart-swing-strength-slider input {
   width: 76px;
   margin: 0;
   accent-color: var(--accent);
   cursor: pointer;
+}
+
+.rsi-header-controls .market-structure-slider-label {
+  height: auto;
+  padding: 0;
+  color: inherit;
+  font: inherit;
+  text-decoration: underline dotted;
+  text-underline-offset: 2px;
 }
 
 .rsi-header-controls .market-structure-toolbar-toggle {
@@ -117,7 +126,7 @@
   padding: 0;
 }
 
-.market-structure-toolbar-slider span:last-child {
+.chart-swing-strength-slider span:last-child {
   min-width: 2ch;
   color: var(--text-strong);
   font-variant-numeric: tabular-nums;

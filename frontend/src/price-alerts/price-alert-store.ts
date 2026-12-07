@@ -1,6 +1,6 @@
 import type { SymbolQuote } from '../market-data/contracts/SymbolQuote'
 import { alertSoundSettings, type AlertSoundSettings } from './price-alert-tones'
-import { maxTrendQuoteGapMs, reachesTrendAlert, trendAlertPoints, trendAlertSample, type TrendAlert, type TrendSample } from './trend-alert'
+import { maxTrendQuoteGapMs, reachesTrendAlert, trendAlertEndTime, trendAlertPoints, trendAlertSample, type TrendAlert, type TrendSample } from './trend-alert'
 import { trendScaleCovers, validTrendAlertScale, type TrendAlertScale } from './trend-alert-scale'
 
 export type PriceAlert = {
@@ -12,6 +12,7 @@ export type PriceAlert = {
   precision: number
   trend?: TrendAlert
   trendScale?: TrendAlertScale
+  trendRay?: boolean
   trendArmedAt?: number
   label?: 'supply' | 'demand'
   direction: 'above' | 'below' | null
@@ -35,6 +36,7 @@ function validAlert(value: unknown): value is PriceAlert {
     && Number.isInteger(item.precision) && item.precision >= 0 && item.precision <= 10
     && (item.trend === undefined || (Array.isArray(item.trend) && !!trendAlertPoints(item.trend)))
     && (item.trendScale === undefined || (!!item.trend && validTrendAlertScale(item.trendScale)))
+    && (item.trendRay === undefined || (!!item.trend && typeof item.trendRay === 'boolean'))
     && (item.trendArmedAt === undefined || Number.isFinite(item.trendArmedAt))
     && (item.label === undefined || item.label === 'supply' || item.label === 'demand')
     && ['armed', 'paused', 'triggered'].includes(item.status)
@@ -95,13 +97,14 @@ export function evaluatePriceAlerts(alerts: PriceAlert[], brokerId: string, quot
       const last = buffered.at(-1) ?? previous
       if (!last || sample.at > last.at || (sample.at === last.at && sample.bid !== last.bid)) buffered.push(sample)
       const scale = alert.trendScale
-      const wait = scale ? buffered.findIndex(item => !trendScaleCovers(scale, Math.min(item.chartTime, trend[1].time))) : -1
+      const endTime = trendAlertEndTime(trend, alert.trendRay)
+      const wait = scale ? buffered.findIndex(item => !trendScaleCovers(scale, Math.min(item.chartTime, endTime))) : -1
       const ready = wait === -1 ? buffered : buffered.splice(0, wait)
       if (wait === -1) waitingSamples.delete(alert.id)
       else waitingSamples.set(alert.id, buffered)
       reached = false
       for (const item of ready) {
-        reached = reachesTrendAlert(trend, previous, item, alert.trendArmedAt ?? alert.createdAt, alert.precision, scale)
+        reached = reachesTrendAlert(trend, previous, item, alert.trendArmedAt ?? alert.createdAt, alert.precision, scale, endTime)
         trendSamples.set(alert.id, item)
         if (reached) { triggeredBid = item.bid; break }
         previous = item

@@ -3,7 +3,7 @@ import type { SymbolQuote } from '../market-data/contracts/SymbolQuote'
 import type { ChartDrawingPoint } from '../market-data/chart-drawings/chart-drawing-record'
 import { alertDirection, evaluatePriceAlerts, priceAlertQuote, priceAlertStorageKey, readPriceAlerts, savePriceAlerts,
   type PriceAlert, type PriceAlertStore } from './price-alert-store'
-import { trendAlertPoints, type TrendSample } from './trend-alert'
+import { trendAlertEndTime, trendAlertPoints, type TrendAlertOptions, type TrendSample } from './trend-alert'
 import { extendTrendAlertScale, type TrendAlertScale } from './trend-alert-scale'
 import { useTrendAlertCandles, type TrendAlertChart } from './useTrendAlertCandles'
 import { useAlertSound } from './useAlertSound'
@@ -34,7 +34,7 @@ export function usePriceAlerts(brokerId: string | null, quotes: SymbolQuote[], l
     const alerts = current.current.alerts.map(alert => {
       const scale = alert.trendScale
       if (alert.brokerId !== brokerId || alert.symbol !== symbol || alert.status === 'triggered' || !alert.trend
-        || scale?.timeframe !== timeframe || scale.confirmedThrough >= alert.trend[1].time) return alert
+        || scale?.timeframe !== timeframe || scale.confirmedThrough >= trendAlertEndTime(alert.trend, alert.trendRay)) return alert
       const trendScale = extendTrendAlertScale(scale, bars)
       if (trendScale === scale) return alert
       changed = true
@@ -82,7 +82,8 @@ export function usePriceAlerts(brokerId: string | null, quotes: SymbolQuote[], l
     if (id && current.current.playSound) void enableSound()
     if (id === null) checkAlerts()
   }, [enableSound, checkAlerts])
-  const addAlert = useCallback((symbol: string, price: number, precision: number, points?: ChartDrawingPoint[], trendScale?: TrendAlertScale) => {
+  const addAlert = useCallback((symbol: string, price: number, precision: number, points?: ChartDrawingPoint[], trendScale?: TrendAlertScale,
+    options?: TrendAlertOptions) => {
     const { brokerId, quotes, live } = feed.current
     if (!brokerId || !Number.isFinite(price) || price <= 0) return ''
     const target = Number(price.toFixed(precision))
@@ -92,7 +93,9 @@ export function usePriceAlerts(brokerId: string | null, quotes: SymbolQuote[], l
     const id = crypto.randomUUID()
     const bid = live ? priceAlertQuote(quotes.find(quote => quote.symbol === symbol)) : undefined
     commit({ ...current.current, alerts: [...current.current.alerts, {
-      id, brokerId, symbol, price: target, precision, ...(trend ? { trend, trendScale } : {}),
+      id, brokerId, symbol, price: target, precision,
+      ...(trend ? { trend, trendScale, ...(options?.trendRay ? { trendRay: true } : {}) } : {}),
+      ...(options?.name ? { name: options.name } : {}),
       direction: trend ? null : alertDirection(target, bid), status: 'armed',
       createdAt: Date.now(), triggeredAt: null, triggeredBid: null,
     }] })

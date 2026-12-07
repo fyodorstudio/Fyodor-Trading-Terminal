@@ -1,6 +1,8 @@
 import { DisplayClockProvider } from '../appearance/time-display/DisplayClock'
-import { createRef, useCallback, useEffect, useMemo, useRef, useState, type ComponentProps, type CSSProperties, type ReactNode } from 'react'
-import { MarketCandlestickChart, type ChartViewport, type ChartViewportMemory } from '../market-data/candlestick-chart/MarketCandlestickChart'
+import { createRef, useCallback, useDeferredValue, useEffect, useEffectEvent, useMemo, useRef, useState, type ComponentProps, type CSSProperties, type ReactNode } from 'react'
+import { MarketCandlestickChart, type ChartView, type ChartViewport, type ChartViewportMemory } from '../market-data/candlestick-chart/MarketCandlestickChart'
+import { captureMatchedPriceZoom } from '../market-data/candlestick-chart/chart-price-viewport'
+import { commonClosedPrices, createSharedChartTimeline } from '../market-data/candlestick-chart/multi-pane-refocus'
 import { ChartTabStrip, type ChartTabPopup } from '../market-data/candlestick-chart/ChartTabStrip'
 import type { ChartSlot } from '../market-data/candlestick-chart/chart-tabs'
 import type { ChartTimeframe } from '../market-data/contracts/ChartTimeframe'
@@ -37,6 +39,7 @@ import { useProfileAlerts } from '../market-data/indicators/volume-profile/use-p
 import { readVolumeProfilePreferences, saveVolumeProfilePreferences, type VolumeProfilePreferences } from '../market-data/indicators/volume-profile/volume-profile-preferences'
 import { AtrSettingsDialog } from '../market-data/indicators/atr/AtrSettingsDialog'
 import { MarketStructureSettingsDialog } from '../market-data/indicators/market-structure/MarketStructureSettingsDialog'
+import { readPctlPreferences, savePctlPreferences } from '../market-data/indicators/pctl/pctl-preferences'
 import { RsiSettingsDialog } from '../market-data/indicators/rsi/RsiSettingsDialog'
 import { MacroSettingsDialog } from '../market-data/indicators/macro/MacroSettingsDialog'
 import { supportsMacro } from '../market-data/indicators/macro/macro-data'
@@ -55,6 +58,7 @@ import { timeframeToSeconds } from '../market-data/chart-drawings/position-drawi
 import type { IChartApi, ISeriesApi, Time } from 'lightweight-charts'
 
 const ignoreChartAction = () => undefined
+type MultiPaneRequest = { scope: string; source: ChartSlot; timeframe: ChartTimeframe; view: ChartView }
 const inactiveChartControls = {
   activeDrawingTool: null, drawings: [], selectedDrawingId: null,
   onSelectDrawing: ignoreChartAction, onCreateDrawing: () => '', onUpdateDrawingPoint: ignoreChartAction,
@@ -99,6 +103,10 @@ function TerminalWorkspaceContent() {
     saveSymbolLabelPosition(position)
   }
   const addChartTrigger = useRef<HTMLButtonElement>(null)
+  const [msv2Enabled, setMsv2Enabled] = useState(false)
+  const [pctl, setPctl] = useState(readPctlPreferences)
+  const pctlSwingStrength = useDeferredValue(pctl.swingStrength)
+  useEffect(() => { savePctlPreferences(pctl) }, [pctl])
   const [volumeProfileEnabled, setVolumeProfileEnabled] = useState(false)
   const [volumeProfileSettingsOpen, setVolumeProfileSettingsOpen] = useState(false)
   const [volumeProfile, setVolumeProfile] = useState(readVolumeProfilePreferences)
@@ -126,15 +134,22 @@ function TerminalWorkspaceContent() {
   const chartViewports = viewportsByGroup[groupId]
   if (!chartViewports) setViewportsByGroup(current => ({ ...current, [groupId]: { 1: {}, 2: {}, 3: {}, 4: {}, 5: {}, 6: {} } }))
   const visiblePanes = chartTabs.panes.slice(0, chartTabs.layout)
+  const visibleTabs = visiblePanes.map(id => chartTabs.tabs.find(tab => tab.id === id)!)
+  const multiPaneScope = JSON.stringify([brokerId, bridge.generation, groupId, visibleTabs.map(({ id, symbol }) => [id, symbol])])
+  const [multiPaneRequest, setMultiPaneRequest] = useState<MultiPaneRequest | null>(null)
+  const [appliedMultiPaneRequest, setAppliedMultiPaneRequest] = useState<MultiPaneRequest | null>(null)
+  const [mergePaneTimelines] = useState(createSharedChartTimeline)
+  const matchedRequest = multiPaneRequest?.scope === multiPaneScope &&
+    visibleTabs.every(tab => tab.timeframe === multiPaneRequest.timeframe) ? multiPaneRequest : null
+  if (multiPaneRequest && !matchedRequest) setMultiPaneRequest(null)
   const focusPane = (id: ChartSlot) => { focusChart(id); setPaneFocused(true) }
   const matchVisibleCharts = () => {
     if (!paneFocused) return
     const view = chartViewportRefs[chartTabs.focused].current?.readView()
     if (!view) return
-    for (const id of visiblePanes) {
-      if (id !== chartTabs.focused) chartViewportRefs[id].current?.matchView(view, timeframe)
-    }
+    for (const id of visiblePanes) chartViewportRefs[id].current?.matchView({ dates: view.dates }, timeframe)
     matchVisibleTimeframes()
+    setMultiPaneRequest({ scope: multiPaneScope, source: chartTabs.focused, timeframe, view })
   }
   useEffect(() => {
     if (!paneFocused) return
@@ -160,6 +175,50 @@ function TerminalWorkspaceContent() {
     [passivePriceLines, activeDrawingTool, priceAlerts.selectedAlertId])
   const replay = useChartReplay(bottomDockWindow === 'replay', `${brokerId}:${bridge.generation}:${groupId}:${chartTabs.focused}:${activeSymbol}:${timeframe}`,
     bars, timeframeToSeconds(timeframe), brokerOffsetSeconds)
+  const paneBars = visiblePanes.map(id => id === chartTabs.focused ? replay.bars : marketData.chartFeeds[id].bars)
+  const matchStep = timeframeToSeconds(matchedRequest?.timeframe)
+  const readyRequest = matchedRequest && (matchedRequest === appliedMultiPaneRequest || visiblePanes.every((id, i) => {
+    const feed = marketData.chartFeeds[id]
+    if (feed.chartStatus === 'unavailable') return true
+    if (feed.chartStatus === 'loading' || feed.chartStatus === 'waiting') return false
+    if (!paneBars[i].length || feed.chartHistoryComplete || feed.chartHistoryStalled || feed.chartError) return true
+    return !feed.chartHistoryLoading && paneBars[i][0]?.time <= matchedRequest.view.dates.from + matchStep / 2
+  })) ? matchedRequest : null
+  const sharedTimeline = readyRequest ? mergePaneTimelines(paneBars) : undefined
+  const applyMultiPaneRefocus = useEffectEvent((request: MultiPaneRequest) => {
+    if (readyRequest !== request) return
+    const viewports = visiblePanes.map(id => chartViewportRefs[id].current)
+    const { dates, closedThrough, priceViewport } = request.view
+    const references = closedThrough === undefined ? undefined : commonClosedPrices(paneBars, dates, matchStep, closedThrough)
+    const sourceReference = references?.[visiblePanes.indexOf(request.source)]
+    const zoom = priceViewport && sourceReference !== undefined ? captureMatchedPriceZoom(priceViewport, sourceReference) : undefined
+    const readGutter = () => Math.max(0, ...viewports.map(viewport => viewport?.readRightGutter() ?? 0))
+    let gutter = readGutter()
+    viewports.forEach((viewport, i) => viewport?.applyMultiPaneView(dates, gutter, zoom, references?.[i]))
+    // New price bounds can widen native tick labels. Let each layout settle
+    // before using the largest gutter to give equal-width panes equal plots.
+    let frame = 0
+    let passes = 0
+    const settle = () => {
+      const measured = readGutter()
+      if (measured > gutter) {
+        gutter = measured
+        viewports.forEach(viewport => viewport?.applyMultiPaneView(dates, gutter))
+      }
+      if (++passes < 3) frame = window.requestAnimationFrame(settle)
+    }
+    frame = window.requestAnimationFrame(settle)
+    return () => window.cancelAnimationFrame(frame)
+  })
+  useEffect(() => {
+    if (!readyRequest) return
+    let cancelLayout: (() => void) | undefined
+    const frame = window.requestAnimationFrame(() => {
+      cancelLayout = applyMultiPaneRefocus(readyRequest)
+      if (cancelLayout) setAppliedMultiPaneRequest(readyRequest)
+    })
+    return () => { window.cancelAnimationFrame(frame); cancelLayout?.() }
+  }, [readyRequest])
   const replaying = replay.end !== null
   const pauseReplay = replay.pause
   const inspectMacroRelease = useCallback((reading: Parameters<typeof viewMacroRelease>[0]) => {
@@ -299,6 +358,11 @@ function TerminalWorkspaceContent() {
             scrollOnNewCandle={selectedTab?.scrollOnNewCandle === true}
             scrollOnNewCandleDisabled={!selectedTab || replay.picking}
             onToggleScrollOnNewCandle={() => setScrollOnNewCandle(!selectedTab?.scrollOnNewCandle)}
+            msv2Enabled={msv2Enabled}
+            onToggleMsv2={() => setMsv2Enabled(enabled => !enabled)}
+            pctl={pctl}
+            onTogglePctl={() => setPctl(current => ({ ...current, enabled: !current.enabled }))}
+            onChangePctlSwingStrength={swingStrength => setPctl(current => ({ ...current, swingStrength }))}
             volumeProfileEnabled={volumeProfileEnabled}
             onToggleVolumeProfile={() => {
               if (!volumeProfileEnabled && (selectedTab?.soundOnVpChange || selectedTab?.soundOnVpPocChange)) enableVpSound()
@@ -387,6 +451,9 @@ function TerminalWorkspaceContent() {
                       onToggle: toggleVpZoneSound, onChange: vpAlerts.playConfiguredSound },
                   } : undefined,
                   marketStructure, atr, onChangeVolumeAxis: changeVolumeAxis, onToggleVolumeLayer: toggleVolumeLayer, rsi, macro,
+                  msv2Enabled,
+                  msv2AlertsAvailable: Boolean(brokerId && quote && priceAlerts.live && feed.chartStatus === 'live'),
+                  pctlSwingStrength: pctl.enabled ? pctlSwingStrength : undefined,
                   onToggleMacroMetric: toggleMacroSeries, onToggleMacroForecast: toggleMacroForecastSeries, onToggleMacroNumbers: toggleMacroNumberSeries,
                   onChangeMacroPreferences: changeMacro, onSelectMacroMetric: selectMacroSeries, onInspectMacroRelease: inspectMacroRelease,
                   activeDrawingTool: replay.picking ? null : activeDrawingTool,
@@ -400,7 +467,7 @@ function TerminalWorkspaceContent() {
                 return <ChartFrame key={`${groupId}:${id}`} focused={focused && paneFocused} onFocus={() => focusPane(id)}
                   onError={error => appendActivity('Chart', 'Chart error caught', error.message, { severity: 'error' })}
                   chart={{ ...focusedControls, symbol, bars: paneBars, timeframe: paneTimeframe,
-                    fitContentKey: `${symbol}:${paneTimeframe}`, viewportMemory: chartViewports?.[id], timeViewportRef: chartViewportRefs[id],
+                    fitContentKey: `${symbol}:${paneTimeframe}`, viewportMemory: chartViewports?.[id], timeViewportRef: chartViewportRefs[id], sharedTimeline,
                     scrollOnNewCandle: tab.scrollOnNewCandle,
                     precision: paneQuote?.precision ?? 5, theme, appearance: chartAppearance, timeDisplay,
                     refocusRequest: refocusRequests[id] ?? 0,

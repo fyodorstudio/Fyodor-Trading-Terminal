@@ -14,10 +14,9 @@ export function createVolumePane(chart: IChartApi) {
   chart.panes()[0].setStretchFactor(3); pane.setStretchFactor(1.5)
   const histogram = pane.addSeries(HistogramSeries, { priceLineVisible: false, lastValueVisible: false })
   const average = pane.addSeries(LineSeries, { priceLineVisible: false, lastValueVisible: false, crosshairMarkerVisible: false })
-  const initialRightMinimumWidth = chart.options().rightPriceScale.minimumWidth ?? 0
   const initialHoveredSeriesOnTop = chart.options().hoveredSeriesOnTop
   // Hovering a histogram must not promote its solid bars over the Relative line.
-  chart.applyOptions({ hoveredSeriesOnTop: false, rightPriceScale: { minimumWidth: Math.max(80, initialRightMinimumWidth) } })
+  chart.applyOptions({ hoveredSeriesOnTop: false })
   const compactRatio = new Intl.NumberFormat('en-US', { notation: 'compact', maximumFractionDigits: 1 })
   const relativeLine = pane.addSeries(LineSeries, { priceScaleId: 'volume-relative', lineType: LineType.Simple, lineWidth: 2,
     priceLineVisible: false, lastValueVisible: true, crosshairMarkerVisible: true,
@@ -197,8 +196,7 @@ export function createVolumePane(chart: IChartApi) {
       window.clearInterval(sessionTimer)
       if (frame !== null) window.cancelAnimationFrame(frame)
       chart.unsubscribeCrosshairMove(onHover)
-      chart.applyOptions({ hoveredSeriesOnTop: initialHoveredSeriesOnTop,
-        rightPriceScale: { minimumWidth: initialRightMinimumWidth } })
+      chart.applyOptions({ hoveredSeriesOnTop: initialHoveredSeriesOnTop })
       pane.detachPrimitive(primitive); legend.remove()
       // Remove each series from the shared timeline before discarding its pane.
       chart.removeSeries(histogram)

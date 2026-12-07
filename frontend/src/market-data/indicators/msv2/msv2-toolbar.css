@@ -1,0 +1,20 @@
+.floating-drawing-toolbar.msv2-toolbar {
+  display: grid;
+  gap: 2px;
+  padding: 4px;
+  font-size: 11px;
+  color: var(--text-strong);
+}
+
+.msv2-toolbar-heading { display: flex; align-items: center; gap: 3px; }
+.msv2-toolbar-lines { display: grid; grid-template-columns: auto minmax(0, 1fr) auto auto; gap: 2px 6px; align-items: center; }
+.msv2-toolbar-row { display: contents; }
+.msv2-toolbar-price { text-align: right; font-variant-numeric: tabular-nums; color: var(--text-muted); }
+.msv2-toolbar .msv2-toolbar-row button {
+  width: auto;
+  min-width: 38px;
+  height: 23px;
+  padding: 0 4px;
+  font-size: 11px;
+  border: 1px solid var(--border);
+}

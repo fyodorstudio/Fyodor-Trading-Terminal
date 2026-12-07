@@ -1,10 +1,12 @@
+import { useId, useState } from 'react'
 import type { ChartTimeframe } from '../market-data/contracts/ChartTimeframe'
 import type { SymbolQuote } from '../market-data/contracts/SymbolQuote'
 import type { MarketWatchDock } from '../workspace-docking/left-dock/useMarketWatchDock'
 import { SessionTimeline } from '../market-data/market-watch/SessionTimeline'
 import { isNdfSymbol } from '../market-data/market-watch/symbol-classification'
 import { supportsMacro } from '../market-data/indicators/macro/macro-data'
-import { swingStrengthLimits, type MarketStructurePreferences } from '../market-data/indicators/market-structure/market-structure-preferences'
+import { swingStrengthLimits, trendlineLookbackLimits, type MarketStructurePreferences } from '../market-data/indicators/market-structure/market-structure-preferences'
+import { pctlSwingStrengthLimits, type PctlPreferences } from '../market-data/indicators/pctl/pctl-preferences'
 import { nextEventIconMode, type EventIconMode } from '../appearance/event-icons-visibility'
 import '../market-data/indicators/rsi/rsi.css'
 
@@ -30,6 +32,11 @@ type ChartWorkspaceHeaderProps = {
   onToggleScrollOnNewCandle?: () => void
   drawingToolbarVisible?: boolean
   onToggleDrawingToolbar?: () => void
+  msv2Enabled?: boolean
+  onToggleMsv2?: () => void
+  pctl?: PctlPreferences
+  onTogglePctl?: () => void
+  onChangePctlSwingStrength?: (strength: number) => void
   volumeProfileEnabled?: boolean
   onToggleVolumeProfile?: () => void
   onOpenVolumeProfileSettings?: () => void
@@ -105,6 +112,11 @@ export function ChartWorkspaceHeader({
   onToggleScrollOnNewCandle,
   drawingToolbarVisible = true,
   onToggleDrawingToolbar,
+  msv2Enabled = false,
+  onToggleMsv2,
+  pctl,
+  onTogglePctl,
+  onChangePctlSwingStrength,
   volumeProfileEnabled = false,
   onToggleVolumeProfile,
   onOpenVolumeProfileSettings,
@@ -135,6 +147,10 @@ export function ChartWorkspaceHeader({
   detailOpen = false,
   onToggleDetail,
 }: ChartWorkspaceHeaderProps) {
+  const [showLookbackSlider, setShowLookbackSlider] = useState(false)
+  const structureSliderId = useId()
+  const structureSliderKey = showLookbackSlider ? 'trendlineLookback' : 'swingStrength'
+  const structureSliderLimits = showLookbackSlider ? trendlineLookbackLimits : swingStrengthLimits
   const marketStructureEnabled = marketStructure?.enabled ?? false
   const majorTrendlines = !!(marketStructure?.showAutoTrendlines && marketStructure.showMajorTrendlines)
   const minorTrendlines = !!(marketStructure?.showAutoTrendlines && marketStructure.showMinorTrendlines)
@@ -193,8 +209,8 @@ export function ChartWorkspaceHeader({
           disabled={refocusDisabled} onClick={onRefocus}>
           <span aria-hidden="true">⛶</span>
         </button>}
-        {onMatchVisibleCharts && <button type="button" className="chart-sync-time-button" aria-label="Match visible charts"
-          title="Match visible charts to the focused chart’s timeframe, dates and price zoom" disabled={matchVisibleChartsDisabled} onClick={onMatchVisibleCharts}>
+        {onMatchVisibleCharts && <button type="button" className="chart-sync-time-button" aria-label="Refocus Multi-Pane"
+          title="Refocus Multi-Pane" disabled={matchVisibleChartsDisabled} onClick={onMatchVisibleCharts}>
           <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8"
             strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
             <path d="M4 5v14M20 5v14M7 12h10m-7-3-3 3 3 3m4-6 3 3-3 3" />
@@ -209,6 +225,20 @@ export function ChartWorkspaceHeader({
           </svg>
         </button>}
         <div className="chart-header-actions">
+        {onToggleMsv2 && <div className="rsi-header-controls">
+          <button type="button" aria-pressed={msv2Enabled} onClick={onToggleMsv2}
+            aria-label={msv2Enabled ? 'Hide MSV2' : 'Show MSV2'} title="MSV2 · Break and retest trendline">MSV2</button>
+        </div>}
+        {onTogglePctl && <div className="rsi-header-controls" role="group" aria-label="PCTL indicator">
+          {pctl?.enabled && onChangePctlSwingStrength && <label className="chart-swing-strength-slider">
+            <span>Swing strength</span>
+            <input type="range" aria-label="PCTL swing strength" min={pctlSwingStrengthLimits.min} max={pctlSwingStrengthLimits.max}
+              step={1} value={pctl.swingStrength} onChange={event => onChangePctlSwingStrength(event.currentTarget.valueAsNumber)} />
+            <span aria-hidden="true">{pctl.swingStrength}</span>
+          </label>}
+          <button type="button" aria-pressed={pctl?.enabled ?? false} onClick={onTogglePctl}
+            aria-label={pctl?.enabled ? 'Hide PCTL' : 'Show PCTL'} title="Parallel Channel Trend Line">PCTL</button>
+        </div>}
         {onToggleVolumeProfile && <div className="rsi-header-controls" role="group" aria-label="Volume Profile indicator">
           <button type="button" aria-pressed={volumeProfileEnabled} onClick={onToggleVolumeProfile}
             aria-label={volumeProfileEnabled ? 'Hide Volume Profile' : 'Show Volume Profile'} title="Volume Profile">VP</button>
@@ -217,13 +247,17 @@ export function ChartWorkspaceHeader({
         </div>}
         {onToggleMarketStructure && <div className="rsi-header-controls" role="group" aria-label="Market Structure indicator">
           {marketStructure?.enabled && onChangeMarketStructure && <>
-            <label className="market-structure-toolbar-slider">
-              <span>Swing strength</span>
-              <input type="range" min={swingStrengthLimits.min} max={swingStrengthLimits.max} step={1}
-                value={marketStructure.swingStrength}
-                onChange={event => onChangeMarketStructure({ swingStrength: event.currentTarget.valueAsNumber })} />
-              <span aria-hidden="true">{marketStructure.swingStrength}</span>
-            </label>
+            <div className="chart-swing-strength-slider">
+              <button type="button" className="market-structure-slider-label" aria-controls={structureSliderId}
+                title={showLookbackSlider ? 'Switch to swing strength' : 'Switch to trendline lookback'}
+                onClick={() => setShowLookbackSlider(value => !value)}>{showLookbackSlider ? 'Lookback' : 'Swing strength'}</button>
+              <input id={structureSliderId} type="range" min={structureSliderLimits.min} max={structureSliderLimits.max}
+                step={showLookbackSlider ? trendlineLookbackLimits.step : 1} value={marketStructure[structureSliderKey]}
+                aria-label={showLookbackSlider ? 'MS trendline lookback' : 'MS swing strength'}
+                aria-valuetext={showLookbackSlider ? `${marketStructure.trendlineLookback} candles` : undefined}
+                onChange={event => onChangeMarketStructure({ [structureSliderKey]: event.currentTarget.valueAsNumber })} />
+              <span aria-hidden="true">{marketStructure[structureSliderKey]}</span>
+            </div>
             <button type="button" className="market-structure-toolbar-toggle" aria-pressed={marketStructure.extendLines}
               aria-label="Extend Market Structure lines" title="Extend horizontal Market Structure lines to the latest candle"
               onClick={() => onChangeMarketStructure({ extendLines: !marketStructure.extendLines })}>E</button>

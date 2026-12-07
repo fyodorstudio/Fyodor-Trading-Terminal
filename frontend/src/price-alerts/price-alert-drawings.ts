@@ -11,7 +11,7 @@ export function priceAlertDrawings(alerts: PriceAlert[], symbol: string, timefra
     const text = [alert.name || 'Trend Price Alert', label].filter(Boolean).join(' · ')
     const draft = preview?.id === alert.id && alert.status !== 'triggered' ? preview : null
     return [{ id: alert.id, tool: 'trend-price-alert', symbol, timeframe: alert.trendScale?.timeframe ?? timeframe,
-      points: draft?.points ?? [...alert.trend], trendScale: draft?.scale ?? alert.trendScale,
+      points: draft?.points ?? [...alert.trend], trendScale: draft?.scale ?? alert.trendScale, ...(alert.trendRay ? { trendRay: true } : {}),
       createdAt: alert.createdAt, text, alertStatus: alert.status }]
   })
 }

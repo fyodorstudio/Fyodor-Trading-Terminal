@@ -5,6 +5,16 @@ import { timeframeToSeconds } from './position-drawing-geometry'
 
 export type DrawingTimeline = readonly { time: number }[]
 export const emptyDrawingTimeline: DrawingTimeline = []
+const chartTimelines = new WeakMap<IChartApi, DrawingTimeline>()
+
+export function setChartDrawingTimeline(chart: IChartApi, timeline?: DrawingTimeline) {
+  if (timeline) chartTimelines.set(chart, timeline)
+  else chartTimelines.delete(chart)
+}
+
+export function chartDrawingTimeline(chart: IChartApi, bars: DrawingTimeline) {
+  return chartTimelines.get(chart) ?? bars
+}
 
 // Interpolate between actual bars, including session gaps. Outside the loaded
 // history, use the timeframe spacing. Persist times, never mutable bar indexes.
@@ -35,6 +45,12 @@ export function drawingLogicalToTime(logical: number, bars: DrawingTimeline, ste
   return time as ChartDrawingPoint['time']
 }
 
+export function projectLogicalSlot(logical: number, source: DrawingTimeline, target: DrawingTimeline, step: number) {
+  if (source === target) return logical
+  const time = drawingLogicalToTime(logical, source, step)
+  return time === null ? null : drawingTimeToLogical(time, target, step)
+}
+
 export function drawingCoordinates(
   chart: IChartApi,
   series: ISeriesApi<'Candlestick', Time>,
@@ -43,8 +59,8 @@ export function drawingCoordinates(
 ) {
   const scale = chart.timeScale()
   const step = timeframeToSeconds(timeframe)
-  const timeToLogical = (time: number) => drawingTimeToLogical(time, bars, step)
-  const logicalToTime = (logical: number) => drawingLogicalToTime(logical, bars, step)
+  const timeToLogical = (time: number) => drawingTimeToLogical(time, chartDrawingTimeline(chart, bars), step)
+  const logicalToTime = (logical: number) => drawingLogicalToTime(logical, chartDrawingTimeline(chart, bars), step)
   // The installed chart library rounds coordinateToLogical to a bar index.
   // Invert its forward transform to retain sub-bar precision during editing.
   const xToLogical = (x: number) => {

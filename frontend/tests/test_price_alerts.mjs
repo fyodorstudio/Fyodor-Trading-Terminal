@@ -69,6 +69,7 @@ try {
   assert.equal(evaluateTrend([[3, 1.8], [7, 1.1]], { trend: [point(0, 2), point(10, 1)] }).length, 1, 'Descending line')
   assert.equal(evaluateTrend([[8, 1.9], [12, 1.7]]).length, 1, 'A crossing between samples can occur just before the segment ends')
   assert.equal(evaluateTrend([[8, 2.2], [12, 1.9]]).length, 0, 'A crossing after the segment ends does not fire')
+  assert.equal(evaluateTrend([[8, 2.2], [12, 1.9]], { trendRay: true }).length, 1, 'An MSV2 alert keeps monitoring beyond its anchor')
   assert.equal(evaluateTrend([[-2, .5], [2, 1.05]]).length, 0, 'A crossing before the segment starts does not fire')
   assert.equal(evaluateTrend([[3, 1.9], [4, null], [7, 1.1]]).length, 0, 'Missing quotes reset the crossing baseline')
   assert.equal(evaluateTrend([[5, 1.5, 16_000]]).length, 0, 'Stale touches do not fire')
@@ -92,6 +93,11 @@ try {
   const beforeGap = createTrendAlertScale('H1', spacedBars.slice(0, 2), chartOrigin)
   assert.equal(extendTrendAlertScale(beforeGap, spacedBars.slice(2)), beforeGap, 'An unverified hole is never assumed to be market closure')
   assert.deepEqual(extendTrendAlertScale(beforeGap, spacedBars.slice(1)), spacedScale, 'Overlapping candles confirm newly formed session gaps')
+  const rayAnchors = [point(0, 1), point(3600, 2)]
+  assert.equal(evaluateTrend([[14400, 3]], { trend: rayAnchors, trendScale: beforeGap, trendRay: true }).length, 0,
+    'A projected alert waits for candle spacing beyond its second anchor')
+  assert.equal(evaluateTrend([[14400, 3]], { trend: rayAnchors, trendScale: spacedScale, trendRay: true }).length, 1,
+    'The projected alert retains its original slope through a newly confirmed gap')
   const saved = () => JSON.parse(dom.localStorage.getItem(priceAlertStorageKey))
   function Harness({ broker = 'Broker A', quotes = [quote('EURUSD', 1.1)], live = true, symbol = 'EURUSD' }) {
     const controller = usePriceAlerts(broker, quotes, live)

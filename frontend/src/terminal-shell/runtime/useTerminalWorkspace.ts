@@ -24,7 +24,7 @@ import { tradeMetrics } from '../../entry-trade/dock/plan-math'
 import { useRegisteredArrows } from '../../entry-trade/storage/use-registered-arrows'
 import { usePriceAlerts } from '../../price-alerts/usePriceAlerts'
 import { createTrendAlertScale, extendTrendAlertScale, type TrendAlertScale } from '../../price-alerts/trend-alert-scale'
-import { trendAlertPoints } from '../../price-alerts/trend-alert'
+import { trendAlertPoints, type TrendAlertOptions } from '../../price-alerts/trend-alert'
 import { readTrendCandles } from '../../price-alerts/useTrendAlertCandles'
 import { priceAlertDrawings } from '../../price-alerts/price-alert-drawings'
 import { alertDateForRelease, type AlertFocus } from '../../alert/model/alert-focus'
@@ -283,7 +283,7 @@ export function useTerminalWorkspace() {
   }
 
   const createDrawing = useCallback(
-    (tool: DrawingToolId, points: ChartDrawingPoint[]) => {
+    (tool: DrawingToolId, points: ChartDrawingPoint[], options?: TrendAlertOptions) => {
       if (isPriceAlertTool(tool)) {
         setLeftDockTab('price-alerts'); openMarketWatch()
         if (!brokerId || !points[0]) return ''
@@ -293,7 +293,8 @@ export function useTerminalWorkspace() {
           appendActivity('Drawing', 'Trend price alert was not created', 'Wait for live chart candles before drawing the alert.', { severity: 'warning' })
           return ''
         }
-        const id = addPriceAlert(activeSymbol, points[0].price, quote?.precision ?? 5, trend, scale)
+        if (options?.trendRay && priceAlertSoundEnabled) void enablePriceAlertSound()
+        const id = addPriceAlert(activeSymbol, points[0].price, quote?.precision ?? 5, trend, scale, options)
         if (!id && tool === 'trend-price-alert') appendActivity('Drawing', 'Trend price alert was not created', 'Place two positive prices at different times.', { severity: 'warning' })
         if (id) appendActivity('Drawing', 'Price alert created', `${activeSymbol} · ${points[0].price.toFixed(quote?.precision ?? 5)}`)
         return id
@@ -302,7 +303,8 @@ export function useTerminalWorkspace() {
       appendActivity('Drawing', 'Drawing created', `${activeSymbol} ${timeframe} · ${tool}`)
       return drawingId
     },
-    [activeSymbol, addDrawing, alertChart, appendActivity, timeframe, addPriceAlert, brokerId, quote?.precision, openMarketWatch],
+    [activeSymbol, addDrawing, alertChart, appendActivity, timeframe, addPriceAlert, brokerId, quote?.precision, openMarketWatch,
+      priceAlertSoundEnabled, enablePriceAlertSound],
   )
 
   const chooseDrawingTool = (tool: DrawingToolId | null) => {

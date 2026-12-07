@@ -19,4 +19,5 @@ export type ChartDrawingRecord = {
   text?: string
   alertStatus?: 'armed' | 'paused' | 'triggered'
   trendScale?: TrendAlertScale
+  trendRay?: boolean
 }

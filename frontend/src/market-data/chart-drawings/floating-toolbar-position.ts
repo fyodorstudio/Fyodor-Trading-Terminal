@@ -1,12 +1,9 @@
 export type FloatingToolbarPosition = { x: number; y: number }
 
-const storageKey = 'fyodor.drawing-toolbar-position.v1'
-const fallbackPosition: FloatingToolbarPosition = { x: 14, y: 14 }
-
-export function readFloatingToolbarPosition(): FloatingToolbarPosition {
+export function readFloatingToolbarPosition(storageKey: string, fallbackPosition: FloatingToolbarPosition): FloatingToolbarPosition {
   try {
     const parsed = JSON.parse(window.localStorage.getItem(storageKey) ?? '{}') as Partial<FloatingToolbarPosition>
-    return typeof parsed.x === 'number' && typeof parsed.y === 'number'
+    return typeof parsed?.x === 'number' && typeof parsed?.y === 'number' && Number.isFinite(parsed.x) && Number.isFinite(parsed.y)
       ? { x: Math.max(0, parsed.x), y: Math.max(0, parsed.y) }
       : fallbackPosition
   } catch {
@@ -14,7 +11,7 @@ export function readFloatingToolbarPosition(): FloatingToolbarPosition {
   }
 }
 
-export function saveFloatingToolbarPosition(position: FloatingToolbarPosition) {
+export function saveFloatingToolbarPosition(storageKey: string, position: FloatingToolbarPosition) {
   try {
     window.localStorage.setItem(storageKey, JSON.stringify(position))
   } catch {
