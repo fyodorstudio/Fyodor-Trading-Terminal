@@ -1,6 +1,6 @@
 import { useId, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
 import { createPortal } from 'react-dom'
-import { backtestProfitUsd, type BacktestRun } from './backtest-run'
+import { backtestProfitUsd, backtestUsdFormatter, realizedBacktestR, type BacktestRun } from './backtest-run'
 import { activeBacktestStop, type BacktestTrade } from './market-structure-backtest'
 
 const tradeColumns = [
@@ -10,7 +10,6 @@ const tradeColumns = [
 ] as const
 type Column = typeof tradeColumns[number][0]
 const storageKey = 'fyodor.backtest.hidden-columns.v1'
-const usdFormatter = new Intl.NumberFormat('en-US', { style: 'currency', currency: 'USD' })
 
 function readHiddenColumns() {
   try {
@@ -120,9 +119,9 @@ export function BacktestTradeTable({ run, result, markPrice, formatTime, canJump
           exitFill: exit ? formatTime(exit.time) : '—',
           exitPrice: exit ? price(exit.price) : '—',
           exitReason: exit ? steppedExit ? 'ATR step trail' : exitLabels[exit.reason] : pending ? `${exitLabels[pending.reason]} · awaiting next open` : 'Open',
-          r: exit?.profitR?.toFixed(2) ?? '—',
+          r: realizedBacktestR(trade)?.toFixed(2) ?? '—',
           profitUsd: <span className="backtest-profit" data-sign={profit === undefined ? undefined : Math.sign(profit)}>
-            {profit === undefined ? '—' : usdFormatter.format(profit)}{profit !== undefined && !exit && <small> Unrealized</small>}
+            {profit === undefined ? '—' : backtestUsdFormatter.format(profit)}{profit !== undefined && !exit && <small> Unrealized</small>}
           </span>,
         }
         return <tr key={entry.time} data-jump={canJump || undefined} onClick={canJump ? jump : undefined}

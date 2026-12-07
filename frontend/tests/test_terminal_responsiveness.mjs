@@ -193,11 +193,12 @@ const fixtureEntryIndex = bars.length - 60
 localStorage.setItem(fixtureBacktestKey, JSON.stringify({
   id: 'entry-jump', createdAt: 1, symbol: 'EURUSD', timeframe: 'H1', precision: 5,
   clock: { brokerId: broker, brokerOffsetSeconds: 10800 },
-  start: bars[fixtureEntryIndex - 5].time, end: bars.at(-2).time, lots: 0.01,
+  start: bars[fixtureEntryIndex - 5].time, end: bars.at(-2).time, lots: 0.01, lastPrice: 1.1,
+  usd: { step: 0.01, profit: 10, loss: 10 },
   settings: { swingStrength: 13, atrBufferPercent: 10, confirmationCloses: 3, failureWindow: 3, stopAtrPeriod: 14, stopAtrMultiplier: 2 },
   result: { trades: [
     { side: 'long', entry: { time: bars[fixtureEntryIndex].time, signalTime: bars[fixtureEntryIndex - 1].time, price: 1.1 },
-      stop: 1.05, exit: { time: bars[fixtureEntryIndex + 4].time, price: 1.2, reason: 'opposite-break', profitR: 2 } },
+      stop: 1.05, exit: { time: bars[fixtureEntryIndex + 4].time, price: 1.2, reason: 'opposite-break' } },
     { side: 'short', entry: { time: bars[fixtureEntryIndex + 6].time, signalTime: bars[fixtureEntryIndex + 5].time, price: 1.15, reason: 'sweep' }, stop: 1.19 },
   ] },
 }))
@@ -1071,7 +1072,7 @@ try {
     setNumber('Step (R)', 1.5)
     setNumber('ATR buffer (%)', 20)
     setNumber('Lots', 0.03)
-    setNumber('Stop (× ATR)', 2.5)
+    setNumber('Risk (× ATR)', 2.5)
   })
   await click(ruleButton)
   assert.equal(ruleButton.getAttribute('aria-expanded'), 'false')
@@ -1186,14 +1187,16 @@ try {
   assert.ok([...runPicker.options].every(option => option.textContent !== 'Unsaved run'), 'Selecting saved history discards the temporary result')
   const runSummary = backtestDock.querySelector('.backtest-toolbar [aria-label="Backtest run summary"]')
   const metrics = [...runSummary.children].map(node => node.textContent)
-  assert.deepEqual(metrics.slice(0, 4), ['2.00 R', '100%', '1 Win · 0 Lose', '1 closed · 1 open'])
-  assert.match(metrics[4], /.+ → .+/)
+  assert.deepEqual(metrics.slice(0, 5), ['2.00 R', '$1.00 USD', '100%', '1 Win · 0 Lose', '1 closed · 1 open'])
+  assert.match(metrics[5], /.+ → .+/)
   const beforeEntryJump = { ...logicalRange }
   const beforeArrowProjection = { ...range }
   await React.act(async () => scale.setVisibleRange({ from: bars[fixtureEntryIndex - 2].time, to: bars[fixtureEntryIndex + 9].time }))
   const [firstTrade, secondTrade] = backtestDock.querySelectorAll('tbody tr')
   const header = label => [...backtestDock.querySelectorAll('thead button')].find(node => node.textContent === label)
   assert.equal(firstTrade.children[1].textContent, 'Confirmed breakout', 'Legacy runs still show their entry reason')
+  assert.equal(firstTrade.querySelector('td:nth-last-child(2)').textContent, '2.00', 'Legacy R also appears in the trade table')
+  assert.match(secondTrade.lastElementChild.textContent, /\$0\.50 Unrealized/)
   assert.equal(secondTrade.children[1].textContent, 'Sweep')
   await click(header('Entry fill'))
   const columnMenu = () => document.querySelector('[aria-label="Trade columns"]')
@@ -1225,6 +1228,22 @@ try {
   assert.ok(header('Entry fill'), 'Any remaining heading can reopen the picker and restore the hidden column')
   await React.act(async () => dom.dispatchEvent(new dom.KeyboardEvent('keydown', { key: 'Escape' })))
   assert.match(backtestDock.querySelector('.backtest-run-settings').textContent, /ATR buffer 10%/)
+  const clearBacktests = backtestDock.querySelector('[aria-label="Delete all saved backtest runs"]')
+  const nativeConfirm = window.confirm
+  try {
+    window.confirm = () => false
+    await click(clearBacktests)
+    assert.equal(newBacktestKeys().length, 3, 'Dismissing confirmation keeps saved runs')
+    window.confirm = () => true
+    await click(clearBacktests)
+  } finally {
+    window.confirm = nativeConfirm
+  }
+  assert.equal(newBacktestKeys().length, 0)
+  assert.equal(localStorage.getItem(fixtureBacktestKey), null)
+  assert.equal(localStorage.getItem('fyodor.backtest.save-runs.v1'), 'off', 'Deleting runs leaves the save preference intact')
+  assert.equal(clearBacktests.disabled, true)
+  assert.equal(backtestDock.querySelector('.backtest-summary'), null)
   await React.act(async () => scale.setVisibleRange(beforeArrowProjection))
   await click(button('Replay'))
   assert.equal(plotted.at(-1).time, bars[replayIndex].time, 'Returning to Replay restores its previous playhead')

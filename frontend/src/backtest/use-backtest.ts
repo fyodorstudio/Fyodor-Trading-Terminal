@@ -3,7 +3,7 @@ import { readTradingSnapshot, type TradeSnapshot } from '../entry-trade/dock/use
 import { cashStopsAvailable } from '../entry-trade/dock/trade-stop-units'
 import type { OhlcBar } from '../market-data/contracts/OhlcBar'
 import { maxAtrBufferPercent, swingStrengthLimits } from '../market-data/indicators/market-structure/market-structure-preferences'
-import { readBacktestRuns, saveBacktestRun, type BacktestInstrument, type BacktestRun } from './backtest-run'
+import { clearBacktestRuns, readBacktestRuns, saveBacktestRun, type BacktestInstrument, type BacktestRun } from './backtest-run'
 import { defaultBacktestSettings, runMarketStructureBacktest } from './market-structure-backtest'
 import { useBacktestReplay } from './use-backtest-replay'
 
@@ -30,7 +30,7 @@ export function useBacktest(open: boolean, scope: string, bars: OhlcBar[], lates
     settings.swingStrength <= swingStrengthLimits.max && Number.isInteger(settings.atrBufferPercent) &&
     settings.atrBufferPercent >= 0 && settings.atrBufferPercent <= maxAtrBufferPercent
   const settingsError = !validStructure ? 'Check swing strength and ATR buffer in Market structure.' :
-    settings.useAtrStop && (!validPeriod || !validMultiplier) ? 'Enter a positive ATR multiplier and a period from 1 to 1000.' :
+    (!validPeriod || !validMultiplier) ? 'Enter a positive ATR risk multiplier and a period from 1 to 1000.' :
     settings.useAtrStop && settings.useAtrStepTrail && !validStep ? 'Enter a positive ATR trail step.' :
     settings.exitFailedBreakouts && !validFailureLimit ? 'Enter a whole failed-break count of at least 1.' : undefined
   const [lotDraft, setLotDraft] = useState<{ key: string; value: number }>()
@@ -55,6 +55,7 @@ export function useBacktest(open: boolean, scope: string, bars: OhlcBar[], lates
     return () => request.abort()
   }, [canReadLots, metadataKey, symbol])
   const [runs, setRuns] = useState(readBacktestRuns)
+  const [clearRunsFailed, setClearRunsFailed] = useState(false)
   const [selectedId, selectRun] = useState<string | undefined>()
   const [saveRuns, setSavePreference] = useState(readSaveRuns)
   const [unsaved, setUnsaved] = useState<{ run: BacktestRun; storageFailed: boolean }>()
@@ -92,7 +93,18 @@ export function useBacktest(open: boolean, scope: string, bars: OhlcBar[], lates
 
   return {
     anchor, end, picking, pickAnchor, cancelPicking, settings, setSettings, settingsError, runs, mode, setMode, replay, replayUnavailable,
-    saveRuns, unsaved,
+    saveRuns, unsaved, clearRunsFailed,
+    clearRuns() {
+      try {
+        clearBacktestRuns()
+      } catch {
+        setClearRunsFailed(true)
+        return
+      }
+      setClearRunsFailed(false)
+      setRuns([])
+      selectRun(undefined)
+    },
     setSaveRuns(save: boolean) {
       setSavePreference(save)
       try { window.localStorage.setItem(saveRunsKey, save ? 'on' : 'off') }
@@ -110,8 +122,6 @@ export function useBacktest(open: boolean, scope: string, bars: OhlcBar[], lates
     run(instrument: BacktestInstrument) {
       if (!current || picking || metadataLoading || !validLots || settingsError || (mode === 'replay' && replayUnavailable)) return
       const runSettings = { ...settings,
-        stopAtrPeriod: validPeriod ? settings.stopAtrPeriod : defaultBacktestSettings.stopAtrPeriod,
-        stopAtrMultiplier: validMultiplier ? settings.stopAtrMultiplier : defaultBacktestSettings.stopAtrMultiplier,
         atrStepR: validStep ? settings.atrStepR : defaultBacktestSettings.atrStepR,
         failedBreakoutLimit: validFailureLimit ? settings.failedBreakoutLimit : defaultBacktestSettings.failedBreakoutLimit,
       }

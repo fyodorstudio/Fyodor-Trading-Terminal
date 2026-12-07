@@ -4,7 +4,7 @@ import { useDisplayClock } from '../appearance/time-display/useDisplayClock'
 import { formatChartCrosshairTime } from '../appearance/time-display/time-display-preference'
 import type { ChartTimeframe } from '../market-data/contracts/ChartTimeframe'
 import type { useBacktest } from './use-backtest'
-import { backtestRuleLabels, summarizeBacktest, type BacktestRun } from './backtest-run'
+import { backtestRuleLabels, backtestUsdFormatter, summarizeBacktest, type BacktestRun } from './backtest-run'
 import type { BacktestTrade } from './market-structure-backtest'
 import { BacktestStrategyRules } from './BacktestStrategyRules'
 import { BacktestTradeTable } from './BacktestTradeTable'
@@ -29,7 +29,7 @@ export function BacktestDock({ backtest, symbol, timeframe, precision, onPickSta
   const result = replayMode ? view?.result : selectedRun?.result
   const markPrice = replayMode ? view?.bars.at(-1)?.close : run?.lastPrice
   const label = (time: number) => formatChartCrosshairTime(time as UTCTimestamp, preference, scope)
-  const summary = result && summarizeBacktest(result.trades)
+  const summary = run && result && summarizeBacktest(run, result.trades)
   const resultLabel = (time: number) => formatChartCrosshairTime(time as UTCTimestamp, preference, run?.clock)
   const sameRange = run && anchor === run.start && end === run.end && symbol === run.symbol &&
     timeframe === run.timeframe && scope.brokerId === run.clock.brokerId
@@ -39,8 +39,8 @@ export function BacktestDock({ backtest, symbol, timeframe, precision, onPickSta
     run.settings.atrBufferPercent !== settings.atrBufferPercent && `ATR buffer ${run.settings.atrBufferPercent}%`,
     run.settings.confirmationCloses !== settings.confirmationCloses && `${run.settings.confirmationCloses} confirming closes`,
     run.settings.failureWindow !== settings.failureWindow && `Failure window ${run.settings.failureWindow || 'off'}`,
-    run.settings.stopAtrMultiplier !== settings.stopAtrMultiplier && `Stop ×${run.settings.stopAtrMultiplier}`,
-    run.settings.stopAtrPeriod !== settings.stopAtrPeriod && `Stop ATR period ${run.settings.stopAtrPeriod}`,
+    run.settings.stopAtrMultiplier !== settings.stopAtrMultiplier && `Risk ×${run.settings.stopAtrMultiplier} ATR`,
+    run.settings.stopAtrPeriod !== settings.stopAtrPeriod && `ATR period ${run.settings.stopAtrPeriod}`,
     run.settings.failedBreakoutLimit !== settings.failedBreakoutLimit && `Failed-break count ${run.settings.failedBreakoutLimit}`,
     run.settings.atrStepR !== settings.atrStepR && `ATR trail step ${run.settings.atrStepR} R`,
     run.lots !== backtest.lots && `Lots ${run.lots ?? '—'}`,
@@ -90,27 +90,43 @@ export function BacktestDock({ backtest, symbol, timeframe, precision, onPickSta
             {replayMode ? view ? 'Restart replay' : 'Start replay' : 'Run backtest'}
           </button>
         </div>
-        {run && summary && <>
-          {!replayMode && <label>Run <select value={run.id} onChange={event => backtest.selectRun(event.target.value)}>
-            {unsaved && <option value={run.id}>Unsaved run</option>}
-            {runs.map((run, index) => <option key={run.id} value={run.id}>
-              #{runs.length - index} · {run.symbol} · {run.timeframe}
-            </option>)}
-          </select></label>}
+        {!replayMode && run && <label>Run <select value={run.id} onChange={event => backtest.selectRun(event.target.value)}>
+          {unsaved && <option value={run.id}>Unsaved run</option>}
+          {runs.map((run, index) => <option key={run.id} value={run.id}>
+            #{runs.length - index} · {run.symbol} · {run.timeframe}
+          </option>)}
+        </select></label>}
+        <button type="button" className="backtest-trash" disabled={!runs.length} aria-label="Delete all saved backtest runs"
+          title={runs.length ? 'Delete all saved backtest runs' : 'No saved backtest runs'}
+          onClick={() => {
+            if (window.confirm('Delete all saved backtest runs?')) backtest.clearRuns()
+          }}>
+          <svg aria-hidden="true" width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" strokeLinejoin="round">
+            <path d="M2.5 4h11M6 4V2h4v2M4 4l.7 10h6.6L12 4M6.5 7v4.5M9.5 7v4.5" />
+          </svg>
+        </button>
+        {run && summary &&
           <div className="backtest-summary" role="group" aria-label="Backtest run summary">
-            <span title="Total realized R">{run.settings.useAtrStop ? summary.totalR.toFixed(2) : '—'} R</span>
+            <span title={summary.totalR === undefined ? 'Initial ATR risk is missing for one or more closed trades' : 'Total realized R'}>
+              {summary.totalR?.toFixed(2) ?? 'N/A'} R
+            </span>
+            <span className="backtest-profit" data-sign={summary.totalUsd === undefined ? undefined : Math.sign(summary.totalUsd)}
+              title={summary.totalUsd === undefined ? 'USD tick values or lot size are missing for this run' : 'Total realized P/L in USD before costs'}>
+              {summary.totalUsd === undefined ? 'N/A' : backtestUsdFormatter.format(summary.totalUsd)} USD
+            </span>
             <span title="Wins divided by all closed trades">{summary.winRate === undefined ? '—' : percent.format(summary.winRate)}</span>
             <span>{summary.wins} Win · {summary.losses} Lose{summary.flat > 0 && ` · ${summary.flat} BE`}</span>
             <span>{summary.closed} closed · {summary.open} open</span>
             <span>{resultLabel(run.start)} → {resultLabel(run.end)}</span>
           </div>
-        </>}
+        }
         {picking ? <output>Click a completed candle · Esc cancels</output> :
           !sameRange && <output>{anchor === null ? 'Choose a start candle' :
             `${run ? 'Next run · ' : ''}${label(anchor)} → ${end === undefined ? '—' : label(end)}`}</output>}
       </div>
       {rulesOpen && <BacktestStrategyRules id={rulesId} settings={settings} setSettings={setSettings} />}
     </form>
+    {backtest.clearRunsFailed && <p role="status">Browser storage prevented deleting saved backtest runs.</p>}
     {backtest.settingsError && <p role="status">{backtest.settingsError}</p>}
     {backtest.metadataLoading && <p role="status">Loading MT5 lot limits…</p>}
     {!backtest.validLots && <p role="status">{backtest.lotQuote ?

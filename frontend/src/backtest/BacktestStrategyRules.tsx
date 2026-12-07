@@ -58,9 +58,9 @@ export function BacktestStrategyRules({ id, settings, setSettings }: Pick<Return
           <RuleHelp rule="exitFailedBreakouts">Count failed attempts in the trade’s direction at the same swing level. Sweeps and reclaims leave the count alone.</RuleHelp>
         </div>
         <div className="backtest-rule-row">{toggle('useAtrStop')}
-          {numberInput('stopAtrMultiplier', 'Stop (× ATR)', { min: Number.EPSILON, step: 'any', disabled: !settings.useAtrStop })}
-          {numberInput('stopAtrPeriod', 'ATR period', { min: 1, max: 1000, disabled: !settings.useAtrStop })}
-          <RuleHelp rule="useAtrStop">Set the initial stop using the ATR available at entry and check for hits intrabar.</RuleHelp>
+          {numberInput('stopAtrMultiplier', 'Risk (× ATR)', { min: 0, step: 'any' })}
+          {numberInput('stopAtrPeriod', 'ATR period', { min: 1, max: 1000 })}
+          <RuleHelp rule="useAtrStop">The ATR risk at entry defines 1R for every run. Turn on the ATR stop to place a stop at that distance and check for hits intrabar.</RuleHelp>
         </div>
         <div className="backtest-rule-row">{toggle('useAtrStepTrail', !settings.useAtrStop)}
           {numberInput('atrStepR', 'Step (R)', { min: 0, step: 'any', disabled: !settings.useAtrStop || !settings.useAtrStepTrail })}

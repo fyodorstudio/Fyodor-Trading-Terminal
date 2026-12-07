@@ -10,7 +10,7 @@ const { createRoot } = await import('react-dom/client')
 const server = await createServer({ server: { middlewareMode: true, hmr: false } })
 try {
   const { runMarketStructureBacktest, defaultBacktestSettings } = await server.ssrLoadModule('/src/backtest/market-structure-backtest.ts')
-  const { backtestProfitUsd, summarizeBacktest } = await server.ssrLoadModule('/src/backtest/backtest-run.ts')
+  const { backtestProfitUsd, realizedBacktestR, summarizeBacktest } = await server.ssrLoadModule('/src/backtest/backtest-run.ts')
   const { BacktestChartLayer } = await server.ssrLoadModule('/src/backtest/BacktestChartLayer.tsx')
   const { matchingCandleFrames, visibleBacktestResult } = await server.ssrLoadModule('/src/backtest/backtest-replay-candles.ts')
   const { createAtrCalculator } = await server.ssrLoadModule('/src/market-data/indicators/atr/atr-calculation.ts')
@@ -83,15 +83,26 @@ try {
   const [noStop] = run(upsideBreak, 19, { useAtrStop: false, stopAtrPeriod: 1000 }).trades
   assert.equal(noStop.stop, undefined, 'An entry without an ATR stop does not require ATR warmup')
   assert.equal(noStop.exit.reason, 'opposite-break')
-  assert.equal(noStop.exit.profitR, undefined, 'Without a hard stop there is no initial R denominator')
+  assert.equal(noStop.exit.profitR, undefined, 'A trade without warmed-up ATR has no initial R denominator')
+  const [atrReference] = run(upsideBreak, 19, { useAtrStop: false }).trades
+  assert.equal(atrReference.stop, undefined)
+  assert.equal(atrReference.atrRisk, entryAtr * settings.stopAtrMultiplier)
+  assert.equal(atrReference.exit.profitR, (86 - 109) / atrReference.atrRisk, 'A disabled stop still reports R using ATR at entry')
+  assert.equal(realizedBacktestR({ ...failed, exit: { ...failed.exit, profitR: undefined } }), failed.exit.profitR,
+    'A legacy trade can recover R from its original stop and fills')
   const [intrabar] = run([...rows.slice(0, -1), [86, entry.stop + 1, 84, 88]]).trades
   assert.deepEqual([intrabar.exit.reason, intrabar.exit.time, intrabar.exit.price, intrabar.exit.profitR],
     ['atr-stop', 20, entry.stop, -1])
   const flat = { ...intrabar, exit: { ...intrabar.exit, price: intrabar.entry.price, profitR: 0 } }
-  assert.deepEqual(summarizeBacktest([failed, intrabar, flat, noStop, entry]), {
-    wins: 1, losses: 2, flat: 1, closed: 4, open: 1, totalR: failed.exit.profitR - 1, winRate: 0.25,
-  }, 'Summary uses signed fills even without ATR and includes breakeven in the closed-trade denominator')
-  assert.equal(summarizeBacktest([entry]).winRate, undefined)
+  const totalUsd = 16 + backtestProfitUsd(cash, intrabar) + backtestProfitUsd(cash, atrReference)
+  assert.deepEqual(summarizeBacktest(cash, [failed, intrabar, flat, atrReference, entry]), {
+    wins: 1, losses: 2, flat: 1, closed: 4, open: 1,
+    totalR: failed.exit.profitR - 1 + atrReference.exit.profitR, totalUsd, winRate: 0.25,
+  }, 'Totals include only closed trades and win rate includes breakevens in the denominator')
+  assert.equal(summarizeBacktest(cash, [failed, noStop]).totalR, undefined, 'Missing R never produces a partial run total')
+  assert.equal(summarizeBacktest({}, [failed]).totalUsd, undefined, 'USD is unavailable without saved pricing')
+  const noRealized = summarizeBacktest(cash, [entry])
+  assert.deepEqual([noRealized.totalR, noRealized.totalUsd, noRealized.winRate], [0, 0, undefined])
   const gapOpen = entry.stop + 2
   const [gap] = run([...rows, [gapOpen, gapOpen + 1, 100, 104]]).trades
   assert.equal(gap.exit.price, gapOpen, 'A stop gapped through at the open fills at that open')

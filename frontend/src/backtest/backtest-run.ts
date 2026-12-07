@@ -1,6 +1,6 @@
 import type { ChartClockScope } from '../appearance/time-display/chart-clock'
 import type { ChartTimeframe } from '../market-data/contracts/ChartTimeframe'
-import { backtestPriceMove, defaultBacktestSettings, type BacktestSettings, type BacktestTrade, type runMarketStructureBacktest } from './market-structure-backtest'
+import { backtestPriceMove, backtestProfitR, defaultBacktestSettings, type BacktestSettings, type BacktestTrade, type runMarketStructureBacktest } from './market-structure-backtest'
 
 export const backtestRuleLabels = {
   enterBreakout: 'Entry at confirmed breakout',
@@ -25,6 +25,7 @@ export type BacktestRun = BacktestInstrument & {
 }
 
 const storagePrefix = 'fyodor.backtest.ms.v1.'
+export const backtestUsdFormatter = new Intl.NumberFormat('en-US', { style: 'currency', currency: 'USD' })
 
 export function readBacktestRuns(): BacktestRun[] {
   try {
@@ -52,15 +53,32 @@ export function saveBacktestRun(run: BacktestRun) {
   window.localStorage.setItem(`${storagePrefix}${run.id}`, JSON.stringify(run))
 }
 
-export function backtestProfitUsd(run: BacktestRun, trade: BacktestTrade, markPrice: number | undefined) {
+export function clearBacktestRuns() {
+  const storage = window.localStorage
+  for (let index = storage.length - 1; index >= 0; index--) {
+    const key = storage.key(index)
+    if (key?.startsWith(storagePrefix)) storage.removeItem(key)
+  }
+}
+
+export function backtestProfitUsd(run: Pick<BacktestRun, 'usd' | 'lots'>, trade: BacktestTrade, markPrice?: number) {
   const price = trade.exit?.price ?? markPrice
   if (!run.usd || !run.lots || price === undefined) return undefined
   const move = backtestPriceMove(trade, price)
-  return move / run.usd.step * (move >= 0 ? run.usd.profit : run.usd.loss) * run.lots
+  const result = move / run.usd.step * (move >= 0 ? run.usd.profit : run.usd.loss) * run.lots
+  return Number.isFinite(result) ? result : undefined
 }
 
-export function summarizeBacktest(trades: BacktestTrade[]) {
-  let wins = 0, losses = 0, flat = 0, open = 0, totalR = 0
+export function realizedBacktestR(trade: BacktestTrade) {
+  if (!trade.exit) return undefined
+  const { price, profitR } = trade.exit
+  return profitR !== undefined && Number.isFinite(profitR) ? profitR : backtestProfitR(trade, price)
+}
+
+export function summarizeBacktest(run: Pick<BacktestRun, 'usd' | 'lots'>, trades: BacktestTrade[]) {
+  let wins = 0, losses = 0, flat = 0, open = 0
+  let totalR: number | undefined = 0
+  let totalUsd: number | undefined = 0
   for (const trade of trades) {
     if (!trade.exit) {
       open++
@@ -70,8 +88,11 @@ export function summarizeBacktest(trades: BacktestTrade[]) {
     if (move > 0) wins++
     else if (move < 0) losses++
     else flat++
-    totalR += trade.exit.profitR ?? 0
+    const realizedR = realizedBacktestR(trade)
+    const realizedUsd = backtestProfitUsd(run, trade)
+    totalR = totalR !== undefined && realizedR !== undefined ? totalR + realizedR : undefined
+    totalUsd = totalUsd !== undefined && realizedUsd !== undefined ? totalUsd + realizedUsd : undefined
   }
   const closed = wins + losses + flat
-  return { wins, losses, flat, closed, open, totalR, winRate: closed ? wins / closed : undefined }
+  return { wins, losses, flat, closed, open, totalR, totalUsd, winRate: closed ? wins / closed : undefined }
 }

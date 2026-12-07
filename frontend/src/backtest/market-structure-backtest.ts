@@ -29,6 +29,7 @@ export type BacktestTrade = {
   side: 'long' | 'short'
   entry: Fill & { signalTime: number; reason?: 'breakout' | 'sweep' }
   stop?: number
+  atrRisk?: number
   stopSteps?: Fill[]
   favorableR?: number
   exit?: Fill & { reason: SignalExit['reason'] | 'atr-stop'; signalTime?: number; profitR?: number }
@@ -42,13 +43,20 @@ export function backtestPriceMove(trade: BacktestTrade, price: number) {
   return (price - trade.entry.price) * (trade.side === 'long' ? 1 : -1)
 }
 
+export function backtestProfitR(trade: BacktestTrade, price: number) {
+  const risk = trade.stop === undefined ? trade.atrRisk : Math.abs(trade.entry.price - trade.stop)
+  if (risk === undefined || !Number.isFinite(risk) || risk <= 0) return undefined
+  const result = backtestPriceMove(trade, price) / risk
+  return Number.isFinite(result) ? result : undefined
+}
+
 export function runMarketStructureBacktest(bars: OhlcBar[], start: number, settings: BacktestSettings) {
   const trades: BacktestTrade[] = []
   if (!settings.enterBreakout && !settings.enterSweep) return { trades }
   const { signals } = calculateMarketStructure(bars, {
     ...defaultMarketStructurePreferences, ...settings, showAutoTrendlines: false,
   }, { allBarsClosed: true })
-  const atr = settings.useAtrStop ? createAtrCalculator().sync(bars, settings.stopAtrPeriod, 'backtest').atr : undefined
+  const { atr } = createAtrCalculator().sync(bars, settings.stopAtrPeriod, 'backtest')
   let position: BacktestTrade | undefined
   let entryOrder: Signal | undefined
   let exitOrder: SignalExit | undefined
@@ -56,10 +64,9 @@ export function runMarketStructureBacktest(bars: OhlcBar[], start: number, setti
 
   function closePosition(time: number, price: number, reason: NonNullable<BacktestTrade['exit']>['reason'], signalTime?: number) {
     if (!position) return
-    const risk = position.stop === undefined ? undefined : Math.abs(position.entry.price - position.stop)
-    const profitR = risk ? backtestPriceMove(position, price) / risk : undefined
+    const profitR = backtestProfitR(position, price)
     position.exit = { time, price, reason, signalTime, profitR }
-    if (profitR !== undefined) position.favorableR = Math.max(position.favorableR ?? 0, profitR)
+    if (profitR !== undefined && position.stop !== undefined) position.favorableR = Math.max(position.favorableR ?? 0, profitR)
     position = undefined
     exitOrder = undefined
     attempt = undefined
@@ -76,13 +83,15 @@ export function runMarketStructureBacktest(bars: OhlcBar[], start: number, setti
       else if (exitOrder) closePosition(bar.time, bar.open, exitOrder.reason, exitOrder.signalTime)
     }
     if (entryOrder) {
-      const previousAtr = atr?.[index - 1]
-      const risk = previousAtr && 'value' in previousAtr ? previousAtr.value * settings.stopAtrMultiplier : NaN
-      if (!settings.useAtrStop || (Number.isFinite(risk) && risk > 0)) {
+      const previousAtr = atr[index - 1]
+      const risk = previousAtr && 'value' in previousAtr ? previousAtr.value * settings.stopAtrMultiplier : 0
+      const atrRisk = Number.isFinite(risk) && risk > 0 ? risk : undefined
+      if (!settings.useAtrStop || atrRisk !== undefined) {
         const sweep = entryOrder.kind === 'sweep'
         const side = entryOrder.side === (sweep ? 'low' : 'high') ? 'long' : 'short'
         position = { side, entry: { signalTime: entryOrder.time, time: bar.time, price: bar.open, reason: sweep ? 'sweep' : 'breakout' },
           stop: settings.useAtrStop ? bar.open + (side === 'long' ? -risk : risk) : undefined,
+          atrRisk: settings.useAtrStop ? undefined : atrRisk,
           favorableR: settings.useAtrStop ? 0 : undefined }
         trades.push(position)
       }
