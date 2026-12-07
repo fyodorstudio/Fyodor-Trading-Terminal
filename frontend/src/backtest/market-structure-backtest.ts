@@ -1,10 +1,11 @@
 import type { OhlcBar } from '../market-data/contracts/OhlcBar'
 import { createAtrCalculator } from '../market-data/indicators/atr/atr-calculation'
 import { calculateMarketStructure, swingKey } from '../market-data/indicators/market-structure/market-structure-calculation'
-import { defaultMarketStructurePreferences, type MarketStructurePreferences, type MarketStructureSignalOptions } from '../market-data/indicators/market-structure/market-structure-preferences'
+import {
+  defaultMarketStructurePreferences, marketStructureDetectionSettings, type MarketStructureDetectionSettings,
+} from '../market-data/indicators/market-structure/market-structure-preferences'
 
-export type BacktestSettings = Pick<MarketStructurePreferences,
-  'swingStrength' | 'atrBufferPercent' | 'zoneTolerancePercent' | 'confirmationCloses' | 'failureWindow'> & MarketStructureSignalOptions & {
+type BacktestTradeSettings = {
   stopAtrPeriod: number
   stopAtrMultiplier: number
   enterBreakout: boolean
@@ -17,18 +18,17 @@ export type BacktestSettings = Pick<MarketStructurePreferences,
   useAtrStepTrail: boolean
   atrStepR: number
 }
-export const defaultBacktestSettings: BacktestSettings = {
-  swingStrength: 13, atrBufferPercent: 10, zoneTolerancePercent: defaultMarketStructurePreferences.zoneTolerancePercent,
-  decisiveClosePercent: defaultMarketStructurePreferences.decisiveClosePercent,
-  rejectionMode: defaultMarketStructurePreferences.rejectionMode,
-  rejectionTouchPercent: defaultMarketStructurePreferences.rejectionTouchPercent,
-  rejectionMovePercent: defaultMarketStructurePreferences.rejectionMovePercent,
-  rejectionWindow: defaultMarketStructurePreferences.rejectionWindow,
-  keepOuterLevels: false, secondarySwingStrength: 0,
-  confirmationCloses: 2, failureWindow: 3, stopAtrPeriod: 14, stopAtrMultiplier: 2,
+export type BacktestSettings = MarketStructureDetectionSettings & BacktestTradeSettings
+export const defaultBacktestTradeSettings: BacktestTradeSettings = {
+  stopAtrPeriod: 14, stopAtrMultiplier: 2,
   enterBreakout: true, enterSweep: false, enterRejection: false, exitOppositeBreakout: true, exitFailedBreakouts: true,
   useAtrStop: true, useAtrStepTrail: false,
   failedBreakoutLimit: 3, atrStepR: 1,
+}
+export const defaultBacktestSettings: BacktestSettings = {
+  ...marketStructureDetectionSettings(defaultMarketStructurePreferences),
+  ...defaultBacktestTradeSettings,
+  swingStrength: 13,
 }
 type Signal = ReturnType<typeof calculateMarketStructure>['signals'][number]
 // Keep the original three-failure reason readable in saved runs.

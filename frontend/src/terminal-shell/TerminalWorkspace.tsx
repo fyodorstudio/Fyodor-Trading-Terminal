@@ -185,6 +185,7 @@ function TerminalWorkspaceContent() {
   const replay = useChartReplay(bottomDockWindow === 'replay', chartScope, bars, timeframeToSeconds(timeframe), brokerOffsetSeconds, backtestOpen)
   const backtest = useBacktest(backtestOpen, chartScope, bars, replay.latest, {
     connected: bridge.connected, generation: bridge.generation, symbol: activeSymbol, synthetic: quote?.synthetic,
+    marketStructure, changeMarketStructure,
   })
   const trueReplay = backtest.replay.view
   const displayedBacktest = backtestOpen ? (backtest.mode === 'replay' ? trueReplay?.run : backtest.selectedRun) : undefined
@@ -447,7 +448,7 @@ function TerminalWorkspaceContent() {
             }}
             onOpenVolumeProfileSettings={() => setVolumeProfileSettingsOpen(true)}
             marketStructure={marketStructure}
-            onChangeMarketStructure={changes => changeMarketStructure({ ...marketStructure, ...changes })}
+            onChangeMarketStructure={changeMarketStructure}
             onToggleMarketStructure={toggleMarketStructure}
             onOpenMarketStructureSettings={() => setMarketStructureSettingsOpen(true)}
             atrEnabled={atr.enabled}
@@ -615,7 +616,7 @@ function TerminalWorkspaceContent() {
             loadEarlier={marketData.requestOlderBars} onPickStart={() => {
               selectCrosshair(); wildcards.setPlacing(false); replay.startPicking()
             }} />}
-          {backtestOpen && <BacktestDock backtest={backtest} chartMsSettings={marketStructure} symbol={activeSymbol}
+          {backtestOpen && <BacktestDock backtest={backtest} symbol={activeSymbol}
             timeframe={timeframe} onJumpToEntry={jumpToBacktestEntry}
             precision={quote?.precision ?? 5} onPickStart={() => {
               selectCrosshair(); wildcards.setPlacing(false); backtest.startPicking()

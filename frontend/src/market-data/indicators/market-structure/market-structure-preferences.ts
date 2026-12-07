@@ -102,11 +102,22 @@ const wholeNumber = (value: unknown, min: number, max: number): value is number 
 export type MarketStructureSignalOptions = Pick<MarketStructurePreferences,
   'decisiveClosePercent' | 'rejectionMode' | 'rejectionTouchPercent' | 'rejectionMovePercent' | 'rejectionWindow' | 'keepOuterLevels' | 'secondarySwingStrength'>
 
-export function validMarketStructureSignalOptions(settings: MarketStructureSignalOptions & { confirmationCloses: number }) {
-  return (settings.confirmationCloses !== 1 || wholeNumber(settings.decisiveClosePercent, 1, maxAtrMovePercent)) &&
+export type MarketStructureDetectionSettings = MarketStructureSignalOptions & Pick<MarketStructurePreferences,
+  'swingStrength' | 'atrBufferPercent' | 'zoneTolerancePercent' | 'confirmationCloses' | 'failureWindow'>
+
+export function validMarketStructureDetectionSettings(settings: MarketStructureDetectionSettings) {
+  return wholeNumber(settings.swingStrength, swingStrengthLimits.min, swingStrengthLimits.max) &&
+    wholeNumber(settings.atrBufferPercent, 0, maxAtrBufferPercent) && wholeNumber(settings.zoneTolerancePercent, 0, maxZoneTolerancePercent) &&
+    confirmationCloseOptions.includes(settings.confirmationCloses) && failureWindowOptions.includes(settings.failureWindow) &&
+    (settings.confirmationCloses !== 1 || wholeNumber(settings.decisiveClosePercent, 1, maxAtrMovePercent)) &&
     (settings.rejectionMode !== 'atr' || (wholeNumber(settings.rejectionTouchPercent, 0, maxAtrBufferPercent) &&
       wholeNumber(settings.rejectionMovePercent, 1, maxAtrMovePercent) && rejectionWindowOptions.includes(settings.rejectionWindow))) &&
     wholeNumber(settings.secondarySwingStrength, 0, swingStrengthLimits.max)
+}
+
+export function marketStructureDetectionSettings(settings: MarketStructureDetectionSettings): MarketStructureDetectionSettings {
+  const { swingStrength, atrBufferPercent, zoneTolerancePercent, confirmationCloses, failureWindow } = settings
+  return { swingStrength, atrBufferPercent, zoneTolerancePercent, confirmationCloses, failureWindow, ...marketStructureSignalOptions(settings) }
 }
 
 export function marketStructureSignalOptions(settings: Partial<MarketStructureSignalOptions>): MarketStructureSignalOptions {

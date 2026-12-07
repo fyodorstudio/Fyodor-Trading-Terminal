@@ -3,10 +3,11 @@ import { readTradingSnapshot, type TradeSnapshot } from '../entry-trade/dock/use
 import { cashStopsAvailable } from '../entry-trade/dock/trade-stop-units'
 import type { OhlcBar } from '../market-data/contracts/OhlcBar'
 import {
-  marketStructureSignalOptions, maxAtrBufferPercent, maxZoneTolerancePercent, swingStrengthLimits, validMarketStructureSignalOptions,
+  marketStructureDetectionSettings, marketStructureSignalOptions, validMarketStructureDetectionSettings,
+  type MarketStructureDetectionSettings, type MarketStructurePreferences,
 } from '../market-data/indicators/market-structure/market-structure-preferences'
 import { clearBacktestRuns, readBacktestRuns, saveBacktestRun, type BacktestInstrument, type BacktestRun } from './backtest-run'
-import { defaultBacktestSettings, runMarketStructureBacktest } from './market-structure-backtest'
+import { defaultBacktestTradeSettings, runMarketStructureBacktest } from './market-structure-backtest'
 import { useBacktestReplay } from './use-backtest-replay'
 
 type TestRange = { scope: string; start: number; candles?: OhlcBar[] }
@@ -19,20 +20,28 @@ function readSaveRuns() {
 }
 
 export function useBacktest(open: boolean, scope: string, bars: OhlcBar[], latest: number,
-  { connected, generation, symbol, synthetic }: { connected: boolean; generation: number; symbol: string; synthetic?: boolean }) {
+  { connected, generation, symbol, synthetic, marketStructure, changeMarketStructure }: {
+    connected: boolean; generation: number; symbol: string; synthetic?: boolean
+    marketStructure: MarketStructurePreferences
+    changeMarketStructure: (changes: Partial<MarketStructureDetectionSettings>) => void
+  }) {
   const [range, setRange] = useState<TestRange | null>(null)
   const [pickerScope, setPickerScope] = useState<string | null>(null)
   const [mode, setMode] = useState<Mode>('instant')
-  const [settings, setSettings] = useState(defaultBacktestSettings)
+  const [tradeSettings, setTradeSettings] = useState(defaultBacktestTradeSettings)
+  const [invalidDetection, setInvalidDetection] = useState<{
+    source: MarketStructurePreferences; changes: Partial<MarketStructureDetectionSettings>
+  }>()
+  const detection = marketStructureDetectionSettings(marketStructure)
+  const settings = {
+    ...tradeSettings, ...detection,
+    ...(invalidDetection?.source === marketStructure ? invalidDetection.changes : {}),
+  }
   const validPeriod = Number.isInteger(settings.stopAtrPeriod) && settings.stopAtrPeriod >= 1 && settings.stopAtrPeriod <= 1000
   const validMultiplier = Number.isFinite(settings.stopAtrMultiplier) && settings.stopAtrMultiplier > 0
   const validStep = Number.isFinite(settings.atrStepR) && settings.atrStepR > 0
   const validFailureLimit = Number.isSafeInteger(settings.failedBreakoutLimit) && settings.failedBreakoutLimit >= 1
-  const validStructure = Number.isInteger(settings.swingStrength) && settings.swingStrength >= swingStrengthLimits.min &&
-    settings.swingStrength <= swingStrengthLimits.max && Number.isInteger(settings.atrBufferPercent) &&
-    settings.atrBufferPercent >= 0 && settings.atrBufferPercent <= maxAtrBufferPercent && Number.isInteger(settings.zoneTolerancePercent) &&
-    settings.zoneTolerancePercent >= 0 && settings.zoneTolerancePercent <= maxZoneTolerancePercent &&
-    validMarketStructureSignalOptions(settings)
+  const validStructure = validMarketStructureDetectionSettings(settings)
   const settingsError = !validStructure ? 'Check the input ranges in Market structure.' :
     (!validPeriod || !validMultiplier) ? 'Enter a positive ATR risk multiplier and a period from 1 to 1000.' :
     settings.useAtrStop && settings.useAtrStepTrail && !validStep ? 'Enter a positive ATR trail step.' :
@@ -96,7 +105,16 @@ export function useBacktest(open: boolean, scope: string, bars: OhlcBar[], lates
   }, [picking, latest, bars, scope, cancelPicking])
 
   return {
-    anchor, end, picking, pickAnchor, cancelPicking, settings, setSettings, settingsError, runs, mode, setMode, replay, replayUnavailable,
+    anchor, end, picking, pickAnchor, cancelPicking, settings, setTradeSettings, settingsError, runs, mode, setMode, replay, replayUnavailable,
+    changeDetectionSettings(changes: Partial<MarketStructureDetectionSettings>) {
+      if (!validMarketStructureDetectionSettings({ ...detection, ...changes })) {
+        // Leave incomplete numbers in the dock so the chart always receives valid settings.
+        setInvalidDetection({ source: marketStructure, changes })
+        return
+      }
+      setInvalidDetection(undefined)
+      changeMarketStructure(changes)
+    },
     saveRuns, unsaved, clearRunsFailed,
     clearRuns() {
       try {
@@ -126,8 +144,8 @@ export function useBacktest(open: boolean, scope: string, bars: OhlcBar[], lates
     run(instrument: BacktestInstrument) {
       if (!current || picking || metadataLoading || !validLots || settingsError || (mode === 'replay' && replayUnavailable)) return
       const runSettings = { ...settings, ...marketStructureSignalOptions(settings),
-        atrStepR: validStep ? settings.atrStepR : defaultBacktestSettings.atrStepR,
-        failedBreakoutLimit: validFailureLimit ? settings.failedBreakoutLimit : defaultBacktestSettings.failedBreakoutLimit,
+        atrStepR: validStep ? settings.atrStepR : defaultBacktestTradeSettings.atrStepR,
+        failedBreakoutLimit: validFailureLimit ? settings.failedBreakoutLimit : defaultBacktestTradeSettings.failedBreakoutLimit,
       }
       // Freeze the candles on the first run so changes to parameters use identical data.
       const candles = current.candles ?? bars.slice(0, latest + 1).filter(bar => !bar.closeOnly)

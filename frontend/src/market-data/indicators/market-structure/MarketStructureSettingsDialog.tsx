@@ -1,7 +1,7 @@
 import { useEffect, useId, useRef, useState } from 'react'
 import {
   confirmationCloseOptions, defaultMarketStructurePreferences, failureWindowOptions, lineWidths, maxAtrBufferPercent,
-  levelHistoryLabels, marketStructureSignalOptions, maxZoneTolerancePercent, swingStrengthLimits, validMarketStructureSignalOptions,
+  levelHistoryLabels, marketStructureSignalOptions, maxZoneTolerancePercent, swingStrengthLimits, validMarketStructureDetectionSettings,
   marketStructureMarkerKinds, marketStructureMarkerLabels,
   type MarketStructurePreferences, type MarketStructureSignalOptions,
 } from './market-structure-preferences'
@@ -65,13 +65,7 @@ export function MarketStructureSettingsDialog({ preferences, onSave, onClose }: 
       <form ref={dialog} className="rsi-settings-dialog market-structure-dialog" role="dialog" aria-modal="true" aria-labelledby={titleId}
         onSubmit={event => {
           event.preventDefault()
-          const buffer = draft.atrBufferPercent
-          const strength = draft.swingStrength
-          const zoneTolerance = draft.zoneTolerancePercent
-          if (!Number.isInteger(strength) || strength < swingStrengthLimits.min || strength > swingStrengthLimits.max ||
-            !Number.isInteger(buffer) || buffer < 0 || buffer > maxAtrBufferPercent ||
-            !Number.isInteger(zoneTolerance) || zoneTolerance < 0 || zoneTolerance > maxZoneTolerancePercent ||
-            !validMarketStructureSignalOptions(draft)) {
+          if (!validMarketStructureDetectionSettings(draft)) {
             setInputError('Check the allowed ranges in Inputs.')
             setTab('inputs')
             return

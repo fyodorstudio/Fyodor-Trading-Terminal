@@ -1060,6 +1060,7 @@ try {
   assert.deepEqual([...ruleBox.querySelectorAll('legend')].map(node => node.textContent), ['Entry rules', 'Exit rules', 'Market structure'])
   assert.deepEqual([...ruleBox.querySelectorAll('input[type="checkbox"]')].map(input => input.checked), [true, false, false, true, true, true, false, false])
   assert.equal(inputFor('Failed-break count').value, '3')
+  assert.equal(inputFor('Swing strength').value, '8', 'Backtest starts with the chart’s MS settings')
   assert.equal(inputFor('Zone tolerance (% ATR)').value, '25')
   assert.equal(inputFor('Trail step (R)').value, '1')
   assert.equal(inputFor('Trail step (R)').disabled, true)
@@ -1106,6 +1107,11 @@ try {
   assert.deepEqual(savedRuns.map(run => run.settings.atrStepR), [1, 1.5], 'Saved runs capture the configured trail step')
   assert.deepEqual(savedRuns.map(run => run.settings.enterSweep), [false, true])
   assert.deepEqual(savedRuns.map(run => run.settings.useAtrStepTrail), [false, true])
+  const msFromBacktest = JSON.parse(localStorage.getItem('fyodor.indicators.market-structure.v2'))
+  assert.deepEqual([msFromBacktest.atrBufferPercent, msFromBacktest.zoneTolerancePercent, msFromBacktest.confirmationCloses,
+    msFromBacktest.decisiveClosePercent, msFromBacktest.secondarySwingStrength, msFromBacktest.keepOuterLevels],
+  [20, 40, 1, 60, 70, true], 'Backtest edits update the chart preferences')
+  assert.equal(msFromBacktest.stopAtrMultiplier, undefined, 'Trade settings stay scoped to Backtest')
   assert.equal(savedRuns[1].end, savedRuns[0].end, 'Parameter changes keep the same backtest range')
   assert.equal(backtestDock.querySelector('form output'), null, 'The selected run shows the matching range once')
   assert.equal(backtestDock.querySelector('.backtest-run-settings'), null, 'Settings that match the controls are not listed again')
@@ -1248,9 +1254,11 @@ try {
   assert.match(backtestDock.querySelector('.backtest-run-settings').textContent, /Single-price levels/)
 
   const msHeaderSettings = container.querySelector('[aria-label="Market Structure settings"]')
+  await click(ruleButton)
   await click(msHeaderSettings)
-  const copySource = container.querySelector('.market-structure-dialog')
-  const msField = name => [...copySource.querySelectorAll('label')].find(label => label.textContent.startsWith(name)).querySelector('input, select')
+  const chartMsDialog = container.querySelector('.market-structure-dialog')
+  const msField = name => [...chartMsDialog.querySelectorAll('label')].find(label => label.textContent.startsWith(name)).querySelector('input, select')
+  assert.equal(msField('Zone tolerance').value, '40', 'The chart dialog opens on the values edited in Backtest')
   const changeMsSelect = (name, value) => React.act(async () => {
     const field = msField(name)
     field.value = value
@@ -1260,7 +1268,7 @@ try {
   await changeMsSelect('Failure window', '4')
   await changeMsSelect('Rejection rule', 'atr')
   await changeMsSelect('Rejection window', '2')
-  await click(msField('Keep older outer levels'))
+  assert.equal(msField('Keep older outer levels').checked, true)
   for (const [name, valueAsNumber] of [
     ['Swing strength', 36], ['Zone tolerance', 30], ['ATR buffer', 12], ['Decisive close', 65],
     ['Secondary strength', 95], ['Touch (% ATR)', 15], ['Reversal (% ATR)', 75],
@@ -1268,35 +1276,42 @@ try {
     const target = { value: String(valueAsNumber), valueAsNumber }
     await React.act(async () => props(msField(name)).onChange({ target, currentTarget: target }))
   }
-  await click(copySource.querySelector('button[type="submit"]'))
+  await click(chartMsDialog.querySelector('button[type="submit"]'))
   const sourceSettings = JSON.parse(localStorage.getItem('fyodor.indicators.market-structure.v2'))
   assert.equal(sourceSettings.swingStrength, 36)
   assert.equal(sourceSettings.rejectionMode, 'atr')
-  await click(button('Copy chart MS'))
-  assert.equal(ruleButton.getAttribute('aria-expanded'), 'true', 'Copy opens Strategy rules for review')
-  assert.equal(inputFor('Swing strength').value, '36')
+  assert.equal(inputFor('Swing strength').value, '36', 'Chart edits update the open Backtest controls')
   assert.equal(inputFor('Reversal (% ATR)').value, '75')
-  assert.equal(newBacktestKeys().length, 3, 'Copying settings alone does not run a backtest')
+  assert.equal(newBacktestKeys().length, 3, 'Editing shared settings does not run a backtest')
+  await React.act(async () => setNumber('Swing strength', NaN))
+  assert.equal(inputFor('Swing strength').value, '')
+  assert.equal(button('Run backtest').disabled, true)
+  assert.equal(JSON.parse(localStorage.getItem('fyodor.indicators.market-structure.v2')).swingStrength, 36,
+    'An unfinished numeric edit stays in the Backtest field')
+  await React.act(async () => setNumber('Swing strength', 36))
+
+  await click(saveRun)
+  const beforeSyncedRun = new Set(newBacktestKeys())
+  await React.act(async () => backtestDock.querySelector('form').dispatchEvent(new dom.Event('submit', { bubbles: true, cancelable: true })))
+  const syncedRunKey = newBacktestKeys().find(key => !beforeSyncedRun.has(key))
+  const syncedRun = JSON.parse(localStorage.getItem(syncedRunKey))
+  for (const key of ['swingStrength', 'zoneTolerancePercent', 'atrBufferPercent', 'confirmationCloses', 'failureWindow',
+    'decisiveClosePercent', 'keepOuterLevels', 'secondarySwingStrength', 'rejectionMode', 'rejectionWindow',
+    'rejectionTouchPercent', 'rejectionMovePercent']) {
+    assert.equal(syncedRun.settings[key], sourceSettings[key], `Run uses shared chart ${key}`)
+  }
+  assert.equal(syncedRun.lots, 0.02)
+  assert.equal(syncedRun.settings.stopAtrMultiplier, 2.5)
+  assert.equal(syncedRun.settings.failedBreakoutLimit, 5)
+  assert.equal(syncedRun.settings.enterSweep, true)
+  assert.equal(syncedRun.settings.useAtrStepTrail, true)
+  assert.equal(syncedRun.settings.enabled, undefined, 'Chart visibility is excluded from strategy settings')
   await click(msHeaderSettings)
   const restoreMs = container.querySelector('.market-structure-dialog')
   await click([...restoreMs.querySelectorAll('button')].find(node => node.textContent === 'Reset defaults'))
   await click(restoreMs.querySelector('button[type="submit"]'))
-  assert.equal(inputFor('Swing strength').value, '36', 'The copy is a snapshot of the chart settings')
-  await click(saveRun)
-  const beforeCopiedRun = new Set(newBacktestKeys())
-  await React.act(async () => backtestDock.querySelector('form').dispatchEvent(new dom.Event('submit', { bubbles: true, cancelable: true })))
-  const copiedRun = JSON.parse(localStorage.getItem(newBacktestKeys().find(key => !beforeCopiedRun.has(key))))
-  for (const key of ['swingStrength', 'zoneTolerancePercent', 'atrBufferPercent', 'confirmationCloses', 'failureWindow',
-    'decisiveClosePercent', 'keepOuterLevels', 'secondarySwingStrength', 'rejectionMode', 'rejectionWindow',
-    'rejectionTouchPercent', 'rejectionMovePercent']) {
-    assert.equal(copiedRun.settings[key], sourceSettings[key], `Copied run uses chart ${key}`)
-  }
-  assert.equal(copiedRun.lots, 0.02)
-  assert.equal(copiedRun.settings.stopAtrMultiplier, 2.5)
-  assert.equal(copiedRun.settings.failedBreakoutLimit, 5)
-  assert.equal(copiedRun.settings.enterSweep, true)
-  assert.equal(copiedRun.settings.useAtrStepTrail, true)
-  assert.equal(copiedRun.settings.enabled, undefined, 'Chart visibility is excluded from strategy settings')
+  assert.equal(inputFor('Swing strength').value, '8')
+  assert.equal(JSON.parse(localStorage.getItem(syncedRunKey)).settings.swingStrength, 36, 'Saved runs keep their recorded settings')
   await click(saveRun)
 
   const clearBacktests = backtestDock.querySelector('[aria-label="Delete all saved backtest runs"]')
