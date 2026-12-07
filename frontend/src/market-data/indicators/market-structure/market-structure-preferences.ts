@@ -16,6 +16,7 @@ export type MarketStructurePreferences = {
   confirmationCloses: number
   failureWindow: number
   atrBufferPercent: number
+  zoneTolerancePercent: number
   highColor: string
   lowColor: string
   lineWidth: number
@@ -34,6 +35,7 @@ export type MarketStructurePreferences = {
 export const swingStrengthLimits = { min: 1, max: 200 }
 export const trendlineLookbackLimits = { min: 100, max: 20000, step: 100 }
 export const maxAtrBufferPercent = 100
+export const maxZoneTolerancePercent = 100
 export const confirmationCloseOptions = [2, 3, 4, 5]
 export const failureWindowOptions = [0, 1, 2, 3, 4, 5]
 export const lineWidths = [1, 2, 3, 4]
@@ -45,6 +47,7 @@ export const defaultMarketStructurePreferences: MarketStructurePreferences = {
   confirmationCloses: 2,
   failureWindow: 3,
   atrBufferPercent: 10,
+  zoneTolerancePercent: 25,
   highColor: '#e6bd45',
   lowColor: '#e24848',
   lineWidth: 2,
@@ -94,6 +97,8 @@ export function readMarketStructurePreferences(): MarketStructurePreferences {
       failureWindow: failureWindowOptions.includes(stored.failureWindow) ? stored.failureWindow : defaults.failureWindow,
       atrBufferPercent: Number.isInteger(stored.atrBufferPercent) && stored.atrBufferPercent >= 0 && stored.atrBufferPercent <= maxAtrBufferPercent
         ? stored.atrBufferPercent : defaults.atrBufferPercent,
+      zoneTolerancePercent: Number.isInteger(stored.zoneTolerancePercent) && stored.zoneTolerancePercent >= 0 &&
+        stored.zoneTolerancePercent <= maxZoneTolerancePercent ? stored.zoneTolerancePercent : defaults.zoneTolerancePercent,
       highColor: isColor(stored.highColor) ? stored.highColor : defaults.highColor,
       lowColor: isColor(stored.lowColor) ? stored.lowColor : defaults.lowColor,
       lineWidth: lineWidths.includes(stored.lineWidth) ? stored.lineWidth : defaults.lineWidth,

@@ -2,7 +2,7 @@ import { useCallback, useEffect, useState } from 'react'
 import { readTradingSnapshot, type TradeSnapshot } from '../entry-trade/dock/use-mt5-trading'
 import { cashStopsAvailable } from '../entry-trade/dock/trade-stop-units'
 import type { OhlcBar } from '../market-data/contracts/OhlcBar'
-import { maxAtrBufferPercent, swingStrengthLimits } from '../market-data/indicators/market-structure/market-structure-preferences'
+import { maxAtrBufferPercent, maxZoneTolerancePercent, swingStrengthLimits } from '../market-data/indicators/market-structure/market-structure-preferences'
 import { clearBacktestRuns, readBacktestRuns, saveBacktestRun, type BacktestInstrument, type BacktestRun } from './backtest-run'
 import { defaultBacktestSettings, runMarketStructureBacktest } from './market-structure-backtest'
 import { useBacktestReplay } from './use-backtest-replay'
@@ -28,8 +28,9 @@ export function useBacktest(open: boolean, scope: string, bars: OhlcBar[], lates
   const validFailureLimit = Number.isSafeInteger(settings.failedBreakoutLimit) && settings.failedBreakoutLimit >= 1
   const validStructure = Number.isInteger(settings.swingStrength) && settings.swingStrength >= swingStrengthLimits.min &&
     settings.swingStrength <= swingStrengthLimits.max && Number.isInteger(settings.atrBufferPercent) &&
-    settings.atrBufferPercent >= 0 && settings.atrBufferPercent <= maxAtrBufferPercent
-  const settingsError = !validStructure ? 'Check swing strength and ATR buffer in Market structure.' :
+    settings.atrBufferPercent >= 0 && settings.atrBufferPercent <= maxAtrBufferPercent && Number.isInteger(settings.zoneTolerancePercent) &&
+    settings.zoneTolerancePercent >= 0 && settings.zoneTolerancePercent <= maxZoneTolerancePercent
+  const settingsError = !validStructure ? 'Check swing strength, zone tolerance, and ATR buffer in Market structure.' :
     (!validPeriod || !validMultiplier) ? 'Enter a positive ATR risk multiplier and a period from 1 to 1000.' :
     settings.useAtrStop && settings.useAtrStepTrail && !validStep ? 'Enter a positive ATR trail step.' :
     settings.exitFailedBreakouts && !validFailureLimit ? 'Enter a whole failed-break count of at least 1.' : undefined

@@ -3,7 +3,8 @@ import { createAtrCalculator } from '../market-data/indicators/atr/atr-calculati
 import { calculateMarketStructure } from '../market-data/indicators/market-structure/market-structure-calculation'
 import { defaultMarketStructurePreferences, type MarketStructurePreferences } from '../market-data/indicators/market-structure/market-structure-preferences'
 
-export type BacktestSettings = Pick<MarketStructurePreferences, 'swingStrength' | 'atrBufferPercent' | 'confirmationCloses' | 'failureWindow'> & {
+export type BacktestSettings = Pick<MarketStructurePreferences,
+  'swingStrength' | 'atrBufferPercent' | 'zoneTolerancePercent' | 'confirmationCloses' | 'failureWindow'> & {
   stopAtrPeriod: number
   stopAtrMultiplier: number
   enterBreakout: boolean
@@ -16,7 +17,8 @@ export type BacktestSettings = Pick<MarketStructurePreferences, 'swingStrength' 
   atrStepR: number
 }
 export const defaultBacktestSettings: BacktestSettings = {
-  swingStrength: 13, atrBufferPercent: 10, confirmationCloses: 3, failureWindow: 3, stopAtrPeriod: 14, stopAtrMultiplier: 2,
+  swingStrength: 13, atrBufferPercent: 10, zoneTolerancePercent: defaultMarketStructurePreferences.zoneTolerancePercent,
+  confirmationCloses: 2, failureWindow: 3, stopAtrPeriod: 14, stopAtrMultiplier: 2,
   enterBreakout: true, enterSweep: false, exitOppositeBreakout: true, exitFailedBreakouts: true, useAtrStop: true, useAtrStepTrail: false,
   failedBreakoutLimit: 3, atrStepR: 1,
 }

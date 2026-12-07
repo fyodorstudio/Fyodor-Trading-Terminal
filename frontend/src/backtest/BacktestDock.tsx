@@ -36,6 +36,8 @@ export function BacktestDock({ backtest, symbol, timeframe, precision, onPickSta
   const canJump = !picking && run?.clock.brokerId === scope.brokerId
   const savedDifferences = run ? [
     run.settings.swingStrength !== settings.swingStrength && `Swing ${run.settings.swingStrength}`,
+    run.settings.zoneTolerancePercent !== settings.zoneTolerancePercent &&
+      (run.settings.zoneTolerancePercent ? `Zone tolerance ${run.settings.zoneTolerancePercent}% ATR` : 'Single-price levels'),
     run.settings.atrBufferPercent !== settings.atrBufferPercent && `ATR buffer ${run.settings.atrBufferPercent}%`,
     run.settings.confirmationCloses !== settings.confirmationCloses && `${run.settings.confirmationCloses} confirming closes`,
     run.settings.failureWindow !== settings.failureWindow && `Failure window ${run.settings.failureWindow || 'off'}`,

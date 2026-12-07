@@ -14,7 +14,7 @@ try {
   const { BacktestChartLayer } = await server.ssrLoadModule('/src/backtest/BacktestChartLayer.tsx')
   const { matchingCandleFrames, visibleBacktestResult } = await server.ssrLoadModule('/src/backtest/backtest-replay-candles.ts')
   const { createAtrCalculator } = await server.ssrLoadModule('/src/market-data/indicators/atr/atr-calculation.ts')
-  const settings = { ...defaultBacktestSettings, swingStrength: 1, atrBufferPercent: 0 }
+  const settings = { ...defaultBacktestSettings, swingStrength: 1, atrBufferPercent: 0, zoneTolerancePercent: 0, confirmationCloses: 3 }
   const rows = [
     ...Array.from({ length: 14 }, () => [100, 105, 95, 100]),
     [100, 105, 90, 100], [100, 104, 92, 100],
@@ -73,6 +73,17 @@ try {
   assert.equal(backtestProfitUsd(cash, entry, 88), -16, 'Losses use the saved loss tick value')
   assert.equal(backtestProfitUsd(cash, failed, 300), 16, 'A realized trade always uses the exit fill')
   assert.equal(backtestProfitUsd({}, failed, 84), undefined, 'Runs without saved USD values stay unpriced')
+
+  const zoneRows = [
+    ...Array.from({ length: 14 }, () => [95, 100, 90, 95]),
+    [103, 110, 96, 103], [99, 104, 94, 99], [103, 106, 98, 103], [101, 104, 95, 101],
+    [105, 109, 100, 108], [108, 109.5, 99, 109], [109, 111, 100, 110.5], [110.5, 111, 100, 110.7],
+    [110.8, 112, 99, 111],
+  ]
+  const zoneRules = { useAtrStop: false, confirmationCloses: 2, zoneTolerancePercent: 50 }
+  assert.equal(run(zoneRows.slice(0, 20), 15, zoneRules).trades.length, 0, 'Closes inside the zone do not open a trade')
+  const [zoneBreakout] = run(zoneRows, 15, zoneRules).trades
+  assert.deepEqual(zoneBreakout.entry, { signalTime: 22, time: 23, price: 110.8, reason: 'breakout' })
 
   const upsideBreak = [...rows, [100, 107, 99, 106], [106, 108, 101, 107], [107, 109, 102, 108], [109, 110, 105, 107]]
   const [opposite] = run(upsideBreak).trades

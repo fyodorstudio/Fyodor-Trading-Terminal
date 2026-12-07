@@ -35,9 +35,11 @@ export function readBacktestRuns(): BacktestRun[] {
       const key = storage.key(index)
       if (!key?.startsWith(storagePrefix)) continue
       try {
-        const run = JSON.parse(storage.getItem(key) ?? 'null') as BacktestRun | null
+        const run = JSON.parse(storage.getItem(key) ?? 'null') as
+          (Omit<BacktestRun, 'settings'> & { settings: Partial<BacktestSettings> }) | null
         if (run?.id && run.settings && run.clock && Array.isArray(run.result?.trades)) {
-          runs.push({ ...run, settings: { ...defaultBacktestSettings, ...run.settings } })
+          // Older runs used single prices and three closes by default.
+          runs.push({ ...run, settings: { ...defaultBacktestSettings, confirmationCloses: 3, zoneTolerancePercent: 0, ...run.settings } })
         }
       } catch {
         // A damaged record should not prevent loading other runs.

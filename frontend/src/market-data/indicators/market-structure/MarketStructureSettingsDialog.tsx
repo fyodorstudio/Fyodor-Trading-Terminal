@@ -1,6 +1,7 @@
 import { useEffect, useId, useRef, useState } from 'react'
 import {
-  confirmationCloseOptions, defaultMarketStructurePreferences, failureWindowOptions, lineWidths, maxAtrBufferPercent, swingStrengthLimits,
+  confirmationCloseOptions, defaultMarketStructurePreferences, failureWindowOptions, lineWidths, maxAtrBufferPercent,
+  maxZoneTolerancePercent, swingStrengthLimits,
   marketStructureMarkerKinds, marketStructureMarkerLabels,
   type MarketStructurePreferences,
 } from './market-structure-preferences'
@@ -19,6 +20,7 @@ export function MarketStructureSettingsDialog({ preferences, onSave, onClose }: 
   const titleId = useId()
   const swingHelpId = useId()
   const bufferHelpId = useId()
+  const zoneHelpId = useId()
   const confirmationHelpId = useId()
   const failureHelpId = useId()
 
@@ -59,9 +61,11 @@ export function MarketStructureSettingsDialog({ preferences, onSave, onClose }: 
           event.preventDefault()
           const buffer = draft.atrBufferPercent
           const strength = draft.swingStrength
+          const zoneTolerance = draft.zoneTolerancePercent
           if (!Number.isInteger(strength) || strength < swingStrengthLimits.min || strength > swingStrengthLimits.max ||
-            !Number.isInteger(buffer) || buffer < 0 || buffer > maxAtrBufferPercent) {
-            setInputError(`Enter a whole-number swing strength from ${swingStrengthLimits.min} to ${swingStrengthLimits.max} and an ATR buffer from 0 to ${maxAtrBufferPercent}%.`)
+            !Number.isInteger(buffer) || buffer < 0 || buffer > maxAtrBufferPercent ||
+            !Number.isInteger(zoneTolerance) || zoneTolerance < 0 || zoneTolerance > maxZoneTolerancePercent) {
+            setInputError('Check the allowed ranges for swing strength, zone tolerance, and ATR buffer.')
             setTab('inputs')
             return
           }
@@ -96,19 +100,25 @@ export function MarketStructureSettingsDialog({ preferences, onSave, onClose }: 
                 onChange={event => { setDraft({ ...draft, swingStrength: Number(event.target.value) }); setInputError('') }} />
             </label>
             <p id={swingHelpId}>Closed candles required on each side of a swing.</p>
+            <label>Zone tolerance (% ATR)
+              <input type="number" aria-describedby={zoneHelpId} min={0} max={maxZoneTolerancePercent} step={1} required
+                value={Number.isNaN(draft.zoneTolerancePercent) ? '' : draft.zoneTolerancePercent}
+                onChange={event => { setDraft({ ...draft, zoneTolerancePercent: event.target.valueAsNumber }); setInputError('') }} />
+            </label>
+            <p id={zoneHelpId}>Maximum span between swing wicks in a zone, based on 14-period ATR when the zone forms. Set to 0 for single-price levels.</p>
             <label>ATR buffer (%)
               <input type="number" aria-describedby={bufferHelpId} min={0} max={maxAtrBufferPercent} step={1} required
                 value={Number.isNaN(draft.atrBufferPercent) ? '' : draft.atrBufferPercent}
                 onChange={event => { setDraft({ ...draft, atrBufferPercent: event.target.valueAsNumber }); setInputError('') }} />
             </label>
-            <p id={bufferHelpId}>How far the first close must clear the level, as a percentage of the previous candle’s 14-period ATR.</p>
-            <label>Closes beyond the level
+            <p id={bufferHelpId}>How far the first close must clear the outer edge, as a percentage of the previous candle’s 14-period ATR.</p>
+            <label>Confirming closes
               <select aria-describedby={confirmationHelpId} value={draft.confirmationCloses}
                 onChange={event => setDraft({ ...draft, confirmationCloses: Number(event.target.value) })}>
                 {confirmationCloseOptions.map(count => <option key={count} value={count}>{count} in a row</option>)}
               </select>
             </label>
-            <p id={confirmationHelpId}>Consecutive closes needed to confirm a breakout.</p>
+            <p id={confirmationHelpId}>Consecutive closes beyond the outer edge needed to confirm a breakout.</p>
             <label>Failure window
               <select aria-describedby={failureHelpId} value={draft.failureWindow}
                 onChange={event => setDraft({ ...draft, failureWindow: Number(event.target.value) })}>
@@ -124,7 +134,7 @@ export function MarketStructureSettingsDialog({ preferences, onSave, onClose }: 
           <fieldset>
             <legend>Visibility</legend>
             <label>
-              <span className="market-structure-line-setting"><span className="market-structure-line-sample dashed" aria-hidden="true" />Dashed lines</span>
+              <span className="market-structure-line-setting"><span className="market-structure-line-sample dashed" aria-hidden="true" />Dashed outlines</span>
               <input type="checkbox" aria-describedby={`${titleId}-dashed`} checked={draft.showDashedLines}
                 onChange={event => setDraft({ ...draft, showDashedLines: event.target.checked })} />
             </label>
@@ -134,7 +144,7 @@ export function MarketStructureSettingsDialog({ preferences, onSave, onClose }: 
                 onChange={event => setDraft({ ...draft, showUnbroken: event.target.checked })} />
             </label>
             <label>
-              <span className="market-structure-line-setting"><span className="market-structure-line-sample" aria-hidden="true" />Solid lines</span>
+              <span className="market-structure-line-setting"><span className="market-structure-line-sample" aria-hidden="true" />Solid outlines</span>
               <input type="checkbox" aria-describedby={`${titleId}-solid`} checked={draft.showSolidLines}
                 onChange={event => setDraft({ ...draft, showSolidLines: event.target.checked })} />
             </label>

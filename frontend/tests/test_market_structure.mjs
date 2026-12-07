@@ -23,10 +23,10 @@ try {
     [13, 6, 10], [12, 3, 5], [11, 2, 3], [10, 5, 6],
   ].map(([high, low, close], index) => ({ time: index + 1, open: close, high, low, close }))
   const highBreak = { side: 'high', price: 15, start: 2, end: 5 }
-  const settings = { ...defaults, enabled: true, swingStrength: 1, showUnbroken: true }
+  const settings = { ...defaults, enabled: true, swingStrength: 1, showUnbroken: true, zoneTolerancePercent: 0 }
   assert.deepEqual(calculateMarketStructure(bars.slice(0, 3), settings), {
     broken: [], replacedTestedLevels: [], signals: [], trendlines: [], historicalTrendlines: [],
-    pending: [], activeTestedLevels: [], high: undefined, low: undefined,
+    pending: [], activeTestedLevels: [], activeZoneSegments: [], high: undefined, low: undefined,
   }, 'Forming candles cannot confirm a swing')
   const plateau = bars.slice(0, 5).map((bar, index) => ({ ...bar, high: [10, 15, 15, 12, 11][index] }))
   assert.deepEqual(calculateMarketStructure(plateau, settings).high, { side: 'high', price: 15, start: 3 })
@@ -85,6 +85,39 @@ try {
     'The exact threshold uses the previous ATR, and later closes only need to hold the swing')
   const marginal = fixture([...atrFixture, [13, 9, 12.1], [12, 11, 11.9], [12, 10, 11]])
   assert.deepEqual(events(calculateMarketStructure(marginal, settings)), [['reclaim', 18, 15]])
+
+  const zoned = { ...withoutBuffer, zoneTolerancePercent: 50 }
+  const zoneRows = [
+    ...Array.from({ length: 14 }, () => [100, 90, 95]),
+    [110, 96, 103], [104, 94, 99], [106, 98, 103], [104, 95, 101],
+  ]
+  const zoneBars = fixture(zoneRows)
+  const zones = (rows, prefs = zoned) => calculateMarketStructure(fixture(rows), prefs, { allBarsClosed: true })
+  const singleSwing = zones(zoneRows.slice(0, 17)).high
+  assert.equal(singleSwing.zone.from, 16, 'A zone starts when its pivot is confirmed')
+  assert.ok(singleSwing.zone.lower > 106 && singleSwing.zone.lower < 110, 'A single wick creates an inward band')
+  const merged = zones(zoneRows)
+  assert.deepEqual(merged.high, { side: 'high', price: 110, start: 15, zone: { lower: 106, upper: 110, from: 18 } })
+  assert.deepEqual(merged.activeZoneSegments.filter(segment => segment.side === 'high'), [{ ...singleSwing, end: 18, beforeResize: true }],
+    'A newly confirmed wick widens only the future part of the zone')
+  const mirroredZone = calculateMarketStructure(mirror(zoneBars), zoned, { allBarsClosed: true }).low
+  assert.deepEqual(mirroredZone.zone, { lower: -80, upper: -76, from: 18 }, 'Support zones mirror resistance')
+  const beyond = zones([...zoneRows, [103, 96, 100], [104.5, 94, 97], [102, 93, 99]])
+  assert.equal(beyond.high.price, 104.5, 'A third wick cannot chain past the original ATR tolerance')
+  assert.deepEqual(beyond.replacedTestedLevels, [], 'Untouched replaced zones keep the existing retention policy')
+
+  const crossingRows = [...zoneRows, [110.8, 100, 109], [111, 100, 110.5], [110.8, 99, 110.5]]
+  const crossing = zones(crossingRows)
+  assert.deepEqual(events(crossing), [['sweep', 19, 15], ['pending', 20, 15], ['confirmed', 21, 15]])
+  assert.equal(crossing.broken[0].price, 110, 'A breakout is measured at the outer edge')
+  assert.deepEqual(events(zones(crossingRows.map((row, i) => i === 18 ? [109.5, 100, 109] : row))),
+    [['pending', 20, 15], ['confirmed', 21, 15]], 'Candles that remain inside a band produce no crossing')
+  const threeCloses = { ...zoned, confirmationCloses: 3 }
+  assert.deepEqual(zones(crossingRows, threeCloses).pending[0].zone, merged.high.zone,
+    'A pivot confirmed during a pending breakout cannot move its edge')
+  const fizzled = zones([...crossingRows, [110.7, 100, 109.5]], threeCloses)
+  assert.deepEqual(events(fizzled).at(-1), ['failed', 22, 15], 'The failure is recorded at the frozen edge')
+  assert.deepEqual(fizzled.high.zone, { lower: 106, upper: 111, from: 22 }, 'A compatible queued pivot merges after the attempt resolves')
 
   const trendlineSettings = { ...withoutBuffer, showAutoTrendlines: true }
   const trendBars = fixture([
@@ -212,6 +245,7 @@ try {
     subscribeCrosshairMove(callback) { hover = callback },
     unsubscribeCrosshairMove(callback) { assert.equal(hover, callback); hover = undefined },
   }
+  let priceOrigin = 100
   const series = {
     attachPrimitive(primitive) {
       attached = primitive
@@ -221,7 +255,7 @@ try {
       assert.equal(primitive, attached)
       attached = undefined
     },
-    priceToCoordinate: price => 100 - price,
+    priceToCoordinate: price => priceOrigin - price,
     priceFormatter: () => ({ format: price => String(price) }),
   }
   const overlay = createMarketStructureOverlay(chart, series)
@@ -230,6 +264,8 @@ try {
   let dash = []
   const strokes = []
   const dots = []
+  const fills = []
+  const outlines = []
   const colors = defaults.markerColors
   const context = {
     save() {}, restore() {}, beginPath() {},
@@ -237,6 +273,8 @@ try {
     lineTo(x, y) { this.end = [x, y] },
     setLineDash(next) { dash = next },
     stroke() { strokes.push([this.start, this.end, this.strokeStyle, dash]) },
+    fillRect(...rect) { fills.push([...rect, this.fillStyle, this.globalAlpha]) },
+    strokeRect(...rect) { outlines.push([...rect, this.strokeStyle, dash]) },
     arc(x, y) { this.center = [x, y] },
     fill() { dots.push([...this.center, this.fillStyle]) },
   }
@@ -370,6 +408,16 @@ try {
   drawOverlay()
   assert.deepEqual(strokes, [[[2110, 90], [13110, 84.5], settings.lowColor, [8, 4]]],
     'Changing only the lookback redraws the visible start of a long historical line')
+  visibleRange = { from: 15, to: 21 }
+  priceOrigin = 150
+  overlay.sync(fixture(crossingRows), { ...zoned, extendLines: true }, true)
+  drawOverlay()
+  assert.deepEqual(fills.find(fill => fill[0] === 180 && fill[1] === 40), [180, 40, 30, 4, settings.highColor, 0.18])
+  assert.deepEqual(outlines.find(outline => outline[0] === 180 && outline[1] === 40), [180, 40, 30, 4, settings.highColor, []])
+  assert.ok(outlines.some(outline => outline[0] === 160 && outline[2] === 20),
+    'An earlier band ends when it resized even when Extend is on')
+  hover({ paneIndex: 0, point: { x: 190, y: 40 } })
+  assert.match(tooltip.textContent, /Resistance zone · 106–110/)
   overlay.destroy()
   assert.equal(attached, undefined)
   assert.equal(hover, undefined)

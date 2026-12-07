@@ -85,12 +85,18 @@ export function createMarketStructureOverlay(chart: IChartApi, series: ISeriesAp
       const title = tooltip.ownerDocument.createElement('strong')
       const sweeps = events.filter(event => event.kind === 'sweep').length
       const sweepCount = sweeps > 1 ? ` · ${sweeps} sweeps` : ''
-      title.textContent = `Swing ${signal.side} · ${series.priceFormatter().format(signal.price)}${sweepCount}`
+      const price = series.priceFormatter()
+      const zoneLabel = (zone: NonNullable<Signal['zone']>) => `${price.format(zone.lower)}–${price.format(zone.upper)}`
+      const zoneName = signal.side === 'high' ? 'Resistance zone' : 'Support zone'
+      title.textContent = signal.zone ? `${zoneName} · ${zoneLabel(signal.zone)}${sweepCount}`
+        : `Swing ${signal.side} · ${price.format(signal.price)}${sweepCount}`
       const list = tooltip.ownerDocument.createElement('ul')
       const visibleEvents = events.slice(-10)
       for (const event of visibleEvents) {
         const row = tooltip.ownerDocument.createElement('li')
-        row.textContent = `${formatter?.(event.time) ?? String(event.time)} · ${marketStructureMarkerLabels[markerKind(event)]}`
+        const bounds = event.zone && (event.zone.lower !== signal.zone?.lower || event.zone.upper !== signal.zone?.upper)
+          ? ` · ${zoneLabel(event.zone)}` : ''
+        row.textContent = `${formatter?.(event.time) ?? String(event.time)} · ${marketStructureMarkerLabels[markerKind(event)]}${bounds}`
         list.append(row)
       }
       if (events.length > visibleEvents.length) {
@@ -130,15 +136,33 @@ export function createMarketStructureOverlay(chart: IChartApi, series: ISeriesAp
 
       target.useMediaCoordinateSpace(({ context, mediaSize }) => {
         const drawSegment = (segment: (typeof result.broken)[number]) => {
-          const end = extendLines ? lastTime : segment.end ?? lastTime
-          if (end < from || segment.start > to) return
-          const y = series.priceToCoordinate(segment.price)
-          if (y === null || y < 0 || y > mediaSize.height) return
-          const x1 = scale.timeToCoordinate(segment.start)
+          const start = segment.zone?.from ?? segment.start
+          const end = extendLines && !segment.beforeResize ? lastTime : segment.end ?? lastTime
+          if (end < from || start > to) return
+          const x1 = scale.timeToCoordinate(start)
           const x2 = scale.timeToCoordinate(end)
           if (x1 === null || x2 === null) return
 
-          context.strokeStyle = segment.side === 'high' ? highColor : lowColor
+          const color = segment.side === 'high' ? highColor : lowColor
+          context.strokeStyle = color
+          if (segment.zone) {
+            const upper = series.priceToCoordinate(segment.zone.upper)
+            const lower = series.priceToCoordinate(segment.zone.lower)
+            if (upper === null || lower === null) return
+            const top = Math.min(upper, lower), bottom = Math.max(upper, lower)
+            if (top > mediaSize.height || bottom < 0) return
+            const width = Math.max(1, x2 - x1), height = Math.max(1, bottom - top)
+            context.save()
+            context.fillStyle = color
+            context.globalAlpha = 0.18
+            context.fillRect(x1, top, width, height)
+            context.restore()
+            context.strokeRect(x1, top, width, height)
+            return
+          }
+          const y = series.priceToCoordinate(segment.price)
+          if (y === null || y < 0 || y > mediaSize.height) return
+
           context.beginPath()
           context.moveTo(x1, y)
           context.lineTo(x2, y)
@@ -151,6 +175,9 @@ export function createMarketStructureOverlay(chart: IChartApi, series: ISeriesAp
           result.replacedTestedLevels.forEach(drawSegment)
           for (const level of [result.high, result.low]) {
             if (level && (showUnbroken || result.pending.includes(level) || result.activeTestedLevels.includes(level))) {
+              for (const segment of result.activeZoneSegments) {
+                if (segment.side === level.side) drawSegment(segment)
+              }
               drawSegment(level)
             }
           }
@@ -235,6 +262,7 @@ export function createMarketStructureOverlay(chart: IChartApi, series: ISeriesAp
       if (!unchangedClosedBars || allBarsClosed !== nextAllBarsClosed || preferences?.swingStrength !== next.swingStrength ||
         preferences.trendlineLookback !== next.trendlineLookback ||
         preferences.confirmationCloses !== next.confirmationCloses || preferences.atrBufferPercent !== next.atrBufferPercent ||
+        preferences.zoneTolerancePercent !== next.zoneTolerancePercent ||
         preferences.failureWindow !== next.failureWindow || preferences.showAutoTrendlines !== next.showAutoTrendlines ||
         preferences.showHistoricalTrendlines !== next.showHistoricalTrendlines ||
         preferences.showMajorTrendlines !== next.showMajorTrendlines || preferences.showMinorTrendlines !== next.showMinorTrendlines) {

@@ -1,4 +1,6 @@
-import { confirmationCloseOptions, failureWindowOptions, maxAtrBufferPercent, swingStrengthLimits } from '../market-data/indicators/market-structure/market-structure-preferences'
+import {
+  confirmationCloseOptions, failureWindowOptions, maxAtrBufferPercent, maxZoneTolerancePercent, swingStrengthLimits,
+} from '../market-data/indicators/market-structure/market-structure-preferences'
 import { backtestRuleLabels } from './backtest-run'
 import type { BacktestSettings } from './market-structure-backtest'
 import type { useBacktest } from './use-backtest'
@@ -42,10 +44,10 @@ export function BacktestStrategyRules({ id, settings, setSettings }: Pick<Return
       <fieldset>
         <legend>Entry rules</legend>
         <div className="backtest-rule-row">{toggle('enterBreakout')}
-          <RuleHelp rule="enterBreakout">Buy above a swing high or sell below a swing low.</RuleHelp>
+          <RuleHelp rule="enterBreakout">Buy above resistance or sell below support after the confirmed closes clear the outer edge.</RuleHelp>
         </div>
         <div className="backtest-rule-row">{toggle('enterSweep')}
-          <RuleHelp rule="enterSweep">Go long when a candle sweeps below a swing low and closes back above it. Short entries mirror this at swing highs.</RuleHelp>
+          <RuleHelp rule="enterSweep">Go long after a wick crosses the bottom of support and closes back above that edge. Short entries mirror this at resistance.</RuleHelp>
         </div>
       </fieldset>
       <fieldset>
@@ -71,6 +73,7 @@ export function BacktestStrategyRules({ id, settings, setSettings }: Pick<Return
         <legend>Market structure</legend>
         <div className="backtest-rule-row">
           {numberInput('swingStrength', 'Swing strength', swingStrengthLimits)}
+          {numberInput('zoneTolerancePercent', 'Zone tolerance (% ATR)', { min: 0, max: maxZoneTolerancePercent })}
           {numberInput('atrBufferPercent', 'ATR buffer (%)', { min: 0, max: maxAtrBufferPercent })}
         </div>
         <div className="backtest-rule-row">

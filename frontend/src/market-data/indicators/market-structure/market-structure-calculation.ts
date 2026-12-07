@@ -4,18 +4,51 @@ import { confirmedSwing } from '../confirmed-swing'
 import type { MarketStructurePreferences } from './market-structure-preferences'
 import { calculateTrendlines, type TrendlinePivot } from './market-structure-trendlines'
 
-type Swing = { side: 'high' | 'low'; start: OhlcBar['time']; price: number }
-type StructureSegment = Swing & { end?: OhlcBar['time'] }
+type Pivot = { side: 'high' | 'low'; start: OhlcBar['time']; price: number }
+type Zone = { lower: number; upper: number; from: OhlcBar['time'] }
+type Swing = Pivot & { zone?: Zone }
+type StructureSegment = Swing & { end?: OhlcBar['time']; beforeResize?: true }
 type SignalKind = 'sweep' | 'pending' | 'confirmed' | 'failed' | 'invalidated' | 'reclaim'
 type Signal = Swing & { time: OhlcBar['time']; kind: SignalKind }
-type SwingSlot = { level?: Swing; queued?: Swing; closes: number; marginal: boolean; tested: boolean }
+type Candidate = { pivot: Pivot; tolerance: number }
+type Cluster = { min: number; max: number; tolerance: number; earlier: StructureSegment[] }
+type SwingSlot = { level?: Swing; cluster?: Cluster; queued?: Candidate; closes: number; marginal: boolean; tested: boolean }
 
-function setSwing(slot: SwingSlot, level?: Swing) {
-  slot.level = level
+function zoneBounds(side: Pivot['side'], { min, max, tolerance }: Cluster, from: OhlcBar['time']): Zone {
+  // Pad toward the inside so the outer edge stays on an observed wick.
+  const minimumWidth = tolerance / 2
+  return side === 'high'
+    ? { lower: Math.min(min, max - minimumWidth), upper: max, from }
+    : { lower: min, upper: Math.max(max, min + minimumWidth), from }
+}
+
+function setSwing(slot: SwingSlot, time: OhlcBar['time'], candidate?: Candidate) {
+  const { pivot, tolerance } = candidate ?? {}
+  slot.cluster = pivot && tolerance && Number.isFinite(tolerance) && tolerance > 0
+    ? { min: pivot.price, max: pivot.price, tolerance, earlier: [] } : undefined
+  slot.level = pivot && (slot.cluster ? { ...pivot, zone: zoneBounds(pivot.side, slot.cluster, time) } : pivot)
   slot.queued = undefined
   slot.closes = 0
   slot.marginal = false
   slot.tested = false
+}
+
+function mergeSwing(slot: SwingSlot, pivot: Pivot, time: OhlcBar['time']) {
+  const { cluster, level } = slot
+  if (!cluster || !level?.zone) return false
+  const min = Math.min(cluster.min, pivot.price)
+  const max = Math.max(cluster.max, pivot.price)
+  const rounding = Number.EPSILON * Math.max(Math.abs(min), Math.abs(max)) * 2
+  if (max - min > cluster.tolerance + rounding) return false
+  cluster.min = min
+  cluster.max = max
+  const zone = zoneBounds(level.side, cluster, time)
+  if (zone.lower !== level.zone.lower || zone.upper !== level.zone.upper) {
+    cluster.earlier.push({ ...level, end: time, beforeResize: true })
+    const price = level.side === 'high' ? zone.upper : zone.lower
+    slot.level = { ...level, price, zone }
+  }
+  return true
 }
 
 function classifyCrossing(slot: SwingSlot, level: Swing, closeDistance: number, wickDistance: number,
@@ -46,7 +79,7 @@ function classifyCrossing(slot: SwingSlot, level: Swing, closeDistance: number, 
 export function calculateMarketStructure(
   bars: OhlcBar[],
   {
-    swingStrength: strength, trendlineLookback, confirmationCloses, atrBufferPercent, failureWindow,
+    swingStrength: strength, trendlineLookback, confirmationCloses, atrBufferPercent, zoneTolerancePercent, failureWindow,
     showAutoTrendlines, showHistoricalTrendlines, showMajorTrendlines, showMinorTrendlines,
   }: MarketStructurePreferences,
   { allBarsClosed = false } = {},
@@ -62,7 +95,7 @@ export function calculateMarketStructure(
   const detectTrendlines = showAutoTrendlines && (showMajorTrendlines || showMinorTrendlines)
   const replayTrendlines = showHistoricalTrendlines || !showMinorTrendlines
   const firstTrendlineIndex = replayTrendlines ? 0 : Math.max(0, bars.length - 1 - trendlineLookback)
-  const atr = atrBufferPercent > 0 || detectTrendlines
+  const atr = atrBufferPercent > 0 || zoneTolerancePercent > 0 || detectTrendlines
     ? createAtrCalculator().sync(bars, 14, 'market-structure').atr
     : undefined
   const previousAtr = (index: number) => {
@@ -75,9 +108,19 @@ export function calculateMarketStructure(
     return value === undefined ? undefined : value * atrBufferPercent / 100
   }
 
-  const replaceSwing = (slot: SwingSlot, swing: Swing, time: OhlcBar['time']) => {
-    if (slot.tested && slot.level) replacedTestedLevels.push({ ...slot.level, end: time })
-    setSwing(slot, swing)
+  const adoptCandidate = (slot: SwingSlot, candidate: Candidate, time: OhlcBar['time']) => {
+    if (mergeSwing(slot, candidate.pivot, time)) return
+    if (slot.tested && slot.level) {
+      for (const segment of slot.cluster?.earlier ?? []) replacedTestedLevels.push(segment)
+      replacedTestedLevels.push({ ...slot.level, end: time })
+    }
+    setSwing(slot, time, candidate)
+  }
+
+  const confirmPivot = (slot: SwingSlot, pivot: Pivot, index: number) => {
+    const candidate = { pivot, tolerance: (previousAtr(index) ?? 0) * zoneTolerancePercent / 100 }
+    if (slot.closes || (slot.cluster && slot.marginal)) slot.queued = candidate
+    else adoptCandidate(slot, candidate, bars[index].time)
   }
 
   // The live feed can revise the last candle until its successor arrives.
@@ -100,13 +143,18 @@ export function calculateMarketStructure(
       const kind = classifyCrossing(slot, level, closeDistance, wickDistance, buffer, confirmationCloses)
       if (kind) signals.push({ ...level, time: bar.time, kind })
       if (kind === 'sweep' || kind === 'failed' || kind === 'reclaim') slot.tested = true
-      if (kind === 'failed') {
-        if (slot.queued) replaceSwing(slot, slot.queued, bar.time)
-        else slot.closes = 0
+      if (kind === 'failed' || kind === 'reclaim') {
+        slot.closes = 0
+        if (slot.queued) {
+          const queued = slot.queued
+          slot.queued = undefined
+          adoptCandidate(slot, queued, bar.time)
+        }
       } else if (kind === 'confirmed') {
+        for (const segment of slot.cluster?.earlier ?? []) replacedTestedLevels.push(segment)
         broken.push({ ...level, end: bar.time })
         if (failureWindow > 0) recentBreakouts.push({ level, expires: i + failureWindow })
-        setSwing(slot, slot.queued)
+        setSwing(slot, bar.time, slot.queued)
       }
     }
 
@@ -117,16 +165,14 @@ export function calculateMarketStructure(
       if (detectTrendlines && i - strength >= firstTrendlineIndex) {
         pivots.high.push({ index: i - strength, confirmedAt: i, price: swing.price })
       }
-      if (high.closes) high.queued = swing
-      else replaceSwing(high, swing, bar.time)
+      confirmPivot(high, swing, i)
     }
     if (isLow) {
       const swing = { side: 'low', start: pivot.time, price: pivot.low } as const
       if (detectTrendlines && i - strength >= firstTrendlineIndex) {
         pivots.low.push({ index: i - strength, confirmedAt: i, price: swing.price })
       }
-      if (low.closes) low.queued = swing
-      else replaceSwing(low, swing, bar.time)
+      confirmPivot(low, swing, i)
     }
   }
 
@@ -140,6 +186,7 @@ export function calculateMarketStructure(
     trendlines: diagonals.flatMap(({ current }) => current ? [current] : []),
     historicalTrendlines: diagonals.flatMap(({ history }) => history).sort((a, b) => a.endIndex - b.endIndex),
     high: high.level, low: low.level,
+    activeZoneSegments: sides.flatMap(slot => slot.cluster?.earlier ?? []),
     pending: sides.flatMap(slot => slot.closes > 0 && slot.level ? [slot.level] : []),
     activeTestedLevels: sides.flatMap(slot => slot.tested && slot.level ? [slot.level] : []),
   }
