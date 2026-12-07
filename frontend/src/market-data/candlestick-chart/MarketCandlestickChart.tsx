@@ -70,6 +70,7 @@ export type ChartView = {
 type MatchedPrice = { price: NonNullable<ChartView['price']>; from: number; key: string; previousKey: string; broker: string | null }
 export type ChartViewport = {
   readView: () => ChartView | null
+  focusEntry: (time: number, price: number) => boolean
   matchView: (view: ChartView, targetTimeframe: ChartTimeframe) => void
   readRightGutter: () => number
   applyMultiPaneView: (dates: ChartDateWindow, gutter: number, zoom?: MatchedPriceZoom, reference?: number) => void
@@ -1074,6 +1075,34 @@ function MarketCandlestickChartComponent({
       const priceViewport = chart && series && range
         ? readPriceViewport(range, chart.paneSize(0).height, price => series.priceToCoordinate(price)) : undefined
       return { dates, closedThrough, priceViewport, price: anchor && range ? { range, reference: anchor.close, closedAt: anchor.time + step } : undefined }
+    },
+    focusEntry(time, price) {
+      const chart = chartRef.current
+      const timeline = prevTimelineRef.current
+      const step = previousStepRef.current
+      if (!chart || !prevBarsRef.current.some(bar => bar.time === time && !bar.closeOnly)) return false
+      const slot = drawingTimeToLogical(time, timeline, step)
+      if (slot === null) return false
+      const previous = readLogicalRange()
+      const half = previous ? Math.max(1, (previous.to - previous.from) / 2) : 30
+      const range = { from: slot - half, to: slot + half }
+      stopPanRef.current?.()
+      matchedPriceRef.current = null
+      historyPagingArmedRef.current = false
+      liveFollowingRef.current = false
+      pendingWindowRef.current = false
+      dateWindowRef.current = captureDateWindow(range, timeline, step)
+      setMissingViewportHistory(false)
+      const priceScale = chart.priceScale('right')
+      if (!priceScale.options().autoScale) {
+        const prices = priceScale.getVisibleRange()
+        if (prices) {
+          const halfPrice = (prices.to - prices.from) / 2
+          priceScale.setVisibleRange({ from: price - halfPrice, to: price + halfPrice })
+        }
+      }
+      setLogicalRange(range)
+      return true
     },
     matchView({ dates, price }, targetTimeframe) {
       const instrument = symbol ?? fitContentKey.slice(0, fitContentKey.lastIndexOf(':'))

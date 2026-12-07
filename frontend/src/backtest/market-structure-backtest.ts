@@ -6,27 +6,49 @@ import { defaultMarketStructurePreferences, type MarketStructurePreferences } fr
 export type BacktestSettings = Pick<MarketStructurePreferences, 'swingStrength' | 'atrBufferPercent' | 'confirmationCloses' | 'failureWindow'> & {
   stopAtrPeriod: number
   stopAtrMultiplier: number
+  enterBreakout: boolean
+  enterSweep: boolean
+  exitOppositeBreakout: boolean
+  exitFailedBreakouts: boolean
+  failedBreakoutLimit: number
+  useAtrStop: boolean
+  useAtrStepTrail: boolean
+  atrStepR: number
 }
 export const defaultBacktestSettings: BacktestSettings = {
   swingStrength: 13, atrBufferPercent: 10, confirmationCloses: 3, failureWindow: 3, stopAtrPeriod: 14, stopAtrMultiplier: 2,
+  enterBreakout: true, enterSweep: false, exitOppositeBreakout: true, exitFailedBreakouts: true, useAtrStop: true, useAtrStepTrail: false,
+  failedBreakoutLimit: 3, atrStepR: 1,
 }
 type Signal = ReturnType<typeof calculateMarketStructure>['signals'][number]
-type SignalExit = { reason: 'opposite-break' | 'three-failures'; signalTime: number }
+// Keep the original three-failure reason readable in saved runs.
+type SignalExit = { reason: 'opposite-break' | 'failed-breakouts' | 'three-failures'; signalTime: number }
 type Fill = { time: number; price: number }
 
 export type BacktestTrade = {
   side: 'long' | 'short'
-  entry: Fill & { signalTime: number }
-  stop: number
-  exit?: Fill & { reason: SignalExit['reason'] | 'atr-stop'; signalTime?: number; profitR: number }
+  entry: Fill & { signalTime: number; reason?: 'breakout' | 'sweep' }
+  stop?: number
+  stopSteps?: Fill[]
+  favorableR?: number
+  exit?: Fill & { reason: SignalExit['reason'] | 'atr-stop'; signalTime?: number; profitR?: number }
+}
+
+export function activeBacktestStop(trade: Pick<BacktestTrade, 'stop' | 'stopSteps'>) {
+  return trade.stopSteps?.at(-1)?.price ?? trade.stop
+}
+
+export function backtestPriceMove(trade: BacktestTrade, price: number) {
+  return (price - trade.entry.price) * (trade.side === 'long' ? 1 : -1)
 }
 
 export function runMarketStructureBacktest(bars: OhlcBar[], start: number, settings: BacktestSettings) {
+  const trades: BacktestTrade[] = []
+  if (!settings.enterBreakout && !settings.enterSweep) return { trades }
   const { signals } = calculateMarketStructure(bars, {
     ...defaultMarketStructurePreferences, ...settings, showAutoTrendlines: false,
   }, { allBarsClosed: true })
-  const { atr } = createAtrCalculator().sync(bars, settings.stopAtrPeriod, 'backtest')
-  const trades: BacktestTrade[] = []
+  const atr = settings.useAtrStop ? createAtrCalculator().sync(bars, settings.stopAtrPeriod, 'backtest').atr : undefined
   let position: BacktestTrade | undefined
   let entryOrder: Signal | undefined
   let exitOrder: SignalExit | undefined
@@ -34,9 +56,10 @@ export function runMarketStructureBacktest(bars: OhlcBar[], start: number, setti
 
   function closePosition(time: number, price: number, reason: NonNullable<BacktestTrade['exit']>['reason'], signalTime?: number) {
     if (!position) return
-    const risk = Math.abs(position.entry.price - position.stop)
-    const change = position.side === 'long' ? price - position.entry.price : position.entry.price - price
-    position.exit = { time, price, reason, signalTime, profitR: change / risk }
+    const risk = position.stop === undefined ? undefined : Math.abs(position.entry.price - position.stop)
+    const profitR = risk ? backtestPriceMove(position, price) / risk : undefined
+    position.exit = { time, price, reason, signalTime, profitR }
+    if (profitR !== undefined) position.favorableR = Math.max(position.favorableR ?? 0, profitR)
     position = undefined
     exitOrder = undefined
     attempt = undefined
@@ -47,23 +70,46 @@ export function runMarketStructureBacktest(bars: OhlcBar[], start: number, setti
   for (let index = bars.findIndex(bar => bar.time >= start); index < bars.length; index++) {
     const bar = bars[index]
     if (position) {
-      const gapThroughStop = position.side === 'long' ? bar.open <= position.stop : bar.open >= position.stop
+      const stop = activeBacktestStop(position)
+      const gapThroughStop = stop !== undefined && (position.side === 'long' ? bar.open <= stop : bar.open >= stop)
       if (gapThroughStop) closePosition(bar.time, bar.open, 'atr-stop')
       else if (exitOrder) closePosition(bar.time, bar.open, exitOrder.reason, exitOrder.signalTime)
     }
     if (entryOrder) {
-      const previousAtr = atr[index - 1]
+      const previousAtr = atr?.[index - 1]
       const risk = previousAtr && 'value' in previousAtr ? previousAtr.value * settings.stopAtrMultiplier : NaN
-      if (Number.isFinite(risk) && risk > 0) {
-        const side = entryOrder.side === 'high' ? 'long' : 'short'
-        position = { side, entry: { signalTime: entryOrder.time, time: bar.time, price: bar.open },
-          stop: side === 'long' ? bar.open - risk : bar.open + risk }
+      if (!settings.useAtrStop || (Number.isFinite(risk) && risk > 0)) {
+        const sweep = entryOrder.kind === 'sweep'
+        const side = entryOrder.side === (sweep ? 'low' : 'high') ? 'long' : 'short'
+        position = { side, entry: { signalTime: entryOrder.time, time: bar.time, price: bar.open, reason: sweep ? 'sweep' : 'breakout' },
+          stop: settings.useAtrStop ? bar.open + (side === 'long' ? -risk : risk) : undefined,
+          favorableR: settings.useAtrStop ? 0 : undefined }
         trades.push(position)
       }
       entryOrder = undefined
     }
-    if (position && (position.side === 'long' ? bar.low <= position.stop : bar.high >= position.stop)) {
-      closePosition(bar.time, position.stop, 'atr-stop')
+    const stop = position && activeBacktestStop(position)
+    if (position && stop !== undefined && position.stop !== undefined) {
+      if (position.side === 'long' ? bar.low <= stop : bar.high >= stop) {
+        closePosition(bar.time, stop, 'atr-stop')
+      } else {
+        const { side, entry } = position
+        const risk = Math.abs(entry.price - position.stop)
+        const favorable = side === 'long' ? bar.high : bar.low
+        const move = backtestPriceMove(position, favorable)
+        if (risk) {
+          const rounding = Number.EPSILON * Math.max(Math.abs(entry.price), Math.abs(favorable)) * 4
+          const reachedR = (move + rounding) / risk
+          position.favorableR = Math.max(position.favorableR ?? 0, reachedR)
+          if (settings.useAtrStepTrail && reachedR >= settings.atrStepR) {
+            const lockedR = reachedR - reachedR % settings.atrStepR - settings.atrStepR
+            const direction = side === 'long' ? 1 : -1
+            const nextStop = entry.price + direction * Math.max(0, lockedR) * risk
+            // The high/low ordering is unknown. Arm the new stop after this candle.
+            if ((nextStop - stop) * direction > 0) (position.stopSteps ??= []).push({ time: bar.time, price: nextStop })
+          }
+        }
+      }
     }
 
     // Handle close signals after fills and stops. Market orders can first fill at the next open.
@@ -72,22 +118,24 @@ export function runMarketStructureBacktest(bars: OhlcBar[], start: number, setti
     if (first === signalIndex) continue
     const candleSignals = signals.slice(first, signalIndex)
     if (!position) {
-      const confirmed = candleSignals.filter(signal => signal.kind === 'confirmed')
-      if (confirmed.length === 1) entryOrder = confirmed[0]
+      const confirmed = settings.enterBreakout ? candleSignals.filter(signal => signal.kind === 'confirmed') : []
+      const entries = confirmed.length || !settings.enterSweep ? confirmed : candleSignals.filter(signal => signal.kind === 'sweep')
+      if (entries.length === 1) entryOrder = entries[0]
       continue
     }
 
     const side = position.side === 'long' ? 'high' : 'low'
-    if (candleSignals.some(signal => signal.kind === 'confirmed' && signal.side !== side)) {
+    if (settings.exitOppositeBreakout && candleSignals.some(signal => signal.kind === 'confirmed' && signal.side !== side)) {
       exitOrder = { reason: 'opposite-break', signalTime: bar.time }
       continue
     }
+    if (!settings.exitFailedBreakouts) continue
     for (const signal of candleSignals) {
       if (signal.side !== side || signal.kind === 'sweep' || signal.kind === 'reclaim') continue
       if (attempt && signal.start < attempt.level) continue
       if (attempt?.level !== signal.start || signal.kind === 'confirmed') attempt = { level: signal.start, failures: 0 }
-      if ((signal.kind === 'failed' || signal.kind === 'invalidated') && ++attempt.failures === 3) {
-        exitOrder = { reason: 'three-failures', signalTime: bar.time }
+      if ((signal.kind === 'failed' || signal.kind === 'invalidated') && ++attempt.failures === settings.failedBreakoutLimit) {
+        exitOrder = { reason: 'failed-breakouts', signalTime: bar.time }
       }
     }
   }

@@ -8,3 +8,4 @@
 - Leave visual UI audits to the user. Do not use computer use, browser automation,
   or screenshots unless explicitly requested. Use terminal tests, lint and builds,
   and report any remaining manual checks.
+- commit when done implementing

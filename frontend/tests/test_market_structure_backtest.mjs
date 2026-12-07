@@ -10,7 +10,7 @@ const { createRoot } = await import('react-dom/client')
 const server = await createServer({ server: { middlewareMode: true, hmr: false } })
 try {
   const { runMarketStructureBacktest, defaultBacktestSettings } = await server.ssrLoadModule('/src/backtest/market-structure-backtest.ts')
-  const { backtestProfitUsd } = await server.ssrLoadModule('/src/backtest/backtest-run.ts')
+  const { backtestProfitUsd, summarizeBacktest } = await server.ssrLoadModule('/src/backtest/backtest-run.ts')
   const { BacktestChartLayer } = await server.ssrLoadModule('/src/backtest/BacktestChartLayer.tsx')
   const { matchingCandleFrames, visibleBacktestResult } = await server.ssrLoadModule('/src/backtest/backtest-replay-candles.ts')
   const { createAtrCalculator } = await server.ssrLoadModule('/src/market-data/indicators/atr/atr-calculation.ts')
@@ -22,14 +22,30 @@ try {
     [86, 104, 84, 89],
   ]
   const candles = source => source.map(([open, high, low, close], index) => ({ open, high, low, close, time: index + 1 }))
-  const run = (source, start = 19) => runMarketStructureBacktest(candles(source), start, settings)
+  const run = (source, start = 19, rules = {}) => runMarketStructureBacktest(candles(source), start, { ...settings, ...rules })
 
   assert.deepEqual(run(rows.slice(0, -1)), { trades: [], pendingEntry: 19, pendingExit: undefined },
     'An already closed final candle emits a signal but cannot fill it')
   assert.equal(run(rows, 20).trades.length, 0, 'A pre-start entry signal cannot create a position')
+  assert.deepEqual(run(rows, 19, { enterBreakout: false }).trades, [], 'Disabling the entry rule prevents new trades')
   const [entry] = run(rows).trades
   assert.equal(entry.side, 'short')
-  assert.deepEqual(entry.entry, { signalTime: 19, time: 20, price: 86 })
+  assert.deepEqual(entry.entry, { signalTime: 19, time: 20, price: 86, reason: 'breakout' })
+  const sweepRows = [...rows.slice(0, 16), [100, 104, 88, 95], [94, 102, 92, 96]]
+  const sweepOnly = { enterBreakout: false, enterSweep: true }
+  assert.equal(run(sweepRows, 17).trades.length, 0, 'Sweeps do not enter by default')
+  assert.equal(run(sweepRows.slice(0, -1), 17, sweepOnly).pendingEntry, 17, 'A sweep still waits for the next open')
+  const [lowSweep] = run(sweepRows, 17, sweepOnly).trades
+  assert.equal(lowSweep.side, 'long')
+  assert.deepEqual(lowSweep.entry, { signalTime: 17, time: 18, price: 94, reason: 'sweep' })
+  const [highSweep] = run(sweepRows.map(([open, high, low, close]) => [200 - open, 200 - low, 200 - high, 200 - close]), 17, sweepOnly).trades
+  assert.equal(highSweep.side, 'short')
+  assert.equal(highSweep.entry.reason, 'sweep')
+  const conflictingSweeps = [...sweepRows.slice(0, 16), [100, 106, 88, 100], sweepRows[17]]
+  assert.equal(run(conflictingSweeps, 17, sweepOnly).trades.length, 0, 'Opposing sweeps on one candle skip entry')
+  const breakoutAndSweep = rows.map(([open, high, low, close], index) => [open, index === 18 ? 106 : high, low, close])
+  assert.equal(run(breakoutAndSweep, 19, { enterSweep: true }).trades[0].entry.reason, 'breakout',
+    'A confirmed breakout takes precedence when both entry rules fire together')
   const entryAtr = createAtrCalculator().sync(candles(rows), 14, 'test').atr[18].value
   assert.equal(entry.stop, 86 + 2 * entryAtr, 'ATR is frozen from the closing signal candle')
   const [customStop] = runMarketStructureBacktest(candles(rows), 19, { ...settings, stopAtrPeriod: 5, stopAtrMultiplier: 3 }).trades
@@ -39,31 +55,84 @@ try {
   const failures = [...rows, [89, 104, 80, 87], [87, 104, 82, 88],
     [88, 104, 78, 79], [79, 104, 76, 81], [81, 104, 75, 79],
     [79, 104, 74, 81], [81, 104, 73, 79], [79, 104, 72, 81]]
-  assert.deepEqual(run(failures).pendingExit, { reason: 'three-failures', signalTime: 28 })
+  assert.deepEqual(run(failures).pendingExit, { reason: 'failed-breakouts', signalTime: 28 })
   const [failed] = run([...failures, [82, 104, 80, 89]]).trades
   assert.deepEqual([failed.exit.reason, failed.exit.signalTime, failed.exit.time, failed.exit.price],
-    ['three-failures', 28, 29, 82])
+    ['failed-breakouts', 28, 29, 82])
+  const [twoFailures] = run(failures, 19, { failedBreakoutLimit: 2 }).trades
+  assert.ok(twoFailures.exit.signalTime < 28, 'A lower failure count exits sooner on the same signals')
+  assert.equal(run(failures, 19, { failedBreakoutLimit: 4 }).pendingExit, undefined)
+  assert.equal(run(failures, 19, { exitFailedBreakouts: false }).pendingExit, undefined, 'Failed breaks are ignored when the rule is off')
   const [mirrored] = run([...failures, [82, 104, 80, 89]]
     .map(([open, high, low, close]) => [200 - open, 200 - low, 200 - high, 200 - close])).trades
   assert.equal(mirrored.side, 'long')
   assert.deepEqual([mirrored.exit.reason, mirrored.exit.signalTime, mirrored.exit.time, mirrored.exit.price],
-    ['three-failures', 28, 29, 118])
+    ['failed-breakouts', 28, 29, 118])
   const cash = { lots: 0.2, usd: { step: 0.5, profit: 10, loss: 20 } }
   assert.equal(backtestProfitUsd(cash, entry, 84), 8, 'An open short uses the replay or final mark price')
   assert.equal(backtestProfitUsd(cash, entry, 88), -16, 'Losses use the saved loss tick value')
   assert.equal(backtestProfitUsd(cash, failed, 300), 16, 'A realized trade always uses the exit fill')
   assert.equal(backtestProfitUsd({}, failed, 84), undefined, 'Runs without saved USD values stay unpriced')
 
-  const [opposite] = run([...rows, [100, 107, 99, 106], [106, 108, 101, 107], [107, 109, 102, 108],
-    [109, 110, 105, 107]]).trades
+  const upsideBreak = [...rows, [100, 107, 99, 106], [106, 108, 101, 107], [107, 109, 102, 108], [109, 110, 105, 107]]
+  const [opposite] = run(upsideBreak).trades
   assert.deepEqual([opposite.exit.reason, opposite.exit.signalTime, opposite.exit.time, opposite.exit.price],
     ['opposite-break', 23, 24, 109])
+  assert.equal(run(upsideBreak, 19, { exitOppositeBreakout: false }).trades[0].exit.reason, 'atr-stop',
+    'Disabling the opposite breakout exit leaves the independent ATR stop active')
+  const [noStop] = run(upsideBreak, 19, { useAtrStop: false, stopAtrPeriod: 1000 }).trades
+  assert.equal(noStop.stop, undefined, 'An entry without an ATR stop does not require ATR warmup')
+  assert.equal(noStop.exit.reason, 'opposite-break')
+  assert.equal(noStop.exit.profitR, undefined, 'Without a hard stop there is no initial R denominator')
   const [intrabar] = run([...rows.slice(0, -1), [86, entry.stop + 1, 84, 88]]).trades
   assert.deepEqual([intrabar.exit.reason, intrabar.exit.time, intrabar.exit.price, intrabar.exit.profitR],
     ['atr-stop', 20, entry.stop, -1])
+  const flat = { ...intrabar, exit: { ...intrabar.exit, price: intrabar.entry.price, profitR: 0 } }
+  assert.deepEqual(summarizeBacktest([failed, intrabar, flat, noStop, entry]), {
+    wins: 1, losses: 2, flat: 1, closed: 4, open: 1, totalR: failed.exit.profitR - 1, winRate: 0.25,
+  }, 'Summary uses signed fills even without ATR and includes breakeven in the closed-trade denominator')
+  assert.equal(summarizeBacktest([entry]).winRate, undefined)
   const gapOpen = entry.stop + 2
   const [gap] = run([...rows, [gapOpen, gapOpen + 1, 100, 104]]).trades
   assert.equal(gap.exit.price, gapOpen, 'A stop gapped through at the open fills at that open')
+  assert.equal(run([...rows, [gapOpen, gapOpen + 1, 100, 104]], 19, { useAtrStop: false }).trades[0].exit, undefined)
+
+  const breakeven = entry.entry.price
+  const risk = entry.stop - breakeven
+  const oneRStop = breakeven - risk
+  const trailingRules = { useAtrStepTrail: true, exitOppositeBreakout: false, exitFailedBreakouts: false }
+  const stepCandles = [...rows, [86, 95, oneRStop - 1, 65], [65, 80, breakeven - 2 * risk - 1, 45]]
+  const stepExitCandle = [45, 65, 44, 60]
+  const [trailing] = run([...stepCandles, stepExitCandle], 19, trailingRules).trades
+  assert.deepEqual(trailing.stopSteps, [{ time: 21, price: breakeven }, { time: 22, price: oneRStop }],
+    'The first step reaches breakeven even if its own candle had crossed that price, and the second locks in 1R')
+  assert.deepEqual([trailing.exit.time, trailing.exit.price, trailing.exit.profitR], [23, oneRStop, 1])
+  const [widerTrail] = run([
+    ...stepCandles.slice(0, -1),
+    [65, 80, breakeven - 1.5 * risk, breakeven - 1.4 * risk],
+    [breakeven - 2 * risk, breakeven - 0.5 * risk, breakeven - 3 * risk, breakeven - 2 * risk],
+    [breakeven - 2 * risk, breakeven - risk, breakeven - 2.5 * risk, breakeven - risk],
+  ], 19, { ...trailingRules, atrStepR: 1.5 }).trades
+  assert.deepEqual(widerTrail.stopSteps, [{ time: 22, price: breakeven }, { time: 23, price: breakeven - 1.5 * risk }],
+    'A 1.5R step waits for +1.5R to reach BE, then locks in +1.5R at +3R')
+  assert.ok(Math.abs(widerTrail.exit.profitR - 1.5) < 1e-10)
+  const [trailingGap] = run([...stepCandles, [66, 67, 62, 65]], 19, trailingRules).trades
+  assert.equal(trailingGap.exit.price, 66, 'The stepped stop fills at the open when price gaps through it')
+  const [longTrail] = run([...stepCandles, stepExitCandle].map(([open, high, low, close]) =>
+    [200 - open, 200 - low, 200 - high, 200 - close]), 19, trailingRules).trades
+  assert.equal(longTrail.side, 'long')
+  assert.equal(longTrail.stopSteps[0].price, longTrail.entry.price)
+  assert.equal(longTrail.exit.profitR, 1)
+  const trailResult = { trades: [trailing] }
+  const stillForming = visibleBacktestResult(trailResult, 20, candles(stepCandles)[20]).trades[0]
+  assert.equal(stillForming.stopSteps.length, 0, 'Replay hides a new step until the candle closes')
+  assert.equal(stillForming.favorableR, undefined, 'Replay cannot inherit the open trade’s final favorable excursion')
+  const confirmedStep = visibleBacktestResult(trailResult, 21).trades[0]
+  assert.deepEqual(confirmedStep.stopSteps, [{ time: 21, price: breakeven }])
+  const trailPartial = { time: 23, open: 45, high: 60, low: 44, close: 60 }
+  assert.equal(visibleBacktestResult(trailResult, 22, trailPartial).trades[0].exit, undefined)
+  assert.equal(visibleBacktestResult(trailResult, 22, { ...trailPartial, high: 65 }).trades[0].exit, trailing.exit,
+    'Replay reveals the exit when the partial candle reaches the latest stepped stop')
   assert.equal(visibleBacktestResult({ trades: [intrabar] }, 19).trades.length, 0)
   const partial = { time: 20, open: 86, high: entry.stop - 1, low: 85, close: 88 }
   assert.equal(visibleBacktestResult({ trades: [intrabar] }, 19, partial).trades[0].exit, undefined,
@@ -80,21 +149,50 @@ try {
   const root = createRoot(container)
   const chartApi = { paneSize: () => ({ width: 400, height: 300 }),
     timeScale: () => ({ timeToCoordinate: time => time * 5, logicalToCoordinate: index => index * 5 }) }
-  const seriesApi = { attachPrimitive() {}, detachPrimitive() {}, priceToCoordinate: price => 300 - price * 2 }
+  const seriesApi = { attachPrimitive() {}, detachPrimitive() {}, priceToCoordinate: price => 300 - price * 2,
+    coordinateToPrice: y => (300 - y) / 2 }
   try {
-    await React.act(async () => root.render(React.createElement(BacktestChartLayer, { chartApi, seriesApi, trades: [failed], through: 30, precision: 2 })))
-    const dot = container.querySelector('[role="button"]')
-    assert.equal(dot.getAttribute('cx'), '100', 'The dot is centered on the actual entry candle')
-    assert.equal(dot.getAttribute('cy'), '128', 'The dot is centered on the actual fill price')
+    const long = { ...mirrored, entry: { ...mirrored.entry, time: 22 } }
+    function ChartLayerFixture({ short = failed, bars = [], through = 30, replaying = false }) {
+      const [entry, setEntry] = React.useState(null)
+      return React.createElement(BacktestChartLayer, { chartApi, seriesApi, trades: [short, long], bars, through, replaying, precision: 2,
+        expanded: entry === null ? undefined : new Set([entry]),
+        onToggle: time => setEntry(current => current === time ? null : time) })
+    }
+    await React.act(async () => root.render(React.createElement(ChartLayerFixture)))
+    const arrow = container.querySelector('[data-side="short"]')
+    assert.equal(arrow.getAttribute('transform'), 'translate(100 128) rotate(180)', 'The short arrow points down at the fill')
+    assert.equal(container.querySelector('[data-side="long"]').getAttribute('transform'), 'translate(110 72)', 'The long arrow points up at the fill')
     assert.equal(container.querySelector('.backtest-stop'), null)
-    await React.act(async () => { dot.dispatchEvent(new dom.MouseEvent('click', { bubbles: true })) })
+    await React.act(async () => { arrow.dispatchEvent(new dom.MouseEvent('click', { bubbles: true })) })
     const line = container.querySelector('.backtest-stop')
-    assert.equal(dot.getAttribute('aria-pressed'), 'true')
+    assert.equal(arrow.getAttribute('aria-pressed'), 'true')
     assert.equal(line.getAttribute('x1'), '100')
     assert.equal(line.getAttribute('x2'), '145', 'The stop segment ends at the exit candle')
-    await React.act(async () => { dot.dispatchEvent(new dom.KeyboardEvent('keydown', { key: 'Enter', bubbles: true })) })
-    assert.equal(dot.getAttribute('aria-pressed'), 'false')
+    await React.act(async () => { arrow.dispatchEvent(new dom.KeyboardEvent('keydown', { key: 'Enter', bubbles: true })) })
+    assert.equal(arrow.getAttribute('aria-pressed'), 'false')
     assert.equal(container.querySelector('.backtest-stop'), null)
+    await React.act(async () => root.render(React.createElement(ChartLayerFixture, { short: trailing })))
+    await React.act(async () => { arrow.dispatchEvent(new dom.MouseEvent('click', { bubbles: true })) })
+    assert.equal(container.querySelectorAll('.backtest-stop').length, 5, 'Two adjustments draw three stop segments and two connectors')
+    assert.equal(container.querySelector('.backtest-stop-label').textContent.trim(), `SL ${trailing.stop.toFixed(2)}`)
+    const bands = () => [...container.querySelectorAll('.backtest-risk-band')]
+    const labels = () => [...container.querySelectorAll('.backtest-risk-label')].map(node => node.textContent)
+    assert.deepEqual(labels(), ['+1R', '+2R', 'BE'])
+    assert.ok(Number(bands()[0].getAttribute('y')) < Number(bands()[1].getAttribute('y')), 'Short bands stack below entry')
+    assert.ok(Number(bands()[0].getAttribute('fill-opacity')) < Number(bands()[1].getAttribute('fill-opacity')))
+    const replay = async (completedThrough, through = completedThrough) => {
+      const short = visibleBacktestResult(trailResult, completedThrough).trades[0]
+      const bars = candles(stepCandles).slice(0, completedThrough)
+      await React.act(async () => root.render(React.createElement(ChartLayerFixture, { short, bars, through, replaying: true })))
+    }
+    await replay(20, 21)
+    assert.equal(bands().length, 0)
+    assert.deepEqual(labels(), ['+1R', 'BE'])
+    assert.ok(container.querySelector('.backtest-risk-next'), 'Replay outlines the next rung before it is reached')
+    await replay(21)
+    assert.equal(bands().length, 1)
+    assert.deepEqual(labels(), ['+1R', '+2R', 'BE'])
   } finally { await React.act(async () => root.unmount()) }
   console.log('✓ MS Backtest: strategy fills, customizable stops, USD P/L, replay visibility, and chart entry toggles')
 } finally {

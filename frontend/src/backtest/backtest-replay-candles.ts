@@ -1,5 +1,6 @@
 import type { OhlcBar } from '../market-data/contracts/OhlcBar'
 import type { BacktestRun } from './backtest-run'
+import { activeBacktestStop } from './market-structure-backtest'
 
 export type CandleFrame = [offsetMs: number, high: number, low: number, close: number, updates: number]
 export type CandleReplay = { open?: number; frames: CandleFrame[] }
@@ -16,10 +17,16 @@ export function visibleBacktestResult(result: BacktestRun['result'], completedTh
   const latestTime = partial?.time ?? completedThrough
   const trades = result.trades.filter(trade => trade.entry.time <= latestTime).map(trade => {
     const { exit } = trade
-    if (!exit || exit.time <= completedThrough) return trade
-    if (partial && exit.time === partial.time && (exit.reason !== 'atr-stop' ||
-      (trade.side === 'long' ? partial.low <= trade.stop : partial.high >= trade.stop))) return trade
-    return { ...trade, exit: undefined }
+    const lastStep = trade.stopSteps?.at(-1)
+    const stopSteps = lastStep && lastStep.time > completedThrough
+      ? trade.stopSteps?.filter(step => step.time <= completedThrough) : trade.stopSteps
+    const stop = activeBacktestStop({ stop: trade.stop, stopSteps })
+    const hitStop = partial && stop !== undefined && (trade.side === 'long' ? partial.low <= stop : partial.high >= stop)
+    const visibleExit = exit && (exit.time <= completedThrough ||
+      (exit.time === partial?.time && (exit.reason !== 'atr-stop' || hitStop))) ? exit : undefined
+    const favorableR = visibleExit ? trade.favorableR : undefined
+    return stopSteps === trade.stopSteps && visibleExit === exit && favorableR === trade.favorableR
+      ? trade : { ...trade, stopSteps, exit: visibleExit, favorableR }
   })
   return { trades }
 }

@@ -11,6 +11,8 @@ import { useChartReplay } from '../market-data/candlestick-chart/use-chart-repla
 import { BacktestDock } from '../backtest/BacktestDock'
 import { BacktestChartLayer } from '../backtest/BacktestChartLayer'
 import { useBacktest } from '../backtest/use-backtest'
+import type { BacktestRun } from '../backtest/backtest-run'
+import type { BacktestTrade } from '../backtest/market-structure-backtest'
 import { MarketChartErrorBoundary } from '../market-data/candlestick-chart/MarketChartErrorBoundary'
 import { FloatingDrawingToolbar } from '../market-data/chart-drawings/FloatingDrawingToolbar'
 import { ChartSettingsPopover } from '../market-data/chart-settings/ChartSettingsPopover'
@@ -190,7 +192,48 @@ function TerminalWorkspaceContent() {
     displayedBacktest.clock.brokerId === brokerId ? displayedBacktest : undefined
   const backtestChartTrades = backtestChartRun && (trueReplay?.result.trades ?? backtestChartRun.result.trades)
   const backtestChartThrough = trueReplay?.bars.at(-1)?.time ?? backtestChartRun?.end
+  const [backtestExpansion, setBacktestExpansion] = useState<{ runId: string; entries: ReadonlySet<number> }>()
+  const expandedBacktestEntries = backtestExpansion?.runId === backtestChartRun?.id ? backtestExpansion?.entries : undefined
+  const toggleBacktestEntry = useCallback((runId: string, time: number) => {
+    setBacktestExpansion(current => {
+      const entries = new Set(current?.runId === runId ? current.entries : undefined)
+      if (entries.has(time)) entries.delete(time)
+      else entries.add(time)
+      return { runId, entries }
+    })
+  }, [])
   const chartBars = trueReplay?.bars ?? replay.bars
+  const backtestRiskBars = trueReplay?.closedBars ?? chartBars
+  const backtestReplaying = Boolean(trueReplay && !trueReplay.finished)
+  const backtestJump = useRef<{ run: BacktestRun; entry: BacktestTrade['entry']; pane: ChartSlot; group: number; requestedHistory: boolean } | null>(null)
+  const applyBacktestJump = useCallback(() => {
+    const jump = backtestJump.current
+    if (!jump) return
+    if (jump.group !== groupId || jump.pane !== chartTabs.focused || jump.run.id !== displayedBacktest?.id) {
+      backtestJump.current = null
+      return
+    }
+    if (jump.run.symbol !== activeSymbol || jump.run.timeframe !== timeframe) return
+    const viewport = chartViewportRefs[jump.pane].current
+    if (!viewport) return
+    if (viewport.focusEntry(jump.entry.time, jump.entry.price)) {
+      backtestJump.current = null
+    } else if (!jump.requestedHistory && chartBars.length && jump.entry.time < chartBars[0].time) {
+      jump.requestedHistory = true
+      const dates = viewport.readView()?.dates
+      const half = dates ? (dates.to - dates.from) / 2 : timeframeToSeconds(timeframe) * 30
+      viewport.matchView({ dates: { from: jump.entry.time - half, to: jump.entry.time + half } }, timeframe)
+    }
+  }, [groupId, chartTabs.focused, displayedBacktest?.id, activeSymbol, timeframe, chartViewportRefs, chartBars])
+  useEffect(() => { applyBacktestJump() }, [applyBacktestJump])
+  const jumpToBacktestEntry = (run: BacktestRun, entry: BacktestTrade['entry']) => {
+    if (run.clock.brokerId !== brokerId) return
+    setBacktestExpansion({ runId: run.id, entries: new Set([entry.time]) })
+    backtest.replay.pause()
+    backtestJump.current = { run, entry, pane: chartTabs.focused, group: groupId, requestedHistory: false }
+    if (run.symbol !== activeSymbol || run.timeframe !== timeframe) selectSymbol(run.symbol, run.timeframe)
+    else applyBacktestJump()
+  }
   const chartReplayEnd = trueReplay?.cutoff ?? replay.end
   const chartPause = trueReplay ? backtest.replay.pause : replay.pause
   const backtestStructureSettings = trueReplay?.run.settings
@@ -315,11 +358,13 @@ function TerminalWorkspaceContent() {
       chartApi={chartApi} seriesApi={seriesApi} draft={activeLimitDraft} dragEnabled={!activeDrawingTool} />}
     {backtestChartRun && !!backtestChartTrades?.length && backtestChartThrough !== undefined && !activeDrawingTool &&
       <BacktestChartLayer key={backtestChartRun.id} chartApi={chartApi} seriesApi={seriesApi} trades={backtestChartTrades}
-        through={backtestChartThrough} precision={backtestChartRun.precision} />}
+        bars={backtestRiskBars} through={backtestChartThrough} replaying={backtestReplaying}
+        precision={backtestChartRun.precision} expanded={expandedBacktestEntries}
+        onToggle={time => toggleBacktestEntry(backtestChartRun.id, time)} />}
     <LedgerCandlePicker chartApi={chartApi} bars={chartBars} />
     <WildcardChartLayer chartApi={chartApi} seriesApi={seriesApi} bars={chartBars} step={timeframeToSeconds(timeframe)} visible={wildcardIconsVisible} context={`${brokerId}:${activeSymbol}:${timeframe}`} />
   </>, [renderChartOverlay, chartBars, chartReplayEnd, chartPause, timeframe, wildcardIconsVisible, brokerId, activeSymbol, activeLimitDraft, activeDrawingTool,
-    backtestChartRun, backtestChartTrades, backtestChartThrough])
+    backtestChartRun, backtestChartTrades, backtestChartThrough, backtestRiskBars, backtestReplaying, expandedBacktestEntries, toggleBacktestEntry])
   const closeRsiSettings = useCallback(() => setRsiSettingsOpen(false), [setRsiSettingsOpen])
   const closeAtrSettings = useCallback(() => setAtrSettingsOpen(false), [setAtrSettingsOpen])
   const closeMarketStructureSettings = useCallback(() => setMarketStructureSettingsOpen(false), [setMarketStructureSettingsOpen])
@@ -570,7 +615,7 @@ function TerminalWorkspaceContent() {
             loadEarlier={marketData.requestOlderBars} onPickStart={() => {
               selectCrosshair(); wildcards.setPlacing(false); replay.startPicking()
             }} />}
-          {backtestOpen && <BacktestDock backtest={backtest} symbol={activeSymbol} timeframe={timeframe}
+          {backtestOpen && <BacktestDock backtest={backtest} symbol={activeSymbol} timeframe={timeframe} onJumpToEntry={jumpToBacktestEntry}
             precision={quote?.precision ?? 5} onPickStart={() => {
               selectCrosshair(); wildcards.setPlacing(false); backtest.startPicking()
             }} />}
