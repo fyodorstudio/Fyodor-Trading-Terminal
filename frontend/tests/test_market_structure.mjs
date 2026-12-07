@@ -155,6 +155,11 @@ try {
   assert.deepEqual(calculateMarketStructure(majorBars, majorSettings).historicalTrendlines, [
     { side: 'low', startIndex: 1, startPrice: 10, endIndex: 15, endPrice: 17, broken: true },
   ], 'A retired major line ends at its confirmed break')
+  const wideSwings = fixture(Array.from({ length: 597 }, (_, index) => [40, { 100: 10, 298: 12, 496: 14 }[index] ?? 25, 30]))
+  const wideMajor = calculateMarketStructure(wideSwings, { ...majorSettings, swingStrength: 99, showHistoricalTrendlines: false }).trendlines
+  assert.deepEqual(wideMajor, [
+    { side: 'low', startIndex: 100, startPrice: 10, endIndex: 596, endPrice: 10 + (2 / 198) * 496, broken: false },
+  ], 'At the slider maximum a major line can still confirm inside the detection window')
   const minorHistory = calculateMarketStructure(majorBars, { ...historySettings, showMajorTrendlines: false }).historicalTrendlines
   assert.ok(minorHistory.length > 0)
   assert.ok(!minorHistory.some(line => line.broken && line.endIndex === 15 && line.endPrice === 17),
@@ -185,7 +190,7 @@ try {
   const savedSettings = { ...majorSettings, failureWindow: 0, showUnbroken: false, extendLines: true, showDashedLines: false, showSolidLines: false }
   saveMarketStructurePreferences(savedSettings)
   assert.deepEqual(readMarketStructurePreferences(), savedSettings)
-  dom.localStorage.setItem(currentKey, '{"swingStrength":51,"highColor":"red","lineWidth":0,"atrBufferPercent":101,"confirmationCloses":1,"failureWindow":6}')
+  dom.localStorage.setItem(currentKey, '{"swingStrength":100,"highColor":"red","lineWidth":0,"atrBufferPercent":101,"confirmationCloses":1,"failureWindow":6}')
   assert.deepEqual(readMarketStructurePreferences(), defaults)
 
   let attached

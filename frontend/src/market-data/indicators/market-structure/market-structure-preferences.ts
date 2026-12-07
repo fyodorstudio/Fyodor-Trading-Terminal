@@ -30,7 +30,8 @@ export type MarketStructurePreferences = {
   markerColors: Record<MarkerKind, string>
 }
 
-export const swingStrengthLimits = { min: 1, max: 50 }
+// A major line needs two gaps of 2 × strength and another strength bars to confirm the last touch within 500 bars.
+export const swingStrengthLimits = { min: 1, max: 99 }
 export const maxAtrBufferPercent = 100
 export const confirmationCloseOptions = [2, 3, 4, 5]
 export const failureWindowOptions = [0, 1, 2, 3, 4, 5]
