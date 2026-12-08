@@ -50,6 +50,7 @@ import { defaultAtrPreferences } from '../market-data/indicators/atr/atr-prefere
 import { defaultEfficiencyRatioPreferences } from '../market-data/indicators/efficiency-ratio/efficiency-ratio-preferences'
 import { MarketStructureSettingsDialog } from '../market-data/indicators/market-structure/MarketStructureSettingsDialog'
 import { readPctlPreferences, savePctlPreferences } from '../market-data/indicators/pctl/pctl-preferences'
+import { readReactionBandPreferences, saveReactionBandPreferences } from '../market-data/indicators/reaction-band/reaction-band-preferences'
 import { RsiSettingsDialog } from '../market-data/indicators/rsi/RsiSettingsDialog'
 import { MacroSettingsDialog } from '../market-data/indicators/macro/MacroSettingsDialog'
 import { supportsMacro } from '../market-data/indicators/macro/macro-data'
@@ -114,6 +115,8 @@ function TerminalWorkspaceContent() {
   }
   const addChartTrigger = useRef<HTMLButtonElement>(null)
   const [msv2Enabled, setMsv2Enabled] = useState(false)
+  const [reactionBand, setReactionBand] = useState(readReactionBandPreferences)
+  useEffect(() => { saveReactionBandPreferences(reactionBand) }, [reactionBand])
   const [pctl, setPctl] = useState(readPctlPreferences)
   const pctlSwingStrength = useDeferredValue(pctl.swingStrength)
   useEffect(() => { savePctlPreferences(pctl) }, [pctl])
@@ -458,6 +461,7 @@ function TerminalWorkspaceContent() {
             onToggleScrollOnNewCandle={() => setScrollOnNewCandle(!selectedTab?.scrollOnNewCandle)}
             msv2Enabled={msv2Enabled}
             onToggleMsv2={() => setMsv2Enabled(enabled => !enabled)}
+            reactionBand={reactionBand} onChangeReactionBand={setReactionBand}
             pctl={pctl}
             onTogglePctl={() => setPctl(current => ({ ...current, enabled: !current.enabled }))}
             onChangePctlSwingStrength={swingStrength => setPctl(current => ({ ...current, swingStrength }))}
@@ -553,9 +557,10 @@ function TerminalWorkspaceContent() {
                     zoneSound: { band: tab.soundOnVpChange === true, poc: tab.soundOnVpPocChange === true,
                       onToggle: toggleVpZoneSound, onChange: vpAlerts.playConfiguredSound },
                   } : undefined,
-                  marketStructure: chartMarketStructure, marketStructureClosedBars: trueReplay?.closedBars ?? (replay.partial ? replay.closedBars : undefined),
+                  marketStructure: chartMarketStructure, replayClosedBars: trueReplay?.closedBars ?? (replay.partial ? replay.closedBars : undefined),
                   atr, efficiencyRatio, onChangeVolumeAxis: changeVolumeAxis, onToggleVolumeLayer: toggleVolumeLayer, rsi, macro,
                   msv2Enabled,
+                  reactionBand,
                   msv2AlertsAvailable: Boolean(!trueReplay && brokerId && quote && priceAlerts.live && feed.chartStatus === 'live'),
                   pctlSwingStrength: pctl.enabled ? pctlSwingStrength : undefined,
                   onToggleMacroMetric: toggleMacroSeries, onToggleMacroForecast: toggleMacroForecastSeries, onToggleMacroNumbers: toggleMacroNumberSeries,

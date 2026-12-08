@@ -19,6 +19,7 @@ export const suites = [
   "tests/test_market_structure.mjs",
   "tests/test_market_structure_backtest.mjs",
   "tests/test_msv2.mjs",
+  "tests/test_reaction_band.mjs",
   "tests/test_pctl.mjs",
   "tests/test_atr.mjs",
   "tests/test_macro.mjs",

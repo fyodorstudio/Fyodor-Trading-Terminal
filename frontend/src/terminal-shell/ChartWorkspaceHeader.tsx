@@ -7,6 +7,8 @@ import { isNdfSymbol } from '../market-data/market-watch/symbol-classification'
 import { supportsMacro } from '../market-data/indicators/macro/macro-data'
 import { swingStrengthLimits, trendlineLookbackLimits, type MarketStructurePreferences } from '../market-data/indicators/market-structure/market-structure-preferences'
 import { pctlSwingStrengthLimits, type PctlPreferences } from '../market-data/indicators/pctl/pctl-preferences'
+import { ReactionBandControls } from '../market-data/indicators/reaction-band/ReactionBandControls'
+import type { ReactionBandPreferences } from '../market-data/indicators/reaction-band/reaction-band-preferences'
 import { cycleEventIconMode, type EventIconMode } from '../appearance/event-icons-visibility'
 import '../market-data/indicators/rsi/rsi.css'
 
@@ -32,6 +34,8 @@ type ChartWorkspaceHeaderProps = {
   onToggleScrollOnNewCandle?: () => void
   drawingToolbarVisible?: boolean
   onToggleDrawingToolbar?: () => void
+  reactionBand?: ReactionBandPreferences
+  onChangeReactionBand?: (preferences: ReactionBandPreferences) => void
   msv2Enabled?: boolean
   onToggleMsv2?: () => void
   pctl?: PctlPreferences
@@ -115,6 +119,8 @@ export function ChartWorkspaceHeader({
   onToggleScrollOnNewCandle,
   drawingToolbarVisible = true,
   onToggleDrawingToolbar,
+  reactionBand,
+  onChangeReactionBand,
   msv2Enabled = false,
   onToggleMsv2,
   pctl,
@@ -231,6 +237,8 @@ export function ChartWorkspaceHeader({
           </svg>
         </button>}
         <div className="chart-header-actions">
+        {reactionBand && onChangeReactionBand && <ReactionBandControls preferences={reactionBand} onChange={onChangeReactionBand}
+          settingsIcon={<IndicatorSettingsIcon />} />}
         {onToggleMsv2 && <div className="rsi-header-controls">
           <button type="button" aria-pressed={msv2Enabled} onClick={onToggleMsv2}
             aria-label={msv2Enabled ? 'Hide MSV2' : 'Show MSV2'} title="MSV2 · Break and retest trendline">MSV2</button>

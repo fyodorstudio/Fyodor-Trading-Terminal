@@ -45,6 +45,8 @@ import type { MarketStructurePreferences } from '../indicators/market-structure/
 import { createMsv2Overlay, type Msv2Lines } from '../indicators/msv2/msv2-overlay'
 import { Msv2Toolbar } from '../indicators/msv2/Msv2Toolbar'
 import { createPctlOverlay } from '../indicators/pctl/pctl-overlay'
+import { createReactionBandOverlay } from '../indicators/reaction-band/reaction-band-overlay'
+import type { ReactionBandPreferences } from '../indicators/reaction-band/reaction-band-preferences'
 import type { RsiPreferences } from '../indicators/rsi/rsi-preferences'
 import { createMacroPane } from '../indicators/macro/macro-pane'
 import { supportsMacro, type MacroIndicator, type MacroReading } from '../indicators/macro/macro-data'
@@ -110,7 +112,8 @@ type MarketCandlestickChartProps = {
   onToggleVolumeLayer?: (layer: VolumeLayer) => void
   rsi?: RsiPreferences
   marketStructure?: MarketStructurePreferences
-  marketStructureClosedBars?: OhlcBar[]
+  replayClosedBars?: OhlcBar[]
+  reactionBand?: ReactionBandPreferences
   msv2Enabled?: boolean
   msv2AlertsAvailable?: boolean
   pctlSwingStrength?: number
@@ -182,7 +185,8 @@ function MarketCandlestickChartComponent({
   onToggleVolumeLayer,
   rsi,
   marketStructure,
-  marketStructureClosedBars,
+  replayClosedBars,
+  reactionBand,
   msv2Enabled,
   msv2AlertsAvailable = false,
   pctlSwingStrength,
@@ -253,6 +257,7 @@ function MarketCandlestickChartComponent({
   const atrPaneRef = useRef<ReturnType<typeof createAtrPane> | null>(null)
   const efficiencyRatioPaneRef = useRef<ReturnType<typeof createEfficiencyRatioPane> | null>(null)
   const marketStructureRef = useRef<ReturnType<typeof createMarketStructureOverlay> | null>(null)
+  const reactionBandRef = useRef<ReturnType<typeof createReactionBandOverlay> | null>(null)
   const msv2Ref = useRef<ReturnType<typeof createMsv2Overlay> | null>(null)
   const [msv2Lines, setMsv2Lines] = useState<Msv2Lines>()
   const msv2RescanFrame = useRef(0)
@@ -495,6 +500,8 @@ function MarketCandlestickChartComponent({
       efficiencyRatioPaneRef.current = null
       marketStructureRef.current?.destroy()
       marketStructureRef.current = null
+      reactionBandRef.current?.destroy()
+      reactionBandRef.current = null
       msv2Ref.current?.destroy()
       msv2Ref.current = null
       pctlRef.current?.destroy()
@@ -816,11 +823,28 @@ function MarketCandlestickChartComponent({
       return
     }
     marketStructureRef.current ??= createMarketStructureOverlay(chart, series)
-    marketStructureRef.current.sync(marketStructureClosedBars ?? candles, marketStructure,
-      marketStructureClosedBars !== undefined || replayEnd != null)
-  }, [candles, marketStructure, marketStructureClosedBars, replayEnd])
+    marketStructureRef.current.sync(replayClosedBars ?? candles, marketStructure,
+      replayClosedBars !== undefined || replayEnd != null)
+  }, [candles, marketStructure, replayClosedBars, replayEnd])
 
   const indicatorReplaying = replayEnd != null
+  useLayoutEffect(() => {
+    const chart = chartRef.current
+    const series = seriesRef.current
+    if (!chart || !series) return
+    if (!reactionBand?.enabled) {
+      reactionBandRef.current?.destroy()
+      reactionBandRef.current = null
+      return
+    }
+    const lastTime = candles.at(-1)?.time
+    const latestClosed = lastTime !== undefined &&
+      lastTime + timeframeToSeconds(timeframe) <= Date.now() / 1000 + clock.brokerOffsetSeconds
+    reactionBandRef.current ??= createReactionBandOverlay(chart, series)
+    reactionBandRef.current.sync(replayClosedBars ?? candles, reactionBand, 10 ** -precision,
+      replayClosedBars !== undefined || indicatorReplaying || latestClosed, lastTime, `${clock.brokerId}:${fitContentKey}`)
+  }, [candles, reactionBand, replayClosedBars, indicatorReplaying, precision, timeframe, clock.brokerOffsetSeconds, clock.brokerId, fitContentKey])
+
   useLayoutEffect(() => {
     const chart = chartRef.current
     const series = seriesRef.current
