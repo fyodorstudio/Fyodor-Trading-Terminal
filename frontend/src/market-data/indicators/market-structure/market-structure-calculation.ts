@@ -230,18 +230,26 @@ export function calculateMarketStructure(
     beginLevel(slot, time, candidate)
   }
 
-  const confirmPivot = (slot: SwingSlot, pivot: Pivot, index: number, outer?: SwingSlot) => {
+  const confirmPivot = (slot: SwingSlot, pivot: Pivot, index: number, thresholds: RejectionThresholds | undefined, outer?: SwingSlot) => {
     const confirmedAt = bars[index].time
     const candidate = { pivot, confirmedAt, tolerance: (previousAtr(index) ?? 0) * zoneTolerancePercent / 100 }
-    if (isAttempting(slot)) slot.queued = candidate
-    else adoptCandidate(slot, candidate, confirmedAt, outer)
+    if (isAttempting(slot)) {
+      slot.queued = candidate
+      return
+    }
+    adoptCandidate(slot, candidate, confirmedAt, outer)
+    const level = slot.level
+    if (level?.start === pivot.start && thresholds) {
+      // A newly active level can record this touch at the close. A later close must confirm it.
+      detectRejection(slot, level, bars[index], index, bars[index - 1].close, thresholds)
+    }
   }
 
-  const confirmContext = (slot: SwingSlot, local: SwingSlot, pivot: Pivot, index: number) => {
+  const confirmContext = (slot: SwingSlot, local: SwingSlot, pivot: Pivot, index: number, thresholds: RejectionThresholds | undefined) => {
     if ((local.level && !fartherOut(pivot, local.level)) ||
       (slot.level && !fartherOut(pivot, slot.level))) return
     if (slot.queued && !fartherOut(pivot, slot.queued.pivot)) return
-    confirmPivot(slot, pivot, index)
+    confirmPivot(slot, pivot, index, thresholds)
   }
 
   const reconcileOuter = (outer: SwingSlot, local: SwingSlot, time: OhlcBar['time']) => {
@@ -325,20 +333,20 @@ export function calculateMarketStructure(
       if (detectTrendlines && i - strength >= firstTrendlineIndex) {
         pivots.high.push({ index: i - strength, confirmedAt: i, price: swing.price })
       }
-      confirmPivot(high, swing, i, outerHigh)
+      confirmPivot(high, swing, i, thresholds, outerHigh)
     }
     if (isLow) {
       const swing = { side: 'low', start: pivot.time, price: pivot.low } as const
       if (detectTrendlines && i - strength >= firstTrendlineIndex) {
         pivots.low.push({ index: i - strength, confirmedAt: i, price: swing.price })
       }
-      confirmPivot(low, swing, i, outerLow)
+      confirmPivot(low, swing, i, thresholds, outerLow)
     }
     if (secondary && i >= secondary * 2) {
       const contextPivot = bars[i - secondary]
       const context = confirmedSwing(bars, i - secondary, secondary)
-      if (context.isHigh) confirmContext(outerHigh, high, { side: 'high', start: contextPivot.time, price: contextPivot.high, secondary: true }, i)
-      if (context.isLow) confirmContext(outerLow, low, { side: 'low', start: contextPivot.time, price: contextPivot.low, secondary: true }, i)
+      if (context.isHigh) confirmContext(outerHigh, high, { side: 'high', start: contextPivot.time, price: contextPivot.high, secondary: true }, i, thresholds)
+      if (context.isLow) confirmContext(outerLow, low, { side: 'low', start: contextPivot.time, price: contextPivot.low, secondary: true }, i, thresholds)
     }
     if (contextEnabled) {
       reconcileOuter(outerHigh, high, bar.time)

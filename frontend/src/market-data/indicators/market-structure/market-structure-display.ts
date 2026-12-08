@@ -6,6 +6,7 @@ type Level = Structure['broken'][number]
 type Bounds = Pick<NonNullable<Level['zone']>, 'lower' | 'upper'>
 type Segment = {
   level: Level
+  origin: Level
   start: number
   end: number
   dashed: boolean
@@ -19,7 +20,7 @@ export function marketStructureSegments(result: Structure, preferences: MarketSt
   const { extendLines, showDashedLines, showSolidLines, levelHistory, showUnbroken, groupNearbyZones } = preferences
   function add(level: Level, dashed: boolean, faint = false, outer = false) {
     const end = extendLines && !level.beforeResize ? lastTime : level.end ?? lastTime
-    segments.push({ level, start: level.zone?.from ?? level.start, end, dashed, faint, outer, band: level.zone })
+    segments.push({ level, origin: level, start: level.zone?.from ?? level.start, end, dashed, faint, outer, band: level.zone })
   }
 
   if (showDashedLines) {

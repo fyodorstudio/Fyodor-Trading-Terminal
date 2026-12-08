@@ -208,6 +208,11 @@ try {
     [101, 106.1, 98, 104], [104, 106, 98, 105.9], [105.9, 106, 95, 99]]
   assert.deepEqual(run(simpleRejectionRows, 20, { ...rejectionRules, rejectionMode: 'simple' }).trades[0].entry,
     { signalTime: 20, time: 21, price: 105.9, reason: 'rejection' })
+  const activationRows = [...zoneRows.slice(0, 15), [103, 109, 94, 104], [104, 104, 94, 100], [100, 103, 93, 98]]
+  const activationRules = { ...rejectionRules, rejectionMode: 'simple' }
+  assert.deepEqual(run(activationRows, 16, activationRules).trades[0].entry,
+    { signalTime: 17, time: 18, price: 100, reason: 'rejection' })
+  assert.equal(run(activationRows, 16, { ...activationRules, swingStrength: 2 }).trades.length, 0)
   const decisiveRows = [...zoneRows.slice(0, 18), [101, 117, 98, 116], [116, 118, 115, 117]]
   const [decisiveTrade] = run(decisiveRows, 15, { ...zoneRules, confirmationCloses: 1, decisiveClosePercent: 50 }).trades
   assert.deepEqual(decisiveTrade.entry, { signalTime: 19, time: 20, price: 116, reason: 'breakout' })

@@ -35,6 +35,7 @@ export function MarketStructureExamples({ settings, tab }: {
       <p>Strength <strong>{strength}</strong> waits for <strong>{strength * 5} minutes</strong> of closed bars after the wick.</p>
       <p>{settings.zoneTolerancePercent ? <>
         At 8 pips of ATR, {settings.zoneTolerancePercent}% lets confirmed wicks within <strong>{pips(settings.zoneTolerancePercent)} pips</strong> share a zone.
+        The faint part of the band shows the time before it became active.
       </> : 'A zero zone tolerance uses the wick as a single price.'}</p>
       <p><strong>Older levels.</strong> If resistance at <strong>1.12400</strong> is replaced by <strong>1.12290</strong>,
         {settings.keepOuterLevels ? ' both can still produce signals.' : ' the older high retires unless the secondary strength supplies it.'}</p>
@@ -59,6 +60,7 @@ export function MarketStructureExamples({ settings, tab }: {
           : <p>At 8 pips of ATR, the wick can come within <strong>{pips(settings.rejectionTouchPercent)} pips</strong> of 1.12270.
             A later close must finish at least <strong>{pips(settings.rejectionMovePercent)} pips</strong> below it within {settings.rejectionWindow} candles.</p>}
         <p>A wick through <strong>1.12290</strong> follows the sweep or breakout rules.</p>
+        <p>The candle that confirms the swing can register the touch. A later close confirms the rejection.</p>
       </>}
     </section>
   </aside>

@@ -148,6 +148,15 @@ try {
   assert.deepEqual(events(zones([[10, 5, 7], [15, 6, 10], [12, 7, 10], [15, 8, 14], [14.5, 8, 14]],
     { ...withoutBuffer, rejectionMode: 'simple' })), [['rejection', 5, 2]], 'Simple rejection works before ATR is available')
 
+  const activationRows = [...zoneRows.slice(0, 15), [109, 94, 104], [104, 94, 100], [103, 93, 98]]
+  assert.deepEqual(events(zones(activationRows.slice(0, 16), simple)), [], 'The activating candle can only arm a rejection')
+  assert.deepEqual(events(zones(activationRows, simple)), [['rejection', 17, 15]])
+  assert.deepEqual(events(zones(activationRows, rejectionSettings)), [['rejection', 17, 15]])
+  assert.deepEqual(events(calculateMarketStructure(mirror(fixture(activationRows)), simple, { allBarsClosed: true }), 'low'),
+    [['rejection', 17, 15]], 'A support touch can also arm a rejection at activation')
+  assert.deepEqual(events(zones(activationRows, { ...simple, swingStrength: 2 })), [],
+    'A touch before the swing confirmation candle cannot arm a rejection')
+
   const pressureSettings = { ...withoutBuffer, swingStrength: 5, zoneTolerancePercent: 30 }
   const retestRows = [
     ...Array.from({ length: 24 }, (_, i) => [105, i === 14 ? 90 : 95, 100]),
@@ -550,15 +559,20 @@ try {
   drawOverlay()
   assert.deepEqual(fills.find(fill => fill[0] === 180 && fill[1] === 40), [180, 40, 30, 4, settings.highColor, 0.18])
   assert.deepEqual(outlines.find(outline => outline[0] === 180 && outline[1] === 40), [180, 40, 30, 4, settings.highColor, []])
-  assert.ok(outlines.some(outline => outline[0] === 150 && outline[2] === 30),
-    'The first band starts at its wick and ends when it resizes even when Extend is on')
+  assert.ok(fills.some(fill => fill[0] === 150 && fill[2] === 10 && fill[5] === 0.04),
+    'The faint band connects the wick to activation')
+  assert.ok(outlines.some(outline => outline[0] === 160 && outline[2] === 20),
+    'The active part ends when it resizes even when Extend is on')
   hover({ paneIndex: 0, point: { x: 190, y: 40 } })
   assert.match(tooltip.textContent, /Resistance zone · 106–110/)
   fills.length = 0
   outlines.length = 0
   overlay.sync(outlineBars, { ...zoned, extendLines: true }, true)
   drawOverlay()
-  assert.deepEqual(outlines.filter(outline => outline[4] === settings.highColor), [[150, 39, 60, 5, settings.highColor, [4, 3]]])
+  assert.deepEqual(outlines.filter(outline => outline[4] === settings.highColor), [
+    [150, 40, 10, 110 - singleSwing.zone.lower, settings.highColor, [4, 3]],
+    [160, 39, 50, 5, settings.highColor, [4, 3]],
+  ])
   assert.deepEqual(dots.filter(dot => dot[2] === colors.sweep && dot[1] === 40), [[190, 40, colors.sweep]],
     'Grouping does not move the sweep marker')
   overlay.sync(marginal, settings)
@@ -567,6 +581,16 @@ try {
   overlay.sync(fixture(rejectionRows), rejectionSettings, true)
   drawOverlay()
   assert.ok(dots.some(([x, y, color]) => x === 200 && y === 40 && color === colors.rejection), 'Rejection appears on its confirmation candle')
+
+  const activationBars = fixture(activationRows)
+  overlay.sync(activationBars, { ...simple, swingStrength: 2 }, true)
+  drawOverlay()
+  const hoverActivation = time => hover({ paneIndex: 0, time, point: { x: time * candleSpacing, y: 41 },
+    seriesData: new Map([[series, activationBars[time - 1]]]) })
+  hoverActivation(16)
+  assert.match(tooltip.textContent, /Confirmed Candle 17.*Touch before zone activation/)
+  hoverActivation(17)
+  assert.doesNotMatch(tooltip.textContent, /before zone activation/)
 
   priceOrigin = 100
   visibleRange = { from: 4, to: 16 }

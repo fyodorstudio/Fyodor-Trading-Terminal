@@ -14,7 +14,10 @@ type Marker = { signal: Signal; events: Signal[]; eventIndex: number }
 type Point = { x: number; y: number }
 type Hit = Point & { marker: Marker; levelY: number }
 type Segment = ReturnType<typeof marketStructureSegments>[number]
-type LevelHit = { level: Segment['level']; bounds?: NonNullable<Segment['band']>; left: number; right: number; top: number; bottom: number }
+type LevelHit = {
+  level: Segment['level']; bounds?: NonNullable<Segment['band']>; left: number; right: number; top: number; bottom: number
+  beforeActivation?: boolean
+}
 const noEvents: Signal[] = []
 const markerRadius = 3.5
 const markerSpacing = 8
@@ -71,10 +74,12 @@ export function createMarketStructureOverlay(chart: IChartApi, series: ISeriesAp
   const levelHits: LevelHit[] = []
   let pointer: Point | undefined
   let pointerTime: number | undefined
+  let pointerCandle: Pick<OhlcBar, 'high' | 'low'> | undefined
   let hovered: Signal[] | undefined
   let hoveredLevel: Segment['level'] | undefined
   let hoveredBounds: LevelHit['bounds']
   let hoveredRetests: RetestSnapshot | undefined
+  let hoveredActivationNote: string | undefined
   let formatTime: ((time: Time) => string) | undefined
   let requestUpdate: (() => void) | undefined
 
@@ -113,11 +118,17 @@ export function createMarketStructureOverlay(chart: IChartApi, series: ISeriesAp
     const key = swingKey(selected)
     const bounds = levelHit?.bounds
     const retests = retestsAt(result.retestHistory?.get(key), level?.time ?? pointerTime ?? Infinity)
-    if (hovered !== events || hoveredLevel !== selected || hoveredBounds !== bounds || hoveredRetests !== retests || formatTime !== formatter) {
+    const touchesBand = pointerCandle && bounds && pointerCandle.high >= bounds.lower && pointerCandle.low <= bounds.upper
+    const activationNote = levelHit?.beforeActivation
+      ? touchesBand ? 'Touch before zone activation' : 'Before zone activation'
+      : undefined
+    if (hovered !== events || hoveredLevel !== selected || hoveredBounds !== bounds || hoveredRetests !== retests ||
+      hoveredActivationNote !== activationNote || formatTime !== formatter) {
       hovered = events
       hoveredLevel = selected
       hoveredBounds = bounds
       hoveredRetests = retests
+      hoveredActivationNote = activationNote
       formatTime = formatter
       const title = tooltip.ownerDocument.createElement('strong')
       const sweeps = events.filter(event => event.kind === 'sweep').length
@@ -140,6 +151,11 @@ export function createMarketStructureOverlay(chart: IChartApi, series: ISeriesAp
         dates.textContent = `Swing ${label(selected.start)} · Confirmed ${label(timing.confirmedAt)}` +
           (timing.activeFrom === timing.confirmedAt ? '' : ` · Active ${label(timing.activeFrom)}`)
         tooltip.append(dates)
+      }
+      if (activationNote) {
+        const status = tooltip.ownerDocument.createElement('small')
+        status.textContent = activationNote
+        tooltip.append(status)
       }
       if (retests) {
         const status = tooltip.ownerDocument.createElement('small')
@@ -193,6 +209,8 @@ export function createMarketStructureOverlay(chart: IChartApi, series: ISeriesAp
   const onHover = (param: MouseEventParams<Time>) => {
     pointer = param.paneIndex === 0 ? param.point : undefined
     pointerTime = typeof param.time === 'number' ? param.time : undefined
+    const candle = param.seriesData?.get(series)
+    pointerCandle = candle && 'high' in candle ? candle : undefined
     refreshTooltip()
   }
   chart.subscribeCrosshairMove(onHover)
@@ -212,7 +230,25 @@ export function createMarketStructureOverlay(chart: IChartApi, series: ISeriesAp
       const to = Number(range.to)
 
       target.useMediaCoordinateSpace(({ context, mediaSize }) => {
-        const drawSegment = ({ level, start, end, dashed, faint, outer, band }: Segment) => {
+        const drawBand = (level: Segment['level'], band: NonNullable<Segment['band']>, left: number, right: number,
+          faint: boolean, beforeActivation = false) => {
+          const upper = series.priceToCoordinate(band.upper)
+          const lower = series.priceToCoordinate(band.lower)
+          if (upper === null || lower === null) return
+          const top = Math.min(upper, lower), bottom = Math.max(upper, lower)
+          if (top > mediaSize.height || bottom < 0) return
+          const width = Math.max(1, right - left), height = Math.max(1, bottom - top)
+          context.save()
+          context.fillStyle = context.strokeStyle
+          context.globalAlpha = beforeActivation ? 0.04 : faint ? 0.07 : 0.18
+          context.fillRect(left, top, width, height)
+          context.globalAlpha = beforeActivation ? 0.25 : faint ? 0.4 : 1
+          context.strokeRect(left, top, width, height)
+          context.restore()
+          levelHits.push({ level, bounds: band, left, right: left + width, top, bottom: top + height, beforeActivation })
+        }
+
+        const drawSegment = ({ level, origin, start, end, dashed, faint, outer, band }: Segment) => {
           if (end < from || start > to) return
           const x1 = scale.timeToCoordinate(start as UTCTimestamp)
           const x2 = scale.timeToCoordinate(end as UTCTimestamp)
@@ -223,19 +259,10 @@ export function createMarketStructureOverlay(chart: IChartApi, series: ISeriesAp
           context.strokeStyle = color
           context.globalAlpha = faint ? 0.4 : 1
           if (band) {
-            const upper = series.priceToCoordinate(band.upper)
-            const lower = series.priceToCoordinate(band.lower)
-            if (upper === null || lower === null) return
-            const top = Math.min(upper, lower), bottom = Math.max(upper, lower)
-            if (top > mediaSize.height || bottom < 0) return
-            const width = Math.max(1, x2 - x1), height = Math.max(1, bottom - top)
-            context.save()
-            context.fillStyle = color
-            context.globalAlpha = faint ? 0.07 : 0.18
-            context.fillRect(x1, top, width, height)
-            context.restore()
-            context.strokeRect(x1, top, width, height)
-            levelHits.push({ level, bounds: band, left: x1, right: x1 + width, top, bottom: top + height })
+            const activeFrom = result.levelTiming.get(swingKey(origin))?.activeFrom ?? start
+            const activeX = activeFrom > start ? scale.timeToCoordinate(activeFrom as UTCTimestamp) ?? x1 : x1
+            if (activeX > x1) drawBand(origin, origin.zone ?? band, x1, Math.min(activeX, x2), faint, true)
+            if (activeX <= x2) drawBand(level, band, activeX, x2, faint)
             return
           }
           const y = series.priceToCoordinate(level.price)
