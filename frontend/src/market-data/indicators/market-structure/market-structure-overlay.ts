@@ -148,7 +148,17 @@ export function createMarketStructureOverlay(chart: IChartApi, series: ISeriesAp
         const row = tooltip.ownerDocument.createElement('li')
         const bounds = event.zone && (event.zone.lower !== selected.zone?.lower || event.zone.upper !== selected.zone?.upper)
           ? ` · ${zoneLabel(event.zone)}` : ''
-        row.textContent = `${formatter?.(event.time) ?? String(event.time)} · ${marketStructureMarkerLabels[markerKind(event)]}${bounds}`
+        const context = event.breakoutContext
+        let label: string = marketStructureMarkerLabels[markerKind(event)]
+        if (context?.kind === 'internal') {
+          const { olderLevel } = context
+          const olderName = olderLevel.side === 'low' ? 'Older support below' : 'Older resistance above'
+          const olderPrice = olderLevel.zone ? zoneLabel(olderLevel.zone) : price.format(olderLevel.price)
+          label = `Internal break · ${olderName} ${olderPrice}`
+        } else if (context?.kind === 'outer') {
+          label = 'Outer break confirmed'
+        }
+        row.textContent = `${formatter?.(event.time) ?? String(event.time)} · ${label}${bounds}`
         if (event === level) row.setAttribute('aria-current', 'true')
         list.append(row)
       }
@@ -333,7 +343,7 @@ export function createMarketStructureOverlay(chart: IChartApi, series: ISeriesAp
         preferences.showHistoricalTrendlines !== next.showHistoricalTrendlines ||
         preferences.showMajorTrendlines !== next.showMajorTrendlines || preferences.showMinorTrendlines !== next.showMinorTrendlines
       if (recalculate) {
-        result = calculateMarketStructure(nextBars, next, { allBarsClosed: nextAllBarsClosed })
+        result = calculateMarketStructure(nextBars, next, { allBarsClosed: nextAllBarsClosed, includeBreakoutContext: true })
         markers = buildMarkers(result.signals)
         activeKeys = new Set([result.high, result.low, ...result.outerLevels].filter(level => level !== undefined).map(swingKey))
       } else if (preferences === next && nextBars === bars) {

@@ -9,7 +9,8 @@ type Zone = { lower: number; upper: number; from: OhlcBar['time'] }
 type Swing = Pivot & { zone?: Zone }
 type StructureSegment = Swing & { end?: OhlcBar['time']; beforeResize?: true }
 type SignalKind = 'sweep' | 'pending' | 'confirmed' | 'failed' | 'invalidated' | 'reclaim' | 'rejection'
-type Signal = Swing & { time: OhlcBar['time']; kind: SignalKind }
+type BreakoutContext = { kind: 'internal'; olderLevel: Swing } | { kind: 'outer' }
+type Signal = Swing & { time: OhlcBar['time']; kind: SignalKind; breakoutContext?: BreakoutContext }
 type Candidate = { pivot: Pivot; tolerance: number; confirmedAt: OhlcBar['time'] }
 type Cluster = { min: number; max: number; tolerance: number; earlier: StructureSegment[] }
 type Rejection = { expires: number; move: number; level: Swing }
@@ -23,6 +24,47 @@ const justInside = (side: Pivot['side']) => side === 'high' ? 1 : -1
 const isAttempting = (slot: SwingSlot) => slot.closes > 0 || (slot.cluster !== undefined && slot.marginal)
 const emptySlot = (): SwingSlot => ({ closes: 0, marginal: false, tested: false })
 const simpleRejection: RejectionThresholds = { touch: 0, move: 0, window: 1 }
+
+function createRetiredLevels(side: Pivot['side']) {
+  const levels: Swing[] = []
+  const direction = justInside(side)
+  const crossed = (level: Swing, close: number) => (close - level.price) * direction > 0
+  return {
+    add(level: Swing) {
+      // Keep the most easily crossed prices at the end for pruning on each close.
+      let low = 0, high = levels.length
+      while (low < high) {
+        const middle = (low + high) >>> 1
+        if ((levels[middle].price - level.price) * direction > 0) low = middle + 1
+        else high = middle
+      }
+      levels.splice(low, 0, level)
+    },
+    discardCrossed(close: number) {
+      let level = levels.at(-1)
+      while (level && crossed(level, close)) {
+        levels.pop()
+        level = levels.at(-1)
+      }
+    },
+    nearestOutside(level: Swing, close: number, outer?: Swing) {
+      let nearest: Swing | undefined
+      let distance = Infinity
+      function consider(candidate: Swing) {
+        if (candidate.start >= level.start || crossed(candidate, close)) return
+        const inner = (side === 'high' ? candidate.zone?.lower : candidate.zone?.upper) ?? candidate.price
+        const gap = (inner - level.price) * direction
+        if (gap > 0 && gap < distance) {
+          nearest = candidate
+          distance = gap
+        }
+      }
+      if (outer) consider(outer)
+      for (const candidate of levels) consider(candidate)
+      return nearest
+    },
+  }
+}
 
 function zoneBounds(side: Pivot['side'], { min, max, tolerance }: Cluster, from: OhlcBar['time']): Zone {
   // Pad toward the inside so the outer edge stays on an observed wick.
@@ -120,7 +162,7 @@ export function calculateMarketStructure(
     decisiveClosePercent, rejectionMode, rejectionTouchPercent, rejectionMovePercent, rejectionWindow, keepOuterLevels, secondarySwingStrength,
     showAutoTrendlines, showHistoricalTrendlines, showMajorTrendlines, showMinorTrendlines,
   }: MarketStructurePreferences,
-  { allBarsClosed = false } = {},
+  { allBarsClosed = false, includeBreakoutContext = false } = {},
 ) {
   const broken: StructureSegment[] = []
   const replacedTestedLevels: StructureSegment[] = []
@@ -132,6 +174,7 @@ export function calculateMarketStructure(
   const low = emptySlot()
   const outerHigh = emptySlot()
   const outerLow = emptySlot()
+  const retiredContext = includeBreakoutContext ? { high: createRetiredLevels('high'), low: createRetiredLevels('low') } : undefined
   const secondary = secondarySwingStrength > strength ? secondarySwingStrength : 0
   const contextEnabled = keepOuterLevels || secondary > 0
   const sides = contextEnabled ? [high, low, outerHigh, outerLow] : [high, low]
@@ -162,6 +205,7 @@ export function calculateMarketStructure(
 
   const retireLevel = (slot: SwingSlot, time: OhlcBar['time']) => {
     if (!slot.level) return
+    retiredContext?.[slot.level.side].add(slot.level)
     const archive = slot.tested ? replacedTestedLevels : replacedUntouchedLevels
     for (const segment of slot.cluster?.earlier ?? []) archive.push(segment)
     archive.push({ ...slot.level, end: time })
@@ -230,7 +274,14 @@ export function calculateMarketStructure(
       const kind = classifyCrossing(slot, level, closeDistance, wickDistance, buffer, confirmationCloses)
       if (kind) {
         slot.rejection = undefined
-        signals.push({ ...level, time: bar.time, kind })
+        const signal: Signal = { ...level, time: bar.time, kind }
+        if (kind === 'confirmed' && retiredContext) {
+          const outer = isHigh ? outerHigh : outerLow
+          const olderLevel = retiredContext[level.side].nearestOutside(level, bar.close, outer.level)
+          if (olderLevel) signal.breakoutContext = { kind: 'internal', olderLevel }
+          else if (slot === outer) signal.breakoutContext = { kind: 'outer' }
+        }
+        signals.push(signal)
       } else if (thresholds) {
         const testedLevel = detectRejection(slot, level, bar, i, bars[i - 1].close, thresholds)
         if (testedLevel) {
@@ -280,6 +331,8 @@ export function calculateMarketStructure(
       reconcileOuter(outerHigh, high, bar.time)
       reconcileOuter(outerLow, low, bar.time)
     }
+    retiredContext?.high.discardCrossed(bar.close)
+    retiredContext?.low.discardCrossed(bar.close)
   }
 
   const diagonals = (['high', 'low'] as const).map(side =>

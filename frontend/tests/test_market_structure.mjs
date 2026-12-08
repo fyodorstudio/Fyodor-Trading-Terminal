@@ -169,6 +169,30 @@ try {
   assert.ok(!marketStructureSegments(outerBreak, { ...retainOuter, levelHistory: 'active' }, 11)
     .some(segment => segment.level.price === 15 || segment.level.price === 20))
 
+  const internalRows = [...outerRows, [21, 6, 16], [19, 7, 17]]
+  const breakoutAt = (bars, time, prefs = withoutBuffer, side = 'high', price = 15) => calculateMarketStructure(bars, prefs,
+    { allBarsClosed: true, includeBreakoutContext: true }).signals.find(event =>
+    event.kind === 'confirmed' && event.time === time && event.side === side && event.price === price)
+  const internal = { kind: 'internal', olderLevel: { side: 'high', start: 5, price: 20 } }
+  assert.deepEqual(breakoutAt(fixture(internalRows), 11).breakoutContext, internal,
+    'An intact retired level supplies context even when older levels are hidden')
+  assert.deepEqual(breakoutAt(fixture(internalRows), 11, retainOuter).breakoutContext, internal,
+    'A wick through the active older level leaves it eligible if the candle closes back inside')
+  assert.deepEqual(breakoutAt(mirror(fixture(internalRows)), 11, withoutBuffer, 'low').breakoutContext,
+    { kind: 'internal', olderLevel: { side: 'low', start: 5, price: 10 } })
+  const anotherOlder = internalRows.map((row, index) => index === 1 ? [24, 5, 10] : row)
+  assert.deepEqual(breakoutAt(fixture(anotherOlder), 11).breakoutContext, internal,
+    'The closest separate older level is used when several remain')
+  assert.deepEqual(breakoutAt(fixture([...internalRows, [23, 8, 22]]), 11).breakoutContext, internal,
+    'A later close through the older level does not rewrite earlier context')
+  const bothCrossed = fixture([...outerRows, [22, 6, 21], [23, 7, 22]])
+  assert.equal(breakoutAt(bothCrossed, 11, retainOuter).breakoutContext, undefined,
+    'A close beyond both levels is no longer heading into intact older resistance')
+  assert.deepEqual(breakoutAt(bothCrossed, 11, retainOuter, 'high', 20).breakoutContext, { kind: 'outer' })
+  const retestAfterCross = fixture([...outerRows, [22, 6, 21], [17, 7, 14], [18, 5, 16], [17, 5, 16], [20, 5, 19], [20, 5, 19]])
+  assert.equal(breakoutAt(retestAfterCross, 15, withoutBuffer, 'high', 18).breakoutContext.olderLevel.price, 22,
+    'A retired zone does not come back after a close beyond its edge')
+
   const successiveRows = [...zoneRows, [111, 100, 110.25], [112, 100, 110.5], [110, 100, 108], [110, 99, 105]]
   const successive = zones(successiveRows)
   const group = marketStructureSegments(successive, zoned, 22)
@@ -539,6 +563,22 @@ try {
     'A vertically offset marker remains connected to its level')
   hover({ paneIndex: 0, point: { x: 20, y: 77 } })
   assert.equal(tooltip.querySelector('[aria-current="true"]').textContent, 'Candle 5 · Failed breakout')
+
+  candleSpacing = 8
+  visibleRange = { from: 4, to: 12 }
+  overlay.sync(mirror(fixture(internalRows)), withoutBuffer, true)
+  drawOverlay()
+  hover({ paneIndex: 0, point: { x: 88, y: 85 } })
+  assert.equal(tooltip.querySelector('[aria-current="true"]').textContent, 'Candle 11 · Internal break · Older support below 10')
+  visibleRange = { from: 15, to: 21 }
+  const internalZoneRows = [...Array.from({ length: 14 }, () => [10, 5, 7]), ...internalRows.slice(4)]
+  const internalZoneBars = fixture(internalZoneRows)
+  const olderBand = breakoutAt(internalZoneBars, 21, zoned).breakoutContext.olderLevel.zone
+  overlay.sync(internalZoneBars, zoned, true)
+  drawOverlay()
+  hover({ paneIndex: 0, point: { x: 168, y: 85 } })
+  assert.equal(tooltip.querySelector('[aria-current="true"]').textContent,
+    `Candle 21 · Internal break · Older resistance above ${olderBand.lower}–${olderBand.upper}`)
 
   overlay.destroy()
   assert.equal(attached, undefined)
