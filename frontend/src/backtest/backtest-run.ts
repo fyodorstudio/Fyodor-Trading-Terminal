@@ -8,6 +8,7 @@ export const backtestRuleLabels = {
   enterBreakout: 'Entry at confirmed breakout',
   useEfficiencyFilter: 'Efficiency Ratio filter',
   enterSweep: 'Entry at sweep',
+  sweepSafeguard: 'Safeguard',
   enterRejection: 'Entry at rejection',
   exitOppositeBreakout: 'Exit on opposite confirmed breakout',
   exitFailedBreakouts: 'Exit after failed breaks',

@@ -94,6 +94,9 @@ export function BacktestStrategyRules({ id, settings, setTradeSettings, changeDe
               <div className="backtest-rule-row">{toggle('enterSweep')}
                 <RuleHelp rule="enterSweep">Go long after a wick crosses the bottom of support and closes back above that edge. Short entries mirror this at resistance.</RuleHelp>
               </div>
+              <div className="backtest-rule-row">{toggle('sweepSafeguard', !settings.enterSweep)}
+                <RuleHelp rule="sweepSafeguard">After a sweep entry, exit at the next candle’s open when MS confirms an internal break in either direction.</RuleHelp>
+              </div>
             </section>
           </div>
         </div>

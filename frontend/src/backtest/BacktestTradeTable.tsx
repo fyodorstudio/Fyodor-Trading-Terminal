@@ -84,6 +84,7 @@ export function BacktestTradeTable({ run, result, markPrice, formatTime, canJump
   const price = (value: number) => value.toFixed(run.precision)
   const exitLabels = {
     'opposite-break': 'Opposite breakout',
+    'safeguard-internal-break': 'Safeguard internal break',
     'three-failures': '3 failed breakouts',
     'failed-breakouts': `${run.settings.failedBreakoutLimit} failed ${run.settings.failedBreakoutLimit === 1 ? 'breakout' : 'breakouts'}`,
     'atr-stop': 'ATR stop',

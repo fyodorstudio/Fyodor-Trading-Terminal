@@ -87,6 +87,25 @@ try {
   const [exitsOnInternal] = run(sweepThenInternal, 9, { ...ignoreInternal, enterSweep: true }).trades
   assert.equal(exitsOnInternal.entry.reason, 'sweep')
   assert.equal(exitsOnInternal.exit.reason, 'opposite-break', 'The entry filter leaves opposite-break exits eligible')
+  const safeguardRules = { ...breakoutRules, enterBreakout: false, enterSweep: true, sweepSafeguard: true, exitOppositeBreakout: false }
+  const guardedResult = run(sweepThenInternal, 9, safeguardRules)
+  const [guardedSweep] = guardedResult.trades
+  assert.deepEqual([guardedSweep.entry.reason, guardedSweep.exit.reason, guardedSweep.exit.signalTime, guardedSweep.exit.time, guardedSweep.exit.price],
+    ['sweep', 'safeguard-internal-break', 11, 12, 18], 'The safeguard uses internal context even with breakout entries disabled')
+  assert.equal(run(sweepThenInternal, 9, { ...safeguardRules, exitOppositeBreakout: true }).trades[0].exit.reason,
+    'safeguard-internal-break', 'The sweep-specific reason takes priority over a generic opposite breakout')
+  assert.equal(run(sweepThenInternal.slice(0, -2), 9, safeguardRules).pendingExit, undefined,
+    'A pending break cannot trigger the safeguard')
+  assert.deepEqual(run(sweepThenInternal.slice(0, -1), 9, safeguardRules).pendingExit,
+    { reason: 'safeguard-internal-break', signalTime: 11 })
+  const sameDirection = internalBreak.map(([open, high, low, close], i) => [open, high, i === 6 ? 4 : i === 8 ? 3 : low, close])
+  const [guardedLong] = run(sameDirection, 9, safeguardRules).trades
+  assert.deepEqual([guardedLong.side, guardedLong.exit.reason], ['long', 'safeguard-internal-break'],
+    'The safeguard also exits on a same-direction internal break')
+  const sweepThenOuter = [...sweepThenInternal.slice(0, 9), ...ohlc([[22, 6, 21], [23, 7, 22], [24, 8, 23]])]
+  assert.equal(run(sweepThenOuter, 9, safeguardRules).trades[0].exit, undefined, 'An outer break does not trigger the safeguard')
+  assert.equal(visibleBacktestResult(guardedResult, 11).trades[0].exit, undefined, 'Replay waits for the exit candle')
+  assert.equal(visibleBacktestResult(guardedResult, 11, candles(sweepThenInternal).at(-1)).trades[0].exit, guardedSweep.exit)
   const sweepRows = [...rows.slice(0, 16), [100, 104, 88, 95], [94, 102, 92, 96]]
   const sweepOnly = { enterBreakout: false, enterSweep: true }
   assert.equal(run(sweepRows, 17).trades.length, 0, 'Sweeps do not enter by default')

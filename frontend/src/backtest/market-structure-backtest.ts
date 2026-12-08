@@ -17,6 +17,7 @@ type BacktestTradeSettings = {
   efficiencyLookback: number
   efficiencyThreshold: number
   enterSweep: boolean
+  sweepSafeguard: boolean
   enterRejection: boolean
   exitOppositeBreakout: boolean
   exitFailedBreakouts: boolean
@@ -32,6 +33,7 @@ export type BacktestSettings = MarketStructureDetectionSettings & BacktestTradeS
 export const defaultBacktestTradeSettings: BacktestTradeSettings = {
   stopAtrPeriod: 14, stopAtrMultiplier: 2,
   enterBreakout: true, enterSweep: false, enterRejection: false, exitOppositeBreakout: true, exitFailedBreakouts: true,
+  sweepSafeguard: false,
   internalBreakAction: 'enter',
   useEfficiencyFilter: false, efficiencyLookback: defaultEfficiencyRatioLength, efficiencyThreshold: 0.40,
   useAtrStop: true, useAtrStepTrail: false,
@@ -45,7 +47,7 @@ export const defaultBacktestSettings: BacktestSettings = {
 }
 type Signal = ReturnType<typeof calculateMarketStructure>['signals'][number]
 // Keep the original three-failure reason readable in saved runs.
-type SignalExit = { reason: 'opposite-break' | 'failed-breakouts' | 'three-failures'; signalTime: number }
+type SignalExit = { reason: 'opposite-break' | 'failed-breakouts' | 'three-failures' | 'safeguard-internal-break'; signalTime: number }
 type Fill = { time: number; price: number }
 
 function selectEntrySignal(signals: Signal[]) {
@@ -89,9 +91,10 @@ export function runMarketStructureBacktest(bars: OhlcBar[], start: number, setti
   const trades: BacktestTrade[] = []
   if (!settings.enterBreakout && !settings.enterSweep && !settings.enterRejection) return { trades }
   const internalBreakAction = settings.internalBreakAction ?? defaultBacktestTradeSettings.internalBreakAction
+  const sweepSafeguard = settings.enterSweep && settings.sweepSafeguard
   const { signals } = calculateMarketStructure(bars, {
     ...defaultMarketStructurePreferences, ...settings, showAutoTrendlines: false,
-  }, { allBarsClosed: true, includeBreakoutContext: settings.enterBreakout && internalBreakAction !== 'enter' })
+  }, { allBarsClosed: true, includeBreakoutContext: sweepSafeguard || (settings.enterBreakout && internalBreakAction !== 'enter') })
   const { atr } = createAtrCalculator().sync(bars, settings.stopAtrPeriod, 'backtest')
   const trailMoveR = settings.atrTrailMoveR ?? null
   let position: BacktestTrade | undefined
@@ -212,6 +215,11 @@ export function runMarketStructureBacktest(bars: OhlcBar[], start: number, setti
       continue
     }
 
+    if (sweepSafeguard && position.entry.reason === 'sweep' &&
+      candleSignals.some(signal => signal.kind === 'confirmed' && signal.breakoutContext?.kind === 'internal')) {
+      exitOrder = { reason: 'safeguard-internal-break', signalTime: bar.time }
+      continue
+    }
     const side = position.side === 'long' ? 'high' : 'low'
     if (settings.exitOppositeBreakout && candleSignals.some(signal => signal.kind === 'confirmed' && signal.side !== side)) {
       exitOrder = { reason: 'opposite-break', signalTime: bar.time }
