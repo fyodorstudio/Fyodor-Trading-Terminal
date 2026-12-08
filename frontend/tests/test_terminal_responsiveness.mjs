@@ -1145,7 +1145,7 @@ try {
     setNumber('Failed-break count', 5)
     setNumber('Trigger step (R)', 1.5)
     setNumber('ATR buffer (%)', 20)
-    setNumber('Zone tolerance (% ATR)', 40)
+    setNumber('Zone tolerance (% ATR)', 150)
     setNumber('Secondary strength (0 off)', 70)
     setNumber('Decisive close (% ATR)', 60)
     setNumber('Lots', 0.03)
@@ -1158,7 +1158,7 @@ try {
   const savedRuns = newBacktestKeys()
     .map(key => JSON.parse(localStorage.getItem(key)))
   assert.deepEqual(savedRuns.map(run => run.settings.atrBufferPercent), [10, 20])
-  assert.deepEqual(savedRuns.map(run => run.settings.zoneTolerancePercent), [25, 40])
+  assert.deepEqual(savedRuns.map(run => run.settings.zoneTolerancePercent), [25, 150])
   assert.deepEqual(savedRuns.map(run => run.settings.confirmationCloses), [2, 1])
   assert.deepEqual(savedRuns.map(run => run.settings.decisiveClosePercent), [50, 60])
   assert.deepEqual(savedRuns.map(run => run.settings.secondarySwingStrength), [0, 70])
@@ -1182,7 +1182,7 @@ try {
   const msFromBacktest = JSON.parse(localStorage.getItem('fyodor.indicators.market-structure.v2'))
   assert.deepEqual([msFromBacktest.atrBufferPercent, msFromBacktest.zoneTolerancePercent, msFromBacktest.confirmationCloses,
     msFromBacktest.decisiveClosePercent, msFromBacktest.secondarySwingStrength, msFromBacktest.keepOuterLevels],
-  [20, 40, 1, 60, 70, true], 'Backtest edits update the chart preferences')
+  [20, 150, 1, 60, 70, true], 'Backtest edits update the chart preferences')
   assert.equal(msFromBacktest.stopAtrMultiplier, undefined, 'Trade settings stay scoped to Backtest')
   assert.equal(msFromBacktest.useEfficiencyFilter, undefined, 'The Efficiency Ratio filter stays scoped to Backtest')
   assert.equal(savedRuns[1].end, savedRuns[0].end, 'Parameter changes keep the same backtest range')
@@ -1343,7 +1343,9 @@ try {
   await click(msHeaderSettings)
   const chartMsDialog = container.querySelector('.market-structure-dialog')
   const msField = name => [...chartMsDialog.querySelectorAll('label')].find(label => label.textContent.startsWith(name)).querySelector('input, select')
-  assert.equal(msField('Zone tolerance').value, '40', 'The chart dialog opens on the values edited in Backtest')
+  assert.equal(msField('Zone tolerance').value, '150', 'The chart dialog opens on the values edited in Backtest')
+  assert.equal(msField('Zone tolerance').max, '300')
+  assert.equal(inputFor('Zone tolerance (% ATR)').max, '300')
   const changeMsSelect = (name, value) => React.act(async () => {
     const field = msField(name)
     field.value = value
@@ -1355,7 +1357,7 @@ try {
   await changeMsSelect('Rejection window', '2')
   assert.equal(msField('Keep older outer levels').checked, true)
   for (const [name, valueAsNumber] of [
-    ['Swing strength', 36], ['Zone tolerance', 30], ['ATR buffer', 12], ['Decisive close', 65],
+    ['Swing strength', 36], ['Zone tolerance', 300], ['ATR buffer', 12], ['Decisive close', 65],
     ['Secondary strength', 95], ['Touch (% ATR)', 15], ['Reversal (% ATR)', 75],
   ]) {
     const target = { value: String(valueAsNumber), valueAsNumber }
@@ -1366,6 +1368,7 @@ try {
   assert.equal(sourceSettings.swingStrength, 36)
   assert.equal(sourceSettings.rejectionMode, 'atr')
   assert.equal(inputFor('Swing strength').value, '36', 'Chart edits update the open Backtest controls')
+  assert.equal(inputFor('Zone tolerance (% ATR)').value, '300')
   assert.equal(inputFor('Reversal (% ATR)').value, '75')
   assert.equal(newBacktestKeys().length, 3, 'Editing shared settings does not run a backtest')
   await React.act(async () => setNumber('Swing strength', NaN))
@@ -1629,7 +1632,10 @@ try {
   assert.match(msExample.textContent, /within 3 candles/)
   await selectRejection('simple')
   assert.ok(![...marketStructureDialog.querySelectorAll('label')].some(label => label.textContent.startsWith('Touch (% ATR)')))
-  const [zoneTolerance, breakoutBuffer] = marketStructureDialog.querySelectorAll('input[aria-describedby][max="100"]')
+  const structureInput = name => [...marketStructureDialog.querySelectorAll('label')]
+    .find(label => label.textContent === name).querySelector('input')
+  const zoneTolerance = structureInput('Zone tolerance (% ATR)')
+  const breakoutBuffer = structureInput('ATR buffer (%)')
   assert.equal(zoneTolerance.value, '25')
   assert.equal(breakoutBuffer.value, '10')
   await React.act(async () => props(zoneTolerance).onChange({ target: { valueAsNumber: 35 } }))

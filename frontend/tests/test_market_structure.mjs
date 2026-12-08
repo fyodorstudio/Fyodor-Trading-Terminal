@@ -109,6 +109,11 @@ try {
   assert.equal(beyond.high.price, 104.5, 'A third wick cannot chain past the original ATR tolerance')
   assert.deepEqual(beyond.replacedTestedLevels, [], 'Untouched replaced zones keep the existing retention policy')
 
+  const widerZoneRows = [...zoneRows.slice(0, 15), [96, 87, 92], [97, 89, 95], [95, 88, 93]]
+  assert.equal(zones(widerZoneRows, { ...zoned, zoneTolerancePercent: 100 }).high.price, 97)
+  assert.deepEqual(zones(widerZoneRows, { ...zoned, zoneTolerancePercent: 150 }).high.zone,
+    { lower: 97, upper: 110, from: 18 }, 'Tolerance above 100% can group wicks more than one ATR apart')
+
   const crossingRows = [...zoneRows, [110.8, 100, 109], [111, 100, 110.5], [110.8, 99, 110.5]]
   const crossing = zones(crossingRows)
   assert.deepEqual(events(crossing), [['sweep', 19, 15], ['pending', 20, 15], ['confirmed', 21, 15]])
@@ -340,11 +345,11 @@ try {
   assert.equal(defaults.showUnbroken, true)
   const savedSettings = { ...extendedLookback, failureWindow: 0, showUnbroken: false, extendLines: true, showDashedLines: false, showSolidLines: false,
     confirmationCloses: 1, decisiveClosePercent: 60, rejectionMode: 'atr', rejectionWindow: 2, secondarySwingStrength: 70, keepOuterLevels: true,
-    levelHistory: 'all', groupNearbyZones: false,
+    levelHistory: 'all', groupNearbyZones: false, zoneTolerancePercent: 300,
   }
   saveMarketStructurePreferences(savedSettings)
   assert.deepEqual(readMarketStructurePreferences(), savedSettings)
-  dom.localStorage.setItem(currentKey, '{"swingStrength":201,"trendlineLookback":20100,"highColor":"red","lineWidth":0,"atrBufferPercent":101,"confirmationCloses":0,"failureWindow":6}')
+  dom.localStorage.setItem(currentKey, '{"swingStrength":201,"trendlineLookback":20100,"highColor":"red","lineWidth":0,"atrBufferPercent":101,"zoneTolerancePercent":301,"confirmationCloses":0,"failureWindow":6}')
   assert.deepEqual(readMarketStructurePreferences(), defaults)
 
   let attached
