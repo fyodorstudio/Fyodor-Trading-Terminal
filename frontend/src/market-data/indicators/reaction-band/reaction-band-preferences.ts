@@ -13,7 +13,6 @@ type InputKey = keyof typeof reactionBandInputFields
 export type ReactionBandInputs = Record<InputKey, number>
 export type ReactionBandPreferences = ReactionBandInputs & {
   enabled: boolean
-  maxBands: number
   bandColor: string
   showMarkers: boolean
   markerColors: Record<ReactionBandMarkerKind, string>
@@ -21,10 +20,9 @@ export type ReactionBandPreferences = ReactionBandInputs & {
 
 export const reactionBandInputKeys = Object.keys(reactionBandInputFields) as InputKey[]
 export const reactionBandMarkerKinds = Object.keys(reactionBandMarkerLabels) as ReactionBandMarkerKind[]
-export const maxVisibleReactionBands = 20
 export const defaultReactionBandPreferences: ReactionBandPreferences = {
   enabled: false, lookback: 3000, minimumTicks: 10, departurePercent: 50, sweepPercent: 25, breakoutPercent: 100, holdPercent: 50,
-  maxBands: 6, bandColor: '#647aff', showMarkers: true,
+  bandColor: '#647aff', showMarkers: true,
   markerColors: { rejection: '#52c2f2', sweep: '#e6bd45', breakout: '#22c997' },
 }
 
@@ -35,7 +33,7 @@ const color = (value: unknown): value is string => typeof value === 'string' && 
 
 export function validReactionBandSettings(settings: ReactionBandPreferences) {
   return reactionBandInputKeys.every(key => wholeNumber(settings[key], reactionBandInputFields[key].min, reactionBandInputFields[key].max)) &&
-    settings.holdPercent <= settings.breakoutPercent && wholeNumber(settings.maxBands, 1, maxVisibleReactionBands)
+    settings.holdPercent <= settings.breakoutPercent
 }
 
 export function readReactionBandPreferences(): ReactionBandPreferences {
@@ -48,7 +46,6 @@ export function readReactionBandPreferences(): ReactionBandPreferences {
       if (wholeNumber(stored?.[key], min, max)) preferences[key] = stored[key]
     }
     if (preferences.holdPercent > preferences.breakoutPercent) preferences.holdPercent = preferences.breakoutPercent
-    if (wholeNumber(stored?.maxBands, 1, maxVisibleReactionBands)) preferences.maxBands = stored.maxBands
     if (color(stored?.bandColor)) preferences.bandColor = stored.bandColor
     for (const kind of reactionBandMarkerKinds) {
       if (color(stored?.markerColors?.[kind])) preferences.markerColors[kind] = stored.markerColors[kind]

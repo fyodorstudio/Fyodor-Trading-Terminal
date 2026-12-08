@@ -842,7 +842,7 @@ function MarketCandlestickChartComponent({
       lastTime + timeframeToSeconds(timeframe) <= Date.now() / 1000 + clock.brokerOffsetSeconds
     reactionBandRef.current ??= createReactionBandOverlay(chart, series)
     reactionBandRef.current.sync(replayClosedBars ?? candles, reactionBand, 10 ** -precision,
-      replayClosedBars !== undefined || indicatorReplaying || latestClosed, lastTime, `${clock.brokerId}:${fitContentKey}`)
+      replayClosedBars !== undefined || indicatorReplaying || latestClosed, `${clock.brokerId}:${fitContentKey}`)
   }, [candles, reactionBand, replayClosedBars, indicatorReplaying, precision, timeframe, clock.brokerOffsetSeconds, clock.brokerId, fitContentKey])
 
   useLayoutEffect(() => {

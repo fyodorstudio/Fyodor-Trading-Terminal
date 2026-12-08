@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useId, useRef, useState, type ReactNode } from 'react'
 import { createPortal } from 'react-dom'
 import {
-  maxVisibleReactionBands, reactionBandInputFields, reactionBandInputKeys, reactionBandMarkerKinds, reactionBandMarkerLabels,
+  reactionBandInputFields, reactionBandInputKeys, reactionBandMarkerKinds, reactionBandMarkerLabels,
   validReactionBandSettings, type ReactionBandPreferences,
 } from './reaction-band-preferences'
 import './reaction-band.css'
@@ -83,7 +83,7 @@ function SettingsPopover({ id, anchor, preferences, onSave, onClose }: {
     </div>
     <div className="reaction-band-settings-body" role="tabpanel" id={`${id}-panel`} aria-labelledby={`${id}-${tab}`}>
       {tab === 'input' ? <>
-        <p>Two separate reactions confirm a band. Marker distances use the band’s width.</p>
+        <p>Repeated turns with substantial moves away confirm the range boundaries. Marker distances use each band’s width.</p>
         {reactionBandInputKeys.map(key => {
           const { label, min, max } = reactionBandInputFields[key]
           return <label key={key}>{label}
@@ -93,9 +93,6 @@ function SettingsPopover({ id, anchor, preferences, onSave, onClose }: {
         })}
       </> : <>
         <label>Band color<input type="color" value={draft.bandColor} onChange={event => patch({ bandColor: event.currentTarget.value })} /></label>
-        <label>Visible bands<input type="number" min="1" max={maxVisibleReactionBands} step="1" required
-          value={Number.isNaN(draft.maxBands) ? '' : draft.maxBands}
-          onChange={event => patch({ maxBands: event.currentTarget.valueAsNumber })} /></label>
         <label>Show markers<input type="checkbox" checked={draft.showMarkers} onChange={event => patch({ showMarkers: event.currentTarget.checked })} /></label>
         {reactionBandMarkerKinds.map(kind => <label key={kind}>{reactionBandMarkerLabels[kind]} color
           <input type="color" value={draft.markerColors[kind]}

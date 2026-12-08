@@ -24,7 +24,6 @@ export function createReactionBandOverlay(chart: IChartApi, series: ISeriesApi<'
   let tickSize: number | undefined
   let allBarsClosed = false
   let scope: string | undefined
-  let through: OhlcBar['time'] | undefined
   let requestUpdate: (() => void) | undefined
   let pointer: { x: number; y: number } | undefined
   const bandHits: BandHit[] = []
@@ -62,26 +61,23 @@ export function createReactionBandOverlay(chart: IChartApi, series: ISeriesApi<'
       markerHits.length = 0
       const range = scale.getVisibleRange()
       const settings = preferences
-      if (!range || !settings || through === undefined || !bands.length) {
+      if (!range || !settings || !bands.length) {
         refreshTooltip()
         return
       }
       const from = Number(range.from), to = Number(range.to)
-      const end = scale.timeToCoordinate(through)
-      if (end === null || through < from) {
-        refreshTooltip()
-        return
-      }
       target.useMediaCoordinateSpace(({ context, mediaSize }) => {
         context.save()
         context.lineWidth = 1
         context.strokeStyle = context.fillStyle = settings.bandColor
         const shown: Band[] = []
         for (const band of bands) {
-          if (band.from > to) continue
+          if (band.from > to || (band.until !== undefined && band.until < from)) continue
           const start = scale.timeToCoordinate(band.from)
+          const end = band.until === undefined ? mediaSize.width : scale.timeToCoordinate(band.until)
           const upper = series.priceToCoordinate(band.upper), lower = series.priceToCoordinate(band.lower)
-          if (start === null || upper === null || lower === null || lower < 0 || upper > mediaSize.height) continue
+          if (start === null || end === null || start >= mediaSize.width || end < 0 ||
+            upper === null || lower === null || lower < 0 || upper > mediaSize.height) continue
           const height = Math.max(1, lower - upper), width = Math.max(1, end - start)
           context.globalAlpha = 0.12
           context.fillRect(start, upper, width, height)
@@ -89,7 +85,6 @@ export function createReactionBandOverlay(chart: IChartApi, series: ISeriesApi<'
           context.strokeRect(start, upper, width, height)
           bandHits.push({ band, left: start, right: start + width, top: upper, bottom: upper + height })
           shown.push(band)
-          if (shown.length >= settings.maxBands) break
         }
         if (settings.showMarkers) {
           context.globalAlpha = 1
@@ -119,22 +114,17 @@ export function createReactionBandOverlay(chart: IChartApi, series: ISeriesApi<'
   series.attachPrimitive(primitive)
 
   return {
-    sync(bars: OhlcBar[], next: ReactionBandPreferences, nextTickSize: number, nextAllBarsClosed: boolean,
-      nextThrough: OhlcBar['time'] | undefined, nextScope: string) {
+    sync(bars: OhlcBar[], next: ReactionBandPreferences, nextTickSize: number, nextAllBarsClosed: boolean, nextScope: string) {
       const formingOnly = !nextAllBarsClosed && bars.length === previous.length &&
         changedRecentBarStart(bars, previous) === bars.length - 1
       const recalculate = (bars !== previous && !formingOnly) || nextTickSize !== tickSize || nextAllBarsClosed !== allBarsClosed || nextScope !== scope ||
         reactionBandInputKeys.some(key => preferences?.[key] !== next[key])
-      if (recalculate) {
-        bands = calculateReactionBands(bars, next, nextTickSize, nextAllBarsClosed)
-          .sort((a, b) => b.activity - a.activity || b.confirmedAt - a.confirmedAt)
-      }
-      const changed = recalculate || next !== preferences || nextThrough !== through
+      if (recalculate) bands = calculateReactionBands(bars, next, nextTickSize, nextAllBarsClosed)
+      const changed = recalculate || next !== preferences
       previous = bars
       preferences = next
       tickSize = nextTickSize
       allBarsClosed = nextAllBarsClosed
-      through = nextThrough
       scope = nextScope
       if (changed) requestUpdate?.()
     },
