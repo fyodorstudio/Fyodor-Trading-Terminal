@@ -1555,8 +1555,11 @@ try {
   assert.equal(swingSlider(), null)
   assert.equal(extendMarketStructure(), null)
   assert.equal(showMarketStructure.nextElementSibling, marketStructureSettings)
+  const showEfficiencyRatio = container.querySelector('[aria-label="Show Efficiency Ratio"]')
   assert.equal(showMarketStructure.parentElement.nextElementSibling,
-    container.querySelector('[aria-label="Show ATR"]').parentElement, 'Market Structure and its settings sit immediately left of ATR')
+    showEfficiencyRatio.parentElement, 'Efficiency Ratio follows Market Structure')
+  assert.equal(showEfficiencyRatio.parentElement.nextElementSibling,
+    container.querySelector('[aria-label="Show ATR"]').parentElement, 'Efficiency Ratio sits immediately left of ATR')
   await click(marketStructureSettings)
   const marketStructureDialog = container.querySelector('[role="dialog"]')
   const marketStructureTabs = [...marketStructureDialog.querySelectorAll('[role="tab"]')]
@@ -1687,6 +1690,18 @@ try {
   await click(container.querySelector('[aria-label="ATR settings"]')); await flush()
   assert.equal(container.querySelector('[aria-label="ATR length"]').value, '14')
   await click([...container.querySelectorAll('.rsi-settings-dialog button')].find(button => button.textContent === 'Cancel')); await flush()
+  await click(container.querySelector('[aria-label="Efficiency Ratio settings"]')); await flush()
+  const erDialog = container.querySelector('.rsi-settings-dialog')
+  const erLength = erDialog.querySelector('[aria-label="ER length"]')
+  assert.equal(erLength.value, '20')
+  await React.act(async () => props(erLength).onChange({ target: { value: '25' } }))
+  await React.act(async () => erDialog.dispatchEvent(new dom.Event('submit', { bubbles: true, cancelable: true })))
+  await click(showEfficiencyRatio); await flush()
+  const erPreferences = JSON.parse(localStorage.getItem('fyodor.indicators.efficiency-ratio.v1'))
+  assert.deepEqual([erPreferences.enabled, erPreferences.length], [true, 25])
+  assert.match(container.querySelector('[aria-label="Efficiency Ratio values"]').textContent, /^ER 25/)
+  await click(container.querySelector('[aria-label="Hide Efficiency Ratio"]')); await flush()
+  assert.equal(container.querySelector('[aria-label="Efficiency Ratio values"]'), null)
   const macroControls = indicatorControls.nextElementSibling
   assert.equal(macroControls.getAttribute('aria-label'), 'MFDI indicator', 'MFDI is available beside RSI on FX pairs')
   assert.equal(macroControls.nextElementSibling.getAttribute('role'), 'separator')

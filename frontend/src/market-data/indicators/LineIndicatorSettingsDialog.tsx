@@ -1,9 +1,15 @@
-import { useEffect, useId, useRef, useState } from 'react'
-import { defaultAtrPreferences, type AtrPreferences } from './atr-preferences'
-import '../rsi/rsi.css'
+import { useEffect, useId, useRef, useState, type ReactNode } from 'react'
+import type { LineIndicatorPreferences } from './line-indicator-preferences'
+import './rsi/rsi.css'
 
-export function AtrSettingsDialog({ preferences, onSave, onClose }: {
-  preferences: AtrPreferences; onSave: (next: AtrPreferences) => void; onClose: () => void
+export function LineIndicatorSettingsDialog({ abbreviation, name, preferences, defaults, onSave, onClose, children }: {
+  abbreviation: string
+  name: string
+  preferences: LineIndicatorPreferences
+  defaults: LineIndicatorPreferences
+  onSave: (next: LineIndicatorPreferences) => void
+  onClose: () => void
+  children: ReactNode
 }) {
   const [draft, setDraft] = useState(preferences)
   const [error, setError] = useState('')
@@ -28,26 +34,26 @@ export function AtrSettingsDialog({ preferences, onSave, onClose }: {
       onSubmit={event => {
         event.preventDefault()
         if (!Number.isInteger(draft.length) || draft.length < 1 || draft.length > 1000) {
-          setError('ATR length must be a whole number from 1 to 1000.'); return
+          setError(`${abbreviation} length must be a whole number from 1 to 1000.`); return
         }
         onSave({ ...draft, enabled: preferences.enabled }); onClose()
       }}>
-      <header><strong id={`${id}-title`}>ATR</strong><button type="button" onClick={onClose} aria-label="Close ATR settings">×</button></header>
+      <header><strong id={`${id}-title`}>{abbreviation}</strong><button type="button" onClick={onClose} aria-label={`Close ${abbreviation} settings`}>×</button></header>
       <div className="rsi-settings-body">
-        <fieldset><legend>Average True Range</legend>
-          <label>ATR length<input aria-label="ATR length" type="number" min="1" max="1000" step="1" required value={draft.length}
+        <fieldset><legend>{name}</legend>
+          <label>{abbreviation} length<input aria-label={`${abbreviation} length`} type="number" min="1" max="1000" step="1" required value={draft.length}
             onChange={event => { setDraft({ ...draft, length: Number(event.target.value) }); setError('') }} /></label>
-          <label>Line color<input type="color" aria-label="ATR color" value={draft.lineColor}
+          <label>Line color<input type="color" aria-label={`${abbreviation} color`} value={draft.lineColor}
             onChange={event => setDraft({ ...draft, lineColor: event.target.value })} /></label>
-          <label>Line thickness<select aria-label="ATR thickness" value={draft.lineWidth}
-            onChange={event => setDraft({ ...draft, lineWidth: Number(event.target.value) as AtrPreferences['lineWidth'] })}>
+          <label>Line thickness<select aria-label={`${abbreviation} thickness`} value={draft.lineWidth}
+            onChange={event => setDraft({ ...draft, lineWidth: Number(event.target.value) as LineIndicatorPreferences['lineWidth'] })}>
             {[1, 2, 3, 4].map(width => <option key={width} value={width}>{width} px</option>)}
           </select></label>
         </fieldset>
-        <p>Wilder smoothing (RMA) of true range, including price gaps. Values use price units and the chart timeframe, and update with the current candle. Settings are shared across all symbols and timeframes.</p>
+        <p>{children}</p>
         {error && <p role="alert">{error}</p>}
       </div>
-      <footer><button type="button" onClick={() => { setDraft({ ...defaultAtrPreferences, enabled: preferences.enabled }); setError('') }}>Reset defaults</button>
+      <footer><button type="button" onClick={() => { setDraft({ ...defaults, enabled: preferences.enabled }); setError('') }}>Reset defaults</button>
         <button type="button" onClick={onClose}>Cancel</button><button type="submit">OK</button></footer>
     </form>
   </div>

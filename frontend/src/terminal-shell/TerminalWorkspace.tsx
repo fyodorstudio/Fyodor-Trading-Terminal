@@ -44,7 +44,9 @@ import { ReplayProfileAlertMonitor } from '../market-data/indicators/volume-prof
 import { VolumeProfileAlertsDock } from '../market-data/indicators/volume-profile/VolumeProfileAlertsDock'
 import { useProfileAlerts } from '../market-data/indicators/volume-profile/use-profile-alerts'
 import { readVolumeProfilePreferences, saveVolumeProfilePreferences, type VolumeProfilePreferences } from '../market-data/indicators/volume-profile/volume-profile-preferences'
-import { AtrSettingsDialog } from '../market-data/indicators/atr/AtrSettingsDialog'
+import { LineIndicatorSettingsDialog } from '../market-data/indicators/LineIndicatorSettingsDialog'
+import { defaultAtrPreferences } from '../market-data/indicators/atr/atr-preferences'
+import { defaultEfficiencyRatioPreferences } from '../market-data/indicators/efficiency-ratio/efficiency-ratio-preferences'
 import { MarketStructureSettingsDialog } from '../market-data/indicators/market-structure/MarketStructureSettingsDialog'
 import { readPctlPreferences, savePctlPreferences } from '../market-data/indicators/pctl/pctl-preferences'
 import { RsiSettingsDialog } from '../market-data/indicators/rsi/RsiSettingsDialog'
@@ -123,7 +125,11 @@ function TerminalWorkspaceContent() {
   const closeVolumeProfileSettings = useCallback(() => setVolumeProfileSettingsOpen(false), [])
   const [rankingTarget, setRankingTarget] = useState<HTMLDivElement | null>(null)
   const { marketStructure, changeMarketStructure, toggleMarketStructure, marketStructureSettingsOpen, setMarketStructureSettingsOpen,
-    atr, changeAtr, toggleAtr, atrSettingsOpen, setAtrSettingsOpen, volume, changeVolume, changeTickDeltaView, toggleTickDeltaLine, changeTickDeltaAxis, toggleVolume, volumeSettingsOpen, setVolumeSettingsOpen, rsi, changeRsi, toggleRsi, rsiSettingsOpen, setRsiSettingsOpen,
+    atrState: { preferences: atr, change: changeAtr, toggle: toggleAtr, settingsOpen: atrSettingsOpen, setSettingsOpen: setAtrSettingsOpen },
+    efficiencyRatioState: { preferences: efficiencyRatio, change: changeEfficiencyRatio, toggle: toggleEfficiencyRatio,
+      settingsOpen: efficiencyRatioSettingsOpen, setSettingsOpen: setEfficiencyRatioSettingsOpen },
+    volume, changeVolume, changeTickDeltaView, toggleTickDeltaLine, changeTickDeltaAxis, toggleVolume, volumeSettingsOpen, setVolumeSettingsOpen,
+    rsi, changeRsi, toggleRsi, rsiSettingsOpen, setRsiSettingsOpen,
     macro, toggleMacro, macroPreferences, changeMacro, macroSettingsOpen, setMacroSettingsOpen,
     timeframe, chartTabs, chartGroups, selectedTab, focusChart, addChart, closeChart, selectChartLayout, addChartGroup, selectChartGroup, deleteChartGroup,
     renameChartGroup, moveChartGroup, changeChartLabelSuffix, matchVisibleTimeframes, setScrollOnNewCandle, setSoundOnVpChange,
@@ -368,6 +374,7 @@ function TerminalWorkspaceContent() {
     backtestChartRun, backtestChartTrades, backtestChartThrough, backtestRiskBars, backtestReplaying, expandedBacktestEntries, toggleBacktestEntry])
   const closeRsiSettings = useCallback(() => setRsiSettingsOpen(false), [setRsiSettingsOpen])
   const closeAtrSettings = useCallback(() => setAtrSettingsOpen(false), [setAtrSettingsOpen])
+  const closeEfficiencyRatioSettings = useCallback(() => setEfficiencyRatioSettingsOpen(false), [setEfficiencyRatioSettingsOpen])
   const closeMarketStructureSettings = useCallback(() => setMarketStructureSettingsOpen(false), [setMarketStructureSettingsOpen])
   const closeVolumeSettings = useCallback(() => setVolumeSettingsOpen(false), [setVolumeSettingsOpen])
   const closeMacroSettings = useCallback(() => setMacroSettingsOpen(false), [setMacroSettingsOpen])
@@ -451,6 +458,9 @@ function TerminalWorkspaceContent() {
             onChangeMarketStructure={changeMarketStructure}
             onToggleMarketStructure={toggleMarketStructure}
             onOpenMarketStructureSettings={() => setMarketStructureSettingsOpen(true)}
+            efficiencyRatioEnabled={efficiencyRatio.enabled}
+            onToggleEfficiencyRatio={toggleEfficiencyRatio}
+            onOpenEfficiencyRatioSettings={() => setEfficiencyRatioSettingsOpen(true)}
             atrEnabled={atr.enabled}
             onToggleAtr={toggleAtr}
             onOpenAtrSettings={() => setAtrSettingsOpen(true)}
@@ -530,7 +540,7 @@ function TerminalWorkspaceContent() {
                       onToggle: toggleVpZoneSound, onChange: vpAlerts.playConfiguredSound },
                   } : undefined,
                   marketStructure: chartMarketStructure, marketStructureClosedBars: trueReplay?.closedBars,
-                  atr, onChangeVolumeAxis: changeVolumeAxis, onToggleVolumeLayer: toggleVolumeLayer, rsi, macro,
+                  atr, efficiencyRatio, onChangeVolumeAxis: changeVolumeAxis, onToggleVolumeLayer: toggleVolumeLayer, rsi, macro,
                   msv2Enabled,
                   msv2AlertsAvailable: Boolean(!trueReplay && brokerId && quote && priceAlerts.live && feed.chartStatus === 'live'),
                   pctlSwingStrength: pctl.enabled ? pctlSwingStrength : undefined,
@@ -676,7 +686,14 @@ function TerminalWorkspaceContent() {
         onSave={changeVolumeProfile} onClose={closeVolumeProfileSettings}
         onSensitivityChange={patch => setVolumeProfile(current => ({ ...current, sensitivity: { ...current.sensitivity, ...patch } }))} />}
       {marketStructureSettingsOpen && <MarketStructureSettingsDialog preferences={marketStructure} onSave={changeMarketStructure} onClose={closeMarketStructureSettings} />}
-      {atrSettingsOpen && <AtrSettingsDialog preferences={atr} onSave={changeAtr} onClose={closeAtrSettings} />}
+      {atrSettingsOpen && <LineIndicatorSettingsDialog abbreviation="ATR" name="Average True Range" preferences={atr}
+        defaults={defaultAtrPreferences} onSave={changeAtr} onClose={closeAtrSettings}>
+        Wilder smoothing (RMA) of true range, including price gaps. Values use price units and the chart timeframe, and update with the current candle. Settings are shared across all symbols and timeframes.
+      </LineIndicatorSettingsDialog>}
+      {efficiencyRatioSettingsOpen && <LineIndicatorSettingsDialog abbreviation="ER" name="Efficiency Ratio" preferences={efficiencyRatio}
+        defaults={defaultEfficiencyRatioPreferences} onSave={changeEfficiencyRatio} onClose={closeEfficiencyRatioSettings}>
+        The ratio compares the net move with the total distance traveled over the selected number of close-to-close changes. Values range from 0 to 1 and update with the current candle.
+      </LineIndicatorSettingsDialog>}
       {macroSettingsOpen && supportsMacro(activeSymbol) && <MacroSettingsDialog preferences={macroPreferences} onSave={changeMacro} onClose={closeMacroSettings} />}
       {rsiSettingsOpen && <RsiSettingsDialog preferences={rsi} onSave={changeRsi} onClose={closeRsiSettings} />}
     </div>

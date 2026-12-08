@@ -1,5 +1,6 @@
 import type { OhlcBar } from '../market-data/contracts/OhlcBar'
 import { createAtrCalculator } from '../market-data/indicators/atr/atr-calculation'
+import { defaultEfficiencyRatioLength, efficiencyRatio } from '../market-data/indicators/efficiency-ratio/efficiency-ratio-calculation'
 import { calculateMarketStructure, swingKey } from '../market-data/indicators/market-structure/market-structure-calculation'
 import {
   defaultMarketStructurePreferences, marketStructureDetectionSettings, type MarketStructureDetectionSettings,
@@ -25,7 +26,7 @@ export type BacktestSettings = MarketStructureDetectionSettings & BacktestTradeS
 export const defaultBacktestTradeSettings: BacktestTradeSettings = {
   stopAtrPeriod: 14, stopAtrMultiplier: 2,
   enterBreakout: true, enterSweep: false, enterRejection: false, exitOppositeBreakout: true, exitFailedBreakouts: true,
-  useEfficiencyFilter: false, efficiencyLookback: 20, efficiencyThreshold: 0.40,
+  useEfficiencyFilter: false, efficiencyLookback: defaultEfficiencyRatioLength, efficiencyThreshold: 0.40,
   useAtrStop: true, useAtrStepTrail: false,
   failedBreakoutLimit: 3, atrStepR: 1,
 }
@@ -62,16 +63,6 @@ export function backtestProfitR(trade: BacktestTrade, price: number) {
   if (risk === undefined || !Number.isFinite(risk) || risk <= 0) return undefined
   const result = backtestPriceMove(trade, price) / risk
   return Number.isFinite(result) ? result : undefined
-}
-
-function efficiencyRatio(bars: OhlcBar[], end: number, lookback: number) {
-  const start = end - lookback
-  if (start < 0) return 0
-  let travel = 0
-  for (let index = start + 1; index <= end; index++) {
-    travel += Math.abs(bars[index].close - bars[index - 1].close)
-  }
-  return travel > 0 ? Math.abs(bars[end].close - bars[start].close) / travel : 0
 }
 
 export function runMarketStructureBacktest(bars: OhlcBar[], start: number, settings: BacktestSettings) {
@@ -157,7 +148,7 @@ export function runMarketStructureBacktest(bars: OhlcBar[], start: number, setti
       const confirmed = settings.enterBreakout ? candleSignals.filter(signal => signal.kind === 'confirmed') : []
       // Every confirmation requires consecutive closes. End the ER window before the first of them.
       const breakoutPasses = confirmed.length > 0 && (!settings.useEfficiencyFilter ||
-        efficiencyRatio(bars, index - settings.confirmationCloses, settings.efficiencyLookback) > settings.efficiencyThreshold)
+        (efficiencyRatio(bars, index - settings.confirmationCloses, settings.efficiencyLookback) ?? 0) > settings.efficiencyThreshold)
       const sweeps = settings.enterSweep ? candleSignals.filter(signal => signal.kind === 'sweep') : []
       const entries = breakoutPasses ? confirmed : sweeps.length ? sweeps :
         settings.enterRejection ? candleSignals.filter(signal => signal.kind === 'rejection') : []

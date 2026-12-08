@@ -27,7 +27,9 @@ import { priceAlertDrawings } from '../../price-alerts/price-alert-drawings'
 import { alertDateForRelease, type AlertFocus } from '../../alert/model/alert-focus'
 import { useVolumePreferences } from '../../market-data/indicators/volume/useVolumePreferences'
 import { useRsiPreferences } from '../../market-data/indicators/rsi/useRsiPreferences'
-import { useAtrPreferences } from '../../market-data/indicators/atr/useAtrPreferences'
+import { readAtrPreferences, saveAtrPreferences } from '../../market-data/indicators/atr/atr-preferences'
+import { readEfficiencyRatioPreferences, saveEfficiencyRatioPreferences } from '../../market-data/indicators/efficiency-ratio/efficiency-ratio-preferences'
+import { useLineIndicatorPreferences } from '../../market-data/indicators/useLineIndicatorPreferences'
 import { useMarketStructurePreferences } from '../../market-data/indicators/market-structure/useMarketStructurePreferences'
 import { useMacroIndicator } from '../../market-data/indicators/macro/useMacroIndicator'
 import type { DetailReading } from '../../currency-details/detail-model'
@@ -35,7 +37,8 @@ import type { MacroReading } from '../../market-data/indicators/macro/macro-data
 
 export function useTerminalWorkspace() {
   const marketStructureState = useMarketStructurePreferences()
-  const atrState = useAtrPreferences()
+  const atrState = useLineIndicatorPreferences(readAtrPreferences, saveAtrPreferences)
+  const efficiencyRatioState = useLineIndicatorPreferences(readEfficiencyRatioPreferences, saveEfficiencyRatioPreferences)
   const rsiState = useRsiPreferences()
   const volumeState = useVolumePreferences()
   const [chartGroups, changeTabs] = useReducer(changeChartGroups, undefined, readChartGroups)
@@ -407,7 +410,7 @@ export function useTerminalWorkspace() {
       : bridge.processRunning
         ? 'MT5 disconnected'
         : 'Waiting for MT5'
-  return { ...marketStructureState, ...atrState, ...volumeState, ...rsiState, ...macroState, timeframe, chartTabs, chartGroups, selectedTab,
+  return { ...marketStructureState, atrState, efficiencyRatioState, ...volumeState, ...rsiState, ...macroState, timeframe, chartTabs, chartGroups, selectedTab,
     matchVisibleTimeframes, setScrollOnNewCandle, setSoundOnVpChange,
     focusChart, addChart, closeChart, selectChartLayout, addChartGroup, selectChartGroup, deleteChartGroup, renameChartGroup, moveChartGroup, changeChartLabelSuffix,
     theme, chartAppearance, timeDisplay, activeDrawingTool, selectedDrawingId, setSelectedDrawingId,

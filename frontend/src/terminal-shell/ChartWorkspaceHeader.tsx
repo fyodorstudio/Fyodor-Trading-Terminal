@@ -44,6 +44,9 @@ type ChartWorkspaceHeaderProps = {
   onChangeMarketStructure?: (changes: Partial<MarketStructurePreferences>) => void
   onToggleMarketStructure?: () => void
   onOpenMarketStructureSettings?: () => void
+  efficiencyRatioEnabled?: boolean
+  onToggleEfficiencyRatio?: () => void
+  onOpenEfficiencyRatioSettings?: () => void
   atrEnabled?: boolean
   onToggleAtr?: () => void
   onOpenAtrSettings?: () => void
@@ -124,6 +127,9 @@ export function ChartWorkspaceHeader({
   onChangeMarketStructure,
   onToggleMarketStructure,
   onOpenMarketStructureSettings,
+  efficiencyRatioEnabled = false,
+  onToggleEfficiencyRatio,
+  onOpenEfficiencyRatioSettings,
   atrEnabled = false,
   onToggleAtr,
   onOpenAtrSettings,
@@ -272,6 +278,15 @@ export function ChartWorkspaceHeader({
             aria-label={marketStructureEnabled ? 'Hide Market Structure' : 'Show Market Structure'}
             title={marketStructureEnabled ? 'Hide Market Structure' : 'Show Market Structure'}>MS</button>
           <button type="button" onClick={onOpenMarketStructureSettings} aria-label="Market Structure settings" title="Market Structure settings" aria-haspopup="dialog">
+            <IndicatorSettingsIcon />
+          </button>
+        </div>}
+        {onToggleEfficiencyRatio && <div className="rsi-header-controls" role="group" aria-label="Efficiency Ratio indicator">
+          <button type="button" aria-pressed={efficiencyRatioEnabled} onClick={onToggleEfficiencyRatio}
+            aria-label={efficiencyRatioEnabled ? 'Hide Efficiency Ratio' : 'Show Efficiency Ratio'}
+            title={efficiencyRatioEnabled ? 'Hide Efficiency Ratio' : 'Show Efficiency Ratio'}>ER</button>
+          <button type="button" onClick={onOpenEfficiencyRatioSettings} aria-label="Efficiency Ratio settings"
+            title="Efficiency Ratio settings" aria-haspopup="dialog">
             <IndicatorSettingsIcon />
           </button>
         </div>}

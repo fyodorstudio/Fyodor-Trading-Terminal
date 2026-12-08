@@ -38,6 +38,8 @@ import type { TickDeltaLabels, VolumeLayer, VolumePreferences } from '../indicat
 import { createRsiPane } from '../indicators/rsi/rsi-pane'
 import { createAtrPane } from '../indicators/atr/atr-pane'
 import type { AtrPreferences } from '../indicators/atr/atr-preferences'
+import { createEfficiencyRatioPane } from '../indicators/efficiency-ratio/efficiency-ratio-pane'
+import type { LineIndicatorPreferences } from '../indicators/line-indicator-preferences'
 import { createMarketStructureOverlay } from '../indicators/market-structure/market-structure-overlay'
 import type { MarketStructurePreferences } from '../indicators/market-structure/market-structure-preferences'
 import { createMsv2Overlay, type Msv2Lines } from '../indicators/msv2/msv2-overlay'
@@ -113,6 +115,7 @@ type MarketCandlestickChartProps = {
   msv2AlertsAvailable?: boolean
   pctlSwingStrength?: number
   atr?: AtrPreferences
+  efficiencyRatio?: LineIndicatorPreferences
   macro?: MacroIndicator
   onToggleMacroMetric?: (metric: MacroMetric) => void
   onToggleMacroForecast?: (metric: MacroMetric) => void
@@ -184,6 +187,7 @@ function MarketCandlestickChartComponent({
   msv2AlertsAvailable = false,
   pctlSwingStrength,
   atr,
+  efficiencyRatio,
   macro,
   onToggleMacroMetric,
   onToggleMacroForecast,
@@ -247,6 +251,7 @@ function MarketCandlestickChartComponent({
   }, [tickKey, tickDeltaLabels, bars, timeframe])
   const rsiPaneRef = useRef<ReturnType<typeof createRsiPane> | null>(null)
   const atrPaneRef = useRef<ReturnType<typeof createAtrPane> | null>(null)
+  const efficiencyRatioPaneRef = useRef<ReturnType<typeof createEfficiencyRatioPane> | null>(null)
   const marketStructureRef = useRef<ReturnType<typeof createMarketStructureOverlay> | null>(null)
   const msv2Ref = useRef<ReturnType<typeof createMsv2Overlay> | null>(null)
   const [msv2Lines, setMsv2Lines] = useState<Msv2Lines>()
@@ -486,6 +491,8 @@ function MarketCandlestickChartComponent({
       rsiPaneRef.current = null
       atrPaneRef.current?.destroy()
       atrPaneRef.current = null
+      efficiencyRatioPaneRef.current?.destroy()
+      efficiencyRatioPaneRef.current = null
       marketStructureRef.current?.destroy()
       marketStructureRef.current = null
       msv2Ref.current?.destroy()
@@ -682,6 +689,7 @@ function MarketCandlestickChartComponent({
         tickPaneRef.current?.clearData()
         rsiPaneRef.current?.clearData()
         atrPaneRef.current?.clearData()
+        efficiencyRatioPaneRef.current?.clearData()
         macroPaneRef.current?.clearData()
         series.setData([])
         futureTimelineRef.current?.clear()
@@ -700,6 +708,7 @@ function MarketCandlestickChartComponent({
         tickPaneRef.current?.clearData()
         rsiPaneRef.current?.clearData()
         atrPaneRef.current?.clearData()
+        efficiencyRatioPaneRef.current?.clearData()
         replaced = true
         lastHistoryAttemptRef.current = null
         series.setData(priceData())
@@ -858,6 +867,23 @@ function MarketCandlestickChartComponent({
 
   useLayoutEffect(() => {
     const chart = chartRef.current
+    if (!chart || (!efficiencyRatio?.enabled && !efficiencyRatioPaneRef.current)) return
+    const changingPane = Boolean(efficiencyRatio?.enabled) !== Boolean(efficiencyRatioPaneRef.current)
+    const range = changingPane || requestedLogicalRangeRef.current ? readLogicalRange() : null
+    applyingDataRef.current = true
+    try {
+      if (!efficiencyRatio?.enabled) {
+        efficiencyRatioPaneRef.current?.destroy(); efficiencyRatioPaneRef.current = null
+      } else {
+        efficiencyRatioPaneRef.current ??= createEfficiencyRatioPane(chart)
+        efficiencyRatioPaneRef.current.sync(candles, `${clock.brokerId}:${fitContentKey}`, efficiencyRatio, futureTimelineRef.current?.endTime(), 2)
+      }
+      if (range) setLogicalRange(range)
+    } finally { applyingDataRef.current = false }
+  }, [efficiencyRatio, candles, fitContentKey, clock.brokerId, readLogicalRange, setLogicalRange])
+
+  useLayoutEffect(() => {
+    const chart = chartRef.current
     if (!chart || (!atr?.enabled && !atrPaneRef.current)) return
     const changingPane = Boolean(atr?.enabled) !== Boolean(atrPaneRef.current)
     const range = changingPane || requestedLogicalRangeRef.current ? readLogicalRange() : null
@@ -992,7 +1018,7 @@ function MarketCandlestickChartComponent({
     const rect = container.getBoundingClientRect()
     const leftWidth = chartRef.current?.options().leftPriceScale.visible ? chartRef.current.priceScale('left').width() : 0
     if (event.clientX < rect.left + leftWidth) return
-    const paneHeight = (atr?.enabled || rsi?.enabled || volume?.enabled || tickDeltaEnabled || macroEnabled) ? chartRef.current?.paneSize(0).height : undefined
+    const paneHeight = (efficiencyRatio?.enabled || atr?.enabled || rsi?.enabled || volume?.enabled || tickDeltaEnabled || macroEnabled) ? chartRef.current?.paneSize(0).height : undefined
     if (paneHeight !== undefined && event.clientY - rect.top >= paneHeight) return
     // Do not intercept if clicking on the right price scale area
     if (event.clientX > rect.right - 55) return
@@ -1186,7 +1212,7 @@ function MarketCandlestickChartComponent({
       </div>}
       {tickDelta && chartApi && <CandleActivityControls {...tickDelta} chart={chartApi} bars={bars} timeline={sharedTimeline} onPlot={plotTickDelta}
         legend={tickDeltaEnabled ? tickLegend : null} labelDisplay={tickLabelDisplay} key={tickKey} />}
-      {chartApi && seriesApi && <PricePaneOverlays chartApi={chartApi} seriesApi={seriesApi} constrained={Boolean(atr?.enabled || rsi?.enabled || volume?.enabled || tickDeltaEnabled || macroEnabled)}>
+      {chartApi && seriesApi && <PricePaneOverlays chartApi={chartApi} seriesApi={seriesApi} constrained={Boolean(efficiencyRatio?.enabled || atr?.enabled || rsi?.enabled || volume?.enabled || tickDeltaEnabled || macroEnabled)}>
       {replayAnchor && <ChartReplayAnchor {...replayAnchor} chart={chartApi} series={seriesApi} bars={bars} />}
       {priceAlertLines && symbol && <PriceAlertLines key={`${clock.brokerId}:${fitContentKey}`} {...priceAlertLines}
         chartApi={chartApi} seriesApi={seriesApi} symbol={symbol} />}
