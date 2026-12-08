@@ -31,8 +31,8 @@ const change = (id, value) => React.act(async () => {
 const login = '12345'
 const account = { login, server: 'Broker-Demo', currency: 'USD', netting: false, can_trade: true }
 const position = { ticket: '9007199254741002', identifier: '42', symbol: 'BTCUSD', time: 1796500000,
-  side: 'buy', volume: 0.01, entry: 45908.86, current: 45695.44, sl: 45353.31, tp: 46464.41, digits: 2, profit: -2.13,
-  comment: 'MT5 position', price_step: 0.01 }
+  side: 'buy', volume: 0.01, entry: 45908.86, current: 46200, sl: 45353.31, tp: 46464.41, digits: 2, profit: 5.82,
+  comment: 'MT5 position', price_step: 0.01, tick_loss: 1, tick_profit: 2 }
 const quote = { bid: 1.10001, ask: 1.10011, digits: 5, price_step: 0.00001, fresh: true, buy: true, sell: true,
   volume_min: 0.01, volume_step: 0.01, volume_max: 2, limit_time: 'gtc', stop_distance: 0.0001, tick_profit: 1, tick_loss: 1 }
 const submits = []
@@ -68,6 +68,7 @@ globalThis.fetch = async (url, options) => {
 
 try {
   const { Mt5TradeDock } = await server.ssrLoadModule('./src/entry-trade/dock/Mt5TradeDock.tsx')
+  const limitRow = () => container.querySelector('[aria-label^="Edit EURUSD limit order"]').closest('tr')
   let draft = null
   let selectedSymbol = null
   const onChartDraft = value => { draft = value }
@@ -97,14 +98,42 @@ try {
   })
   assert.ok(container.textContent.includes('Deal #98'))
 
-  await click(button('Edit stops'))
+  await click(button('Edit stops').closest('tr'))
+  assert.equal(selectedSymbol, 'BTCUSD', 'Selecting the open position opens its chart')
+  assert.equal(draft, null, 'Stops do not appear on a different symbol')
+  await render('BTCUSD')
+  assert.equal(draft.ticket, position.ticket)
+  assert.equal(draft.entryPrice, undefined)
+  assert.equal(draft.slPrice, position.sl)
+  assert.equal(draft.tpPrice, position.tp)
+  assert.equal(draft.draggable, true)
+  await change('mt5-position-units', 'pips')
+  const movedSl = 46008.86
+  await React.act(async () => draft.onPreview({ field: 'slPrice', price: movedSl }))
+  assert.equal(Number(container.querySelector('#mt5-position-sl').value), -100, 'Trailing a stop past entry updates signed pips during the drag')
+  assert.equal(draft.slPrice, position.sl)
+  assert.equal(button('Update stops').disabled, true)
+  await React.act(async () => draft.onPreview(null))
+  assert.equal(Number(container.querySelector('#mt5-position-sl').value), 555.55)
+  await React.act(async () => draft.onPriceChange('slPrice', movedSl))
+  assert.equal(submits.length, 1, 'Dropping a position stop only updates the draft')
+  await change('mt5-position-units', 'cash')
+  assert.equal(Number(container.querySelector('#mt5-position-sl').value), -200)
+  await change('mt5-position-tp', '')
+  assert.equal(draft.tpPrice, 0)
+  await click(container.querySelector('[aria-label="Add T/P on chart"]'))
+  assert.ok(draft.tpPrice > position.current)
   await change('mt5-position-tp', '')
   await click(button('Update stops'))
   assert.equal(submits[1].url, '/api/v1/trading/stops')
   assert.equal(submits[1].payload.ticket, position.ticket)
   assert.equal(submits[1].payload.identifier, position.identifier)
-  assert.equal(submits[1].payload.sl, position.sl)
+  assert.equal(submits[1].payload.previous_sl, position.sl)
+  assert.equal(submits[1].payload.previous_tp, position.tp)
+  assert.equal(submits[1].payload.sl, movedSl)
   assert.equal(submits[1].payload.tp, 0)
+  assert.equal(draft, null)
+  await render()
 
   await click(container.querySelector('input[type="checkbox"]'))
   lost = true
@@ -156,7 +185,7 @@ try {
   assert.equal(submits[3].payload.limit_price, 1.0985)
   assert.equal(submits[3].payload.sl, 1.098)
   assert.equal(submits[3].payload.tp, 1.1005)
-  await click(container.querySelector('.mt5-limit-row'))
+  await click(limitRow())
   assert.equal(draft.ticket, '789')
   await change('mt5-ticket-units', 'pips')
   await React.act(async () => draft.onPriceChange('entryPrice', 1.0986))
@@ -177,7 +206,7 @@ try {
   await change('mt5-order-mode', 'market')
   assert.equal(draft, null)
   await render('GBPUSD')
-  await click(container.querySelector('.mt5-limit-row'))
+  await click(limitRow())
   assert.equal(selectedSymbol, 'EURUSD', 'Editing a different symbol requests its chart')
   await render('EURUSD')
   assert.equal(draft.ticket, '789')

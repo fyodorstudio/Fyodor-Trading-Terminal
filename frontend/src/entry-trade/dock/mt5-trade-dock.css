@@ -67,5 +67,5 @@
 .mt5-positions thead th { position: sticky; top: 0; background: var(--surface-raised); }
 .mt5-positions .mt5-positive { color: var(--mt5-buy); }
 .mt5-positions .mt5-negative { color: var(--mt5-sell); }
-.mt5-limit-row { cursor: pointer; }
-.mt5-limit-row:hover, .mt5-limit-row[data-selected] { background: var(--surface-hover); }
+.mt5-editable-row { cursor: pointer; }
+.mt5-editable-row:hover, .mt5-positions tr[data-selected] { background: var(--surface-hover); }

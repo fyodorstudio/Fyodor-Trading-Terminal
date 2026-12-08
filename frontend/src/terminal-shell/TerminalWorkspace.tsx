@@ -28,8 +28,8 @@ import { RecentEventsPanel } from '../recent-events/RecentEventsPanel'
 import { CurrencyDetailPanel } from '../currency-details/CurrencyDetailPanel'
 import { EventsDock } from '../events-alarms/EventsDock'
 import { Mt5TradeDock } from '../entry-trade/dock/Mt5TradeDock'
-import { LimitChartLevels } from '../entry-trade/chart-levels/LimitChartLevels'
-import type { LimitChartDraft } from '../entry-trade/contracts/entry-trade-types'
+import { TradeChartLevels } from '../entry-trade/chart-levels/TradeChartLevels'
+import type { TradeChartDraft } from '../entry-trade/contracts/entry-trade-types'
 import { WildcardsDock } from '../wildcards/WildcardsDock'
 import { NewsFlowPanel } from '../news-flow/NewsFlowPanel'
 import { NewsSoundAlerts } from '../news-flow/NewsSoundAlerts'
@@ -357,12 +357,12 @@ function TerminalWorkspaceContent() {
   const pickerScope = !chartPicking && !trueReplay && (ledgerSupported || detailOpen) && (bottomDockWindow === 'ledger' || detailOpen) && replay.bars.length && brokerClockProfile(brokerId) && !activeDrawingTool && !wildcards.placing && !wildcards.editor
     ? `${brokerId}:${activeSymbol}:${timeframe}` : null
   const wildcardIconsVisible = eventIconMode === 'wildcards' || eventIconMode === 'all'
-  const [limitDraft, setLimitDraft] = useState<LimitChartDraft | null>(null)
-  const activeLimitDraft = bottomDockWindow === 'entry-trade' && !replaying && limitDraft?.symbol === activeSymbol ? limitDraft : null
+  const [tradeDraft, setTradeDraft] = useState<TradeChartDraft | null>(null)
+  const activeTradeDraft = bottomDockWindow === 'entry-trade' && !replaying && tradeDraft?.symbol === activeSymbol ? tradeDraft : null
   const renderChartWithLedger = useCallback((chartApi: IChartApi, seriesApi: ISeriesApi<'Candlestick', Time>) => <>
     {renderChartOverlay(chartApi, chartReplayEnd === null ? undefined : { bars: chartBars, end: chartReplayEnd, pause: chartPause })}
-    {activeLimitDraft && <LimitChartLevels key={`${brokerId}:${activeSymbol}:${timeframe}:${activeLimitDraft.ticket ?? 'draft'}`}
-      chartApi={chartApi} seriesApi={seriesApi} draft={activeLimitDraft} dragEnabled={!activeDrawingTool} />}
+    {activeTradeDraft && <TradeChartLevels key={`${brokerId}:${activeSymbol}:${timeframe}:${activeTradeDraft.ticket ?? 'draft'}`}
+      chartApi={chartApi} seriesApi={seriesApi} draft={activeTradeDraft} dragEnabled={!activeDrawingTool} />}
     {backtestChartRun && !!backtestChartTrades?.length && backtestChartThrough !== undefined && !activeDrawingTool &&
       <BacktestChartLayer key={backtestChartRun.id} chartApi={chartApi} seriesApi={seriesApi} trades={backtestChartTrades}
         bars={backtestRiskBars} through={backtestChartThrough} replaying={backtestReplaying}
@@ -370,7 +370,7 @@ function TerminalWorkspaceContent() {
         onToggle={time => toggleBacktestEntry(backtestChartRun.id, time)} />}
     <LedgerCandlePicker chartApi={chartApi} bars={chartBars} />
     <WildcardChartLayer chartApi={chartApi} seriesApi={seriesApi} bars={chartBars} step={timeframeToSeconds(timeframe)} visible={wildcardIconsVisible} context={`${brokerId}:${activeSymbol}:${timeframe}`} />
-  </>, [renderChartOverlay, chartBars, chartReplayEnd, chartPause, timeframe, wildcardIconsVisible, brokerId, activeSymbol, activeLimitDraft, activeDrawingTool,
+  </>, [renderChartOverlay, chartBars, chartReplayEnd, chartPause, timeframe, wildcardIconsVisible, brokerId, activeSymbol, activeTradeDraft, activeDrawingTool,
     backtestChartRun, backtestChartTrades, backtestChartThrough, backtestRiskBars, backtestReplaying, expandedBacktestEntries, toggleBacktestEntry])
   const closeRsiSettings = useCallback(() => setRsiSettingsOpen(false), [setRsiSettingsOpen])
   const closeAtrSettings = useCallback(() => setAtrSettingsOpen(false), [setAtrSettingsOpen])
@@ -638,7 +638,7 @@ function TerminalWorkspaceContent() {
           {bottomDockWindow === 'profile' && <ProfileDock brokerId={brokerId} generation={bridge.generation} connected={bridge.connected} quotes={marketData.symbols} />}
           {bottomDockWindow === 'alert' && <EventsDock brokerId={brokerId} focus={alertFocus} />}
           {bottomDockWindow === 'entry-trade' && <Mt5TradeDock symbol={activeSymbol} synthetic={quote?.synthetic === true}
-            generation={bridge.connected ? bridge.generation : undefined} onChartDraft={setLimitDraft} onSelectSymbol={selectSymbol} />}
+            generation={bridge.connected ? bridge.generation : undefined} onChartDraft={setTradeDraft} onSelectSymbol={selectSymbol} />}
           {bottomDockWindow === 'inspector' && <InspectorDock view={inspector} symbol={activeSymbol}
             timeDisplay={timeDisplay} onViewInAlert={viewReleaseInAlert}
             onReturnToLedger={returnToLedger}

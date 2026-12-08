@@ -1,11 +1,11 @@
 export type TradePriceField = 'entryPrice' | 'slPrice' | 'tpPrice'
 export type TradePricePreview = { field: TradePriceField; price: number }
 
-export type LimitChartDraft = {
+export type TradeChartDraft = {
   symbol: string
   side: 'buy' | 'sell'
   ticket?: string
-  entryPrice: number
+  entryPrice?: number
   slPrice: number
   tpPrice: number
   priceStep: number

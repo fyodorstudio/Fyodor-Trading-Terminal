@@ -37,7 +37,7 @@ async function paint() {
 }
 const pointer = (element, type, x, y) => React.act(async () => element.dispatchEvent(new dom.PointerEvent(type, { bubbles: true, pointerId: 1, pointerType: 'mouse', button: 0, clientX: x + 37, clientY: y + 81 })))
 try {
-  const { LimitChartLevels } = await server.ssrLoadModule('./src/entry-trade/chart-levels/LimitChartLevels.tsx')
+  const { TradeChartLevels } = await server.ssrLoadModule('./src/entry-trade/chart-levels/TradeChartLevels.tsx')
   chart = createChart(chartHost, { width: 800, height: 400, autoSize: false,
     layout: { colorParsers: [color => /^#[\da-f]{6}$/i.test(color) ? [1, 3, 5].map(index => parseInt(color.slice(index, index + 2), 16)).concat(1) : null] },
     crosshair: { mode: 0 }, localization: { locale: 'en-US' } })
@@ -53,7 +53,7 @@ try {
     onPriceChange: (field, value) => pending.push([field, value]),
     onPreview: value => previews.push(value) }
   const render = async (overrides = {}) => {
-    await React.act(async () => root.render(React.createElement(LimitChartLevels, { chartApi: chart, seriesApi: price,
+    await React.act(async () => root.render(React.createElement(TradeChartLevels, { chartApi: chart, seriesApi: price,
       draft: { ...draft, ...overrides }, dragEnabled: true })))
     await paint()
   }
@@ -79,6 +79,15 @@ try {
   assert.equal(previews.at(-1), null, 'Cancelling restores the ticket preview')
   assert.equal(pending.length, 3)
   assert.equal(captures.size, 0)
+  await render({ entryPrice: undefined, ticket: '123' })
+  assert.equal(handle('Limit entry'), null)
+  const positionStop = handle('Stop Loss')
+  assert.ok(handle('Take Profit'))
+  await pointer(positionStop, 'pointerdown', 30, Number(positionStop.getAttribute('y1')))
+  await pointer(positionStop.closest('svg'), 'pointermove', 30, price.priceToCoordinate(8.5)); await paint()
+  assert.deepEqual(previews.at(-1), { field: 'slPrice', price: 8.5 })
+  await pointer(positionStop.closest('svg'), 'pointerup', 30, price.priceToCoordinate(8.5)); await paint()
+  assert.deepEqual(pending.at(-1), ['slPrice', 8.5])
   await render({ draggable: false })
   assert.equal(handle('Limit entry'), null)
   await React.act(async () => root.render(null)); await paint()

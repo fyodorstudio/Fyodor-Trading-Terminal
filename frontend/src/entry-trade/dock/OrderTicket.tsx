@@ -1,5 +1,5 @@
 import { useCallback, useLayoutEffect, useState, type ReactNode } from 'react'
-import { getPipMultiplier, type LimitChartDraft, type TradePriceField, type TradePricePreview } from '../contracts/entry-trade-types'
+import { getPipMultiplier, type TradeChartDraft, type TradePriceField, type TradePricePreview } from '../contracts/entry-trade-types'
 import { StopFields } from './StopFields'
 import { cashStopsAvailable, changeStopUnit, emptyStops, snapTradePrice, stopInput, stopPrice, type StopBasis, type StopField, type StopUnit } from './trade-stop-units'
 import type { EntryOrder, LimitRow, TradeSnapshot, WorkingLimitEdit } from './use-mt5-trading'
@@ -12,7 +12,7 @@ const stopFields = ['sl', 'tp'] as const
 
 export function OrderTicket({ symbol, snapshot, synthetic, oneClick, blocked, submit, onChartDraft, accountControls, edit }: {
   symbol: string; snapshot: TradeSnapshot | null; synthetic: boolean; oneClick: boolean; blocked: boolean
-  submit: (order: TicketRequest) => void; onChartDraft?: (draft: LimitChartDraft | null) => void; accountControls: ReactNode
+  submit: (order: TicketRequest) => void; onChartDraft?: (draft: TradeChartDraft | null) => void; accountControls: ReactNode
   edit?: { original: LimitRow; current: LimitRow | undefined; close: () => void }
 }) {
   const original = edit?.original

@@ -2,7 +2,7 @@ import { useCallback, useEffect, useLayoutEffect, useRef, useState, type Pointer
 import { LineStyle, type IChartApi, type IPriceLine, type ISeriesApi, type Time } from 'lightweight-charts'
 import { useDrawingCrosshair } from '../../market-data/chart-drawings/useDrawingCrosshair'
 import { useDrawingViewport } from '../../market-data/chart-drawings/useDrawingViewport'
-import type { LimitChartDraft, TradePriceField, TradePricePreview } from '../contracts/entry-trade-types'
+import type { TradeChartDraft, TradePriceField, TradePricePreview } from '../contracts/entry-trade-types'
 import './trade-level-handles.css'
 
 const fields = [
@@ -11,10 +11,10 @@ const fields = [
   { field: 'slPrice', label: 'Stop Loss', color: '#e11d48', style: LineStyle.Dashed },
 ] as const
 
-export function LimitChartLevels({ chartApi, seriesApi, draft, dragEnabled }: {
-  chartApi: IChartApi; seriesApi: ISeriesApi<'Candlestick', Time>; draft: LimitChartDraft; dragEnabled: boolean
+export function TradeChartLevels({ chartApi, seriesApi, draft, dragEnabled }: {
+  chartApi: IChartApi; seriesApi: ISeriesApi<'Candlestick', Time>; draft: TradeChartDraft; dragEnabled: boolean
 }) {
-  const { entryPrice, slPrice, tpPrice, side, ticket, priceStep, precision, draggable, onPriceChange, onPreview } = draft
+  const { entryPrice = 0, slPrice, tpPrice, side, ticket, priceStep, precision, draggable, onPriceChange, onPreview } = draft
   const lines = useRef<Partial<Record<TradePriceField, IPriceLine>>>({})
   const overlay = useRef<SVGSVGElement>(null)
   const viewport = useDrawingViewport(chartApi, seriesApi, overlay)
@@ -123,7 +123,7 @@ export function LimitChartLevels({ chartApi, seriesApi, draft, dragEnabled }: {
   return <svg ref={overlay} className="trade-level-handles" width={viewport.width} height={viewport.height}
     onPointerMove={move} onPointerLeave={crosshair.leave} onPointerUp={finish} onPointerCancel={() => cancel()} onLostPointerCapture={() => cancel()}>
     {enabled && fields.map(({ field, label }) => {
-      const value = preview?.field === field ? preview.price : draft[field]
+      const value = preview?.field === field ? preview.price : draft[field] ?? 0
       const y = value > 0 ? seriesApi.priceToCoordinate(value) : null
       if (y === null || y < 0 || y > viewport.height) return null
       return <line key={field} className="trade-level-handle" x1={0} x2={viewport.width} y1={y} y2={y}

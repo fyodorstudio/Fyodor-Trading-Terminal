@@ -556,8 +556,11 @@ older entries. Existing manual News and wildcard notes migrate automatically.
 
 ## Entry Trade
 
-Entry Trade stores manual plans, notes, pins and journal entries. Saved plans can
-be archived or restored. Journals remain in their existing application data directory.
+Entry Trade places MT5 market and limit orders and lists open positions and working limit
+orders. Select an open position or click **Edit stops** to show its S/L and T/P lines
+on the symbol’s chart. Drag a line or enter a level in price, pips, or account currency.
+Use **+** to add a missing line and clear a field to remove its level. Click **Update stops**
+to send the changes to MT5.
 
 Phone notifications show each headline once, without raw Google News URLs in the
 body. Open article opens a single story; Open News Flow opens your authenticated
