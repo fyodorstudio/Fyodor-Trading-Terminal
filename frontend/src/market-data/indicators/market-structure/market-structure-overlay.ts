@@ -3,6 +3,7 @@ import type { OhlcBar } from '../../contracts/OhlcBar'
 import { changedRecentBarStart } from '../../mt5-feed/market-snapshots'
 import { calculateMarketStructure, swingKey } from './market-structure-calculation'
 import { marketStructureSegments } from './market-structure-display'
+import { retestsAt, type RetestSnapshot } from './market-structure-retests'
 import {
   defaultMarketStructurePreferences, marketStructureMarkerLabels, type MarketStructurePreferences,
 } from './market-structure-preferences'
@@ -13,7 +14,7 @@ type Marker = { signal: Signal; events: Signal[]; eventIndex: number }
 type Point = { x: number; y: number }
 type Hit = Point & { marker: Marker; levelY: number }
 type Segment = ReturnType<typeof marketStructureSegments>[number]
-type BandHit = { level: Segment['level']; bounds: NonNullable<Segment['band']>; left: number; right: number; top: number; bottom: number }
+type LevelHit = { level: Segment['level']; bounds?: NonNullable<Segment['band']>; left: number; right: number; top: number; bottom: number }
 const noEvents: Signal[] = []
 const markerRadius = 3.5
 const markerSpacing = 8
@@ -67,11 +68,13 @@ export function createMarketStructureOverlay(chart: IChartApi, series: ISeriesAp
   let segments: Segment[] = []
   let activeKeys = new Set<string>()
   const hits: Hit[] = []
-  const bands: BandHit[] = []
+  const levelHits: LevelHit[] = []
   let pointer: Point | undefined
+  let pointerTime: number | undefined
   let hovered: Signal[] | undefined
   let hoveredLevel: Segment['level'] | undefined
-  let hoveredBounds: BandHit['bounds'] | undefined
+  let hoveredBounds: LevelHit['bounds']
+  let hoveredRetests: RetestSnapshot | undefined
   let formatTime: ((time: Time) => string) | undefined
   let requestUpdate: (() => void) | undefined
 
@@ -89,17 +92,17 @@ export function createMarketStructureOverlay(chart: IChartApi, series: ISeriesAp
       }
     }
     const level = hit?.marker.signal
-    let zone: BandHit | undefined
+    let levelHit: LevelHit | undefined
     if (!level && pointer) {
-      for (let index = bands.length - 1; index >= 0; index--) {
-        const band = bands[index]
-        if (pointer.x >= band.left && pointer.x <= band.right && pointer.y >= band.top && pointer.y <= band.bottom) {
-          zone = band
+      for (let index = levelHits.length - 1; index >= 0; index--) {
+        const candidate = levelHits[index]
+        if (pointer.x >= candidate.left && pointer.x <= candidate.right && pointer.y >= candidate.top && pointer.y <= candidate.bottom) {
+          levelHit = candidate
           break
         }
       }
     }
-    const selected = level ?? zone?.level
+    const selected = level ?? levelHit?.level
     const anchor = hit ?? pointer
     if (!selected || !anchor) {
       tooltip.hidden = true
@@ -107,32 +110,44 @@ export function createMarketStructureOverlay(chart: IChartApi, series: ISeriesAp
     }
     const events = hit?.marker.events ?? noEvents
     const formatter = chart.options().localization.timeFormatter
-    if (hovered !== events || hoveredLevel !== selected || hoveredBounds !== zone?.bounds || formatTime !== formatter) {
+    const key = swingKey(selected)
+    const bounds = levelHit?.bounds
+    const retests = retestsAt(result.retestHistory?.get(key), level?.time ?? pointerTime ?? Infinity)
+    if (hovered !== events || hoveredLevel !== selected || hoveredBounds !== bounds || hoveredRetests !== retests || formatTime !== formatter) {
       hovered = events
       hoveredLevel = selected
-      hoveredBounds = zone?.bounds
+      hoveredBounds = bounds
+      hoveredRetests = retests
       formatTime = formatter
       const title = tooltip.ownerDocument.createElement('strong')
       const sweeps = events.filter(event => event.kind === 'sweep').length
       const sweepCount = sweeps > 1 ? ` · ${sweeps} sweeps` : ''
       const price = series.priceFormatter()
-      const zoneLabel = (bounds: BandHit['bounds']) => `${price.format(bounds.lower)}–${price.format(bounds.upper)}`
+      const zoneLabel = (bounds: NonNullable<Segment['band']>) => `${price.format(bounds.lower)}–${price.format(bounds.upper)}`
       const zoneName = selected.side === 'high' ? 'Resistance zone' : 'Support zone'
       title.textContent = selected.zone ? `${zoneName} · ${zoneLabel(selected.zone)}${sweepCount}`
         : `Swing ${selected.side} · ${price.format(selected.price)}${sweepCount}`
       tooltip.replaceChildren(title)
-      if (zone && selected.zone && (zone.bounds.lower !== selected.zone.lower || zone.bounds.upper !== selected.zone.upper)) {
+      if (bounds && selected.zone && (bounds.lower !== selected.zone.lower || bounds.upper !== selected.zone.upper)) {
         const grouped = tooltip.ownerDocument.createElement('small')
-        grouped.textContent = `Grouped band · ${zoneLabel(zone.bounds)}`
+        grouped.textContent = `Grouped band · ${zoneLabel(bounds)}`
         tooltip.append(grouped)
       }
-      const timing = result.levelTiming.get(swingKey(selected))
+      const timing = result.levelTiming.get(key)
       if (timing) {
         const dates = tooltip.ownerDocument.createElement('small')
         const label = (time: number) => formatter?.(time as UTCTimestamp) ?? String(time)
         dates.textContent = `Swing ${label(selected.start)} · Confirmed ${label(timing.confirmedAt)}` +
           (timing.activeFrom === timing.confirmedAt ? '' : ` · Active ${label(timing.activeFrom)}`)
         tooltip.append(dates)
+      }
+      if (retests) {
+        const status = tooltip.ownerDocument.createElement('small')
+        const { visits, weakRetests } = retests
+        status.textContent = `${visits} sweep ${visits === 1 ? 'visit' : 'visits'}` +
+          (weakRetests >= 2 ? ' · Under pressure' : '') +
+          (weakRetests ? ` · ${weakRetests} weak ${weakRetests === 1 ? 'retest' : 'retests'}` : '')
+        tooltip.append(status)
       }
       const list = tooltip.ownerDocument.createElement('ul')
       const selectedIndex = hit?.marker.eventIndex ?? 0
@@ -177,6 +192,7 @@ export function createMarketStructureOverlay(chart: IChartApi, series: ISeriesAp
 
   const onHover = (param: MouseEventParams<Time>) => {
     pointer = param.paneIndex === 0 ? param.point : undefined
+    pointerTime = typeof param.time === 'number' ? param.time : undefined
     refreshTooltip()
   }
   chart.subscribeCrosshairMove(onHover)
@@ -184,7 +200,7 @@ export function createMarketStructureOverlay(chart: IChartApi, series: ISeriesAp
   const renderer: IPrimitivePaneRenderer = {
     draw(target) {
       hits.length = 0
-      bands.length = 0
+      levelHits.length = 0
       const lastTime = bars.at(-1)?.time
       const range = scale.getVisibleRange()
       if (!preferences || lastTime === undefined || !range) {
@@ -219,7 +235,7 @@ export function createMarketStructureOverlay(chart: IChartApi, series: ISeriesAp
             context.fillRect(x1, top, width, height)
             context.restore()
             context.strokeRect(x1, top, width, height)
-            bands.push({ level, bounds: band, left: x1, right: x1 + width, top, bottom: top + height })
+            levelHits.push({ level, bounds: band, left: x1, right: x1 + width, top, bottom: top + height })
             return
           }
           const y = series.priceToCoordinate(level.price)
@@ -229,6 +245,9 @@ export function createMarketStructureOverlay(chart: IChartApi, series: ISeriesAp
           context.moveTo(x1, y)
           context.lineTo(x2, y)
           context.stroke()
+          if (result.retestHistory?.has(swingKey(level))) {
+            levelHits.push({ level, left: x1, right: x2, top: y - 3, bottom: y + 3 })
+          }
         }
         context.save()
         context.lineWidth = lineWidth
@@ -343,7 +362,7 @@ export function createMarketStructureOverlay(chart: IChartApi, series: ISeriesAp
         preferences.showHistoricalTrendlines !== next.showHistoricalTrendlines ||
         preferences.showMajorTrendlines !== next.showMajorTrendlines || preferences.showMinorTrendlines !== next.showMinorTrendlines
       if (recalculate) {
-        result = calculateMarketStructure(nextBars, next, { allBarsClosed: nextAllBarsClosed, includeBreakoutContext: true })
+        result = calculateMarketStructure(nextBars, next, { allBarsClosed: nextAllBarsClosed, includeBreakoutContext: true, includeRetestPressure: true })
         markers = buildMarkers(result.signals)
         activeKeys = new Set([result.high, result.low, ...result.outerLevels].filter(level => level !== undefined).map(swingKey))
       } else if (preferences === next && nextBars === bars) {

@@ -28,7 +28,7 @@ try {
   assert.deepEqual(calculateMarketStructure(bars.slice(0, 3), settings), {
     broken: [], replacedTestedLevels: [], signals: [], trendlines: [], historicalTrendlines: [],
     pending: [], activeTestedLevels: [], activeZoneSegments: [], high: undefined, low: undefined,
-    replacedUntouchedLevels: [], outerLevels: [], levelTiming: new Map(),
+    replacedUntouchedLevels: [], outerLevels: [], levelTiming: new Map(), retestHistory: undefined,
   }, 'Forming candles cannot confirm a swing')
   const plateau = bars.slice(0, 5).map((bar, index) => ({ ...bar, high: [10, 15, 15, 12, 11][index] }))
   assert.deepEqual(calculateMarketStructure(plateau, settings).high, { side: 'high', price: 15, start: 3 })
@@ -142,6 +142,31 @@ try {
     'A close on the edge does not qualify, and a later close cannot use the expired touch')
   assert.deepEqual(events(zones([[10, 5, 7], [15, 6, 10], [12, 7, 10], [15, 8, 14], [14.5, 8, 14]],
     { ...withoutBuffer, rejectionMode: 'simple' })), [['rejection', 5, 2]], 'Simple rejection works before ATR is available')
+
+  const pressureSettings = { ...withoutBuffer, swingStrength: 5, zoneTolerancePercent: 30 }
+  const retestRows = [
+    ...Array.from({ length: 24 }, (_, i) => [105, i === 14 ? 90 : 95, 100]),
+    [100, 89, 91.7], [100, 89, 91.6], [100, 93, 94], [100, 92.5, 93],
+    [100, 88, 91.7], [100, 93, 94], [100, 93, 94], [100, 93, 94],
+    [100, 87, 91.7], [105, 93, 101], [104, 93, 100], [103, 93, 99],
+  ]
+  const retestBars = fixture(retestRows)
+  const pressureOptions = { allBarsClosed: true, includeRetestPressure: true }
+  const retestResult = calculateMarketStructure(retestBars, pressureSettings, pressureOptions)
+  const pressureHistory = retestResult.retestHistory.get('low:15')
+  assert.deepEqual(pressureHistory.map(({ time, visits, weakRetests }) => [time, visits, weakRetests]), [
+    [25, 1, 0], [28, 1, 1], [29, 2, 1], [32, 2, 2], [33, 3, 2], [36, 3, 0],
+  ], 'Adjacent sweep candles are one visit. Two weak visits build pressure and a strong bounce clears it')
+  assert.deepEqual(calculateMarketStructure(mirror(retestBars), pressureSettings, pressureOptions).retestHistory.get('high:15'),
+    pressureHistory, 'Pressure mirrors for resistance')
+  assert.deepEqual(calculateMarketStructure(retestBars.slice(0, 32), pressureSettings,
+    { ...pressureOptions, allBarsClosed: false }).retestHistory.get('low:15'), pressureHistory.slice(0, 3),
+  'The forming third response candle cannot add pressure')
+  const breakDuringRetest = fixture([...retestRows.slice(0, 29), [100, 86, 88], [100, 85, 88], [100, 84, 88]])
+  assert.deepEqual(calculateMarketStructure(breakDuringRetest, pressureSettings, pressureOptions).retestHistory.get('low:15'),
+    pressureHistory.slice(0, 3), 'A confirmed breakout ends the unfinished bounce check')
+  assert.deepEqual(retestResult.signals, calculateMarketStructure(retestBars, pressureSettings, { allBarsClosed: true }).signals,
+    'Retest pressure leaves the event stream intact')
 
   const oneClose = { ...zoned, confirmationCloses: 1, decisiveClosePercent: 50 }
   assert.deepEqual(events(zones([...zoneRows, [111, 100, 110.5]], oneClose)), [],
@@ -470,7 +495,8 @@ try {
   drawOverlay()
   assert.deepEqual(dots, [])
   assert.equal(strokes.length, 2, 'The marker toggle preserves level lines')
-  assert.equal(tooltip.hidden, true)
+  assert.match(tooltip.textContent, /1 sweep visit/, 'The tested level keeps its tooltip when markers are hidden')
+  assert.equal(tooltip.querySelector('ul'), null, 'The line hover shows level context without marker history')
   const trendlineOnly = { ...trendlineSettings, showDashedLines: false, showSolidLines: false, extendLines: true }
   const activeTrendBars = trendBars.slice(0, 9)
   strokes.length = 0
@@ -579,6 +605,32 @@ try {
   hover({ paneIndex: 0, point: { x: 168, y: 85 } })
   assert.equal(tooltip.querySelector('[aria-current="true"]').textContent,
     `Candle 21 · Internal break · Older resistance above ${olderBand.lower}–${olderBand.upper}`)
+
+  candleSpacing = 4
+  visibleRange = { from: 20, to: 36 }
+  overlay.sync(retestBars, { ...pressureSettings, showMarkers: false, groupNearbyZones: false }, true)
+  drawOverlay()
+  const retestedSupport = retestResult.low
+  const supportY = priceOrigin - (retestedSupport.zone.lower + retestedSupport.zone.upper) / 2
+  const hoverRetest = (time, y = supportY) => hover({ paneIndex: 0, time, point: { x: time * candleSpacing, y } })
+  hoverRetest(31)
+  assert.match(tooltip.textContent, /2 sweep visits · 1 weak retest/)
+  assert.doesNotMatch(tooltip.textContent, /Under pressure/)
+  hoverRetest(32)
+  assert.match(tooltip.textContent, /Under pressure · 2 weak retests/)
+  hoverRetest(36)
+  assert.match(tooltip.textContent, /3 sweep visits/)
+  assert.doesNotMatch(tooltip.textContent, /Under pressure/)
+  overlay.sync(retestBars, pressureSettings, true)
+  drawOverlay()
+  const firstSweepDot = dots.find(([x, , color]) => x === 25 * candleSpacing && color === colors.sweep)
+  hoverRetest(25, firstSweepDot[1])
+  assert.match(tooltip.textContent, /1 sweep visit/)
+  assert.doesNotMatch(tooltip.textContent, /weak retest/)
+  overlay.sync(retestBars, { ...pressureSettings, showMarkers: false, zoneTolerancePercent: 0 }, true)
+  drawOverlay()
+  hoverRetest(32, priceOrigin - retestedSupport.price)
+  assert.match(tooltip.textContent, /Under pressure · 2 weak retests/, 'The single-price level also has a retest tooltip')
 
   overlay.destroy()
   assert.equal(attached, undefined)

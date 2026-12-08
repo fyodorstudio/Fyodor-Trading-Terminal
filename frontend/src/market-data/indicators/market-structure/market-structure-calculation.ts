@@ -2,6 +2,7 @@ import type { OhlcBar } from '../../contracts/OhlcBar'
 import { createAtrCalculator } from '../atr/atr-calculation'
 import { confirmedSwing } from '../confirmed-swing'
 import type { MarketStructurePreferences } from './market-structure-preferences'
+import { createSweepRetests, type RetestSnapshot } from './market-structure-retests'
 import { calculateTrendlines, type TrendlinePivot } from './market-structure-trendlines'
 
 type Pivot = { side: 'high' | 'low'; start: OhlcBar['time']; price: number; secondary?: true }
@@ -17,10 +18,12 @@ type Rejection = { expires: number; move: number; level: Swing }
 type RejectionThresholds = { touch: number; move: number; window: number }
 type SwingSlot = {
   level?: Swing; cluster?: Cluster; queued?: Candidate; closes: number; marginal: boolean; tested: boolean; rejection?: Rejection
+  retests?: ReturnType<typeof createSweepRetests>
 }
 
 export const swingKey = ({ side, start, secondary }: Pivot) => secondary ? `${side}:${start}:secondary` : `${side}:${start}`
 const justInside = (side: Pivot['side']) => side === 'high' ? 1 : -1
+const innerEdge = (level: Swing) => (level.side === 'high' ? level.zone?.lower : level.zone?.upper) ?? level.price
 const isAttempting = (slot: SwingSlot) => slot.closes > 0 || (slot.cluster !== undefined && slot.marginal)
 const emptySlot = (): SwingSlot => ({ closes: 0, marginal: false, tested: false })
 const simpleRejection: RejectionThresholds = { touch: 0, move: 0, window: 1 }
@@ -52,8 +55,7 @@ function createRetiredLevels(side: Pivot['side']) {
       let distance = Infinity
       function consider(candidate: Swing) {
         if (candidate.start >= level.start || crossed(candidate, close)) return
-        const inner = (side === 'high' ? candidate.zone?.lower : candidate.zone?.upper) ?? candidate.price
-        const gap = (inner - level.price) * direction
+        const gap = (innerEdge(candidate) - level.price) * direction
         if (gap > 0 && gap < distance) {
           nearest = candidate
           distance = gap
@@ -85,6 +87,7 @@ function setSwing(slot: SwingSlot, candidate?: Candidate) {
   slot.marginal = false
   slot.tested = false
   slot.rejection = undefined
+  slot.retests = undefined
 }
 
 function mergeSwing(slot: SwingSlot, pivot: Pivot, time: OhlcBar['time']) {
@@ -135,7 +138,7 @@ function detectRejection(slot: SwingSlot, level: Swing, bar: OhlcBar, index: num
   const testedLevel = candidate?.level ?? level
   const direction = justInside(testedLevel.side)
   const wick = testedLevel.side === 'high' ? bar.high : bar.low
-  const inner = (testedLevel.side === 'high' ? testedLevel.zone?.lower : testedLevel.zone?.upper) ?? testedLevel.price
+  const inner = innerEdge(testedLevel)
   if (isAttempting(slot) || (wick - testedLevel.price) * direction > 0) {
     slot.rejection = undefined
     return
@@ -162,13 +165,14 @@ export function calculateMarketStructure(
     decisiveClosePercent, rejectionMode, rejectionTouchPercent, rejectionMovePercent, rejectionWindow, keepOuterLevels, secondarySwingStrength,
     showAutoTrendlines, showHistoricalTrendlines, showMajorTrendlines, showMinorTrendlines,
   }: MarketStructurePreferences,
-  { allBarsClosed = false, includeBreakoutContext = false } = {},
+  { allBarsClosed = false, includeBreakoutContext = false, includeRetestPressure = false } = {},
 ) {
   const broken: StructureSegment[] = []
   const replacedTestedLevels: StructureSegment[] = []
   const replacedUntouchedLevels: StructureSegment[] = []
   const levelTiming = new Map<string, { confirmedAt: number; activeFrom: number; tolerance: number }>()
   const signals: Signal[] = []
+  const retestHistory = includeRetestPressure ? new Map<string, RetestSnapshot[]>() : undefined
   const recentBreakouts: { level: Swing; expires: number }[] = []
   const high = emptySlot()
   const low = emptySlot()
@@ -183,13 +187,14 @@ export function calculateMarketStructure(
   const replayTrendlines = showHistoricalTrendlines || !showMinorTrendlines
   const firstTrendlineIndex = replayTrendlines ? 0 : Math.max(0, bars.length - 1 - trendlineLookback)
   const closeBufferPercent = confirmationCloses === 1 ? Math.max(atrBufferPercent, decisiveClosePercent) : atrBufferPercent
-  const atr = closeBufferPercent > 0 || zoneTolerancePercent > 0 || rejectionMode === 'atr' || detectTrendlines
+  const atr = closeBufferPercent > 0 || zoneTolerancePercent > 0 || rejectionMode === 'atr' || detectTrendlines || includeRetestPressure
     ? createAtrCalculator().sync(bars, 14, 'market-structure').atr
     : undefined
-  const previousAtr = (index: number) => {
-    const point = atr?.[index - 1]
+  const atrAt = (index: number) => {
+    const point = atr?.[index]
     return point && 'value' in point ? point.value : undefined
   }
+  const previousAtr = (index: number) => atrAt(index - 1)
   const breakoutBuffer = (index: number) => {
     if (closeBufferPercent === 0) return 0
     const value = previousAtr(index)
@@ -272,6 +277,14 @@ export function calculateMarketStructure(
       const closeDistance = isHigh ? bar.close - level.price : level.price - bar.close
       const wickDistance = isHigh ? bar.high - level.price : level.price - bar.low
       const kind = classifyCrossing(slot, level, closeDistance, wickDistance, buffer, confirmationCloses)
+      if (retestHistory && kind === 'sweep' && !slot.retests) {
+        const history: RetestSnapshot[] = []
+        retestHistory.set(swingKey(level), history)
+        slot.retests = createSweepRetests(level.side, history)
+      }
+      if (kind !== 'confirmed') {
+        slot.retests?.update(bar, i, innerEdge(level), kind === 'sweep' ? { atr: atrAt(i) } : undefined)
+      }
       if (kind) {
         slot.rejection = undefined
         const signal: Signal = { ...level, time: bar.time, kind }
@@ -341,7 +354,7 @@ export function calculateMarketStructure(
       touchSpacing: Math.max(4, strength * 2), lookback: trendlineLookback, allBarsClosed,
     }))
   return {
-    broken, replacedTestedLevels, replacedUntouchedLevels, signals, levelTiming,
+    broken, replacedTestedLevels, replacedUntouchedLevels, signals, levelTiming, retestHistory,
     trendlines: diagonals.flatMap(({ current }) => current ? [current] : []),
     historicalTrendlines: diagonals.flatMap(({ history }) => history).sort((a, b) => a.endIndex - b.endIndex),
     high: high.level, low: low.level,
