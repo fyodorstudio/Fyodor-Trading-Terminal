@@ -1,6 +1,4 @@
-import { useCallback, useEffect, useState } from 'react'
-import { readTradingSnapshot, type TradeSnapshot } from '../entry-trade/dock/use-mt5-trading'
-import { cashStopsAvailable } from '../entry-trade/dock/trade-stop-units'
+import { useCallback, useState } from 'react'
 import type { OhlcBar } from '../market-data/contracts/OhlcBar'
 import {
   marketStructureDetectionSettings, marketStructureSignalOptions, validMarketStructureDetectionSettings,
@@ -9,6 +7,7 @@ import {
 import { clearBacktestRuns, readBacktestRuns, saveBacktestRun, type BacktestInstrument, type BacktestRun } from './backtest-run'
 import { defaultBacktestTradeSettings, runMarketStructureBacktest } from './market-structure-backtest'
 import { useBacktestReplay } from './use-backtest-replay'
+import { useSimulatedLots } from './use-simulated-lots'
 
 type TestRange = { scope: string; start: number; candles?: OhlcBar[] }
 type Mode = 'instant' | 'replay'
@@ -55,27 +54,8 @@ export function useBacktest(open: boolean, scope: string, bars: OhlcBar[], lates
     settings.exitFailedBreakouts && !validFailureLimit ? 'Enter a whole failed-break count of at least 1.' :
     settings.enterBreakout && settings.useEfficiencyFilter && !validEfficiency ?
       'Enter a whole Efficiency Ratio lookback of at least 1 and a cutoff from 0 up to but below 1.' : undefined
-  const [lotDraft, setLotDraft] = useState<{ key: string; value: number }>()
-  const [lotMetadata, setLotMetadata] = useState<{ key: string; snapshot: TradeSnapshot | null }>()
-  const metadataKey = `${generation}:${symbol}`
-  const canReadLots = open && connected && !synthetic && Boolean(symbol)
-  const metadataLoading = canReadLots && lotMetadata?.key !== metadataKey
-  const snapshot = lotMetadata?.key === metadataKey ? lotMetadata.snapshot : null
-  const brokerQuote = snapshot?.quote
-  const lotQuote = brokerQuote && brokerQuote.volume_min > 0 && brokerQuote.volume_max >= brokerQuote.volume_min &&
-    brokerQuote.volume_step > 0 ? brokerQuote : undefined
-  const lots = lotDraft?.key === metadataKey ? lotDraft.value : lotQuote?.volume_min ?? 0.01
-  const lotSteps = lotQuote ? (lots - lotQuote.volume_min) / lotQuote.volume_step : 0
-  const validLots = Number.isFinite(lots) && lots > 0 && (!lotQuote || (lots >= lotQuote.volume_min && lots <= lotQuote.volume_max &&
-    Math.abs(lotSteps - Math.round(lotSteps)) < 1e-7))
-  useEffect(() => {
-    if (!canReadLots) return
-    const request = new AbortController()
-    void readTradingSnapshot(symbol, request.signal)
-      .then(snapshot => { if (!request.signal.aborted) setLotMetadata({ key: metadataKey, snapshot }) })
-      .catch(() => { if (!request.signal.aborted) setLotMetadata({ key: metadataKey, snapshot: null }) })
-    return () => request.abort()
-  }, [canReadLots, metadataKey, symbol])
+  const { usd, ...volume } = useSimulatedLots(open && connected && !synthetic && Boolean(symbol), generation, symbol)
+  const { lots, validLots, metadataLoading } = volume
   const [runs, setRuns] = useState(readBacktestRuns)
   const [clearRunsFailed, setClearRunsFailed] = useState(false)
   const [selectedId, selectRun] = useState<string | undefined>()
@@ -146,7 +126,7 @@ export function useBacktest(open: boolean, scope: string, bars: OhlcBar[], lates
       setUnsaved(undefined)
       selectRun(id)
     },
-    lots, setLots(value: number) { setLotDraft({ key: metadataKey, value }) }, lotQuote, validLots, metadataLoading,
+    ...volume,
     selectedRun: unsaved?.run ?? runs.find(run => run.id === selectedId) ?? runs[0],
     canPick: latest >= 0,
     startPicking() { replay.reset(); setPickerScope(scope) },
@@ -167,8 +147,6 @@ export function useBacktest(open: boolean, scope: string, bars: OhlcBar[], lates
       setRange({ ...current, candles })
       const createdAt = Date.now()
       const id = globalThis.crypto?.randomUUID?.() ?? `${createdAt}-${Math.random()}`
-      const usd = snapshot?.currency === 'USD' && brokerQuote && cashStopsAvailable(brokerQuote)
-        ? { step: brokerQuote.price_step, profit: brokerQuote.tick_profit!, loss: brokerQuote.tick_loss! } : undefined
       const record: BacktestRun = { ...instrument, id, createdAt, start: current.start, end: last.time, settings: runSettings, lots,
         lastPrice: last.close, usd,
         result: runMarketStructureBacktest(candles, current.start, runSettings) }

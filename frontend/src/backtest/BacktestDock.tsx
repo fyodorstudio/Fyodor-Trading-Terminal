@@ -9,7 +9,7 @@ import { backtestRuleLabels, backtestUsdFormatter, internalBreakActionLabels, su
 import type { BacktestTrade } from './market-structure-backtest'
 import { BacktestStrategyRules } from './BacktestStrategyRules'
 import { BacktestTradeTable } from './BacktestTradeTable'
-import { fastForwardSpeeds, tickSpeeds } from './use-backtest-replay'
+import { fastForwardSpeeds, tickSpeeds } from '../market-data/candlestick-chart/replay-speeds'
 import './backtest.css'
 
 const percent = new Intl.NumberFormat('en-US', { style: 'percent', maximumFractionDigits: 1 })
@@ -75,7 +75,7 @@ export function BacktestDock({ backtest, symbol, timeframe, precision, onPickSta
       run.settings[key] !== settings[key] && `${backtestRuleLabels[key]} ${run.settings[key] ? 'on' : 'off'}`),
   ].filter(Boolean).join(' · ') : ''
 
-  return <section className="backtest-dock" aria-label="Backtest">
+  return <section className="backtest-dock" aria-label="MS Backtest">
     <form onSubmit={event => {
       event.preventDefault()
       backtest.run({ symbol, timeframe, precision, clock: scope })

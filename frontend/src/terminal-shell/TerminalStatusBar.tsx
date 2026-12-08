@@ -67,7 +67,7 @@ export function TerminalStatusBar({
         <button className={`status-action${bottomDockWindow === 'replay' ? ' active' : ''}`} type="button"
           onClick={() => onToggleBottomDock('replay')} aria-expanded={bottomDockWindow === 'replay'}>Replay</button>
         <button className={`status-action${bottomDockWindow === 'backtest' ? ' active' : ''}`} type="button"
-          onClick={() => onToggleBottomDock('backtest')} aria-expanded={bottomDockWindow === 'backtest'}>Backtest</button>
+          onClick={() => onToggleBottomDock('backtest')} aria-expanded={bottomDockWindow === 'backtest'}>MS Backtest</button>
         <button className={`status-action${settingsOpen ? ' active' : ''}`} type="button" onClick={onToggleSettings} aria-expanded={settingsOpen}>
           <span aria-hidden="true">⚙</span> Settings
         </button>

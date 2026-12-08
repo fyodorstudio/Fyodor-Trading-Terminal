@@ -2,8 +2,9 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { timeframeToSeconds } from '../market-data/chart-drawings/position-drawing-geometry'
 import type { OhlcBar } from '../market-data/contracts/OhlcBar'
 import { replaceRecentBars } from '../market-data/mt5-feed/market-snapshots'
-import { bridgeRequest } from '../system-connectivity/bridge-status/bridge-client'
-import { matchingCandleFrames, visibleBacktestResult, type CandleFrame, type CandleReplay } from './backtest-replay-candles'
+import { candleFrameDelay, readCandleFrames, type CandleFrame } from '../market-data/candlestick-chart/replay-candle-frames'
+import { fastForwardInterval, type HistoricalReplaySpeed } from '../market-data/candlestick-chart/replay-speeds'
+import { visibleBacktestResult } from './backtest-replay-candles'
 import type { BacktestRun } from './backtest-run'
 
 type Source = { scope: string; candles: OhlcBar[]; run: BacktestRun; generation: number; focus: number }
@@ -17,14 +18,9 @@ type Cursor = {
 }
 type CandleLoad = { source: Source; index: number; retry: number } & ({ open: number; frames: CandleFrame[] } | { error: string })
 
-export const tickSpeeds = [0.10, 0.25, 0.5, 1, 2, 5, 10, 30] as const
-export const fastForwardSpeeds = [20, 60, 120] as const
-type Speed = { kind: 'ticks'; value: typeof tickSpeeds[number] } | { kind: 'fast-forward'; value: typeof fastForwardSpeeds[number] }
-const fastForwardInterval = 100
-
 export function useBacktestReplay(active: boolean, scope: string, ticksAvailable: boolean, onFinish: (run: BacktestRun) => void) {
   const [cursor, setCursor] = useState<Cursor | null>(null)
-  const [speed, setSpeed] = useState<Speed>({ kind: 'ticks', value: 2 })
+  const [speed, setSpeed] = useState<HistoricalReplaySpeed>({ kind: 'ticks', value: 2 })
   const [retry, setRetry] = useState(0)
   const [load, setLoad] = useState<CandleLoad | null>(null)
   const focus = useRef(0)
@@ -45,13 +41,12 @@ export function useBacktestReplay(active: boolean, scope: string, ticksAvailable
   useEffect(() => {
     if (!source || !candle || !ticksAvailable || fastForward) return
     const { symbol, timeframe, precision } = source.run
-    const query = new URLSearchParams({ symbol, timeframe, start: String(candle.time), generation: String(source.generation) })
     const request = new AbortController()
     const key = { source, index, retry }
-    void bridgeRequest<CandleReplay>(`/candle-replay?${query}`, request.signal)
+    void readCandleFrames(candle, { symbol, timeframe, generation: source.generation, precision }, request.signal)
       .then(response => {
         if (!request.signal.aborted) {
-          setLoad({ ...key, open: response.open ?? candle.open, frames: matchingCandleFrames(candle, response, precision) })
+          setLoad({ ...key, ...response })
         }
       })
       .catch((reason: unknown) => {
@@ -75,8 +70,7 @@ export function useBacktestReplay(active: boolean, scope: string, ticksAvailable
     }
     if (!sample || !ticksAvailable) return
     const frame = sample.frames[current.frame]
-    const previousOffset = sample.frames[current.frame - 1]?.[0] ?? 0
-    const delay = ((frame?.[0] ?? duration * 1000) - previousOffset) * speed.value / duration
+    const delay = candleFrameDelay(sample.frames, current.frame, duration, speed.value)
     const timer = window.setTimeout(() => {
       setCursor(previous => {
         if (previous !== current) return previous
@@ -88,7 +82,7 @@ export function useBacktestReplay(active: boolean, scope: string, ticksAvailable
         return { ...current, index: index + 1, frame: 0, bars: replaceRecentBars(current.bars, [candle]),
           playing: index + 1 < current.source.candles.length, gaps: current.gaps + Number(!sample.frames.length) }
       })
-    }, Math.max(0, delay))
+    }, delay)
     return () => window.clearTimeout(timer)
   }, [current, sample, candle, ticksAvailable, duration, speed, index])
 

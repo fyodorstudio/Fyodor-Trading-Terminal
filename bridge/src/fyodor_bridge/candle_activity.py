@@ -137,8 +137,11 @@ def read_candle_replay(mt5, symbol, timeframe, start):
     intervals = offsets * REPLAY_FRAMES // (duration * 1000)
     ends = np.r_[np.flatnonzero(np.diff(intervals)), len(prices) - 1]
     highs, lows = np.maximum.accumulate(prices), np.minimum.accumulate(prices)
+    # Manual entries can start mid-candle and only see the ranges of later intervals.
+    starts = np.r_[0, ends[:-1] + 1]
+    ranges = list(zip(np.maximum.reduceat(prices, starts).tolist(), np.minimum.reduceat(prices, starts).tolist()))
     return {"frames": list(zip(offsets[ends].tolist(), highs[ends].tolist(), lows[ends].tolist(),
-                               prices[ends].tolist(), (ends + 1).tolist())), "open": float(prices[0])}
+                               prices[ends].tolist(), (ends + 1).tolist())), "open": float(prices[0]), "ranges": ranges}
 
 
 @dataclass

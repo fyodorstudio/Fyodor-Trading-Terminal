@@ -1,8 +1,9 @@
 import type { ChartClockScope } from '../appearance/time-display/chart-clock'
 import type { ChartTimeframe } from '../market-data/contracts/ChartTimeframe'
 import { marketStructureSignalOptions } from '../market-data/indicators/market-structure/market-structure-preferences'
-import { backtestPriceMove, backtestProfitR, defaultBacktestSettings, type BacktestSettings, type BacktestTrade,
+import { backtestProfitR, defaultBacktestSettings, type BacktestSettings, type BacktestTrade,
   type InternalBreakAction, type runMarketStructureBacktest } from './market-structure-backtest'
+import { tradePriceMove, type TradeRisk } from './trade-risk'
 
 export const backtestRuleLabels = {
   enterBreakout: 'Entry at confirmed breakout',
@@ -82,10 +83,10 @@ export function clearBacktestRuns() {
   }
 }
 
-export function backtestProfitUsd(run: Pick<BacktestRun, 'usd' | 'lots'>, trade: BacktestTrade, markPrice?: number) {
+export function backtestProfitUsd(run: Pick<BacktestRun, 'usd' | 'lots'>, trade: TradeRisk & { exit?: { price: number } }, markPrice?: number) {
   const price = trade.exit?.price ?? markPrice
   if (!run.usd || !run.lots || price === undefined) return undefined
-  const move = backtestPriceMove(trade, price)
+  const move = tradePriceMove(trade, price)
   const result = move / run.usd.step * (move >= 0 ? run.usd.profit : run.usd.loss) * run.lots
   return Number.isFinite(result) ? result : undefined
 }
@@ -105,7 +106,7 @@ export function summarizeBacktest(run: Pick<BacktestRun, 'usd' | 'lots'>, trades
       open++
       continue
     }
-    const move = backtestPriceMove(trade, trade.exit.price)
+    const move = tradePriceMove(trade, trade.exit.price)
     if (move > 0) wins++
     else if (move < 0) losses++
     else flat++

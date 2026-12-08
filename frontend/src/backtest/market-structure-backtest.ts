@@ -5,13 +5,12 @@ import { calculateMarketStructure, swingKey } from '../market-data/indicators/ma
 import {
   defaultMarketStructurePreferences, marketStructureDetectionSettings, type MarketStructureDetectionSettings,
 } from '../market-data/indicators/market-structure/market-structure-preferences'
+import { activeTradeStop, advanceAtrTrail, defaultAtrTrailSettings, tradePriceMove, type AtrTrailSettings, type TradeRisk } from './trade-risk'
 
 export type InternalBreakAction = 'enter' | 'ignore' | 'wait'
 
-type BacktestTradeSettings = {
+type BacktestTradeSettings = AtrTrailSettings & {
   allowMultiplePositions: boolean
-  stopAtrPeriod: number
-  stopAtrMultiplier: number
   enterBreakout: boolean
   internalBreakAction: InternalBreakAction
   useEfficiencyFilter: boolean
@@ -25,21 +24,19 @@ type BacktestTradeSettings = {
   failedBreakoutLimit: number
   useAtrStop: boolean
   useAtrStepTrail: boolean
-  atrStepR: number
-  atrTrailMoveR: number | null
   useTakeProfit: boolean
   takeProfitR: number
 }
 export type BacktestSettings = MarketStructureDetectionSettings & BacktestTradeSettings
 export const defaultBacktestTradeSettings: BacktestTradeSettings = {
   allowMultiplePositions: false,
-  stopAtrPeriod: 14, stopAtrMultiplier: 2,
+  ...defaultAtrTrailSettings,
   enterBreakout: true, enterSweep: false, enterRejection: false, exitOppositeBreakout: true, exitFailedBreakouts: true,
   sweepSafeguard: false,
   internalBreakAction: 'enter',
   useEfficiencyFilter: false, efficiencyLookback: defaultEfficiencyRatioLength, efficiencyThreshold: 0.40,
   useAtrStop: true, useAtrStepTrail: false,
-  failedBreakoutLimit: 3, atrStepR: 1, atrTrailMoveR: null,
+  failedBreakoutLimit: 3,
   useTakeProfit: false, takeProfitR: 2,
 }
 export const defaultBacktestSettings: BacktestSettings = {
@@ -59,14 +56,10 @@ function selectEntrySignal(signals: Signal[]) {
   return signals.reduce((outer, signal) => (signal.price - outer.price) * direction > 0 ? signal : outer)
 }
 
-export type BacktestTrade = {
-  side: 'long' | 'short'
+export type BacktestTrade = TradeRisk & {
   entry: Fill & { signalTime: number; reason?: 'breakout' | 'sweep' | 'rejection' }
-  stop?: number
   atrRisk?: number
   takeProfit?: number
-  stopSteps?: Fill[]
-  favorableR?: number
   exit?: Fill & { reason: SignalExit['reason'] | 'atr-stop' | 'take-profit'; signalTime?: number; profitR?: number }
 }
 
@@ -84,14 +77,6 @@ type BacktestResult = {
   pendingExits?: Partial<Record<number, SignalExit>>
 }
 
-export function activeBacktestStop(trade: Pick<BacktestTrade, 'stop' | 'stopSteps'>) {
-  return trade.stopSteps?.at(-1)?.price ?? trade.stop
-}
-
-export function backtestPriceMove(trade: BacktestTrade, price: number) {
-  return (price - trade.entry.price) * (trade.side === 'long' ? 1 : -1)
-}
-
 export function backtestTakeProfitReached({ side, takeProfit }: BacktestTrade, price: number) {
   return takeProfit !== undefined && (side === 'long' ? price >= takeProfit : price <= takeProfit)
 }
@@ -99,7 +84,7 @@ export function backtestTakeProfitReached({ side, takeProfit }: BacktestTrade, p
 export function backtestProfitR(trade: BacktestTrade, price: number) {
   const risk = trade.stop === undefined ? trade.atrRisk : Math.abs(trade.entry.price - trade.stop)
   if (risk === undefined || !Number.isFinite(risk) || risk <= 0) return undefined
-  const result = backtestPriceMove(trade, price) / risk
+  const result = tradePriceMove(trade, price) / risk
   return Number.isFinite(result) ? result : undefined
 }
 
@@ -112,7 +97,7 @@ export function runMarketStructureBacktest(bars: OhlcBar[], start: number, setti
     ...defaultMarketStructurePreferences, ...settings, showAutoTrendlines: false,
   }, { allBarsClosed: true, includeBreakoutContext: sweepSafeguard || (settings.enterBreakout && internalBreakAction !== 'enter') })
   const { atr } = createAtrCalculator().sync(bars, settings.stopAtrPeriod, 'backtest')
-  const trailMoveR = settings.atrTrailMoveR ?? null
+  const trail = settings.useAtrStepTrail ? { atrStepR: settings.atrStepR, atrTrailMoveR: settings.atrTrailMoveR ?? null } : undefined
   const positions = new Set<OpenPosition>()
   let entryOrder: Signal | undefined
   let waitingBreakout: Signal | undefined
@@ -163,7 +148,7 @@ export function runMarketStructureBacktest(bars: OhlcBar[], start: number, setti
     const bar = bars[index]
     for (const position of positions) {
       const { trade, exitOrder } = position
-      const stop = activeBacktestStop(trade)
+      const stop = activeTradeStop(trade)
       const gapThroughStop = stop !== undefined && (trade.side === 'long' ? bar.open <= stop : bar.open >= stop)
       if (gapThroughStop) closePosition(position, bar.time, bar.open, 'atr-stop')
       else if (backtestTakeProfitReached(trade, bar.open)) closePosition(position, bar.time, bar.open, 'take-profit')
@@ -194,33 +179,15 @@ export function runMarketStructureBacktest(bars: OhlcBar[], start: number, setti
     }
     for (const position of positions) {
       const { trade } = position
-      const { side, entry, takeProfit } = trade
-      const stop = activeBacktestStop(trade)
+      const { side, takeProfit } = trade
+      const stop = activeTradeStop(trade)
       const favorable = side === 'long' ? bar.high : bar.low
       // If both prices are touched after the open, OHLC does not establish which came first.
       if (stop !== undefined && (side === 'long' ? bar.low <= stop : bar.high >= stop)) {
         closePosition(position, bar.time, stop, 'atr-stop')
       } else if (takeProfit !== undefined && backtestTakeProfitReached(trade, favorable)) {
         closePosition(position, bar.time, takeProfit, 'take-profit')
-      } else if (stop !== undefined && trade.stop !== undefined) {
-        const risk = Math.abs(entry.price - trade.stop)
-        const move = backtestPriceMove(trade, favorable)
-        if (risk) {
-          const rounding = Number.EPSILON * Math.max(Math.abs(entry.price), Math.abs(favorable)) * 4
-          const reachedR = (move + rounding) / risk
-          trade.favorableR = Math.max(trade.favorableR ?? 0, reachedR)
-          if (settings.useAtrStepTrail && reachedR >= settings.atrStepR) {
-            const reachedStepR = reachedR - reachedR % settings.atrStepR
-            // Custom moves accumulate from the initial -1R stop, capped at the reached step.
-            const lockedR = trailMoveR === null ? Math.max(0, reachedStepR - settings.atrStepR) :
-              Math.min(reachedStepR, Math.floor(reachedR / settings.atrStepR) * trailMoveR - 1)
-            const direction = side === 'long' ? 1 : -1
-            const nextStop = entry.price + direction * lockedR * risk
-            // The high/low ordering is unknown. Arm the new stop after this candle.
-            if ((nextStop - stop) * direction > 0) (trade.stopSteps ??= []).push({ time: bar.time, price: nextStop })
-          }
-        }
-      }
+      } else advanceAtrTrail(trade, favorable, bar.time, trail)
     }
 
     // Handle close signals after fills and stops. Market orders can first fill at the next open.

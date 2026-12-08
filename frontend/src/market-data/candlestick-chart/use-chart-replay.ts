@@ -1,17 +1,23 @@
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import type { OhlcBar } from '../contracts/OhlcBar'
+import { candleFrameDelay, readCandleFrames, type CandleFrame, type ReplayInstrument } from './replay-candle-frames'
+import { fastForwardInterval, type ChartReplaySpeed } from './replay-speeds'
 
 const initialLookback = 100
-export const replaySpeeds = [0.25, 0.50, 0.75, 1, 1.25, 1.50, 1.75, 2] as const
-type ReplaySpeed = typeof replaySpeeds[number]
+type TickProgress = { frames: CandleFrame[]; open: number; frame: number; time: OhlcBar['time'] }
 type ReplayPosition = {
-  scope: string; time: number; playing: boolean; seekRevision: number; focusRevision: number | null; advanceRevision?: number; anchor?: number
+  scope: string; time: number; playing: boolean; seekRevision: number; focusRevision: number | null; advanceRevision?: number
+  anchor?: number; tick?: TickProgress
 }
+type CandleLoad = { scope: string; candle: OhlcBar; retry: number } & ({ open: number; frames: CandleFrame[] } | { error: string })
 
-export function useChartReplay(open: boolean, scope: string, source: OhlcBar[], step: number, offset: number, suspended = false) {
+export function useChartReplay(open: boolean, scope: string, source: OhlcBar[], step: number, offset: number,
+  suspended: boolean, { ticksAvailable, symbol, timeframe, generation, precision }: ReplayInstrument) {
   const [position, setPosition] = useState<ReplayPosition | null>(null)
   const [pickerScope, setPickerScope] = useState<string | null>(null)
-  const [speed, setSpeed] = useState<ReplaySpeed>(1)
+  const [speed, setSpeed] = useState<ChartReplaySpeed>({ kind: 'standard', value: 1 })
+  const [load, setLoad] = useState<CandleLoad>()
+  const [retry, setRetry] = useState(0)
   const [jump, setJump] = useState(1)
   const [observed, setObserved] = useState(Date.now)
   const now = observed / 1000 + offset
@@ -24,12 +30,25 @@ export function useChartReplay(open: boolean, scope: string, source: OhlcBar[], 
   const latest = source.length - (last && last.time + step > now ? 2 : 1)
   const anchor = cursor?.anchor ?? null
   const start = anchor !== null && latest >= 0 ? findCandle(source, anchor, latest) : Math.max(0, latest - initialLookback)
-  const index = cursor && latest >= 0 ? findCandle(source, cursor.time, latest) : latest
-  const playing = cursor?.playing === true && index < latest
-  const nextTime = playing ? source[index + 1]?.time : undefined
-  const canContinue = index + 1 < latest
-  const end = cursor && index >= 0 ? source[index].time + step : null
-  const bars = useMemo(() => end === null ? source : source.slice(0, index + 1), [end, source, index])
+  const closedIndex = cursor && latest >= 0 ? findCandle(source, cursor.time, latest) : latest
+  const nextCandle = cursor && closedIndex < latest ? source[closedIndex + 1] : undefined
+  const tick = cursor?.tick?.time === nextCandle?.time ? cursor?.tick : undefined
+  const index = closedIndex + Number(Boolean(tick))
+  const playing = cursor?.playing === true && nextCandle !== undefined
+  const partial = useMemo(() => {
+    if (!tick) return undefined
+    const [at, high, low, close, tickVolume] = tick.frames[tick.frame - 1]
+    const bar: OhlcBar = { time: tick.time, open: tick.open, high, low, close, tickVolume }
+    return { ...tick, at, bar }
+  }, [tick])
+  const active = cursor !== null && closedIndex >= 0
+  const end = !active ? null : partial ? partial.time + partial.at / 1000 : source[closedIndex].time + step
+  const closedBars = useMemo(() => active ? source.slice(0, closedIndex + 1) : source, [active, source, closedIndex])
+  const bars = useMemo(() => partial ? [...closedBars, partial.bar] : closedBars, [closedBars, partial])
+  const ticks = speed.kind === 'ticks'
+  const page = load && load.scope === scope && load.candle === nextCandle && load.retry === retry ? load : undefined
+  const sample = tick ?? (page && 'frames' in page ? page : undefined)
+  const error = ticks && !tick && page && 'error' in page ? page.error : undefined
 
   const watchClock = open || suspended || cursor !== null
   useEffect(() => {
@@ -39,14 +58,38 @@ export function useChartReplay(open: boolean, scope: string, source: OhlcBar[], 
   }, [watchClock])
 
   useEffect(() => {
-    if (!playing || !cursor || nextTime === undefined) return
+    if (!ticks || !nextCandle || !ticksAvailable || tick) return
+    const request = new AbortController()
+    const key = { scope, candle: nextCandle, retry }
+    void readCandleFrames(nextCandle, { symbol, timeframe, generation, precision }, request.signal)
+      .then(result => { if (!request.signal.aborted) setLoad({ ...key, ...result }) })
+      .catch((reason: unknown) => {
+        if (!request.signal.aborted) setLoad({ ...key, error: reason instanceof Error ? reason.message : 'Unable to load ticks' })
+      })
+    return () => request.abort()
+  }, [ticks, nextCandle, ticksAvailable, tick, scope, retry, symbol, timeframe, generation, precision])
+
+  useEffect(() => {
+    if (!playing || !cursor || !nextCandle || (speed.kind === 'ticks' && (!ticksAvailable || !sample))) return
+    const frame = tick?.frame ?? 0
+    const delay = speed.kind === 'ticks' && sample ? candleFrameDelay(sample.frames, frame, step, speed.value)
+      : speed.kind === 'fast-forward' ? fastForwardInterval : 1000 / speed.value
     const timer = window.setTimeout(() => {
-      setPosition(current => current === cursor
-        ? { ...current, time: nextTime, playing: canContinue, advanceRevision: (current.advanceRevision ?? 0) + 1 }
-        : current)
-    }, 1000 / speed)
+      setPosition(current => {
+        if (current !== cursor) return current
+        const revision = current.advanceRevision ?? 0
+        if (speed.kind === 'ticks' && sample && frame < sample.frames.length) {
+          return { ...current, tick: { time: nextCandle.time, open: sample.open, frames: sample.frames, frame: frame + 1 },
+            advanceRevision: revision + Number(frame === 0) }
+        }
+        const stride = speed.kind === 'fast-forward' ? speed.value * fastForwardInterval / 1000 : 1
+        const at = Math.min(latest, closedIndex + stride)
+        return { ...current, time: source[at].time, tick: undefined, playing: at < latest,
+          advanceRevision: revision + Number(at > index) }
+      })
+    }, delay)
     return () => window.clearTimeout(timer)
-  }, [playing, cursor, nextTime, canContinue, speed])
+  }, [playing, cursor, nextCandle, speed, ticksAvailable, sample, tick, step, latest, closedIndex, source, index])
 
   const pause = useCallback(() => {
     setPosition(current => current?.playing ? { ...current, playing: false } : current)
@@ -79,17 +122,20 @@ export function useChartReplay(open: boolean, scope: string, source: OhlcBar[], 
   }, [picking, latest, source, scope, cancelPicking])
 
   return {
-    bars, end, seekRevision: cursor?.seekRevision ?? null, index, latest, playing, speed, setSpeed, pause,
+    bars, closedBars, partial, end, seekRevision: cursor?.seekRevision ?? null, index, latest, playing, speed, setSpeed, pause,
+    ticksAvailable, ticksLoading: ticks && !!nextCandle && ticksAvailable && !sample && !error,
+    closeOnlyPlayback: ticks && (sample?.frames.length === 0 || nextCandle?.closeOnly === true),
+    tickError: error, retryTicks() { setRetry(value => value + 1) },
     focusRevision: cursor?.focusRevision ?? null, advanceRevision: cursor?.advanceRevision ?? null,
     anchor, picking, pickAnchor, cancelPicking, jump,
     setJump(value: number) { if (Number.isSafeInteger(value) && value > 0) setJump(value) },
-    stepBy(direction: -1 | 1) { cancelPicking(); setIndex(index + direction * jump, false, false) },
+    stepBy(direction: -1 | 1) { cancelPicking(); setIndex((direction > 0 ? closedIndex : index) + direction * jump, false, false) },
     startPicking() { pause(); setPickerScope(scope) },
     seek(target: number) { cancelPicking(); setIndex(target) },
     togglePlay() {
       cancelPicking()
       if (playing) pause()
-      else if (cursor && index < latest) setPosition({ ...cursor, playing: true })
+      else if (cursor && closedIndex < latest) setPosition({ ...cursor, playing: true })
       else setIndex(start, true)
     },
     returnToLive() { cancelPicking(); setPosition(null) },

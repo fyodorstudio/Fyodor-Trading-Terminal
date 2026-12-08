@@ -1,7 +1,8 @@
 import { useId, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
 import { createPortal } from 'react-dom'
 import { backtestProfitUsd, backtestUsdFormatter, realizedBacktestR, type BacktestRun } from './backtest-run'
-import { activeBacktestStop, type BacktestTrade } from './market-structure-backtest'
+import type { BacktestTrade } from './market-structure-backtest'
+import { activeTradeStop } from './trade-risk'
 
 const tradeColumns = [
   ['side', 'Side'], ['entryReason', 'Entry reason'], ['entrySignal', 'Entry signal'], ['entryFill', 'Entry fill'],
@@ -102,7 +103,7 @@ export function BacktestTradeTable({ run, result, markPrice, formatTime, canJump
       </th>)}</tr></thead>
       <tbody>{result.trades.map(trade => {
         const { entry, side, exit } = trade
-        const stop = activeBacktestStop(trade)
+        const stop = activeTradeStop(trade)
         const pending = exit ? undefined : result.pendingExits ? result.pendingExits[entry.time] : result.pendingExit
         const exitSignal = exit?.signalTime ?? pending?.signalTime
         const steppedExit = exit?.reason === 'atr-stop' && Boolean(trade.stopSteps?.length)

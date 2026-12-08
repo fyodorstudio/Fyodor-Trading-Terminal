@@ -8,6 +8,7 @@ import type { ChartSlot } from '../market-data/candlestick-chart/chart-tabs'
 import type { ChartTimeframe } from '../market-data/contracts/ChartTimeframe'
 import { ChartReplayDock } from '../market-data/candlestick-chart/ChartReplayDock'
 import { useChartReplay } from '../market-data/candlestick-chart/use-chart-replay'
+import { useManualReplayTrades } from '../market-data/candlestick-chart/use-manual-replay-trades'
 import { BacktestDock } from '../backtest/BacktestDock'
 import { BacktestChartLayer } from '../backtest/BacktestChartLayer'
 import { useBacktest } from '../backtest/use-backtest'
@@ -188,7 +189,11 @@ function TerminalWorkspaceContent() {
     [passivePriceLines, activeDrawingTool, priceAlerts.selectedAlertId])
   const chartScope = `${brokerId}:${bridge.generation}:${groupId}:${chartTabs.focused}:${activeSymbol}:${timeframe}`
   const backtestOpen = bottomDockWindow === 'backtest'
-  const replay = useChartReplay(bottomDockWindow === 'replay', chartScope, bars, timeframeToSeconds(timeframe), brokerOffsetSeconds, backtestOpen)
+  const replayOpen = bottomDockWindow === 'replay'
+  const replayInstrument = { symbol: activeSymbol, timeframe, generation: bridge.generation, precision: quote?.precision ?? 5,
+    ticksAvailable: bridge.connected && !quote?.synthetic }
+  const replay = useChartReplay(replayOpen, chartScope, bars, timeframeToSeconds(timeframe), brokerOffsetSeconds, backtestOpen, replayInstrument)
+  const manual = useManualReplayTrades(replayOpen, chartScope, replay, replayInstrument)
   const backtest = useBacktest(backtestOpen, chartScope, bars, replay.latest, {
     connected: bridge.connected, generation: bridge.generation, symbol: activeSymbol, synthetic: quote?.synthetic,
     marketStructure, changeMarketStructure,
@@ -248,7 +253,10 @@ function TerminalWorkspaceContent() {
     { ...marketStructure, ...backtestStructureSettings, enabled: true, showAutoTrendlines: false } : marketStructure,
   [marketStructure, backtestStructureSettings])
   const chartAnchor = backtestOpen ? backtest : replay
-  const chartPicking = chartAnchor.picking
+  const chartPicking = chartAnchor.picking || !!manual.picking
+  const { trades: manualTrades, expanded: manualExpanded, toggleTrade: toggleManualTrade } = manual
+  const manualThrough = replay.end === null ? undefined : replay.bars.at(-1)?.time
+  const replayClosedBars = replay.closedBars
   const paneBars = visiblePanes.map(id => id === chartTabs.focused ? chartBars : marketData.chartFeeds[id].bars)
   const matchStep = timeframeToSeconds(matchedRequest?.timeframe)
   const readyRequest = matchedRequest && (matchedRequest === appliedMultiPaneRequest || visiblePanes.every((id, i) => {
@@ -368,10 +376,15 @@ function TerminalWorkspaceContent() {
         bars={backtestRiskBars} through={backtestChartThrough} replaying={backtestReplaying}
         precision={backtestChartRun.precision} expanded={expandedBacktestEntries}
         onToggle={time => toggleBacktestEntry(backtestChartRun.id, time)} />}
+    {!backtestOpen && manualTrades.length > 0 && manualThrough !== undefined && !activeDrawingTool &&
+      <BacktestChartLayer chartApi={chartApi} seriesApi={seriesApi} trades={manualTrades}
+        bars={replayClosedBars} through={manualThrough} replaying label="Replay" precision={replayInstrument.precision}
+        expanded={manualExpanded} onToggle={toggleManualTrade} />}
     <LedgerCandlePicker chartApi={chartApi} bars={chartBars} />
     <WildcardChartLayer chartApi={chartApi} seriesApi={seriesApi} bars={chartBars} step={timeframeToSeconds(timeframe)} visible={wildcardIconsVisible} context={`${brokerId}:${activeSymbol}:${timeframe}`} />
   </>, [renderChartOverlay, chartBars, chartReplayEnd, chartPause, timeframe, wildcardIconsVisible, brokerId, activeSymbol, activeTradeDraft, activeDrawingTool,
-    backtestChartRun, backtestChartTrades, backtestChartThrough, backtestRiskBars, backtestReplaying, expandedBacktestEntries, toggleBacktestEntry])
+    backtestChartRun, backtestChartTrades, backtestChartThrough, backtestRiskBars, backtestReplaying, expandedBacktestEntries, toggleBacktestEntry,
+    backtestOpen, manualTrades, manualThrough, replayClosedBars, replayInstrument.precision, manualExpanded, toggleManualTrade])
   const closeRsiSettings = useCallback(() => setRsiSettingsOpen(false), [setRsiSettingsOpen])
   const closeAtrSettings = useCallback(() => setAtrSettingsOpen(false), [setAtrSettingsOpen])
   const closeEfficiencyRatioSettings = useCallback(() => setEfficiencyRatioSettingsOpen(false), [setEfficiencyRatioSettingsOpen])
@@ -508,11 +521,12 @@ function TerminalWorkspaceContent() {
                   replayEnd: chartReplayEnd, replaySeekRevision: trueReplay?.focus ?? replay.seekRevision,
                   replayFocusRevision: trueReplay?.focus ?? replay.focusRevision,
                   replayAdvanceRevision: trueReplay?.advance ?? replay.advanceRevision,
-                  onReplayStep: replaying && !replay.picking ? replay.stepBy : undefined,
-                  onReplayTogglePlay: replaying && !replay.picking ? replay.togglePlay : undefined,
+                  onReplayStep: replaying && !chartPicking ? replay.stepBy : undefined,
+                  onReplayTogglePlay: replaying && !chartPicking ? replay.togglePlay : undefined,
                   liveCandleJump: chartReplayEnd === null && !chartPicking ? replay.jump : undefined,
                   replayAnchor: chartPicking || chartAnchor.anchor !== null ? {
-                    anchor: chartAnchor.anchor, onPick: chartPicking ? chartAnchor.pickAnchor : undefined, onCancel: chartAnchor.cancelPicking,
+                    anchor: chartAnchor.anchor, onPick: manual.picking ? manual.pickEntry : chartAnchor.picking ? chartAnchor.pickAnchor : undefined,
+                    onCancel: manual.picking ? manual.cancelPicking : chartAnchor.cancelPicking,
                   } : undefined,
                   onSessionCursor: chartAppearance.showSessionCursor ? setSessionCursorTime : undefined,
                   volume: quote?.synthetic || volume.mode === 'tick-delta' ? undefined : volume,
@@ -539,7 +553,7 @@ function TerminalWorkspaceContent() {
                     zoneSound: { band: tab.soundOnVpChange === true, poc: tab.soundOnVpPocChange === true,
                       onToggle: toggleVpZoneSound, onChange: vpAlerts.playConfiguredSound },
                   } : undefined,
-                  marketStructure: chartMarketStructure, marketStructureClosedBars: trueReplay?.closedBars,
+                  marketStructure: chartMarketStructure, marketStructureClosedBars: trueReplay?.closedBars ?? (replay.partial ? replay.closedBars : undefined),
                   atr, efficiencyRatio, onChangeVolumeAxis: changeVolumeAxis, onToggleVolumeLayer: toggleVolumeLayer, rsi, macro,
                   msv2Enabled,
                   msv2AlertsAvailable: Boolean(!trueReplay && brokerId && quote && priceAlerts.live && feed.chartStatus === 'live'),
@@ -589,7 +603,7 @@ function TerminalWorkspaceContent() {
                     <div className="chart-watermark-column">
                       <div className="chart-watermark-text">
                         <strong>{symbol}{tab.labelSuffix ? ` | ${tab.labelSuffix}` : ''}</strong>
-                        <span>{paneTimeframe} · {focused && chartReplayEnd !== null ? trueReplay ? 'Backtest Replay' : 'Replay' : paneQuote?.synthetic ? 'Synthetic index'
+                        <span>{paneTimeframe} · {focused && chartReplayEnd !== null ? trueReplay ? 'MS Backtest Replay' : 'Replay' : paneQuote?.synthetic ? 'Synthetic index'
                           : feed.chartStatus === 'live' ? 'MT5 broker data' : 'Awaiting MT5 data'}</span>
                       </div>
                     </div>
@@ -621,10 +635,12 @@ function TerminalWorkspaceContent() {
             <HeatmapDock symbols={marketData.symbols} broker={brokerId} generation={bridge.generation} active={bottomDockWindow === 'heatmap' || rankingOpen} dockActive={bottomDockWindow === 'heatmap'} rankingTarget={rankingTarget} onCloseRanking={closeRanking} onOpenNews={showHeatmapNews} onOpenRow={openHeatmapInstrument} connected={bridge.connected} />
           </div>}
           {bottomDockWindow === 'wildcards' && <WildcardsDock />}
-          {bottomDockWindow === 'replay' && <ChartReplayDock source={bars} replay={replay}
+          {replayOpen && <ChartReplayDock source={bars} replay={replay} manual={manual} precision={replayInstrument.precision}
             historyLoading={marketData.chartHistoryLoading} hasEarlier={!marketData.chartHistoryComplete}
             loadEarlier={marketData.requestOlderBars} onPickStart={() => {
-              selectCrosshair(); wildcards.setPlacing(false); replay.startPicking()
+              selectCrosshair(); wildcards.setPlacing(false); manual.cancelPicking(); replay.startPicking()
+            }} onPickTrade={side => {
+              selectCrosshair(); wildcards.setPlacing(false); replay.cancelPicking(); manual.startPicking(side)
             }} />}
           {backtestOpen && <BacktestDock backtest={backtest} symbol={activeSymbol}
             timeframe={timeframe} onJumpToEntry={jumpToBacktestEntry}

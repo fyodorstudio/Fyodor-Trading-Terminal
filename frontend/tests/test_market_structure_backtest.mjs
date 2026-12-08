@@ -12,8 +12,11 @@ try {
   const { runMarketStructureBacktest, defaultBacktestSettings } = await server.ssrLoadModule('/src/backtest/market-structure-backtest.ts')
   const { backtestProfitUsd, realizedBacktestR, summarizeBacktest } = await server.ssrLoadModule('/src/backtest/backtest-run.ts')
   const { BacktestChartLayer } = await server.ssrLoadModule('/src/backtest/BacktestChartLayer.tsx')
-  const { matchingCandleFrames, visibleBacktestResult } = await server.ssrLoadModule('/src/backtest/backtest-replay-candles.ts')
+  const { visibleBacktestResult } = await server.ssrLoadModule('/src/backtest/backtest-replay-candles.ts')
+  const { matchingCandleFrames } = await server.ssrLoadModule('/src/market-data/candlestick-chart/replay-candle-frames.ts')
   const { createAtrCalculator } = await server.ssrLoadModule('/src/market-data/indicators/atr/atr-calculation.ts')
+  const { completedCandle, projectManualTick, projectManualTrade } =
+    await server.ssrLoadModule('/src/market-data/candlestick-chart/manual-replay-trades.ts')
   const settings = { ...defaultBacktestSettings, swingStrength: 1, atrBufferPercent: 0, zoneTolerancePercent: 0, confirmationCloses: 3 }
   const rows = [
     ...Array.from({ length: 14 }, () => [100, 105, 95, 100]),
@@ -22,6 +25,32 @@ try {
     [86, 104, 84, 89],
   ]
   const candles = source => source.map(([open, high, low, close], index) => ({ open, high, low, close, time: index + 1 }))
+  const manualBars = candles([[95, 120, 80, 100], [101, 112, 95, 110], [110, 125, 102, 121], [107, 108, 104, 105]])
+  const manualOrder = { id: 1, side: 'long', entry: { time: 1, price: 100, frame: completedCandle }, stop: 90, lots: 0.1,
+    settings: { stopAtrPeriod: 14, stopAtrMultiplier: 2, atrStepR: 1, atrTrailMoveR: null } }
+  assert.equal(projectManualTrade(manualOrder, []), undefined)
+  const atEntry = projectManualTrade(manualOrder, manualBars.slice(0, 1))
+  assert.equal(atEntry.exit, undefined, 'The entry candle’s earlier wick cannot stop a close fill')
+  assert.equal(atEntry.stopSteps, undefined)
+  const beforeGap = projectManualTrade(manualOrder, manualBars.slice(0, 3))
+  assert.deepEqual(beforeGap.stopSteps, [{ time: 2, price: 100 }, { time: 3, price: 110 }])
+  assert.equal(beforeGap.exit, undefined)
+  assert.deepEqual(projectManualTrade(manualOrder, manualBars).exit, { time: 4, price: 107, reason: 'atr-trail' },
+    'A stop through a gap fills at the next available open')
+  const shortOrder = { ...manualOrder, side: 'short', stop: 110 }
+  const shortBars = manualBars.map(({ time, open, high, low, close }) => ({ time, open: 200 - open, high: 200 - low,
+    low: 200 - high, close: 200 - close }))
+  assert.deepEqual(projectManualTrade(shortOrder, shortBars).exit, { time: 4, price: 93, reason: 'atr-trail' })
+  const tickBar = { ...manualBars[1], high: 104, low: 96, close: 104 }
+  const exitedOrder = { ...manualOrder, manualExit: { time: 2, price: 104, frame: 1, bar: tickBar } }
+  assert.equal(projectManualTrade(exitedOrder, manualBars.slice(0, 1)).exit, undefined, 'A rewind hides a recorded manual exit')
+  assert.deepEqual(projectManualTrade(exitedOrder, manualBars).exit, { time: 2, price: 104, reason: 'manual' },
+    'An exit fills at the replay price and supersedes later price moves')
+  const tickOrder = { ...manualOrder, entry: { ...manualOrder.entry, frame: 1 },
+    entryFrames: [[0, 120, 80, 100, 1, 120, 80], [500, 120, 80, 104, 3, 104, 88]] }
+  assert.equal(projectManualTick(tickOrder, { bar: manualBars[0], frame: 1 }).exit, undefined)
+  assert.deepEqual(projectManualTick(tickOrder, { bar: manualBars[0], frame: 2 }).exit,
+    { time: 1, price: 90, reason: 'atr-stop' }, 'Interval extrema catch a post-entry stop within the earlier candle range')
   const run = (source, start = 19, rules = {}) => runMarketStructureBacktest(candles(source), start, { ...settings, ...rules })
 
   assert.deepEqual(run(rows.slice(0, -1)), { trades: [], pendingEntry: 19, pendingExit: undefined },

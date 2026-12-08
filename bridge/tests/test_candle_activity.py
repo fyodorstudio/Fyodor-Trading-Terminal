@@ -55,7 +55,8 @@ class FakeMt5:
 class CandleActivityTest(unittest.TestCase):
     def test_replay_preserves_cumulative_extremes_and_excludes_next_candle(self):
         self.assertEqual(read_candle_replay(FakeMt5(), "EURUSD", "M1", START),
-                         {"open": 1.10001, "frames": [(1, 1.10002, 1.10001, 1.10001, 3)]})
+                         {"open": 1.10001, "frames": [(1, 1.10002, 1.10001, 1.10001, 3)],
+                          "ranges": [(1.10002, 1.10001)]})
 
     def test_replay_uses_last_for_trade_price_charts_and_bounds_the_payload(self):
         class ExchangeMt5(FakeMt5):
@@ -74,6 +75,8 @@ class CandleActivityTest(unittest.TestCase):
         self.assertEqual(replay["open"], 25)
         self.assertEqual(len(replay["frames"]), 32)
         self.assertEqual(replay["frames"][-1], (59900, 25.0599, 25, 25.0599, 600))
+        self.assertEqual(len(replay["ranges"]), 32)
+        self.assertEqual(replay["ranges"][-1], (25.0599, 25.0582))
 
     def test_counts_use_previous_quote_and_exclude_next_candle_boundary(self):
         result = CandleTickReader().read(FakeMt5(), "EURUSD", "M1", START, "first", True)

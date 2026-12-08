@@ -2,52 +2,61 @@ import { useMemo, useRef } from 'react'
 import type { IChartApi, ISeriesApi, Logical, Time, UTCTimestamp } from 'lightweight-charts'
 import { useDrawingViewport } from '../market-data/chart-drawings/useDrawingViewport'
 import type { OhlcBar } from '../market-data/contracts/OhlcBar'
-import { backtestPriceMove, type BacktestTrade } from './market-structure-backtest'
+import { tradePriceMove, type TradeRisk } from './trade-risk'
 import './backtest.css'
 
-export function BacktestChartLayer({ chartApi, seriesApi, trades, bars, through, replaying, precision, expanded, onToggle }: {
-  chartApi: IChartApi; seriesApi: ISeriesApi<'Candlestick', Time>; trades: BacktestTrade[]; through: number; precision: number
+type ChartTrade = TradeRisk & { id?: number; exit?: { time: number; price: number } }
+
+export function BacktestChartLayer({ chartApi, seriesApi, trades, bars, through, replaying, precision, expanded, onToggle, label = 'Backtest' }: {
+  chartApi: IChartApi; seriesApi: ISeriesApi<'Candlestick', Time>; trades: ChartTrade[]; through: number; precision: number
   bars: readonly OhlcBar[]; replaying: boolean
-  expanded?: ReadonlySet<number>; onToggle: (time: number) => void
+  expanded?: ReadonlySet<number>; onToggle: (id: number) => void; label?: 'Backtest' | 'Replay'
 }) {
   const overlay = useRef<SVGSVGElement>(null)
   const { width, height } = useDrawingViewport(chartApi, seriesApi, overlay)
   const scale = chartApi.timeScale()
   const xAt = (time: number) => scale.timeToCoordinate(time as UTCTimestamp)
   const candleHalfWidth = Math.abs((scale.logicalToCoordinate(1 as Logical) ?? 0) - (scale.logicalToCoordinate(0 as Logical) ?? 0)) / 2
+  const positions = new Map<string, number>()
 
-  return <svg ref={overlay} className="backtest-chart-layer" width={width} height={height} aria-label="Backtest chart trades">
+  return <svg ref={overlay} className="backtest-chart-layer" width={width} height={height} aria-label={`${label} chart trades`}>
     {trades.map(trade => {
       const { entry, side, stop, exit } = trade
       const x = xAt(entry.time)
       const y = seriesApi.priceToCoordinate(entry.price)
       if (x === null || y === null || entry.time > through) return null
-      const open = stop !== undefined && (expanded?.has(entry.time) ?? false)
+      const id = trade.id ?? entry.time
+      const open = stop !== undefined && (expanded?.has(id) ?? false)
       const end = open ? xAt(exit?.time ?? through) : null
-      const markerVisible = x >= 0 && x < width && y >= 0 && y < height
-      return <g key={entry.time}>
+      const position = `${entry.time}:${entry.price}:${side}`
+      const stacked = positions.get(position) ?? 0
+      positions.set(position, stacked + 1)
+      const markerX = x + stacked * (x < width / 2 ? 18 : -18)
+      const markerVisible = x >= 0 && x < width && markerX >= 0 && markerX < width && y >= 0 && y < height
+      return <g key={id}>
         {open && stop !== undefined && end !== null && end >= 0 && x < width && <RiskLadder
           trade={trade} stop={stop} bars={bars} seriesApi={seriesApi} xAt={xAt}
           x={x} y={y} right={Math.max(x + 2, end + (exit ? 0 : candleHalfWidth))}
-          width={width} height={height} precision={precision} through={through} candleHalfWidth={candleHalfWidth} showNext={replaying && !exit} />}
+          width={width} height={height} precision={precision} through={through} candleHalfWidth={candleHalfWidth}
+          showNext={replaying && !exit} label={label} />}
         {markerVisible && <path className="backtest-entry-arrow" data-side={side}
-          transform={`translate(${x} ${y})${side === 'short' ? ' rotate(180)' : ''}`}
+          transform={`translate(${markerX} ${y})${side === 'short' ? ' rotate(180)' : ''}`}
           d="M 0 0 L 8 9 H 3.5 V 18 H -3.5 V 9 H -8 Z" role={stop === undefined ? 'img' : 'button'} tabIndex={stop === undefined ? undefined : 0}
-          aria-label={`${side === 'long' ? 'Long' : 'Short'} backtest entry at ${entry.price.toFixed(precision)}`}
+          aria-label={`${side === 'long' ? 'Long' : 'Short'} ${label.toLowerCase()} entry at ${entry.price.toFixed(precision)}`}
           aria-pressed={stop === undefined ? undefined : open} onPointerDown={stop === undefined ? undefined : event => event.stopPropagation()}
-          onClick={stop === undefined ? undefined : event => { event.stopPropagation(); onToggle(entry.time) }}
+          onClick={stop === undefined ? undefined : event => { event.stopPropagation(); onToggle(id) }}
           onKeyDown={stop === undefined ? undefined : event => {
-            if (event.key === 'Enter' || event.key === ' ') { event.preventDefault(); onToggle(entry.time) }
+            if (event.key === 'Enter' || event.key === ' ') { event.preventDefault(); onToggle(id) }
           }} />}
       </g>
     })}
   </svg>
 }
 
-function RiskLadder({ trade, stop, bars, seriesApi, xAt, x, y, right, width, height, precision, through, candleHalfWidth, showNext }: {
-  trade: BacktestTrade; stop: number; bars: readonly OhlcBar[]; seriesApi: ISeriesApi<'Candlestick', Time>
+function RiskLadder({ trade, stop, bars, seriesApi, xAt, x, y, right, width, height, precision, through, candleHalfWidth, showNext, label }: {
+  trade: ChartTrade; stop: number; bars: readonly OhlcBar[]; seriesApi: ISeriesApi<'Candlestick', Time>
   xAt: (time: number) => number | null; x: number; y: number; right: number; width: number; height: number
-  precision: number; through: number; candleHalfWidth: number; showNext: boolean
+  precision: number; through: number; candleHalfWidth: number; showNext: boolean; label: string
 }) {
   const { entry, side, exit, favorableR } = trade
   const risk = Math.abs(entry.price - stop)
@@ -80,8 +89,8 @@ function RiskLadder({ trade, stop, bars, seriesApi, xAt, x, y, right, width, hei
   // Limit work to the visible price range and group bands when zoomed too far out to distinguish them.
   const top = seriesApi.coordinateToPrice(0)
   const bottom = seriesApi.coordinateToPrice(height)
-  const topR = top === null ? 0 : backtestPriceMove(trade, top) / risk
-  const bottomR = bottom === null ? 0 : backtestPriceMove(trade, bottom) / risk
+  const topR = top === null ? 0 : tradePriceMove(trade, top) / risk
+  const bottomR = bottom === null ? 0 : tradePriceMove(trade, bottom) / risk
   const first = Math.max(1, Math.floor(Math.min(topR, bottomR)) + 1)
   const last = Math.min(reached, Math.ceil(Math.max(topR, bottomR)))
   const stride = Math.max(1, Math.ceil((last - first + 1) / Math.max(1, height / 4)))
@@ -104,7 +113,7 @@ function RiskLadder({ trade, stop, bars, seriesApi, xAt, x, y, right, width, hei
   const nextFrom = showNext ? yAtR(reached) : null
   const nextTo = showNext ? yAtR(reached + 1) : null
 
-  return <g aria-label="Backtest risk ladder">
+  return <g aria-label={`${label} risk ladder`}>
     <rect className="backtest-risk" x={x} y={Math.min(y, stopY)} width={right - x} height={Math.abs(stopY - y)} />
     {bands}
     {nextFrom !== null && nextTo !== null && <rect className="backtest-risk-next" x={x} y={Math.min(nextFrom, nextTo)}

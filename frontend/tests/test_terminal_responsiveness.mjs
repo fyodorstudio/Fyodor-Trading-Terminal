@@ -972,7 +972,10 @@ try {
   assert.equal(movingBox().getAttribute('fill-opacity'), '0.47', 'Automatic uses the saved range style in replay')
   await tick('load', 175); await flush()
   assert.match(profileControls().textContent, /POC/)
-  assert.deepEqual([...replayDock.querySelector('select').options].map(option => Number(option.value)), [.25, .5, .75, 1, 1.25, 1.5, 1.75, 2])
+  assert.deepEqual([...replayDock.querySelector('select').options].map(option => option.textContent),
+    ['0.25×', '0.50×', '0.75×', '1×', '1.25×', '1.50×', '1.75×', '2×',
+      '0.10 s / candle', '0.25 s / candle', '0.5 s / candle', '1 s / candle', '2 s / candle', '5 s / candle',
+      '10 s / candle', '30 s / candle', '20 candles / s', '60 candles / s', '120 candles / s'])
   await React.act(async () => {
     const speed = replayDock.querySelector('select')
     speed.value = '2'
@@ -1041,8 +1044,8 @@ try {
   await React.act(async () => props(followDock.querySelector('[aria-label="Replay playhead"]')).onChange({ target: { valueAsNumber: replayIndex } }))
   await click(button('Inspector'))
   assert.equal(plotted.at(-1).time, bars[replayIndex].time, 'Inspector retains the replay position')
-  await click(button('Backtest'))
-  const backtestDock = container.querySelector('[aria-label="Backtest"]')
+  await click(button('MS Backtest'))
+  const backtestDock = container.querySelector('[aria-label="MS Backtest"]')
   const pickBacktestStart = backtestDock.querySelector('[aria-label="Choose backtest start on chart"]')
   assert.equal(plotted.at(-1).time, liveEnd, 'Backtest can pick from the full chart while Replay is paused')
   await click(pickBacktestStart)
@@ -1556,6 +1559,65 @@ try {
   await click(button('Return to live'))
   assert.equal(replayAlertsCheckbox(), null)
   assert.match(cardPocs()[0], /^1\.11/, 'The live reading is independent of the replay test')
+  const beforeManualReplayRange = { ...range }
+  await seekReplayTest(replayIndex)
+  const atrSettingsButton = button('ATR Settings')
+  assert.equal(atrSettingsButton.nextElementSibling, button('Return to live'))
+  await click(atrSettingsButton)
+  const replayAtrSettings = dom.document.querySelector('[aria-label="ATR Settings"]')
+  assert.deepEqual([...replayAtrSettings.querySelectorAll('label')].map(label => label.textContent),
+    ['ATR period', 'Risk multiplier', 'Trigger step (R)', 'Stop move (R)'])
+  await React.act(async () => replayAtrSettings.querySelector('input').dispatchEvent(new dom.KeyboardEvent('keydown', { key: 'Escape', bubbles: true })))
+  assert.equal(atrSettingsButton.getAttribute('aria-expanded'), 'false')
+
+  const changeReplaySpeed = value => React.act(async () => {
+    const speed = container.querySelector('[aria-label="Chart replay"] select')
+    speed.value = value
+    speed.dispatchEvent(new dom.Event('change', { bubbles: true }))
+  })
+  replayTickStart = bars[replayIndex + 1].time
+  await changeReplaySpeed('ticks-0.1')
+  await flush()
+  prePlayback = new Set(timers.keys())
+  await click(button('Play'))
+  await playFrame(25)
+  assert.equal(plotted.at(-1).time, replayTickStart)
+  assert.equal(plotted.at(-1).high, bars[replayIndex + 1].open, 'Replay draws the current historical tick without revealing the candle high')
+  const manualTradeControls = container.querySelector('[aria-label="Manual replay trade"]')
+  await React.act(async () => props(manualTradeControls.querySelector('input')).onChange({ target: { valueAsNumber: 0.04 } }))
+  const longReplay = manualTradeControls.querySelector('[data-side="long"]')
+  await click(longReplay)
+  assert.equal(longReplay.getAttribute('aria-pressed'), 'true')
+  await pickCandle(bars[replayIndex + 2].time)
+  assert.equal(longReplay.getAttribute('aria-pressed'), 'true', 'Manual entries cannot fill on unrevealed candles')
+  await React.act(async () => scale.setVisibleRange({ from: bars[replayIndex - 2].time, to: replayTickStart }))
+  await pickCandle(replayTickStart)
+  assert.equal(longReplay.getAttribute('aria-pressed'), 'false')
+  const manualTable = () => container.querySelector('[aria-label="Manual replay trades"]')
+  assert.equal(manualTable().parentElement.previousElementSibling, manualTradeControls)
+  assert.equal(manualTradeControls.previousElementSibling.className, 'chart-replay-ruler')
+  const manualCells = [...manualTable().querySelectorAll('tbody td')].map(cell => cell.textContent)
+  assert.deepEqual(manualCells.slice(0, 5), ['Long', '$0.00', '0.00', '0.04', bars[replayIndex + 1].open.toFixed(5)])
+  const manualArrow = container.querySelector('[aria-label="Replay chart trades"] .backtest-entry-arrow')
+  assert.ok(manualArrow)
+  await React.act(async () => manualArrow.dispatchEvent(new dom.MouseEvent('click', { bubbles: true })))
+  assert.equal(manualArrow.getAttribute('aria-pressed'), 'true')
+  assert.ok(container.querySelector('[aria-label="Replay risk ladder"] .backtest-stop'))
+  await click(manualTable().querySelector('button'))
+  assert.match(manualTable().textContent, /Manual exit/)
+  await changeReplaySpeed('fast-forward-20')
+  prePlayback = new Set(timers.keys())
+  await click(button('Play'))
+  await playFrame(100)
+  assert.equal(plotted.at(-1).time, bars[replayIndex + 2].time, 'Replay fast-forward completes a batch from the current tick')
+  await seekReplayTest(replayIndex)
+  assert.equal(manualTable(), null, 'Rewind hides the entry and exit created after the playhead')
+  await seekReplayTest(replayIndex + 2)
+  assert.match(manualTable().textContent, /Manual exit/, 'Seeking forward restores the same manual exit')
+  await changeReplaySpeed('2')
+  await click(button('Return to live'))
+  assert.equal(manualTable(), null, 'Returning to live clears the manual replay session')
+  await React.act(async () => scale.setVisibleRange(beforeManualReplayRange))
   await click(button('Replay'))
   replayProfileChangeAt = null
   await React.act(async () => {
@@ -2040,7 +2102,7 @@ try {
     scale.setVisibleLogicalRange(beforeNumbersLogical)
   })
   assert.deepEqual([...container.querySelectorAll('[aria-label="App features"] button')].map(node => node.textContent.trim().replace(/\s+\d+$/, '')),
-    ['Profile', 'Alert', 'Wildcards', 'Ledger', 'Heatmap', 'Inspector', 'Entry Trade', 'Activity', 'Replay', 'Backtest', '⚙ Settings'])
+    ['Profile', 'Alert', 'Wildcards', 'Ledger', 'Heatmap', 'Inspector', 'Entry Trade', 'Activity', 'Replay', 'MS Backtest', '⚙ Settings'])
   await click(button('Settings'))
   const sessionSetting = title => [...container.querySelectorAll('.chart-settings-popover label')]
     .find(label => label.querySelector('strong')?.textContent === title)?.querySelector('input')
