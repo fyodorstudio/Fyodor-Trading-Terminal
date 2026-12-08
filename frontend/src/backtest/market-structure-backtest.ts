@@ -10,6 +10,7 @@ type BacktestTradeSettings = {
   stopAtrPeriod: number
   stopAtrMultiplier: number
   enterBreakout: boolean
+  ignoreInternalBreaks: boolean
   useEfficiencyFilter: boolean
   efficiencyLookback: number
   efficiencyThreshold: number
@@ -26,6 +27,7 @@ export type BacktestSettings = MarketStructureDetectionSettings & BacktestTradeS
 export const defaultBacktestTradeSettings: BacktestTradeSettings = {
   stopAtrPeriod: 14, stopAtrMultiplier: 2,
   enterBreakout: true, enterSweep: false, enterRejection: false, exitOppositeBreakout: true, exitFailedBreakouts: true,
+  ignoreInternalBreaks: false,
   useEfficiencyFilter: false, efficiencyLookback: defaultEfficiencyRatioLength, efficiencyThreshold: 0.40,
   useAtrStop: true, useAtrStepTrail: false,
   failedBreakoutLimit: 3, atrStepR: 1,
@@ -68,9 +70,10 @@ export function backtestProfitR(trade: BacktestTrade, price: number) {
 export function runMarketStructureBacktest(bars: OhlcBar[], start: number, settings: BacktestSettings) {
   const trades: BacktestTrade[] = []
   if (!settings.enterBreakout && !settings.enterSweep && !settings.enterRejection) return { trades }
+  const ignoreInternalBreaks = settings.enterBreakout && settings.ignoreInternalBreaks
   const { signals } = calculateMarketStructure(bars, {
     ...defaultMarketStructurePreferences, ...settings, showAutoTrendlines: false,
-  }, { allBarsClosed: true })
+  }, { allBarsClosed: true, includeBreakoutContext: ignoreInternalBreaks })
   const { atr } = createAtrCalculator().sync(bars, settings.stopAtrPeriod, 'backtest')
   let position: BacktestTrade | undefined
   let entryOrder: Signal | undefined
@@ -145,7 +148,8 @@ export function runMarketStructureBacktest(bars: OhlcBar[], start: number, setti
     if (first === signalIndex) continue
     const candleSignals = signals.slice(first, signalIndex)
     if (!position) {
-      const confirmed = settings.enterBreakout ? candleSignals.filter(signal => signal.kind === 'confirmed') : []
+      const confirmed = settings.enterBreakout ? candleSignals.filter(signal => signal.kind === 'confirmed' &&
+        (!ignoreInternalBreaks || signal.breakoutContext?.kind !== 'internal')) : []
       // Every confirmation requires consecutive closes. End the ER window before the first of them.
       const breakoutPasses = confirmed.length > 0 && (!settings.useEfficiencyFilter ||
         (efficiencyRatio(bars, index - settings.confirmationCloses, settings.efficiencyLookback) ?? 0) > settings.efficiencyThreshold)

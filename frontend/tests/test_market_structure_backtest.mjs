@@ -48,6 +48,25 @@ try {
   assert.equal(run(efficient, 22, decisiveEfficiency).trades[0].entry.signalTime, 22)
   assert.equal(run(rows, 19, efficiencyRules).trades.length, 0, 'The filter requires the full history window')
   assert.equal(run(atThreshold, 24).trades.length, 1, 'Disabling the filter restores the original breakout entry')
+  const internalRows = [
+    [10, 5, 7], [10, 5, 7], [10, 5, 7], [10, 5, 7], [20, 5, 10], [12, 5, 9],
+    [15, 5, 10], [13, 5, 9], [12, 5, 8], [17, 6, 16], [18, 7, 17],
+  ]
+  const ohlc = rows => rows.map(([high, low, close]) => [close, high, low, close])
+  const internalBreak = ohlc([...internalRows, [19, 8, 18]])
+  const breakoutRules = { confirmationCloses: 2, useAtrStop: false }
+  const ignoreInternal = { ...breakoutRules, ignoreInternalBreaks: true }
+  assert.equal(run(internalBreak, 11, breakoutRules).trades[0].entry.signalTime, 11)
+  assert.equal(run(internalBreak, 11, ignoreInternal).trades.length, 0, 'The filter skips internal breaks into older resistance')
+  const internalShort = internalBreak.map(([open, high, low, close]) => [30 - open, 30 - low, 30 - high, 30 - close])
+  assert.equal(run(internalShort, 11, ignoreInternal).trades.length, 0, 'The filter mirrors for older support')
+  const outerBreak = ohlc([...internalRows, [22, 8, 21], [23, 8, 22], [24, 8, 23]])
+  assert.equal(run(outerBreak, 11, { ...ignoreInternal, keepOuterLevels: true }).trades[0].entry.signalTime, 13,
+    'An outer breakout remains eligible once it confirms')
+  const sweepThenInternal = internalBreak.map(([open, high, low, close], i) => [open, i === 8 ? 16 : high, low, close])
+  const [exitsOnInternal] = run(sweepThenInternal, 9, { ...ignoreInternal, enterSweep: true }).trades
+  assert.equal(exitsOnInternal.entry.reason, 'sweep')
+  assert.equal(exitsOnInternal.exit.reason, 'opposite-break', 'The entry filter leaves opposite-break exits eligible')
   const sweepRows = [...rows.slice(0, 16), [100, 104, 88, 95], [94, 102, 92, 96]]
   const sweepOnly = { enterBreakout: false, enterSweep: true }
   assert.equal(run(sweepRows, 17).trades.length, 0, 'Sweeps do not enter by default')

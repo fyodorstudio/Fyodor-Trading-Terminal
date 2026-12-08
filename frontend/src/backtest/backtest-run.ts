@@ -5,6 +5,7 @@ import { backtestPriceMove, backtestProfitR, defaultBacktestSettings, type Backt
 
 export const backtestRuleLabels = {
   enterBreakout: 'Entry at confirmed breakout',
+  ignoreInternalBreaks: 'Ignore internal breaks',
   useEfficiencyFilter: 'Efficiency Ratio filter',
   enterSweep: 'Entry at sweep',
   enterRejection: 'Entry at rejection',

@@ -57,6 +57,9 @@ export function BacktestStrategyRules({ id, settings, setTradeSettings, changeDe
                 <MarketStructureSignalControls compact section="breakout" settings={settings} onChange={changeDetectionSettings} />
                 {selectInput('failureWindow', 'Failure window', failureWindowOptions)}
               </div>
+              <div className="backtest-rule-row">{toggle('ignoreInternalBreaks', !settings.enterBreakout)}
+                <RuleHelp rule="ignoreInternalBreaks">Skip a breakout entry if MS shows an intact older support below the break or an older resistance above it.</RuleHelp>
+              </div>
               <div className="backtest-rule-row">{toggle('useEfficiencyFilter', !settings.enterBreakout)}
                 <RuleHelp rule="useEfficiencyFilter">Compare the net close change with the total back-and-forth move before the first qualifying breakout candle. A ratio at or below the cutoff skips the breakout entry. The filter uses candles from the backtest timeframe.</RuleHelp>
               </div>
