@@ -25,6 +25,7 @@ export type MarketStructurePreferences = {
   rejectionWindow: number
   keepOuterLevels: boolean
   secondarySwingStrength: number
+  reactivateRetestedZones: boolean
   highColor: string
   lowColor: string
   lineWidth: number
@@ -33,7 +34,6 @@ export type MarketStructurePreferences = {
   showUnbroken: boolean
   levelHistory: 'active' | 'tested' | 'all'
   groupNearbyZones: boolean
-  extendLines: boolean
   showAutoTrendlines: boolean
   showMajorTrendlines: boolean
   showMinorTrendlines: boolean
@@ -69,6 +69,7 @@ export const defaultMarketStructurePreferences: MarketStructurePreferences = {
   rejectionWindow: 3,
   keepOuterLevels: false,
   secondarySwingStrength: 0,
+  reactivateRetestedZones: false,
   highColor: '#e6bd45',
   lowColor: '#e24848',
   lineWidth: 2,
@@ -77,7 +78,6 @@ export const defaultMarketStructurePreferences: MarketStructurePreferences = {
   showUnbroken: true,
   levelHistory: 'tested',
   groupNearbyZones: true,
-  extendLines: false,
   showAutoTrendlines: false,
   showMajorTrendlines: true,
   showMinorTrendlines: true,
@@ -100,7 +100,8 @@ const wholeNumber = (value: unknown, min: number, max: number): value is number 
   typeof value === 'number' && Number.isInteger(value) && value >= min && value <= max
 
 export type MarketStructureSignalOptions = Pick<MarketStructurePreferences,
-  'decisiveClosePercent' | 'rejectionMode' | 'rejectionTouchPercent' | 'rejectionMovePercent' | 'rejectionWindow' | 'keepOuterLevels' | 'secondarySwingStrength'>
+  'decisiveClosePercent' | 'rejectionMode' | 'rejectionTouchPercent' | 'rejectionMovePercent' | 'rejectionWindow' |
+  'keepOuterLevels' | 'secondarySwingStrength' | 'reactivateRetestedZones'>
 
 export type MarketStructureDetectionSettings = MarketStructureSignalOptions & Pick<MarketStructurePreferences,
   'swingStrength' | 'atrBufferPercent' | 'zoneTolerancePercent' | 'confirmationCloses' | 'failureWindow'>
@@ -139,6 +140,7 @@ export function marketStructureSignalOptions(settings: Partial<MarketStructureSi
     keepOuterLevels: settings.keepOuterLevels === true,
     secondarySwingStrength: wholeNumber(settings.secondarySwingStrength, 0, swingStrengthLimits.max)
       ? settings.secondarySwingStrength : defaults.secondarySwingStrength,
+    reactivateRetestedZones: settings.reactivateRetestedZones === true,
   }
 }
 
@@ -177,7 +179,6 @@ export function readMarketStructurePreferences(): MarketStructurePreferences {
       showUnbroken: stored.showUnbroken !== false,
       levelHistory: stored.levelHistory === 'active' || stored.levelHistory === 'all' ? stored.levelHistory : defaults.levelHistory,
       groupNearbyZones: stored.groupNearbyZones !== false,
-      extendLines: stored.extendLines === true,
       showAutoTrendlines: stored.showAutoTrendlines === true,
       showMajorTrendlines: stored.showMajorTrendlines !== false,
       showMinorTrendlines: stored.showMinorTrendlines !== false,

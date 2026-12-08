@@ -208,6 +208,15 @@ try {
     [101, 106.1, 98, 104], [104, 106, 98, 105.9], [105.9, 106, 95, 99]]
   assert.deepEqual(run(simpleRejectionRows, 20, { ...rejectionRules, rejectionMode: 'simple' }).trades[0].entry,
     { signalTime: 20, time: 21, price: 105.9, reason: 'rejection' })
+  const revivedRows = [...zoneRows.slice(0, 22), [112, 116, 111, 115], [115, 115, 108, 111],
+    [112, 117, 112, 116], [116, 117, 112, 116]]
+  const revivedRules = { ...rejectionRules, rejectionMode: 'simple', reactivateRetestedZones: true }
+  assert.deepEqual(run(revivedRows.slice(0, -1), 24, revivedRules).pendingEntry, 25)
+  const [revived] = run(revivedRows, 24, revivedRules).trades
+  assert.equal(revived.side, 'long')
+  assert.deepEqual(revived.entry, { signalTime: 25, time: 26, price: 116, reason: 'rejection' },
+    'A retest of broken resistance creates a long signal on confirmation')
+  assert.deepEqual(run(revivedRows, 24, { ...revivedRules, reactivateRetestedZones: false }).trades, [])
   const activationRows = [...zoneRows.slice(0, 15), [103, 109, 94, 104], [104, 104, 94, 100], [100, 103, 93, 98]]
   const activationRules = { ...rejectionRules, rejectionMode: 'simple' }
   assert.deepEqual(run(activationRows, 16, activationRules).trades[0].entry,

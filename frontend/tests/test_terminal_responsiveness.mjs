@@ -1066,7 +1066,12 @@ try {
     positionMode.value = 'unlimited'
     positionMode.dispatchEvent(new dom.Event('change', { bubbles: true }))
   })
-  assert.deepEqual([...ruleBox.querySelectorAll('input[type="checkbox"]')].map(input => input.checked), [true, false, false, false, false, true, true, true, false, false, false])
+  assert.deepEqual([...ruleBox.querySelectorAll('input[type="checkbox"]')].map(input => input.checked), [true, false, false, false, false, true, true, true, false, false, false, false])
+  const reactivateInBacktest = inputFor('Reactivate retested zones')
+  await click(reactivateInBacktest)
+  assert.equal(JSON.parse(localStorage.getItem('fyodor.indicators.market-structure.v2')).reactivateRetestedZones, true,
+    'Backtest edits the shared MS reactivation setting')
+  await click(reactivateInBacktest)
   const signalGroup = name => ruleBox.querySelector(`section[aria-label="${name}"]`)
   assert.ok(signalGroup('Breakout').contains(inputFor('ATR buffer (%)')))
   const internalBreak = [...signalGroup('Breakout').querySelectorAll('label')].find(label =>
@@ -1598,7 +1603,7 @@ try {
 
   const marketStructureSettings = container.querySelector('[aria-label="Market Structure settings"]')
   const swingSlider = () => container.querySelector('[aria-label="Market Structure indicator"] input[type="range"]')
-  const extendMarketStructure = () => container.querySelector('[aria-label="Extend Market Structure lines"]')
+  const extendMarketStructure = () => container.querySelector('[aria-label="Reactivate retested zones"]')
   const majorTrendlines = () => container.querySelector('[aria-label="Major trendlines"]')
   const minorTrendlines = () => container.querySelector('[aria-label="Minor trendlines"]')
   assert.equal(swingSlider(), null)
@@ -1693,7 +1698,7 @@ try {
   assert.equal(extendMarketStructure().getAttribute('aria-pressed'), 'false')
   await click(extendMarketStructure())
   assert.equal(extendMarketStructure().getAttribute('aria-pressed'), 'true')
-  assert.equal(JSON.parse(localStorage.getItem('fyodor.indicators.market-structure.v2')).extendLines, true)
+  assert.equal(JSON.parse(localStorage.getItem('fyodor.indicators.market-structure.v2')).reactivateRetestedZones, true)
   assert.equal(majorTrendlines().getAttribute('aria-pressed'), 'true')
   await click(minorTrendlines())
   assert.equal(minorTrendlines().getAttribute('aria-pressed'), 'false')

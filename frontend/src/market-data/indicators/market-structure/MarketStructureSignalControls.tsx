@@ -29,6 +29,9 @@ export function MarketStructureSignalControls({ settings, onChange, compact = fa
       <label>Keep older outer levels{keepOuter}</label>
       {numberInput('secondarySwingStrength', 'Secondary strength (0 off)', 0, swingStrengthLimits.max)}
       {!compact && <p>Keep one farther resistance and one farther support eligible for signals. A secondary strength above the primary strength can supply those levels.</p>}
+      <label>Reactivate retested zones <input type="checkbox" checked={settings.reactivateRetestedZones}
+        onChange={event => onChange({ reactivateRetestedZones: event.currentTarget.checked })} /></label>
+      {!compact && <p>Use the rejection rule to extend an older zone after a confirmed retest. Breaks can turn old resistance into support and old support into resistance.</p>}
     </div>}
     {shows('rejection') && <div className={row}>
       <label>Rejection rule <select value={settings.rejectionMode}

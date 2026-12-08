@@ -17,16 +17,16 @@ type Segment = {
 
 export function marketStructureSegments(result: Structure, preferences: MarketStructurePreferences, lastTime: number) {
   const segments: Segment[] = []
-  const { extendLines, showDashedLines, showSolidLines, levelHistory, showUnbroken, groupNearbyZones } = preferences
+  const { showDashedLines, showSolidLines, levelHistory, showUnbroken, groupNearbyZones } = preferences
   function add(level: Level, dashed: boolean, faint = false, outer = false) {
-    const end = extendLines && !level.beforeResize ? lastTime : level.end ?? lastTime
-    segments.push({ level, origin: level, start: level.zone?.from ?? level.start, end, dashed, faint, outer, band: level.zone })
+    segments.push({ level, origin: level, start: level.zone?.from ?? level.start, end: level.end ?? lastTime,
+      dashed, faint, outer, band: level.zone })
   }
 
   if (showDashedLines) {
     if (levelHistory !== 'active') result.replacedTestedLevels.forEach(level => add(level, true))
     if (levelHistory === 'all') result.replacedUntouchedLevels.forEach(level => add(level, true, true))
-    for (const level of [result.high, result.low, ...result.outerLevels]) {
+    for (const level of [result.high, result.low, ...result.outerLevels, ...result.reactivatedLevels]) {
       if (!level || !(showUnbroken || result.pending.includes(level) || result.activeTestedLevels.includes(level))) continue
       const outer = result.outerLevels.includes(level)
       for (const segment of result.activeZoneSegments) {
@@ -48,7 +48,7 @@ export function marketStructureSegments(result: Structure, preferences: MarketSt
   const drawn: Segment[] = []
   for (const segment of segments.sort((a, b) => knownAt(a) - knownAt(b) || a.start - b.start)) {
     const { level, band } = segment
-    if (!band) {
+    if (!band || level.reactivatedAt !== undefined) {
       drawn.push(segment)
       continue
     }

@@ -47,6 +47,8 @@ export function BacktestDock({ backtest, symbol, timeframe, precision, onPickSta
       `Decisive close ${run.settings.decisiveClosePercent}% ATR`,
     run.settings.keepOuterLevels !== settings.keepOuterLevels && `Older outer levels ${run.settings.keepOuterLevels ? 'on' : 'off'}`,
     run.settings.secondarySwingStrength !== settings.secondarySwingStrength && `Secondary strength ${run.settings.secondarySwingStrength || 'off'}`,
+    run.settings.reactivateRetestedZones !== settings.reactivateRetestedZones &&
+      `Reactivate retested zones ${run.settings.reactivateRetestedZones ? 'on' : 'off'}`,
     run.settings.rejectionMode !== settings.rejectionMode && `Rejection ${rejectionModeLabels[run.settings.rejectionMode]}`,
     run.settings.rejectionMode === 'atr' && run.settings.rejectionWindow !== settings.rejectionWindow && `Rejection window ${run.settings.rejectionWindow}`,
     run.settings.rejectionMode === 'atr' && run.settings.rejectionTouchPercent !== settings.rejectionTouchPercent &&

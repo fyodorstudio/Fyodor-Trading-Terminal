@@ -120,7 +120,8 @@ export function createMarketStructureOverlay(chart: IChartApi, series: ISeriesAp
     const retests = retestsAt(result.retestHistory?.get(key), level?.time ?? pointerTime ?? Infinity)
     const touchesBand = pointerCandle && bounds && pointerCandle.high >= bounds.lower && pointerCandle.low <= bounds.upper
     const activationNote = levelHit?.beforeActivation
-      ? touchesBand ? 'Touch before zone activation' : 'Before zone activation'
+      ? selected.reactivatedAt !== undefined ? 'Before zone reactivation'
+        : touchesBand ? 'Touch before zone activation' : 'Before zone activation'
       : undefined
     if (hovered !== events || hoveredLevel !== selected || hoveredBounds !== bounds || hoveredRetests !== retests ||
       hoveredActivationNote !== activationNote || formatTime !== formatter) {
@@ -148,8 +149,9 @@ export function createMarketStructureOverlay(chart: IChartApi, series: ISeriesAp
       if (timing) {
         const dates = tooltip.ownerDocument.createElement('small')
         const label = (time: number) => formatter?.(time as UTCTimestamp) ?? String(time)
+        const activation = selected.reactivatedAt === undefined ? 'Active' : 'Reactivated'
         dates.textContent = `Swing ${label(selected.start)} · Confirmed ${label(timing.confirmedAt)}` +
-          (timing.activeFrom === timing.confirmedAt ? '' : ` · Active ${label(timing.activeFrom)}`)
+          (timing.activeFrom === timing.confirmedAt ? '' : ` · ${activation} ${label(timing.activeFrom)}`)
         tooltip.append(dates)
       }
       if (activationNote) {
@@ -385,13 +387,15 @@ export function createMarketStructureOverlay(chart: IChartApi, series: ISeriesAp
         preferences.rejectionWindow !== next.rejectionWindow ||
         preferences.rejectionTouchPercent !== next.rejectionTouchPercent || preferences.rejectionMovePercent !== next.rejectionMovePercent ||
         preferences.keepOuterLevels !== next.keepOuterLevels || preferences.secondarySwingStrength !== next.secondarySwingStrength ||
+        preferences.reactivateRetestedZones !== next.reactivateRetestedZones ||
         preferences.failureWindow !== next.failureWindow || preferences.showAutoTrendlines !== next.showAutoTrendlines ||
         preferences.showHistoricalTrendlines !== next.showHistoricalTrendlines ||
         preferences.showMajorTrendlines !== next.showMajorTrendlines || preferences.showMinorTrendlines !== next.showMinorTrendlines
       if (recalculate) {
         result = calculateMarketStructure(nextBars, next, { allBarsClosed: nextAllBarsClosed, includeBreakoutContext: true, includeRetestPressure: true })
         markers = buildMarkers(result.signals)
-        activeKeys = new Set([result.high, result.low, ...result.outerLevels].filter(level => level !== undefined).map(swingKey))
+        activeKeys = new Set([result.high, result.low, ...result.outerLevels, ...result.reactivatedLevels]
+          .filter(level => level !== undefined).map(swingKey))
       } else if (preferences === next && nextBars === bars) {
         return
       }

@@ -264,9 +264,9 @@ export function ChartWorkspaceHeader({
                 onChange={event => onChangeMarketStructure({ [structureSliderKey]: event.currentTarget.valueAsNumber })} />
               <span aria-hidden="true">{marketStructure[structureSliderKey]}</span>
             </div>
-            <button type="button" className="market-structure-toolbar-toggle" aria-pressed={marketStructure.extendLines}
-              aria-label="Extend Market Structure lines" title="Extend horizontal Market Structure lines to the latest candle"
-              onClick={() => onChangeMarketStructure({ extendLines: !marketStructure.extendLines })}>E</button>
+            <button type="button" className="market-structure-toolbar-toggle" aria-pressed={marketStructure.reactivateRetestedZones}
+              aria-label="Reactivate retested zones" title="Extend older Market Structure zones after a confirmed rejection"
+              onClick={() => onChangeMarketStructure({ reactivateRetestedZones: !marketStructure.reactivateRetestedZones })}>E</button>
             <button type="button" className="market-structure-toolbar-toggle" aria-pressed={majorTrendlines}
               aria-label="Major trendlines" title="Major trendlines · Three or more well-spaced touches"
               onClick={() => changeTrendlines(!majorTrendlines, minorTrendlines)}>M</button>

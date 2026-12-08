@@ -116,7 +116,8 @@ export function runMarketStructureBacktest(bars: OhlcBar[], start: number, setti
   const positions = new Set<OpenPosition>()
   let entryOrder: Signal | undefined
   let waitingBreakout: Signal | undefined
-  const trackMultiple = settings.keepOuterLevels || settings.secondarySwingStrength > settings.swingStrength
+  const trackMultiple = settings.keepOuterLevels || settings.secondarySwingStrength > settings.swingStrength ||
+    (settings.reactivateRetestedZones && settings.rejectionMode !== 'off' && settings.zoneTolerancePercent > 0)
 
   function closePosition(position: OpenPosition, time: number, price: number, reason: NonNullable<BacktestTrade['exit']>['reason'], signalTime?: number) {
     const { trade } = position

@@ -28,7 +28,7 @@ try {
   assert.deepEqual(calculateMarketStructure(bars.slice(0, 3), settings), {
     broken: [], replacedTestedLevels: [], signals: [], trendlines: [], historicalTrendlines: [],
     pending: [], activeTestedLevels: [], activeZoneSegments: [], high: undefined, low: undefined,
-    replacedUntouchedLevels: [], outerLevels: [], levelTiming: new Map(), retestHistory: undefined,
+    replacedUntouchedLevels: [], outerLevels: [], reactivatedLevels: [], levelTiming: new Map(), retestHistory: undefined,
   }, 'Forming candles cannot confirm a swing')
   const plateau = bars.slice(0, 5).map((bar, index) => ({ ...bar, high: [10, 15, 15, 12, 11][index] }))
   assert.deepEqual(calculateMarketStructure(plateau, settings).high, { side: 'high', price: 15, start: 3 })
@@ -101,7 +101,7 @@ try {
   assert.ok(singleSwing.zone.lower > 106 && singleSwing.zone.lower < 110, 'A single wick creates an inward band')
   const merged = zones(zoneRows)
   assert.deepEqual(merged.high, { side: 'high', price: 110, start: 15, zone: { lower: 106, upper: 110, from: 18 } })
-  assert.deepEqual(merged.activeZoneSegments.filter(segment => segment.side === 'high'), [{ ...singleSwing, end: 18, beforeResize: true }],
+  assert.deepEqual(merged.activeZoneSegments.filter(segment => segment.side === 'high'), [{ ...singleSwing, end: 18 }],
     'A newly confirmed wick widens only the future part of the zone')
   const mirroredZone = calculateMarketStructure(mirror(zoneBars), zoned, { allBarsClosed: true }).low
   assert.deepEqual(mirroredZone.zone, { lower: -80, upper: -76, from: 18 }, 'Support zones mirror resistance')
@@ -143,6 +143,41 @@ try {
   const touchRows = [...zoneRows, [106.1, 98, 104], [106, 98, 105.9]]
   assert.deepEqual(events(zones(touchRows, simple)), [['rejection', 20, 15]], 'Any next close away qualifies after a touch')
   assert.deepEqual(events(zones(touchRows, rejectionSettings)), [], 'The same close is too near for the optional ATR filter')
+
+  const reactivationSettings = { ...simple, reactivateRetestedZones: true }
+  const revisitRows = [...crossingRows, [116, 112, 115], [115, 108, 111], [117, 112, 116], [117, 112, 116]]
+  const revivedSupport = { side: 'low', price: 106, start: 15, zone: { lower: 106, upper: 110, from: 21 }, reactivatedAt: 24 }
+  assert.deepEqual(zones(revisitRows.slice(0, 23), reactivationSettings).reactivatedLevels, [], 'A touch alone leaves an older band retired')
+  assert.deepEqual(calculateMarketStructure(fixture(revisitRows.slice(0, 24)), reactivationSettings).reactivatedLevels, [],
+    'A forming bounce cannot reactivate the band')
+  const revived = zones(revisitRows, reactivationSettings)
+  assert.deepEqual(revived.reactivatedLevels, [revivedSupport])
+  assert.deepEqual(revived.signals.filter(signal => signal.kind === 'rejection' && signal.time === 24),
+    [{ ...revivedSupport, kind: 'rejection', time: 24 }], 'The bounce creates one support rejection on the old bounds')
+  assert.deepEqual(revived.broken[0], crossing.broken[0], 'Reactivation preserves the original break')
+  assert.deepEqual(marketStructureSegments(revived, reactivationSettings, 25).filter(segment => segment.level.reactivatedAt === 24)
+    .map(({ start, end, band }) => [start, end, band]), [[21, 25, revivedSupport.zone]],
+  'The active extension begins where the retired band ended and keeps its exact bounds even with grouping')
+  assert.equal(marketStructureSegments(revived, { ...reactivationSettings, groupNearbyZones: false }, 25)
+    .find(segment => segment.level === revived.broken[0]).end, 21, 'The original resistance keeps its breakout endpoint')
+  assert.deepEqual(zones(revisitRows).reactivatedLevels, [], 'Reactivation is opt-in')
+  assert.deepEqual(zones(revisitRows, { ...reactivationSettings, rejectionMode: 'off' }).reactivatedLevels, [])
+  const nearRevisitRows = [...revisitRows.slice(0, 22), [115, 110.2, 112], [117, 112, 116]]
+  assert.deepEqual(zones(nearRevisitRows, reactivationSettings).reactivatedLevels, [])
+  assert.deepEqual(zones(nearRevisitRows, { ...reactivationSettings, rejectionMode: 'atr' }).reactivatedLevels, [revivedSupport],
+    'ATR mode can confirm a retest just outside the band')
+  assert.deepEqual(zones([...revisitRows.slice(0, 22), [115, 105, 105.5], [117, 112, 116]], reactivationSettings).reactivatedLevels, [],
+    'A candle that goes through the opposite edge cannot arm the retest')
+  const revivedResistance = calculateMarketStructure(mirror(fixture(revisitRows)), reactivationSettings, { allBarsClosed: true })
+  assert.deepEqual(revivedResistance.reactivatedLevels, [{ ...revivedSupport, side: 'high', price: -76,
+    zone: { lower: -80, upper: -76, from: 21 } }], 'Broken support mirrors into active resistance')
+  const revivedBreak = zones([...revisitRows, [116, 105, 105.5], [115, 102, 104]], reactivationSettings)
+  assert.deepEqual(revivedBreak.reactivatedLevels, [])
+  assert.deepEqual(revivedBreak.signals.filter(signal => signal.reactivatedAt === 24).map(({ kind, time }) => [kind, time]),
+    [['rejection', 24], ['pending', 26], ['confirmed', 27]], 'Reactivated zones participate in normal breakout detection')
+  assert.ok(zones([...zoneRows, [103, 96, 100], [104.5, 94, 97], [102, 93, 99], [108, 97, 104], [105, 98, 101]],
+    reactivationSettings).reactivatedLevels.some(level => level.side === 'high' && level.zone.lower === 106 && level.zone.upper === 110),
+  'An older resistance that was replaced without a break keeps its role')
   assert.deepEqual(events(zones([...touchRows.slice(0, -1), [106.05, 98, 106], [105.9, 97, 99]], simple)), [],
     'A close on the edge does not qualify, and a later close cannot use the expired touch')
   assert.deepEqual(events(zones([[10, 5, 7], [15, 6, 10], [12, 7, 10], [15, 8, 14], [14.5, 8, 14]],
@@ -352,7 +387,9 @@ try {
     ...defaults, showMarkers: false, markerColors: { ...defaults.markerColors, sweep: '#123456' },
   })
   assert.equal(defaults.showUnbroken, true)
-  const savedSettings = { ...extendedLookback, failureWindow: 0, showUnbroken: false, extendLines: true, showDashedLines: false, showSolidLines: false,
+  dom.localStorage.setItem(currentKey, '{"extendLines":true}')
+  assert.equal(readMarketStructurePreferences().reactivateRetestedZones, false, 'The old display toggle cannot silently enable signals')
+  const savedSettings = { ...extendedLookback, failureWindow: 0, showUnbroken: false, reactivateRetestedZones: true, showDashedLines: false, showSolidLines: false,
     confirmationCloses: 1, decisiveClosePercent: 60, rejectionMode: 'atr', rejectionWindow: 2, secondarySwingStrength: 70, keepOuterLevels: true,
     levelHistory: 'all', groupNearbyZones: false, zoneTolerancePercent: 300,
   }
@@ -410,10 +447,10 @@ try {
     arc(x, y) { this.center = [x, y] },
     fill() { dots.push([...this.center, this.fillStyle]) },
   }
-  const drawOverlay = () => {
+  const drawOverlay = (width = 200) => {
     dots.length = 0
     attached.paneViews()[0].renderer().draw({
-      useMediaCoordinateSpace: draw => draw({ context, mediaSize: { width: 200, height: 200 } }),
+      useMediaCoordinateSpace: draw => draw({ context, mediaSize: { width, height: 200 } }),
     })
   }
   drawOverlay()
@@ -441,9 +478,9 @@ try {
   drawOverlay()
   assert.deepEqual(strokes, [[[50, 83], [70, 83], settings.highColor, [4, 3]]], 'Hiding solid lines keeps dashed levels')
   strokes.length = 0
-  overlay.sync(sequence, { ...withoutBuffer, extendLines: true, markerColors: { ...colors, sweep: '#123456' } })
+  overlay.sync(sequence, { ...withoutBuffer, markerColors: { ...colors, sweep: '#123456' } })
   drawOverlay()
-  assert.deepEqual(strokes.at(-1), [[20, 85], [70, 85], settings.highColor, []], 'Extend keeps the breakout line solid through the latest candle')
+  assert.deepEqual(strokes.at(-1), [[20, 85], [60, 85], settings.highColor, []], 'A marker color change preserves the historical endpoint')
   assert.deepEqual(dots, [[40, 85, '#123456'], ...breakoutDots.slice(1)])
   overlay.sync(rapidFailure, withoutBuffer)
   drawOverlay()
@@ -473,9 +510,9 @@ try {
   assert.deepEqual(dots, [[40, 85, colors.sweep], [50, 85, colors.sweep], [60, 85, colors.sweep]],
     'Repeated sweeps have one marker per event candle')
   strokes.length = 0
-  overlay.sync(sweptAndReplaced, { ...hideUntouched, extendLines: true })
+  overlay.sync(sweptAndReplaced, { ...hideUntouched, reactivateRetestedZones: true })
   drawOverlay()
-  assert.deepEqual(strokes, [[[20, 85], [70, 85], settings.highColor, [4, 3]]], 'Extend keeps the historical sweep line dashed through the latest candle')
+  assert.deepEqual(strokes, [[[20, 85], [60, 85], settings.highColor, [4, 3]]], 'Reactivation does not extend a retired line without a retest')
   strokes.length = 0
   const repeated = fixture([[10, 5, 7], [15, 6, 10], [12, 7, 10], [16, 8, 14], [17, 8.5, 14.5], [18, 9, 16], [17, 10, 15.5], [14, 11, 13]])
   overlay.sync(repeated.slice(0, -1), hideUntouched)
@@ -511,7 +548,7 @@ try {
   assert.equal(strokes.length, 2, 'The marker toggle preserves level lines')
   assert.match(tooltip.textContent, /1 sweep visit/, 'The tested level keeps its tooltip when markers are hidden')
   assert.equal(tooltip.querySelector('ul'), null, 'The line hover shows level context without marker history')
-  const trendlineOnly = { ...trendlineSettings, showDashedLines: false, showSolidLines: false, extendLines: true }
+  const trendlineOnly = { ...trendlineSettings, showDashedLines: false, showSolidLines: false }
   const activeTrendBars = trendBars.slice(0, 9)
   strokes.length = 0
   overlay.sync(activeTrendBars, { ...trendlineOnly, showAutoTrendlines: false })
@@ -555,19 +592,19 @@ try {
   visibleRange = { from: 15, to: 21 }
   priceOrigin = 150
   const outlineBars = fixture(crossingRows)
-  overlay.sync(outlineBars, { ...zoned, extendLines: true, groupNearbyZones: false }, true)
+  overlay.sync(outlineBars, { ...zoned, groupNearbyZones: false }, true)
   drawOverlay()
   assert.deepEqual(fills.find(fill => fill[0] === 180 && fill[1] === 40), [180, 40, 30, 4, settings.highColor, 0.18])
   assert.deepEqual(outlines.find(outline => outline[0] === 180 && outline[1] === 40), [180, 40, 30, 4, settings.highColor, []])
   assert.ok(fills.some(fill => fill[0] === 150 && fill[2] === 10 && fill[5] === 0.04),
     'The faint band connects the wick to activation')
   assert.ok(outlines.some(outline => outline[0] === 160 && outline[2] === 20),
-    'The active part ends when it resizes even when Extend is on')
+    'The active part ends when it resizes')
   hover({ paneIndex: 0, point: { x: 190, y: 40 } })
   assert.match(tooltip.textContent, /Resistance zone · 106–110/)
   fills.length = 0
   outlines.length = 0
-  overlay.sync(outlineBars, { ...zoned, extendLines: true }, true)
+  overlay.sync(outlineBars, zoned, true)
   drawOverlay()
   assert.deepEqual(outlines.filter(outline => outline[4] === settings.highColor), [
     [150, 40, 10, 110 - singleSwing.zone.lower, settings.highColor, [4, 3]],
@@ -581,6 +618,19 @@ try {
   overlay.sync(fixture(rejectionRows), rejectionSettings, true)
   drawOverlay()
   assert.ok(dots.some(([x, y, color]) => x === 200 && y === 40 && color === colors.rejection), 'Rejection appears on its confirmation candle')
+
+  visibleRange = { from: 15, to: 25 }
+  const revisitBars = fixture(revisitRows)
+  overlay.sync(revisitBars, { ...reactivationSettings, levelHistory: 'active', reactivateRetestedZones: false }, true)
+  drawOverlay(250)
+  assert.ok(!dots.some(([x, y, color]) => x === 240 && y === 44 && color === colors.rejection))
+  overlay.sync(revisitBars, { ...reactivationSettings, levelHistory: 'active' }, true)
+  drawOverlay(250)
+  assert.ok(dots.some(([x, y, color]) => x === 240 && y === 44 && color === colors.rejection),
+    'The reactivated level marker is visible with active-only history')
+  hover({ paneIndex: 0, point: { x: 240, y: 44 } })
+  assert.match(tooltip.textContent, /Support zone · 106–110.*Reactivated Candle 24/)
+  visibleRange = { from: 15, to: 21 }
 
   const activationBars = fixture(activationRows)
   overlay.sync(activationBars, { ...simple, swingStrength: 2 }, true)
