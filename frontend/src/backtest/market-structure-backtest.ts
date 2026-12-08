@@ -24,6 +24,8 @@ type BacktestTradeSettings = {
   useAtrStop: boolean
   useAtrStepTrail: boolean
   atrStepR: number
+  useTakeProfit: boolean
+  takeProfitR: number
 }
 export type BacktestSettings = MarketStructureDetectionSettings & BacktestTradeSettings
 export const defaultBacktestTradeSettings: BacktestTradeSettings = {
@@ -33,6 +35,7 @@ export const defaultBacktestTradeSettings: BacktestTradeSettings = {
   useEfficiencyFilter: false, efficiencyLookback: defaultEfficiencyRatioLength, efficiencyThreshold: 0.40,
   useAtrStop: true, useAtrStepTrail: false,
   failedBreakoutLimit: 3, atrStepR: 1,
+  useTakeProfit: false, takeProfitR: 2,
 }
 export const defaultBacktestSettings: BacktestSettings = {
   ...marketStructureDetectionSettings(defaultMarketStructurePreferences),
@@ -56,9 +59,10 @@ export type BacktestTrade = {
   entry: Fill & { signalTime: number; reason?: 'breakout' | 'sweep' | 'rejection' }
   stop?: number
   atrRisk?: number
+  takeProfit?: number
   stopSteps?: Fill[]
   favorableR?: number
-  exit?: Fill & { reason: SignalExit['reason'] | 'atr-stop'; signalTime?: number; profitR?: number }
+  exit?: Fill & { reason: SignalExit['reason'] | 'atr-stop' | 'take-profit'; signalTime?: number; profitR?: number }
 }
 
 export function activeBacktestStop(trade: Pick<BacktestTrade, 'stop' | 'stopSteps'>) {
@@ -67,6 +71,10 @@ export function activeBacktestStop(trade: Pick<BacktestTrade, 'stop' | 'stopStep
 
 export function backtestPriceMove(trade: BacktestTrade, price: number) {
   return (price - trade.entry.price) * (trade.side === 'long' ? 1 : -1)
+}
+
+export function backtestTakeProfitReached({ side, takeProfit }: BacktestTrade, price: number) {
+  return takeProfit !== undefined && (side === 'long' ? price >= takeProfit : price <= takeProfit)
 }
 
 export function backtestProfitR(trade: BacktestTrade, price: number) {
@@ -111,31 +119,42 @@ export function runMarketStructureBacktest(bars: OhlcBar[], start: number, setti
       const stop = activeBacktestStop(position)
       const gapThroughStop = stop !== undefined && (position.side === 'long' ? bar.open <= stop : bar.open >= stop)
       if (gapThroughStop) closePosition(bar.time, bar.open, 'atr-stop')
+      else if (backtestTakeProfitReached(position, bar.open)) closePosition(bar.time, bar.open, 'take-profit')
       else if (exitOrder) closePosition(bar.time, bar.open, exitOrder.reason, exitOrder.signalTime)
     }
     if (entryOrder) {
       const previousAtr = atr[index - 1]
       const risk = previousAtr && 'value' in previousAtr ? previousAtr.value * settings.stopAtrMultiplier : 0
       const atrRisk = Number.isFinite(risk) && risk > 0 ? risk : undefined
-      if (!settings.useAtrStop || atrRisk !== undefined) {
-        const reason = entryOrder.kind === 'sweep' ? 'sweep' : entryOrder.kind === 'rejection' ? 'rejection' : 'breakout'
-        const side = entryOrder.side === (reason === 'breakout' ? 'high' : 'low') ? 'long' : 'short'
+      const reason = entryOrder.kind === 'sweep' ? 'sweep' : entryOrder.kind === 'rejection' ? 'rejection' : 'breakout'
+      const side = entryOrder.side === (reason === 'breakout' ? 'high' : 'low') ? 'long' : 'short'
+      const direction = side === 'long' ? 1 : -1
+      const stop = settings.useAtrStop && atrRisk !== undefined ? bar.open - direction * atrRisk : undefined
+      const initialRisk = stop === undefined ? atrRisk : Math.abs(bar.open - stop)
+      const target = settings.useTakeProfit && initialRisk !== undefined
+        ? bar.open + direction * initialRisk * settings.takeProfitR : undefined
+      if ((!settings.useAtrStop || stop !== undefined) && (!settings.useTakeProfit ||
+        (target !== undefined && Number.isFinite(target) && (target - bar.open) * direction > 0))) {
         position = { side, entry: { signalTime: entryOrder.time, time: bar.time, price: bar.open, reason },
-          stop: settings.useAtrStop ? bar.open + (side === 'long' ? -risk : risk) : undefined,
+          stop,
           atrRisk: settings.useAtrStop ? undefined : atrRisk,
+          ...(target === undefined ? {} : { takeProfit: target }),
           favorableR: settings.useAtrStop ? 0 : undefined }
         trades.push(position)
       }
       entryOrder = undefined
     }
     const stop = position && activeBacktestStop(position)
-    if (position && stop !== undefined && position.stop !== undefined) {
-      if (position.side === 'long' ? bar.low <= stop : bar.high >= stop) {
+    if (position) {
+      const { side, entry, takeProfit } = position
+      const favorable = side === 'long' ? bar.high : bar.low
+      // If both prices are touched after the open, OHLC does not establish which came first.
+      if (stop !== undefined && (side === 'long' ? bar.low <= stop : bar.high >= stop)) {
         closePosition(bar.time, stop, 'atr-stop')
-      } else {
-        const { side, entry } = position
+      } else if (takeProfit !== undefined && backtestTakeProfitReached(position, favorable)) {
+        closePosition(bar.time, takeProfit, 'take-profit')
+      } else if (stop !== undefined && position.stop !== undefined) {
         const risk = Math.abs(entry.price - position.stop)
-        const favorable = side === 'long' ? bar.high : bar.low
         const move = backtestPriceMove(position, favorable)
         if (risk) {
           const rounding = Number.EPSILON * Math.max(Math.abs(entry.price), Math.abs(favorable)) * 4

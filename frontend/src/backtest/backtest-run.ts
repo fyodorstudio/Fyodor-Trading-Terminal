@@ -12,6 +12,7 @@ export const backtestRuleLabels = {
   exitOppositeBreakout: 'Exit on opposite confirmed breakout',
   exitFailedBreakouts: 'Exit after failed breaks',
   useAtrStop: 'Exit at ATR stop',
+  useTakeProfit: 'Take profit at R',
   useAtrStepTrail: 'ATR step trailing stop',
 } as const
 

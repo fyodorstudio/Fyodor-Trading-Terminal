@@ -199,6 +199,38 @@ try {
   const oneRStop = breakeven - risk
   const trailingRules = { useAtrStepTrail: true, exitOppositeBreakout: false, exitFailedBreakouts: false }
   const stepCandles = [...rows, [86, 95, oneRStop - 1, 65], [65, 80, breakeven - 2 * risk - 1, 45]]
+  const takeProfitRules = { useTakeProfit: true, takeProfitR: 1.5 }
+  const target = breakeven - 1.5 * risk
+  const targetCandle = [86, 95, target, target + 1]
+  const targetRows = [...rows, targetCandle]
+  const targetResult = run(targetRows, 19, takeProfitRules)
+  const [targetTrade] = targetResult.trades
+  assert.deepEqual([targetTrade.takeProfit, targetTrade.exit.reason, targetTrade.exit.price, targetTrade.exit.time],
+    [target, 'take-profit', target, 21])
+  assert.ok(Math.abs(targetTrade.exit.profitR - 1.5) < 1e-10)
+  const [longTarget] = run(targetRows.map(([open, high, low, close]) => [200 - open, 200 - low, 200 - high, 200 - close]), 19, takeProfitRules).trades
+  assert.equal(longTarget.side, 'long')
+  assert.equal(longTarget.exit.reason, 'take-profit')
+  assert.ok(Math.abs(longTarget.exit.profitR - 1.5) < 1e-10)
+  const [targetOnly] = run([...rows, [86, 95, target - 1, target + 1]], 19, { ...takeProfitRules, useAtrStop: false }).trades
+  assert.equal(targetOnly.stop, undefined)
+  assert.equal(targetOnly.exit.reason, 'take-profit', 'TP works with ATR risk alone')
+  assert.ok(Math.abs(targetOnly.takeProfit - target) < 1e-10)
+  assert.equal(run(targetRows, 19, { ...takeProfitRules, useAtrStop: false, stopAtrPeriod: 1000 }).trades.length, 0,
+    'An R target requires an initial risk')
+  assert.equal(run(targetRows).trades[0].exit, undefined, 'Take profit is opt-in')
+  const [stopAndTarget] = run([...rows, [86, entry.stop + 1, target, target + 1]], 19, takeProfitRules).trades
+  assert.equal(stopAndTarget.exit.reason, 'atr-stop', 'The stop wins an ambiguous intrabar collision')
+  const [targetGap] = run([...rows, [target - 1, entry.stop + 1, target - 2, target + 1]], 19, takeProfitRules).trades
+  assert.deepEqual([targetGap.exit.reason, targetGap.exit.price], ['take-profit', target - 1], 'A gap through TP fills at the open')
+  const [trailingTarget] = run(stepCandles, 19, { ...trailingRules, ...takeProfitRules }).trades
+  assert.equal(trailingTarget.takeProfit, target, 'Moving the stop keeps the initial R target fixed')
+  assert.equal(trailingTarget.exit.reason, 'take-profit')
+  assert.deepEqual(trailingTarget.stopSteps, [{ time: 21, price: breakeven }])
+  const targetPartial = { ...candles(targetRows).at(-1), low: target + 1 }
+  assert.equal(visibleBacktestResult(targetResult, 20, targetPartial).trades[0].exit, undefined,
+    'Replay keeps the TP exit hidden until price reaches the target')
+  assert.equal(visibleBacktestResult(targetResult, 20, { ...targetPartial, low: target }).trades[0].exit, targetTrade.exit)
   const stepExitCandle = [45, 65, 44, 60]
   const [trailing] = run([...stepCandles, stepExitCandle], 19, trailingRules).trades
   assert.deepEqual(trailing.stopSteps, [{ time: 21, price: breakeven }, { time: 22, price: oneRStop }],

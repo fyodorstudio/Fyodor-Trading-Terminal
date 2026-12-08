@@ -87,6 +87,7 @@ export function BacktestTradeTable({ run, result, markPrice, formatTime, canJump
     'three-failures': '3 failed breakouts',
     'failed-breakouts': `${run.settings.failedBreakoutLimit} failed ${run.settings.failedBreakoutLimit === 1 ? 'breakout' : 'breakouts'}`,
     'atr-stop': 'ATR stop',
+    'take-profit': 'Take profit',
   }
   return <>
     <table aria-label="Backtest trades">

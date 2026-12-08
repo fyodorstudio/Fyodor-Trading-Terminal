@@ -135,6 +135,15 @@ export function BacktestStrategyRules({ id, settings, setTradeSettings, changeDe
                 atrStepR => setTradeSettings(current => ({ ...current, atrStepR })))}
             </div>
           </div>
+          <div className="backtest-rule-card" role="group" aria-label={backtestRuleLabels.useTakeProfit}>
+            <div className="backtest-rule-row">{toggle('useTakeProfit')}
+              <RuleHelp rule="useTakeProfit">Take profit when price reaches the target based on the initial ATR risk. If a candle touches both the target and stop and the order is unknown, the stop wins.</RuleHelp>
+            </div>
+            <div className="backtest-rule-fields backtest-exit-fields">
+              {numberInput(settings.takeProfitR, 'Target (R)', { min: 0, step: 'any', disabled: !settings.useTakeProfit },
+                takeProfitR => setTradeSettings(current => ({ ...current, takeProfitR })))}
+            </div>
+          </div>
         </div>
       </fieldset>
       <fieldset>
@@ -147,7 +156,7 @@ export function BacktestStrategyRules({ id, settings, setTradeSettings, changeDe
         </div>
       </fieldset>
     </div>
-    <p>Signal orders fill at the next candle’s open. One position at a time. No take-profit.</p>
+    <p>Signal orders fill at the next candle’s open. One position at a time.</p>
   </div>
 }
 
