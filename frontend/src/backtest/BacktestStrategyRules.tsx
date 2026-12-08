@@ -41,6 +41,16 @@ export function BacktestStrategyRules({ id, settings, setTradeSettings, changeDe
   }
 
   return <div className="backtest-rules" id={id}>
+    <label className="backtest-position-mode">Positions
+      <select value={settings.allowMultiplePositions ? 'unlimited' : 'single'}
+        onChange={event => {
+          const allowMultiplePositions = event.currentTarget.value === 'unlimited'
+          setTradeSettings(current => ({ ...current, allowMultiplePositions }))
+        }}>
+        <option value="single">One at a time</option>
+        <option value="unlimited">Unlimited</option>
+      </select>
+    </label>
     <div className="backtest-rule-groups">
       <fieldset>
         <legend>Signal rules</legend>
@@ -106,7 +116,7 @@ export function BacktestStrategyRules({ id, settings, setTradeSettings, changeDe
         <div className="backtest-rule-stack">
           <div className="backtest-rule-card" role="group" aria-label={backtestRuleLabels.exitOppositeBreakout}>
             <div className="backtest-rule-row">{toggle('exitOppositeBreakout')}
-              <RuleHelp rule="exitOppositeBreakout">Close the open trade without reversing it.</RuleHelp>
+              <RuleHelp rule="exitOppositeBreakout">Close trades when a breakout confirms in the opposite direction.</RuleHelp>
             </div>
           </div>
           <div className="backtest-rule-card" role="group" aria-label={backtestRuleLabels.exitFailedBreakouts}>
@@ -162,7 +172,7 @@ export function BacktestStrategyRules({ id, settings, setTradeSettings, changeDe
         </div>
       </fieldset>
     </div>
-    <p>Signal orders fill at the next candle’s open. One position at a time.</p>
+    <p>Signal orders fill at the next candle’s open.</p>
   </div>
 }
 

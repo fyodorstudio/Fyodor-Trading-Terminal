@@ -103,7 +103,7 @@ export function BacktestTradeTable({ run, result, markPrice, formatTime, canJump
       <tbody>{result.trades.map(trade => {
         const { entry, side, exit } = trade
         const stop = activeBacktestStop(trade)
-        const pending = exit ? undefined : result.pendingExit
+        const pending = exit ? undefined : result.pendingExits ? result.pendingExits[entry.time] : result.pendingExit
         const exitSignal = exit?.signalTime ?? pending?.signalTime
         const steppedExit = exit?.reason === 'atr-stop' && Boolean(trade.stopSteps?.length)
         const profit = backtestProfitUsd(run, trade, markPrice)

@@ -116,6 +116,41 @@ try {
   const [highSweep] = run(sweepRows.map(([open, high, low, close]) => [200 - open, 200 - low, 200 - high, 200 - close]), 17, sweepOnly).trades
   assert.equal(highSweep.side, 'short')
   assert.equal(highSweep.entry.reason, 'sweep')
+  const overlapBars = [...rows.slice(0, 16), [100, 104, 88, 95], [95, 104, 87, 94], [94, 104, 86, 93], [93, 104, 92, 96]]
+  const onePosition = { ...sweepOnly, useAtrStop: false }
+  const unlimited = { ...onePosition, allowMultiplePositions: true }
+  assert.deepEqual(run(overlapBars, 17, onePosition).trades.map(trade => trade.entry.time), [18])
+  assert.deepEqual(run(overlapBars, 17, unlimited).trades.map(trade => [trade.entry.time, trade.exit]),
+    [[18, undefined], [19, undefined], [20, undefined]], 'Unlimited admits later entries while earlier positions stay open')
+  const withStops = { ...unlimited, useAtrStop: true }
+  const [firstStopTrade, secondStopTrade] = run(overlapBars, 17, withStops).trades
+  const betweenStops = (firstStopTrade.stop + secondStopTrade.stop) / 2
+  const separateStops = run([...overlapBars, [96, 100, betweenStops, 95]], 17, withStops)
+  assert.deepEqual(separateStops.trades.map(trade => trade.exit?.price), [firstStopTrade.stop, undefined, undefined],
+    'Each overlapping trade uses the ATR stop set at its own entry')
+  const bothSides = [
+    ...rows.slice(0, 16).map(([open, high, low, close], i) => [open, i === 14 ? 110 : high, low, close]),
+    [100, 104, 88, 95], [94, 111, 92, 96], [96, 104, 86, 87], [87, 104, 84, 86], [85, 104, 83, 86],
+  ]
+  const bothSideRules = { ...unlimited, confirmationCloses: 2 }
+  const beforeExit = run(bothSides.slice(0, -1), 17, bothSideRules)
+  assert.deepEqual(beforeExit.trades.map(trade => trade.side), ['long', 'short'], 'Unlimited can hold opposite positions')
+  assert.deepEqual(beforeExit.pendingExits, { 18: { reason: 'opposite-break', signalTime: 20 } },
+    'The pending exit belongs only to the affected trade')
+  const bothSideResult = run(bothSides, 17, bothSideRules)
+  const [overlappingLong, overlappingShort] = bothSideResult.trades
+  assert.equal(overlappingLong.exit.time, 21)
+  assert.equal(overlappingShort.exit, undefined)
+  assert.deepEqual(visibleBacktestResult(bothSideResult, 20).trades.map(trade => trade.exit), [undefined, undefined])
+  assert.deepEqual(visibleBacktestResult(bothSideResult, 20, candles(bothSides).at(-1)).trades.map(trade => trade.exit),
+    [overlappingLong.exit, undefined], 'Replay reveals only the position that filled its exit')
+  const staggeredFailures = [
+    ...bothSides.slice(0, 17), [95, 111, 92, 111], [111, 112, 87, 95],
+    [95, 116, 92, 113], [113, 118, 92, 100], [100, 119, 92, 101],
+  ]
+  assert.deepEqual(run(staggeredFailures, 17, { ...bothSideRules, failedBreakoutLimit: 2 }).trades
+    .map(trade => [trade.entry.time, trade.exit?.reason]), [[18, 'failed-breakouts'], [20, undefined]],
+  'A later position does not inherit failures counted before its entry')
   const conflictingSweeps = [...sweepRows.slice(0, 16), [100, 106, 88, 100], sweepRows[17]]
   assert.equal(run(conflictingSweeps, 17, sweepOnly).trades.length, 0, 'Opposing sweeps on one candle skip entry')
   const breakoutAndSweep = rows.map(([open, high, low, close], index) => [open, index === 18 ? 106 : high, low, close])

@@ -1059,6 +1059,13 @@ try {
   assert.equal(ruleButton.getAttribute('aria-expanded'), 'true')
   const ruleBox = backtestDock.querySelector('.backtest-rules')
   assert.deepEqual([...ruleBox.querySelectorAll('legend')].map(node => node.textContent), ['Signal rules', 'Exit rules', 'Swing levels'])
+  const positionMode = ruleBox.querySelector('.backtest-position-mode select')
+  assert.deepEqual([...positionMode.options].map(option => option.textContent), ['One at a time', 'Unlimited'])
+  assert.equal(positionMode.value, 'single')
+  await React.act(async () => {
+    positionMode.value = 'unlimited'
+    positionMode.dispatchEvent(new dom.Event('change', { bubbles: true }))
+  })
   assert.deepEqual([...ruleBox.querySelectorAll('input[type="checkbox"]')].map(input => input.checked), [true, false, false, false, false, true, true, true, false, false, false])
   const signalGroup = name => ruleBox.querySelector(`section[aria-label="${name}"]`)
   assert.ok(signalGroup('Breakout').contains(inputFor('ATR buffer (%)')))
@@ -1170,6 +1177,7 @@ try {
   assert.deepEqual(savedRuns.map(run => [run.settings.useTakeProfit, run.settings.takeProfitR]), [[false, 2], [true, 2.5]])
   assert.deepEqual(savedRuns.map(run => run.settings.enterSweep), [false, true])
   assert.deepEqual(savedRuns.map(run => run.settings.sweepSafeguard), [false, true])
+  assert.deepEqual(savedRuns.map(run => run.settings.allowMultiplePositions), [false, true])
   assert.deepEqual(savedRuns.map(run => run.settings.useAtrStepTrail), [false, true])
   const msFromBacktest = JSON.parse(localStorage.getItem('fyodor.indicators.market-structure.v2'))
   assert.deepEqual([msFromBacktest.atrBufferPercent, msFromBacktest.zoneTolerancePercent, msFromBacktest.confirmationCloses,

@@ -21,6 +21,7 @@
 .backtest-trash:not(:disabled):hover { color: var(--negative); }
 .backtest-modes [aria-pressed="true"] { color: var(--accent); border-color: var(--accent); }
 .backtest-rules { container-type: inline-size; max-width: 92rem; margin-top: 6px; padding: 8px; border: 1px solid var(--border-strong); }
+.backtest-position-mode { margin: 0 10px 5px; }
 .backtest-rule-groups { display: grid; grid-template-columns: minmax(28rem, 1.75fr) minmax(16rem, 1fr) minmax(16rem, 0.95fr); }
 .backtest-rule-groups fieldset { min-width: 0; margin: 0; padding: 4px 10px 0; border: 0; }
 .backtest-rule-groups fieldset + fieldset { border-inline-start: 1px solid var(--border-strong); }

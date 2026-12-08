@@ -55,6 +55,8 @@ export function BacktestDock({ backtest, symbol, timeframe, precision, onPickSta
       `Reversal ${run.settings.rejectionMovePercent}% ATR`,
     run.settings.failureWindow !== settings.failureWindow && `Failure window ${run.settings.failureWindow || 'off'}`,
     run.settings.internalBreakAction !== settings.internalBreakAction && `Internal break · ${internalBreakActionLabels[run.settings.internalBreakAction]}`,
+    run.settings.allowMultiplePositions !== settings.allowMultiplePositions &&
+      `Positions · ${run.settings.allowMultiplePositions ? 'Unlimited' : 'One at a time'}`,
     run.settings.useEfficiencyFilter && run.settings.efficiencyLookback !== settings.efficiencyLookback &&
       `ER lookback ${run.settings.efficiencyLookback} candles`,
     run.settings.useEfficiencyFilter && run.settings.efficiencyThreshold !== settings.efficiencyThreshold &&
