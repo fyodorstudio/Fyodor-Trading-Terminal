@@ -24,6 +24,7 @@ type BacktestTradeSettings = {
   useAtrStop: boolean
   useAtrStepTrail: boolean
   atrStepR: number
+  atrTrailMoveR: number | null
   useTakeProfit: boolean
   takeProfitR: number
 }
@@ -34,7 +35,7 @@ export const defaultBacktestTradeSettings: BacktestTradeSettings = {
   internalBreakAction: 'enter',
   useEfficiencyFilter: false, efficiencyLookback: defaultEfficiencyRatioLength, efficiencyThreshold: 0.40,
   useAtrStop: true, useAtrStepTrail: false,
-  failedBreakoutLimit: 3, atrStepR: 1,
+  failedBreakoutLimit: 3, atrStepR: 1, atrTrailMoveR: null,
   useTakeProfit: false, takeProfitR: 2,
 }
 export const defaultBacktestSettings: BacktestSettings = {
@@ -92,6 +93,7 @@ export function runMarketStructureBacktest(bars: OhlcBar[], start: number, setti
     ...defaultMarketStructurePreferences, ...settings, showAutoTrendlines: false,
   }, { allBarsClosed: true, includeBreakoutContext: settings.enterBreakout && internalBreakAction !== 'enter' })
   const { atr } = createAtrCalculator().sync(bars, settings.stopAtrPeriod, 'backtest')
+  const trailMoveR = settings.atrTrailMoveR ?? null
   let position: BacktestTrade | undefined
   let entryOrder: Signal | undefined
   let waitingBreakout: Signal | undefined
@@ -161,9 +163,12 @@ export function runMarketStructureBacktest(bars: OhlcBar[], start: number, setti
           const reachedR = (move + rounding) / risk
           position.favorableR = Math.max(position.favorableR ?? 0, reachedR)
           if (settings.useAtrStepTrail && reachedR >= settings.atrStepR) {
-            const lockedR = reachedR - reachedR % settings.atrStepR - settings.atrStepR
+            const reachedStepR = reachedR - reachedR % settings.atrStepR
+            // Custom moves accumulate from the initial -1R stop, capped at the reached step.
+            const lockedR = trailMoveR === null ? Math.max(0, reachedStepR - settings.atrStepR) :
+              Math.min(reachedStepR, Math.floor(reachedR / settings.atrStepR) * trailMoveR - 1)
             const direction = side === 'long' ? 1 : -1
-            const nextStop = entry.price + direction * Math.max(0, lockedR) * risk
+            const nextStop = entry.price + direction * lockedR * risk
             // The high/low ordering is unknown. Arm the new stop after this candle.
             if ((nextStop - stop) * direction > 0) (position.stopSteps ??= []).push({ time: bar.time, price: nextStop })
           }

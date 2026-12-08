@@ -22,11 +22,11 @@ export function BacktestStrategyRules({ id, settings, setTradeSettings, changeDe
       }} />{backtestRuleLabels[key]}</label>
   }
 
-  function numberInput(value: number, label: string, { min, max, step, disabled }: {
-    min: number; max?: number; step?: 'any'; disabled?: boolean
+  function numberInput(value: number | null, label: string, { min, max, step, disabled, required = true, placeholder }: {
+    min: number; max?: number; step?: 'any'; disabled?: boolean; required?: boolean; placeholder?: string
   }, onChange: (value: number) => void) {
-    return <label>{label} <input type="number" required min={min} max={max} step={step} disabled={disabled}
-      value={Number.isNaN(value) ? '' : value}
+    return <label>{label} <input type="number" required={required} min={min} max={max} step={step} disabled={disabled}
+      placeholder={placeholder} value={value === null || Number.isNaN(value) ? '' : value}
       onChange={event => onChange(event.currentTarget.valueAsNumber)} /></label>
   }
 
@@ -128,11 +128,14 @@ export function BacktestStrategyRules({ id, settings, setTradeSettings, changeDe
           </div>
           <div className="backtest-rule-card" role="group" aria-label={backtestRuleLabels.useAtrStepTrail}>
             <div className="backtest-rule-row">{toggle('useAtrStepTrail', !settings.useAtrStop)}
-              <RuleHelp rule="useAtrStepTrail">Enable the ATR stop to use this rule. The first completed step of profit moves the stop to breakeven. Each additional step locks in another step.</RuleHelp>
+              <RuleHelp rule="useAtrStepTrail">Each completed profit step moves the stop by the amount you set. Leave Stop move blank to move to breakeven on the first step and trail by the trigger step after that.</RuleHelp>
             </div>
             <div className="backtest-rule-fields backtest-exit-fields">
-              {numberInput(settings.atrStepR, 'Trail step (R)', { min: 0, step: 'any', disabled: !settings.useAtrStop || !settings.useAtrStepTrail },
+              {numberInput(settings.atrStepR, 'Trigger step (R)', { min: 0, step: 'any', disabled: !settings.useAtrStop || !settings.useAtrStepTrail },
                 atrStepR => setTradeSettings(current => ({ ...current, atrStepR })))}
+              {numberInput(settings.atrTrailMoveR, 'Stop move (R)', {
+                min: 0, step: 'any', required: false, placeholder: 'BE first', disabled: !settings.useAtrStop || !settings.useAtrStepTrail,
+              }, value => setTradeSettings(current => ({ ...current, atrTrailMoveR: Number.isNaN(value) ? null : value })))}
             </div>
           </div>
           <div className="backtest-rule-card" role="group" aria-label={backtestRuleLabels.useTakeProfit}>

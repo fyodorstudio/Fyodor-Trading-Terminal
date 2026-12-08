@@ -62,7 +62,9 @@ export function BacktestDock({ backtest, symbol, timeframe, precision, onPickSta
     run.settings.stopAtrMultiplier !== settings.stopAtrMultiplier && `Risk ×${run.settings.stopAtrMultiplier} ATR`,
     run.settings.stopAtrPeriod !== settings.stopAtrPeriod && `ATR period ${run.settings.stopAtrPeriod}`,
     run.settings.failedBreakoutLimit !== settings.failedBreakoutLimit && `Failed-break count ${run.settings.failedBreakoutLimit}`,
-    run.settings.atrStepR !== settings.atrStepR && `ATR trail step ${run.settings.atrStepR} R`,
+    run.settings.atrStepR !== settings.atrStepR && `ATR trigger step ${run.settings.atrStepR} R`,
+    run.settings.useAtrStepTrail && run.settings.atrTrailMoveR !== settings.atrTrailMoveR &&
+      (run.settings.atrTrailMoveR === null ? 'ATR trail starts at breakeven' : `ATR stop move ${run.settings.atrTrailMoveR} R`),
     run.settings.useTakeProfit && run.settings.takeProfitR !== settings.takeProfitR && `Take-profit target ${run.settings.takeProfitR} R`,
     run.lots !== backtest.lots && `Lots ${run.lots ?? '—'}`,
     ...(Object.keys(backtestRuleLabels) as (keyof typeof backtestRuleLabels)[]).map(key =>

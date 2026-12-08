@@ -40,6 +40,7 @@ export function useBacktest(open: boolean, scope: string, bars: OhlcBar[], lates
   const validPeriod = Number.isInteger(settings.stopAtrPeriod) && settings.stopAtrPeriod >= 1 && settings.stopAtrPeriod <= 1000
   const validMultiplier = Number.isFinite(settings.stopAtrMultiplier) && settings.stopAtrMultiplier > 0
   const validStep = Number.isFinite(settings.atrStepR) && settings.atrStepR > 0
+  const validTrailMove = settings.atrTrailMoveR === null || (Number.isFinite(settings.atrTrailMoveR) && settings.atrTrailMoveR > 0)
   const validTakeProfit = Number.isFinite(settings.takeProfitR) && settings.takeProfitR > 0
   const validFailureLimit = Number.isSafeInteger(settings.failedBreakoutLimit) && settings.failedBreakoutLimit >= 1
   const validEfficiencyLookback = Number.isSafeInteger(settings.efficiencyLookback) && settings.efficiencyLookback >= 1
@@ -48,7 +49,8 @@ export function useBacktest(open: boolean, scope: string, bars: OhlcBar[], lates
   const validStructure = validMarketStructureDetectionSettings(settings)
   const settingsError = !validStructure ? 'Check the input ranges in Market structure.' :
     (!validPeriod || !validMultiplier) ? 'Enter a positive ATR risk multiplier and a period from 1 to 1000.' :
-    settings.useAtrStop && settings.useAtrStepTrail && !validStep ? 'Enter a positive ATR trail step.' :
+    settings.useAtrStop && settings.useAtrStepTrail && !validStep ? 'Enter a positive ATR trail trigger step.' :
+    settings.useAtrStop && settings.useAtrStepTrail && !validTrailMove ? 'Enter a positive ATR stop move or leave it blank for breakeven first.' :
     settings.useTakeProfit && !validTakeProfit ? 'Enter a positive take-profit target in R.' :
     settings.exitFailedBreakouts && !validFailureLimit ? 'Enter a whole failed-break count of at least 1.' :
     settings.enterBreakout && settings.useEfficiencyFilter && !validEfficiency ?
@@ -152,6 +154,7 @@ export function useBacktest(open: boolean, scope: string, bars: OhlcBar[], lates
       if (!current || picking || metadataLoading || !validLots || settingsError || (mode === 'replay' && replayUnavailable)) return
       const runSettings = { ...settings, ...marketStructureSignalOptions(settings),
         atrStepR: validStep ? settings.atrStepR : defaultBacktestTradeSettings.atrStepR,
+        atrTrailMoveR: validTrailMove ? settings.atrTrailMoveR : defaultBacktestTradeSettings.atrTrailMoveR,
         takeProfitR: validTakeProfit ? settings.takeProfitR : defaultBacktestTradeSettings.takeProfitR,
         failedBreakoutLimit: validFailureLimit ? settings.failedBreakoutLimit : defaultBacktestTradeSettings.failedBreakoutLimit,
         efficiencyLookback: validEfficiencyLookback ? settings.efficiencyLookback : defaultBacktestTradeSettings.efficiencyLookback,

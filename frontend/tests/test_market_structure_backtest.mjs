@@ -236,6 +236,26 @@ try {
   assert.deepEqual(trailing.stopSteps, [{ time: 21, price: breakeven }, { time: 22, price: oneRStop }],
     'The first step reaches breakeven even if its own candle had crossed that price, and the second locks in 1R')
   assert.deepEqual([trailing.exit.time, trailing.exit.price, trailing.exit.profitR], [23, oneRStop, 1])
+  const fractionalRules = { ...trailingRules, atrTrailMoveR: 0.25 }
+  const firstFractionalStop = breakeven + 0.75 * risk
+  const secondFractionalStop = breakeven + 0.50 * risk
+  const [fractionalTrail] = run([...stepCandles, [45, secondFractionalStop + 1, 44, 60]], 19, fractionalRules).trades
+  assert.deepEqual(fractionalTrail.stopSteps, [{ time: 21, price: firstFractionalStop }, { time: 22, price: secondFractionalStop }],
+    'Each additional +1R advances the stop by 0.25R from its original -1R')
+  assert.equal(fractionalTrail.exit.price, secondFractionalStop)
+  assert.ok(Math.abs(fractionalTrail.exit.profitR + 0.50) < 1e-10)
+  const repeatedStep = [...stepCandles.slice(0, -1), [65, 93, breakeven - 1.5 * risk, 65]]
+  assert.deepEqual(run(repeatedStep, 19, fractionalRules).trades[0].stopSteps, [{ time: 21, price: firstFractionalStop }],
+    'A candle within the same trigger interval cannot move the stop again')
+  const [jumpedSteps] = run([...rows, stepCandles.at(-1)], 19, fractionalRules).trades
+  assert.deepEqual(jumpedSteps.stopSteps, [{ time: 21, price: secondFractionalStop }],
+    'One candle can reach two trigger steps')
+  const [fractionalLong] = run(stepCandles.map(([open, high, low, close]) =>
+    [200 - open, 200 - low, 200 - high, 200 - close]), 19, fractionalRules).trades
+  assert.ok(Math.abs(fractionalLong.stopSteps[0].price - (200 - firstFractionalStop)) < 1e-10)
+  assert.equal(visibleBacktestResult({ trades: [fractionalTrail] }, 20, candles(stepCandles)[20]).trades[0].stopSteps.length, 0)
+  assert.deepEqual(visibleBacktestResult({ trades: [fractionalTrail] }, 21).trades[0].stopSteps,
+    [{ time: 21, price: firstFractionalStop }], 'Replay updates the fractional stop when its candle completes')
   const [widerTrail] = run([
     ...stepCandles.slice(0, -1),
     [65, 80, breakeven - 1.5 * risk, breakeven - 1.4 * risk],
