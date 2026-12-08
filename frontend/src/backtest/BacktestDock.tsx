@@ -5,7 +5,7 @@ import { formatChartCrosshairTime } from '../appearance/time-display/time-displa
 import type { ChartTimeframe } from '../market-data/contracts/ChartTimeframe'
 import { rejectionModeLabels } from '../market-data/indicators/market-structure/market-structure-preferences'
 import type { useBacktest } from './use-backtest'
-import { backtestRuleLabels, backtestUsdFormatter, summarizeBacktest, type BacktestRun } from './backtest-run'
+import { backtestRuleLabels, backtestUsdFormatter, internalBreakActionLabels, summarizeBacktest, type BacktestRun } from './backtest-run'
 import type { BacktestTrade } from './market-structure-backtest'
 import { BacktestStrategyRules } from './BacktestStrategyRules'
 import { BacktestTradeTable } from './BacktestTradeTable'
@@ -54,6 +54,7 @@ export function BacktestDock({ backtest, symbol, timeframe, precision, onPickSta
     run.settings.rejectionMode === 'atr' && run.settings.rejectionMovePercent !== settings.rejectionMovePercent &&
       `Reversal ${run.settings.rejectionMovePercent}% ATR`,
     run.settings.failureWindow !== settings.failureWindow && `Failure window ${run.settings.failureWindow || 'off'}`,
+    run.settings.internalBreakAction !== settings.internalBreakAction && `Internal break · ${internalBreakActionLabels[run.settings.internalBreakAction]}`,
     run.settings.useEfficiencyFilter && run.settings.efficiencyLookback !== settings.efficiencyLookback &&
       `ER lookback ${run.settings.efficiencyLookback} candles`,
     run.settings.useEfficiencyFilter && run.settings.efficiencyThreshold !== settings.efficiencyThreshold &&

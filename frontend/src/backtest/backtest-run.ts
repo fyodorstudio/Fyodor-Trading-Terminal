@@ -1,11 +1,11 @@
 import type { ChartClockScope } from '../appearance/time-display/chart-clock'
 import type { ChartTimeframe } from '../market-data/contracts/ChartTimeframe'
 import { marketStructureSignalOptions } from '../market-data/indicators/market-structure/market-structure-preferences'
-import { backtestPriceMove, backtestProfitR, defaultBacktestSettings, type BacktestSettings, type BacktestTrade, type runMarketStructureBacktest } from './market-structure-backtest'
+import { backtestPriceMove, backtestProfitR, defaultBacktestSettings, type BacktestSettings, type BacktestTrade,
+  type InternalBreakAction, type runMarketStructureBacktest } from './market-structure-backtest'
 
 export const backtestRuleLabels = {
   enterBreakout: 'Entry at confirmed breakout',
-  ignoreInternalBreaks: 'Ignore internal breaks',
   useEfficiencyFilter: 'Efficiency Ratio filter',
   enterSweep: 'Entry at sweep',
   enterRejection: 'Entry at rejection',
@@ -14,6 +14,12 @@ export const backtestRuleLabels = {
   useAtrStop: 'Exit at ATR stop',
   useAtrStepTrail: 'ATR step trailing stop',
 } as const
+
+export const internalBreakActionLabels = {
+  enter: 'Enter immediately',
+  ignore: 'Ignore',
+  wait: 'Wait for older break',
+} satisfies Record<InternalBreakAction, string>
 
 export type BacktestInstrument = { symbol: string; timeframe: ChartTimeframe; precision: number; clock: ChartClockScope }
 export type BacktestRun = BacktestInstrument & {
@@ -40,13 +46,17 @@ export function readBacktestRuns(): BacktestRun[] {
       if (!key?.startsWith(storagePrefix)) continue
       try {
         const run = JSON.parse(storage.getItem(key) ?? 'null') as
-          (Omit<BacktestRun, 'settings'> & { settings: Partial<BacktestSettings> }) | null
+          (Omit<BacktestRun, 'settings'> & { settings: Partial<BacktestSettings> & { ignoreInternalBreaks?: boolean } }) | null
         if (run?.id && run.settings && run.clock && Array.isArray(run.result?.trades)) {
           // Older runs used single prices and three closes by default.
           const signalOptions = marketStructureSignalOptions({ ...run.settings,
             rejectionMode: run.settings.rejectionMode ?? ((run.settings.rejectionWindow ?? 0) > 0 ? 'atr' : 'off'),
           })
-          runs.push({ ...run, settings: { ...defaultBacktestSettings, confirmationCloses: 3, zoneTolerancePercent: 0, ...run.settings, ...signalOptions } })
+          const { ignoreInternalBreaks, internalBreakAction, ...settings } = run.settings
+          const action = internalBreakAction === 'enter' || internalBreakAction === 'ignore' || internalBreakAction === 'wait'
+            ? internalBreakAction : ignoreInternalBreaks === true ? 'ignore' : defaultBacktestSettings.internalBreakAction
+          runs.push({ ...run, settings: { ...defaultBacktestSettings, confirmationCloses: 3, zoneTolerancePercent: 0,
+            ...settings, ...signalOptions, internalBreakAction: action } })
         }
       } catch {
         // A damaged record should not prevent loading other runs.

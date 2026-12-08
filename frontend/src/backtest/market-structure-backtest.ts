@@ -6,11 +6,13 @@ import {
   defaultMarketStructurePreferences, marketStructureDetectionSettings, type MarketStructureDetectionSettings,
 } from '../market-data/indicators/market-structure/market-structure-preferences'
 
+export type InternalBreakAction = 'enter' | 'ignore' | 'wait'
+
 type BacktestTradeSettings = {
   stopAtrPeriod: number
   stopAtrMultiplier: number
   enterBreakout: boolean
-  ignoreInternalBreaks: boolean
+  internalBreakAction: InternalBreakAction
   useEfficiencyFilter: boolean
   efficiencyLookback: number
   efficiencyThreshold: number
@@ -27,7 +29,7 @@ export type BacktestSettings = MarketStructureDetectionSettings & BacktestTradeS
 export const defaultBacktestTradeSettings: BacktestTradeSettings = {
   stopAtrPeriod: 14, stopAtrMultiplier: 2,
   enterBreakout: true, enterSweep: false, enterRejection: false, exitOppositeBreakout: true, exitFailedBreakouts: true,
-  ignoreInternalBreaks: false,
+  internalBreakAction: 'enter',
   useEfficiencyFilter: false, efficiencyLookback: defaultEfficiencyRatioLength, efficiencyThreshold: 0.40,
   useAtrStop: true, useAtrStepTrail: false,
   failedBreakoutLimit: 3, atrStepR: 1,
@@ -41,6 +43,13 @@ type Signal = ReturnType<typeof calculateMarketStructure>['signals'][number]
 // Keep the original three-failure reason readable in saved runs.
 type SignalExit = { reason: 'opposite-break' | 'failed-breakouts' | 'three-failures'; signalTime: number }
 type Fill = { time: number; price: number }
+
+function selectEntrySignal(signals: Signal[]) {
+  const first = signals[0]
+  if (!first || signals.some(signal => signal.side !== first.side)) return undefined
+  const direction = first.side === 'high' ? 1 : -1
+  return signals.reduce((outer, signal) => (signal.price - outer.price) * direction > 0 ? signal : outer)
+}
 
 export type BacktestTrade = {
   side: 'long' | 'short'
@@ -70,13 +79,14 @@ export function backtestProfitR(trade: BacktestTrade, price: number) {
 export function runMarketStructureBacktest(bars: OhlcBar[], start: number, settings: BacktestSettings) {
   const trades: BacktestTrade[] = []
   if (!settings.enterBreakout && !settings.enterSweep && !settings.enterRejection) return { trades }
-  const ignoreInternalBreaks = settings.enterBreakout && settings.ignoreInternalBreaks
+  const internalBreakAction = settings.internalBreakAction ?? defaultBacktestTradeSettings.internalBreakAction
   const { signals } = calculateMarketStructure(bars, {
     ...defaultMarketStructurePreferences, ...settings, showAutoTrendlines: false,
-  }, { allBarsClosed: true, includeBreakoutContext: ignoreInternalBreaks })
+  }, { allBarsClosed: true, includeBreakoutContext: settings.enterBreakout && internalBreakAction !== 'enter' })
   const { atr } = createAtrCalculator().sync(bars, settings.stopAtrPeriod, 'backtest')
   let position: BacktestTrade | undefined
   let entryOrder: Signal | undefined
+  let waitingBreakout: Signal | undefined
   let exitOrder: SignalExit | undefined
   const trackMultiple = settings.keepOuterLevels || settings.secondarySwingStrength > settings.swingStrength
   const failuresByLevel = new Map<string, number>()
@@ -145,20 +155,35 @@ export function runMarketStructureBacktest(bars: OhlcBar[], start: number, setti
     // Handle close signals after fills and stops. Market orders can first fill at the next open.
     const first = signalIndex
     while (signals[signalIndex]?.time === bar.time) signalIndex++
-    if (first === signalIndex) continue
+    if (first === signalIndex && !waitingBreakout) continue
     const candleSignals = signals.slice(first, signalIndex)
     if (!position) {
-      const confirmed = settings.enterBreakout ? candleSignals.filter(signal => signal.kind === 'confirmed' &&
-        (!ignoreInternalBreaks || signal.breakoutContext?.kind !== 'internal')) : []
+      const confirmed = settings.enterBreakout ? candleSignals.filter(signal => signal.kind === 'confirmed') : []
       // Every confirmation requires consecutive closes. End the ER window before the first of them.
       const breakoutPasses = confirmed.length > 0 && (!settings.useEfficiencyFilter ||
         (efficiencyRatio(bars, index - settings.confirmationCloses, settings.efficiencyLookback) ?? 0) > settings.efficiencyThreshold)
+      const breakouts = breakoutPasses ? confirmed.filter(signal =>
+        internalBreakAction === 'enter' || signal.breakoutContext?.kind !== 'internal') : []
+      const context = waitingBreakout?.breakoutContext
+      if (waitingBreakout && context?.kind === 'internal') {
+        const { side, price } = waitingBreakout
+        const direction = side === 'high' ? 1 : -1
+        if ((bar.close - price) * direction < 0 || confirmed.some(signal => signal.side !== side)) {
+          waitingBreakout = undefined
+        } else if ((bar.close - context.olderLevel.price) * direction > 0) {
+          breakouts.push({ ...context.olderLevel, time: bar.time, kind: 'confirmed' })
+          waitingBreakout = undefined
+        }
+      }
       const sweeps = settings.enterSweep ? candleSignals.filter(signal => signal.kind === 'sweep') : []
-      const entries = breakoutPasses ? confirmed : sweeps.length ? sweeps :
+      const entries = breakouts.length ? breakouts : sweeps.length ? sweeps :
         settings.enterRejection ? candleSignals.filter(signal => signal.kind === 'rejection') : []
-      if (entries.length && entries.every(signal => signal.side === entries[0].side)) {
-        const direction = entries[0].side === 'high' ? 1 : -1
-        entryOrder = entries.reduce((outer, signal) => (signal.price - outer.price) * direction > 0 ? signal : outer)
+      entryOrder = selectEntrySignal(entries)
+      if (entryOrder) {
+        waitingBreakout = undefined
+      } else if (!entries.length && !waitingBreakout && internalBreakAction === 'wait' && breakoutPasses) {
+        const internal = selectEntrySignal(confirmed)
+        if (internal?.breakoutContext?.kind === 'internal') waitingBreakout = internal
       }
       continue
     }

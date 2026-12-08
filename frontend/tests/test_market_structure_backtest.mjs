@@ -55,7 +55,7 @@ try {
   const ohlc = rows => rows.map(([high, low, close]) => [close, high, low, close])
   const internalBreak = ohlc([...internalRows, [19, 8, 18]])
   const breakoutRules = { confirmationCloses: 2, useAtrStop: false }
-  const ignoreInternal = { ...breakoutRules, ignoreInternalBreaks: true }
+  const ignoreInternal = { ...breakoutRules, internalBreakAction: 'ignore' }
   assert.equal(run(internalBreak, 11, breakoutRules).trades[0].entry.signalTime, 11)
   assert.equal(run(internalBreak, 11, ignoreInternal).trades.length, 0, 'The filter skips internal breaks into older resistance')
   const internalShort = internalBreak.map(([open, high, low, close]) => [30 - open, 30 - low, 30 - high, 30 - close])
@@ -63,6 +63,26 @@ try {
   const outerBreak = ohlc([...internalRows, [22, 8, 21], [23, 8, 22], [24, 8, 23]])
   assert.equal(run(outerBreak, 11, { ...ignoreInternal, keepOuterLevels: true }).trades[0].entry.signalTime, 13,
     'An outer breakout remains eligible once it confirms')
+  const waitForOlder = { ...breakoutRules, internalBreakAction: 'wait' }
+  assert.equal(run(internalBreak, 11, waitForOlder).trades.length, 0)
+  assert.equal(run(outerBreak, 11, ignoreInternal).trades.length, 0, 'Ignore leaves retired older levels ineligible for entry')
+  const [delayed] = run(outerBreak, 11, waitForOlder).trades
+  assert.deepEqual(delayed.entry, { signalTime: 12, time: 13, price: 22, reason: 'breakout' },
+    'A close beyond the retired older resistance is enough to queue the next open')
+  const delayedShort = outerBreak.map(([open, high, low, close]) => [30 - open, 30 - low, 30 - high, 30 - close])
+  assert.deepEqual(run(delayedShort, 11, waitForOlder).trades[0].entry,
+    { signalTime: 12, time: 13, price: 8, reason: 'breakout' }, 'The delayed short waits for a close below older support')
+  const touchThenClose = ohlc([...internalRows, [22, 8, 20], [23, 8, 21], [24, 8, 22]])
+  assert.equal(run(touchThenClose, 11, waitForOlder).trades[0].entry.time, 14, 'Wicks and closes on the edge leave the setup waiting')
+  assert.equal(run(touchThenClose.slice(0, -1), 11, waitForOlder).pendingEntry, 13)
+  assert.equal(visibleBacktestResult(run(outerBreak, 11, waitForOlder), 12).trades.length, 0,
+    'Replay hides the delayed entry until the next open')
+  const cancelled = ohlc([...internalRows, [19, 8, 14], [22, 8, 21], [23, 8, 22]])
+  assert.equal(run(cancelled, 11, waitForOlder).trades.length, 0, 'Closing back through the internal level cancels the setup')
+  const erWait = { ...waitForOlder, useEfficiencyFilter: true, efficiencyLookback: 2, efficiencyThreshold: 0.40 }
+  assert.equal(run(outerBreak, 11, erWait).trades[0].entry.time, 13)
+  const choppyStart = outerBreak.map(([open, high, low, close], i) => [open, high, low, i === 8 ? 10 : close])
+  assert.equal(run(choppyStart, 11, erWait).trades.length, 0, 'The internal breakout must pass the ER filter before it can wait')
   const sweepThenInternal = internalBreak.map(([open, high, low, close], i) => [open, i === 8 ? 16 : high, low, close])
   const [exitsOnInternal] = run(sweepThenInternal, 9, { ...ignoreInternal, enterSweep: true }).trades
   assert.equal(exitsOnInternal.entry.reason, 'sweep')

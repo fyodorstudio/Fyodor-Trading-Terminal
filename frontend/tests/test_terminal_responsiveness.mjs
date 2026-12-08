@@ -195,7 +195,8 @@ localStorage.setItem(fixtureBacktestKey, JSON.stringify({
   clock: { brokerId: broker, brokerOffsetSeconds: 10800 },
   start: bars[fixtureEntryIndex - 5].time, end: bars.at(-2).time, lots: 0.01, lastPrice: 1.1,
   usd: { step: 0.01, profit: 10, loss: 10 },
-  settings: { swingStrength: 13, atrBufferPercent: 10, confirmationCloses: 3, failureWindow: 3, stopAtrPeriod: 14, stopAtrMultiplier: 2 },
+  settings: { swingStrength: 13, atrBufferPercent: 10, confirmationCloses: 3, failureWindow: 3, stopAtrPeriod: 14, stopAtrMultiplier: 2,
+    ignoreInternalBreaks: true },
   result: { trades: [
     { side: 'long', entry: { time: bars[fixtureEntryIndex].time, signalTime: bars[fixtureEntryIndex - 1].time, price: 1.1 },
       stop: 1.05, exit: { time: bars[fixtureEntryIndex + 4].time, price: 1.2, reason: 'opposite-break' } },
@@ -1058,16 +1059,21 @@ try {
   assert.equal(ruleButton.getAttribute('aria-expanded'), 'true')
   const ruleBox = backtestDock.querySelector('.backtest-rules')
   assert.deepEqual([...ruleBox.querySelectorAll('legend')].map(node => node.textContent), ['Signal rules', 'Exit rules', 'Swing levels'])
-  assert.deepEqual([...ruleBox.querySelectorAll('input[type="checkbox"]')].map(input => input.checked), [true, false, false, false, false, true, true, true, false, false])
+  assert.deepEqual([...ruleBox.querySelectorAll('input[type="checkbox"]')].map(input => input.checked), [true, false, false, false, true, true, true, false, false])
   const signalGroup = name => ruleBox.querySelector(`section[aria-label="${name}"]`)
   assert.ok(signalGroup('Breakout').contains(inputFor('ATR buffer (%)')))
-  const ignoreInternal = inputFor('Ignore internal breaks')
-  assert.ok(signalGroup('Breakout').contains(ignoreInternal))
+  const internalBreak = [...signalGroup('Breakout').querySelectorAll('label')].find(label =>
+    label.textContent.startsWith('Internal break')).querySelector('select')
+  assert.deepEqual([...internalBreak.options].map(option => option.textContent), ['Enter immediately', 'Ignore', 'Wait for older break'])
+  assert.equal(internalBreak.value, 'enter')
   await click(inputFor('Entry at confirmed breakout'))
-  assert.equal(ignoreInternal.disabled, true)
+  assert.equal(internalBreak.disabled, true)
   await click(inputFor('Entry at confirmed breakout'))
-  assert.equal(ignoreInternal.disabled, false)
-  await click(ignoreInternal)
+  assert.equal(internalBreak.disabled, false)
+  await React.act(async () => {
+    internalBreak.value = 'wait'
+    internalBreak.dispatchEvent(new dom.Event('change', { bubbles: true }))
+  })
   assert.ok(signalGroup('Breakout').contains(inputFor('Efficiency Ratio filter')))
   assert.equal(inputFor('Lookback (candles)').value, '20')
   assert.equal(inputFor('ER must exceed').value, '0.4')
@@ -1134,7 +1140,7 @@ try {
   assert.deepEqual(savedRuns.map(run => run.settings.enterRejection), [false, true])
   assert.deepEqual(savedRuns.map(run => [run.settings.useEfficiencyFilter, run.settings.efficiencyLookback, run.settings.efficiencyThreshold]),
     [[false, 20, 0.40], [true, 20, 0.45]], 'Saved runs retain the Efficiency Ratio configuration')
-  assert.deepEqual(savedRuns.map(run => run.settings.ignoreInternalBreaks), [false, true])
+  assert.deepEqual(savedRuns.map(run => run.settings.internalBreakAction), ['enter', 'wait'])
   assert.equal(savedRuns[0].start, bars[replayIndex].time)
   assert.deepEqual(savedRuns.map(run => run.lots), [0.01, 0.03])
   assert.deepEqual(savedRuns[1].usd, { step: 0.00001, profit: 1, loss: 1 })
@@ -1299,6 +1305,8 @@ try {
   await React.act(async () => dom.dispatchEvent(new dom.KeyboardEvent('keydown', { key: 'Escape' })))
   assert.match(backtestDock.querySelector('.backtest-run-settings').textContent, /ATR buffer 10%/)
   assert.match(backtestDock.querySelector('.backtest-run-settings').textContent, /Single-price levels/)
+  assert.match(backtestDock.querySelector('.backtest-run-settings').textContent, /Internal break · Ignore/,
+    'Legacy runs retain the old Ignore checkbox setting')
 
   const msHeaderSettings = container.querySelector('[aria-label="Market Structure settings"]')
   await click(ruleButton)

@@ -2,7 +2,8 @@ import {
   confirmationCloseOptions, failureWindowOptions, maxAtrBufferPercent, maxZoneTolerancePercent, swingStrengthLimits,
 } from '../market-data/indicators/market-structure/market-structure-preferences'
 import { MarketStructureSignalControls } from '../market-data/indicators/market-structure/MarketStructureSignalControls'
-import { backtestRuleLabels } from './backtest-run'
+import { backtestRuleLabels, internalBreakActionLabels } from './backtest-run'
+import type { InternalBreakAction } from './market-structure-backtest'
 import type { useBacktest } from './use-backtest'
 
 type Rule = keyof typeof backtestRuleLabels
@@ -56,9 +57,14 @@ export function BacktestStrategyRules({ id, settings, setTradeSettings, changeDe
                 {selectInput('confirmationCloses', 'Confirming closes', confirmationCloseOptions)}
                 <MarketStructureSignalControls compact section="breakout" settings={settings} onChange={changeDetectionSettings} />
                 {selectInput('failureWindow', 'Failure window', failureWindowOptions)}
-              </div>
-              <div className="backtest-rule-row">{toggle('ignoreInternalBreaks', !settings.enterBreakout)}
-                <RuleHelp rule="ignoreInternalBreaks">Skip a breakout entry if MS shows an intact older support below the break or an older resistance above it.</RuleHelp>
+                <label title="Wait for a close above the older resistance or below the older support, then enter at the next open. A close back through the original level cancels the setup.">
+                  Internal break <select value={settings.internalBreakAction} disabled={!settings.enterBreakout} onChange={event => {
+                    const internalBreakAction = event.currentTarget.value as InternalBreakAction
+                    setTradeSettings(current => ({ ...current, internalBreakAction }))
+                  }}>
+                    {Object.entries(internalBreakActionLabels).map(([action, label]) => <option key={action} value={action}>{label}</option>)}
+                  </select>
+                </label>
               </div>
               <div className="backtest-rule-row">{toggle('useEfficiencyFilter', !settings.enterBreakout)}
                 <RuleHelp rule="useEfficiencyFilter">Compare the net close change with the total back-and-forth move before the first qualifying breakout candle. A ratio at or below the cutoff skips the breakout entry. The filter uses candles from the backtest timeframe.</RuleHelp>
