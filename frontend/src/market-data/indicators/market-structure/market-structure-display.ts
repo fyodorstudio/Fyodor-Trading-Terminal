@@ -13,12 +13,21 @@ type Segment = {
   faint: boolean
   outer: boolean
   band?: Bounds
+  merged?: true
 }
 
 export function marketStructureSegments(result: Structure, preferences: MarketStructurePreferences, lastTime: number) {
   const segments: Segment[] = []
   const { showDashedLines, showSolidLines, levelHistory, showUnbroken, groupNearbyZones } = preferences
   function add(level: Level, dashed: boolean, faint = false, outer = false) {
+    const key = swingKey(level)
+    const merge = result.zoneMerges.get(key)
+    if (merge) {
+      if (swingKey(merge.level) !== key) return
+      segments.push({ level, origin: level, start: merge.from, end: level.end ?? lastTime,
+        dashed, faint, outer, band: level.zone, merged: true })
+      return
+    }
     segments.push({ level, origin: level, start: level.zone?.from ?? level.start, end: level.end ?? lastTime,
       dashed, faint, outer, band: level.zone })
   }
@@ -48,7 +57,7 @@ export function marketStructureSegments(result: Structure, preferences: MarketSt
   const drawn: Segment[] = []
   for (const segment of segments.sort((a, b) => knownAt(a) - knownAt(b) || a.start - b.start)) {
     const { level, band } = segment
-    if (!band || level.reactivatedAt !== undefined) {
+    if (!band || segment.merged || level.reactivatedAt !== undefined) {
       drawn.push(segment)
       continue
     }

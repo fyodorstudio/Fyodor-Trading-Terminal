@@ -10,7 +10,7 @@ import {
 import './market-structure.css'
 
 type Signal = ReturnType<typeof calculateMarketStructure>['signals'][number]
-type Marker = { signal: Signal; events: Signal[]; eventIndex: number }
+type Marker = { signal: Signal; key: string; events: Signal[]; eventIndex: number }
 type Point = { x: number; y: number }
 type Hit = Point & { marker: Marker; levelY: number }
 type Segment = ReturnType<typeof marketStructureSegments>[number]
@@ -25,16 +25,31 @@ const markerOffsets = [0, -8, 8, -16, 16, -24, 24, -32, 32]
 
 const markerKind = (signal: Signal) => signal.kind === 'invalidated' ? 'failed' : signal.kind
 
-function buildMarkers(signals: Signal[]) {
+function buildMarkers({ signals, zoneMerges }: ReturnType<typeof calculateMarketStructure>) {
+  const markers: Marker[] = []
   const levels = new Map<string, Signal[]>()
-  return signals.map(signal => {
-    const key = swingKey(signal)
+  const seen = new Set<string>()
+  let time: number | undefined
+  for (const signal of signals) {
+    let key = swingKey(signal)
+    const merge = zoneMerges.get(key)
+    if (merge) {
+      key = swingKey(merge.level)
+      if (signal.time !== time) {
+        time = signal.time
+        seen.clear()
+      }
+      const event = `${key}:${signal.kind}:${signal.price}`
+      if (seen.has(event)) continue
+      seen.add(event)
+    }
     const events = levels.get(key) ?? []
     const eventIndex = events.length
     events.push(signal)
     levels.set(key, events)
-    return { signal, events, eventIndex }
-  })
+    markers.push({ signal, key, events, eventIndex })
+  }
+  return { markers, levels }
 }
 
 function displayMarkerY(x: number, levelY: number, height: number, hits: Hit[], firstNearby: number) {
@@ -67,7 +82,7 @@ export function createMarketStructureOverlay(chart: IChartApi, series: ISeriesAp
   let allBarsClosed = false
   let preferences: MarketStructurePreferences | undefined
   let result = calculateMarketStructure([], defaultMarketStructurePreferences)
-  let markers: Marker[] = []
+  let { markers, levels } = buildMarkers(result)
   let segments: Segment[] = []
   let activeKeys = new Set<string>()
   const hits: Hit[] = []
@@ -76,6 +91,7 @@ export function createMarketStructureOverlay(chart: IChartApi, series: ISeriesAp
   let pointerTime: number | undefined
   let pointerCandle: Pick<OhlcBar, 'high' | 'low'> | undefined
   let hovered: Signal[] | undefined
+  let hoveredSignal: Signal | undefined
   let hoveredLevel: Segment['level'] | undefined
   let hoveredBounds: LevelHit['bounds']
   let hoveredRetests: RetestSnapshot | undefined
@@ -107,25 +123,29 @@ export function createMarketStructureOverlay(chart: IChartApi, series: ISeriesAp
         }
       }
     }
-    const selected = level ?? levelHit?.level
+    const source = level ?? levelHit?.level
     const anchor = hit ?? pointer
-    if (!selected || !anchor) {
+    if (!source || !anchor) {
       tooltip.hidden = true
       return
     }
-    const events = hit?.marker.events ?? noEvents
-    const formatter = chart.options().localization.timeFormatter
+    const sourceKey = swingKey(source)
+    const merge = result.zoneMerges.get(sourceKey)
+    const selected = merge?.level ?? source
     const key = swingKey(selected)
-    const bounds = levelHit?.bounds
-    const retests = retestsAt(result.retestHistory?.get(key), level?.time ?? pointerTime ?? Infinity)
+    const events = hit?.marker.events ?? (merge ? levels.get(key) : undefined) ?? noEvents
+    const formatter = chart.options().localization.timeFormatter
+    const bounds = merge?.level.zone ?? levelHit?.bounds
+    const retests = retestsAt(result.retestHistory?.get(sourceKey), level?.time ?? pointerTime ?? Infinity)
     const touchesBand = pointerCandle && bounds && pointerCandle.high >= bounds.lower && pointerCandle.low <= bounds.upper
     const activationNote = levelHit?.beforeActivation
       ? selected.reactivatedAt !== undefined ? 'Before zone reactivation'
         : touchesBand ? 'Touch before zone activation' : 'Before zone activation'
       : undefined
-    if (hovered !== events || hoveredLevel !== selected || hoveredBounds !== bounds || hoveredRetests !== retests ||
+    if (hovered !== events || hoveredSignal !== level || hoveredLevel !== selected || hoveredBounds !== bounds || hoveredRetests !== retests ||
       hoveredActivationNote !== activationNote || formatTime !== formatter) {
       hovered = events
+      hoveredSignal = level
       hoveredLevel = selected
       hoveredBounds = bounds
       hoveredRetests = retests
@@ -151,7 +171,8 @@ export function createMarketStructureOverlay(chart: IChartApi, series: ISeriesAp
         const label = (time: number) => formatter?.(time as UTCTimestamp) ?? String(time)
         const activation = selected.reactivatedAt === undefined ? 'Active' : 'Reactivated'
         dates.textContent = `Swing ${label(selected.start)} · Confirmed ${label(timing.confirmedAt)}` +
-          (timing.activeFrom === timing.confirmedAt ? '' : ` · ${activation} ${label(timing.activeFrom)}`)
+          (timing.activeFrom === timing.confirmedAt ? '' : ` · ${activation} ${label(timing.activeFrom)}`) +
+          (merge ? ` · Merged ${label(merge.mergedAt)}` : '')
         tooltip.append(dates)
       }
       if (activationNote) {
@@ -168,7 +189,7 @@ export function createMarketStructureOverlay(chart: IChartApi, series: ISeriesAp
         tooltip.append(status)
       }
       const list = tooltip.ownerDocument.createElement('ul')
-      const selectedIndex = hit?.marker.eventIndex ?? 0
+      const selectedIndex = hit?.marker.eventIndex ?? (merge ? events.length - 1 : 0)
       const firstEvent = Math.max(0, Math.min(events.length - 10, selectedIndex - 4))
       const visibleEvents = events.slice(firstEvent, firstEvent + 10)
       const eventCountRow = (count: number, when: 'earlier' | 'later') => {
@@ -250,7 +271,7 @@ export function createMarketStructureOverlay(chart: IChartApi, series: ISeriesAp
           levelHits.push({ level, bounds: band, left, right: left + width, top, bottom: top + height, beforeActivation })
         }
 
-        const drawSegment = ({ level, origin, start, end, dashed, faint, outer, band }: Segment) => {
+        const drawSegment = ({ level, origin, start, end, dashed, faint, outer, band, merged }: Segment) => {
           if (end < from || start > to) return
           const x1 = scale.timeToCoordinate(start as UTCTimestamp)
           const x2 = scale.timeToCoordinate(end as UTCTimestamp)
@@ -261,6 +282,10 @@ export function createMarketStructureOverlay(chart: IChartApi, series: ISeriesAp
           context.strokeStyle = color
           context.globalAlpha = faint ? 0.4 : 1
           if (band) {
+            if (merged) {
+              drawBand(level, band, x1, x2, faint)
+              return
+            }
             const activeFrom = result.levelTiming.get(swingKey(origin))?.activeFrom ?? start
             const activeX = activeFrom > start ? scale.timeToCoordinate(activeFrom as UTCTimestamp) ?? x1 : x1
             if (activeX > x1) drawBand(origin, origin.zone ?? band, x1, Math.min(activeX, x2), faint, true)
@@ -334,7 +359,7 @@ export function createMarketStructureOverlay(chart: IChartApi, series: ISeriesAp
             const marker = markers[i]
             const { signal } = marker
             if (signal.time > to) break
-            if (levelHistory === 'active' && !activeKeys.has(swingKey(signal))) continue
+            if (levelHistory === 'active' && !activeKeys.has(marker.key)) continue
             const x = scale.timeToCoordinate(signal.time)
             const levelY = series.priceToCoordinate(signal.price)
             if (x === null || levelY === null || x < 0 || x > mediaSize.width || levelY < 0 || levelY > mediaSize.height) continue
@@ -393,7 +418,9 @@ export function createMarketStructureOverlay(chart: IChartApi, series: ISeriesAp
         preferences.showMajorTrendlines !== next.showMajorTrendlines || preferences.showMinorTrendlines !== next.showMinorTrendlines
       if (recalculate) {
         result = calculateMarketStructure(nextBars, next, { allBarsClosed: nextAllBarsClosed, includeBreakoutContext: true, includeRetestPressure: true })
-        markers = buildMarkers(result.signals)
+        const nextMarkers = buildMarkers(result)
+        markers = nextMarkers.markers
+        levels = nextMarkers.levels
         activeKeys = new Set([result.high, result.low, ...result.outerLevels, ...result.reactivatedLevels]
           .filter(level => level !== undefined).map(swingKey))
       } else if (preferences === next && nextBars === bars) {

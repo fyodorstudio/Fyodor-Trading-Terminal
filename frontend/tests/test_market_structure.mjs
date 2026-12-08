@@ -28,7 +28,7 @@ try {
   assert.deepEqual(calculateMarketStructure(bars.slice(0, 3), settings), {
     broken: [], replacedTestedLevels: [], signals: [], trendlines: [], historicalTrendlines: [],
     pending: [], activeTestedLevels: [], activeZoneSegments: [], high: undefined, low: undefined,
-    replacedUntouchedLevels: [], outerLevels: [], reactivatedLevels: [], levelTiming: new Map(), retestHistory: undefined,
+    replacedUntouchedLevels: [], outerLevels: [], reactivatedLevels: [], levelTiming: new Map(), retestHistory: undefined, zoneMerges: new Map(),
   }, 'Forming candles cannot confirm a swing')
   const plateau = bars.slice(0, 5).map((bar, index) => ({ ...bar, high: [10, 15, 15, 12, 11][index] }))
   assert.deepEqual(calculateMarketStructure(plateau, settings).high, { side: 'high', price: 15, start: 3 })
@@ -145,7 +145,7 @@ try {
   assert.deepEqual(events(zones(touchRows, rejectionSettings)), [], 'The same close is too near for the optional ATR filter')
 
   const reactivationSettings = { ...simple, reactivateRetestedZones: true }
-  const revisitRows = [...crossingRows, [116, 112, 115], [115, 108, 111], [117, 112, 116], [117, 112, 116]]
+  const revisitRows = [...crossingRows, [116, 112, 115], [115, 110, 111], [117, 112, 116], [117, 112, 116]]
   const revivedSupport = { side: 'low', price: 106, start: 15, zone: { lower: 106, upper: 110, from: 21 }, reactivatedAt: 24 }
   assert.deepEqual(zones(revisitRows.slice(0, 23), reactivationSettings).reactivatedLevels, [], 'A touch alone leaves an older band retired')
   assert.deepEqual(calculateMarketStructure(fixture(revisitRows.slice(0, 24)), reactivationSettings).reactivatedLevels, [],
@@ -175,9 +175,44 @@ try {
   assert.deepEqual(revivedBreak.reactivatedLevels, [])
   assert.deepEqual(revivedBreak.signals.filter(signal => signal.reactivatedAt === 24).map(({ kind, time }) => [kind, time]),
     [['rejection', 24], ['pending', 26], ['confirmed', 27]], 'Reactivated zones participate in normal breakout detection')
-  assert.ok(zones([...zoneRows, [103, 96, 100], [104.5, 94, 97], [102, 93, 99], [108, 97, 104], [105, 98, 101]],
-    reactivationSettings).reactivatedLevels.some(level => level.side === 'high' && level.zone.lower === 106 && level.zone.upper === 110),
-  'An older resistance that was replaced without a break keeps its role')
+  const overlappingRows = [...touchRows, [103, 96, 100], [104.5, 94, 97], [102, 93, 99], [109, 97, 104], [105, 98, 101],
+    [112, 98, 105], [109, 98, 104], [111.6, 98, 111], [111.7, 98, 111], [113, 98, 112.5], [113.3, 98, 113]]
+  const timeGap = 2 * 86400
+  const gappedBars = fixture(overlappingRows).map(bar => bar.time > 23 ? { ...bar, time: bar.time + timeGap } : bar)
+  const gappedThrough = (length, options = { allBarsClosed: true }) =>
+    calculateMarketStructure(gappedBars.slice(0, length), reactivationSettings, options)
+  assert.equal(gappedThrough(25, { allBarsClosed: false }).zoneMerges.size, 0, 'A forming candle cannot merge the bands')
+  const contained = gappedThrough(25)
+  const firstJoin = contained.zoneMerges.get('high:15')
+  assert.deepEqual([firstJoin.level.side, firstJoin.level.zone.lower, firstJoin.level.zone.upper], ['high', 106, 110],
+    'An overlap entirely within an older resistance becomes part of that resistance')
+  assert.equal(firstJoin, contained.zoneMerges.get(`high:${timeGap + 24}`), 'The newly confirmed swing shares its history')
+  const beforeWidening = gappedThrough(27, { allBarsClosed: false })
+  assert.equal(beforeWidening.reactivatedLevels.find(level => level.side === 'high').price, 110,
+    'The old edge stays in force until the wider swing is confirmed')
+  const widened = gappedThrough(29)
+  const join = widened.zoneMerges.get('high:15')
+  const groupedResistance = marketStructureSegments(widened, reactivationSettings, timeGap + 29)
+    .filter(segment => segment.level.side === 'high' && segment.band?.upper >= 110)
+  assert.deepEqual(groupedResistance.map(({ start, end, band, merged }) => [start, end, band.lower, band.upper, merged]),
+    [[15, timeGap + 29, 106, 112, true]], 'The merged band spans the two-day gap once, at the union of the prices')
+  assert.deepEqual(widened.signals.filter(signal => signal.side === 'high' && signal.start === 15).map(({ kind, time, price }) => [kind, time, price]),
+    [['rejection', 20, 110], ['rejection', timeGap + 25, 110], ['sweep', timeGap + 26, 110]],
+    'Original markers retain their time and price, and closes inside the widened band leave it active')
+  assert.equal(join.mergedAt, timeGap + 27)
+  assert.deepEqual(gappedThrough(31).signals.filter(signal => signal.side === 'high' && signal.start === 15).slice(-2)
+    .map(({ kind, time, price }) => [kind, time, price]), [['pending', timeGap + 30, 112], ['confirmed', timeGap + 31, 112]],
+  'The merged band has one breakout, measured at the combined outer edge')
+  const pendingMergeRows = [...overlappingRows.slice(0, 25), [112, 98, 110.5], [109, 98, 105]]
+  assert.ok(zones(pendingMergeRows.slice(0, -1), reactivationSettings).pending.some(level => level.reactivatedAt === 25 && level.price === 110))
+  const afterAttempt = zones(pendingMergeRows, reactivationSettings)
+  assert.ok(afterAttempt.signals.some(signal => signal.kind === 'failed' && signal.reactivatedAt === 25 && signal.price === 110))
+  assert.equal(afterAttempt.zoneMerges.get('high:15').level.price, 112, 'A confirmed overlap can widen the band after a pending break resolves')
+  const alreadyActive = zones([...touchRows, [112, 96, 103], [105, 95, 100], [109.9, 96, 104], [105, 96, 101]], reactivationSettings)
+  assert.equal(alreadyActive.high, undefined, 'Reactivation absorbs the overlapping resistance that was already active')
+  assert.equal(alreadyActive.zoneMerges.get('high:21'), alreadyActive.zoneMerges.get('high:15'))
+  assert.deepEqual(alreadyActive.signals.filter(signal => signal.side === 'high' && signal.time === 24 && signal.kind === 'rejection')
+    .map(signal => signal.price), [112, 110], 'Both distinct rejection markers survive even on the same candle')
   assert.deepEqual(events(zones([...touchRows.slice(0, -1), [106.05, 98, 106], [105.9, 97, 99]], simple)), [],
     'A close on the edge does not qualify, and a later close cannot use the expired touch')
   assert.deepEqual(events(zones([[10, 5, 7], [15, 6, 10], [12, 7, 10], [15, 8, 14], [14.5, 8, 14]],
@@ -630,6 +665,23 @@ try {
     'The reactivated level marker is visible with active-only history')
   hover({ paneIndex: 0, point: { x: 240, y: 44 } })
   assert.match(tooltip.textContent, /Support zone · 106–110.*Reactivated Candle 24/)
+  visibleRange = { from: 15, to: 29 }
+  outlines.length = 0
+  overlay.sync(fixture(overlappingRows.slice(0, 29)), { ...reactivationSettings, levelHistory: 'active' }, true)
+  drawOverlay(300)
+  assert.deepEqual(outlines.filter(outline => outline[4] === settings.highColor),
+    [[150, 38, 140, 6, settings.highColor, [4, 3]]], 'An active merged zone renders as one continuous band')
+  assert.deepEqual(dots.filter(([x, , color]) => color === colors.rejection && [200, 250].includes(x)),
+    [[200, 40, colors.rejection], [250, 40, colors.rejection]], 'Older markers count as part of the active merged band')
+  hover({ paneIndex: 0, point: { x: 200, y: 40 } })
+  assert.match(tooltip.textContent, /Resistance zone · 106–112.*Merged Candle 27/)
+  assert.deepEqual([...tooltip.querySelectorAll('li')].map(row => row.textContent),
+    ['Candle 20 · Level rejection · 106–110', 'Candle 25 · Level rejection · 106–110', 'Candle 26 · Sweep · 106–110'])
+  assert.match(tooltip.querySelector('[aria-current]').textContent, /Candle 20/)
+  hover({ paneIndex: 0, point: { x: 250, y: 40 } })
+  assert.match(tooltip.querySelector('[aria-current]').textContent, /Candle 25/)
+  hover({ paneIndex: 0, point: { x: 220, y: 41 } })
+  assert.equal(tooltip.querySelectorAll('li').length, 3, 'Hovering between the markers shows the shared history')
   visibleRange = { from: 15, to: 21 }
 
   const activationBars = fixture(activationRows)
