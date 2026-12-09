@@ -1,4 +1,4 @@
-import { useLayoutEffect, useRef, useState } from 'react'
+import { useLayoutEffect, useRef, useState, type Ref } from 'react'
 import type { ChartDrawingRecord } from './chart-drawing-record'
 import type { ChartDrawingScreenPoint } from './chart-drawing-screen-point'
 import { useDisplayClock } from '../../appearance/time-display/useDisplayClock'
@@ -7,40 +7,80 @@ import { formatAppTimestamp } from '../../appearance/time-display/time-display-p
 
 const rangeDateFormatter = new Intl.DateTimeFormat('en-GB', { day: 'numeric', month: 'short', year: 'numeric', timeZone: 'UTC' })
 
-function DrawingTag({ text, secondLine, x, y, note = false, centered = false, width, height }: {
-  text: string; secondLine?: string; x: number; y: number; note?: boolean; centered?: boolean; width?: number; height?: number
+const singleLineHeight = 24
+const twoLineHeight = 40
+const tagGap = 6
+
+function measureTagWidth(tag: SVGGElement) {
+  const lengths = [...tag.querySelectorAll('text')]
+    .map(line => line.getComputedTextLength?.() || (line.textContent?.length ?? 0) * 7)
+  return Math.max(0, ...lengths) + 16
+}
+
+function formatPrice(price: number, precision: number) {
+  return price.toLocaleString('en-US', { minimumFractionDigits: precision, maximumFractionDigits: precision })
+}
+
+function DrawingTag({ text, secondLine, width, note = false, transform, tagRef }: {
+  text: string; secondLine?: string; width: number; note?: boolean; transform?: string; tagRef?: Ref<SVGGElement>
 }) {
-  const textRef = useRef<SVGGElement>(null)
-  const [measuredWidth, setMeasuredWidth] = useState(0)
-  useLayoutEffect(() => {
-    const lengths = [...(textRef.current?.querySelectorAll('text') ?? [])]
-      .map(line => line.getComputedTextLength?.() ?? 0)
-    setMeasuredWidth(Math.max(0, ...lengths))
-  }, [text, secondLine])
-  const textWidth = measuredWidth || Math.max(text.length, secondLine?.length ?? 0) * 7
-  const cardWidth = textWidth + 16
-  const cardHeight = secondLine ? 40 : 24
-  const left = x - (centered ? cardWidth / 2 : 0)
-  const labelX = width === undefined ? left : Math.max(2, Math.min(left, width - cardWidth - 2))
-  const labelY = height === undefined ? y : Math.max(2, Math.min(y, height - cardHeight - 2))
-  return <g className={note ? 'drawing-note-label' : 'drawing-range-measure'} transform={`translate(${labelX} ${labelY})`}>
-    <rect className={note ? 'drawing-note-background' : 'drawing-range-background'} width={cardWidth} height={cardHeight} rx="4" />
-    <g ref={textRef}>
-      <text className={note ? 'drawing-note' : 'drawing-range-label'} x="8" y="16">{text}</text>
-      {secondLine && <text className="drawing-range-label" x="8" y="32">{secondLine}</text>}
-    </g>
+  return <g ref={tagRef} className={note ? 'drawing-note-label' : 'drawing-range-measure'} transform={transform}>
+    <rect className={note ? 'drawing-note-background' : 'drawing-range-background'} width={width} height={secondLine ? twoLineHeight : singleLineHeight} rx="4" />
+    <text className={note ? 'drawing-note' : 'drawing-range-label'} x="8" y="16">{text}</text>
+    {secondLine && <text className="drawing-range-label" x="8" y="32">{secondLine}</text>}
   </g>
 }
 
 export function PriceNoteDrawing({ points, precision }: { points: ChartDrawingScreenPoint[]; precision: number }) {
   const first = points[0], last = points.at(-1)
+  const price = last ? formatPrice(last.price, precision) : ''
+  const tagRef = useRef<SVGGElement>(null)
+  const [tagWidth, setTagWidth] = useState(0)
+  useLayoutEffect(() => {
+    if (tagRef.current) setTagWidth(measureTagWidth(tagRef.current))
+  }, [price])
   if (!first || !last) return null
-  const price = last.price.toLocaleString('en-US', { minimumFractionDigits: precision, maximumFractionDigits: precision })
   return <g>
     <line className="drawing-hit-area" x1={first.x} y1={first.y} x2={last.x} y2={last.y} />
     <line className="drawing-stroke" x1={first.x} y1={first.y} x2={last.x} y2={last.y} />
-    <DrawingTag text={price} x={last.x} y={last.y - 12} note />
+    <DrawingTag text={price} width={tagWidth} transform={`translate(${last.x} ${last.y - 12})`} tagRef={tagRef} note />
     <circle className="drawing-note-dot" cx={last.x} cy={last.y} r="3" />
+  </g>
+}
+
+function RangeLabels({ dates, times, duration, movement, prices, center, top, width, height }: {
+  dates: string; times: string; duration: string; movement: string; prices: string
+  center: number; top: number; width: number; height: number
+}) {
+  const rowRef = useRef<SVGGElement>(null)
+  const [tagWidths, setTagWidths] = useState<number[]>([])
+  useLayoutEffect(() => {
+    const tags = [...(rowRef.current?.querySelectorAll<SVGGElement>('.drawing-range-measure') ?? [])]
+    setTagWidths(tags.map(measureTagWidth))
+  }, [dates, times, duration, movement, prices])
+
+  const tags = [
+    { name: 'dates', title: 'Date and time horizon', text: dates, secondLine: times },
+    { name: 'duration', title: 'Elapsed time', text: duration },
+    { name: 'pips', title: 'Price distance in pips and percentage change from the first anchor', text: movement },
+    { name: 'prices', title: 'Price from the first anchor to the last anchor', text: prices },
+  ]
+  const rowWidth = tagWidths.reduce((total, tagWidth) => total + tagWidth, tagGap * (tags.length - 1))
+  const scaleX = Math.min(1, Math.max(0, width - 4) / rowWidth)
+  const fittedWidth = rowWidth * scaleX
+  const x = Math.max(2, Math.min(center - fittedWidth / 2, width - fittedWidth - 2))
+  const y = Math.max(2, Math.min(top - twoLineHeight - tagGap, height - twoLineHeight - 2))
+  let offset = 0
+  return <g ref={rowRef} className="drawing-range-labels" transform={`translate(${x} ${y}) scale(${scaleX} 1)`}>
+    {tags.map(({ name, title, text, secondLine }, index) => {
+      const tagWidth = tagWidths[index] ?? 0
+      const transform = `translate(${offset} ${secondLine ? 0 : (twoLineHeight - singleLineHeight) / 2})`
+      offset += tagWidth + tagGap
+      return <g key={name} className={`drawing-range-${name}`}>
+        <title>{title}</title>
+        <DrawingTag text={text} secondLine={secondLine} width={tagWidth} transform={transform} />
+      </g>
+    })}
   </g>
 }
 
@@ -55,8 +95,6 @@ export function DatePriceRangeDrawing({ drawing, points, precision, width, heigh
   const top = Math.min(first.y, last.y), bottom = Math.max(first.y, last.y)
   if (right < 0 || left > width || bottom < 0 || top > height) return null
   const labelCenter = (Math.max(0, left) + Math.min(width, right)) / 2
-  // Keep the two bottom cards together when the range reaches the chart edge.
-  const bottomLabelsY = Math.max(2, Math.min(bottom + 6, height - 56))
   // Measure elapsed timestamps, including session gaps, rather than candle count.
   const seconds = Math.abs(end.time - start.time)
   const minutes = Math.floor(seconds / 60)
@@ -76,19 +114,10 @@ export function DatePriceRangeDrawing({ drawing, points, precision, width, heigh
     : clock.date(from) === clock.date(to) ? date(from) : `${date(from)} - ${date(to)}`
   const time = (utc: number) => formatAppTimestamp(utc, { ...clock.preference, hour12: true }, 'time-short').toUpperCase()
   const times = from === null || to === null ? 'Times unavailable' : `${time(from)} - ${time(to)}`
+  const prices = `${formatPrice(start.price, precision)} → ${formatPrice(end.price, precision)}`
   return <g>
     <rect className="drawing-range" x={left} y={top} width={right - left} height={bottom - top} />
-    <g className="drawing-range-dates">
-      <title>Date and time horizon</title>
-      <DrawingTag text={dates} secondLine={times} x={(Math.max(0, left) + Math.min(width, right)) / 2} y={top - 46} centered width={width} height={height} />
-    </g>
-    <g className="drawing-range-duration">
-      <title>Elapsed time</title>
-      <DrawingTag text={duration} x={labelCenter} y={bottomLabelsY} centered width={width} height={height} />
-    </g>
-    <g className="drawing-range-pips">
-      <title>Price distance in pips and percentage change from the first anchor</title>
-      <DrawingTag text={`${pips} · ${percentage}`} x={labelCenter} y={bottomLabelsY + 30} centered width={width} height={height} />
-    </g>
+    <RangeLabels dates={dates} times={times} duration={duration} movement={`${pips} · ${percentage}`} prices={prices}
+      center={labelCenter} top={top} width={width} height={height} />
   </g>
 }

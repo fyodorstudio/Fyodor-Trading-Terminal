@@ -327,6 +327,7 @@ try {
   priceSpacing = 1
   const span = (2 * 1440 + 3 * 60 + 4) * 60
   for (const [symbol, precision, startPrice, endPrice, distance, percentage, reversePercentage] of [
+    ['EURGBP', 5, 0.857, 0.85726, '2.6 pips', '+0.03%', '-0.03%'],
     ['EURUSD', 5, 1.1, 1.11234, '123.4 pips', '+1.12%', '-1.11%'],
     ['GBPUSD', 4, 1.3, 1.3012, '12.0 pips', '+0.09%', '-0.09%'],
     ['USDJPY', 3, 150, 150.123, '12.3 pips', '+0.08%', '-0.08%'],
@@ -339,9 +340,11 @@ try {
     const duration = () => host.querySelector('.drawing-range-duration .drawing-range-label').textContent
     const pips = () => host.querySelector('.drawing-range-pips .drawing-range-label').textContent
     const dates = () => host.querySelector('.drawing-range-dates .drawing-range-label').textContent
+    const prices = () => host.querySelector('.drawing-range-prices .drawing-range-label').textContent
     assert.equal(dates(), '1 Jan 1970 - 3 Jan 1970', 'The top label shows both endpoint dates')
     assert.equal(duration(), '2d 3h 4m', 'Elapsed time includes days, hours and minutes across a two-bar session gap')
     assert.equal(pips(), expected, `${symbol}: the vertical distance uses correct pips`)
+    assert.equal(prices(), `${startPrice.toFixed(precision)} → ${endPrice.toFixed(precision)}`, 'Endpoint prices use the chart precision')
     assert.deepEqual(readChartDrawings(), [range], 'Displaying range measurements does not rewrite saved drawings')
     for (const timeframe of ['H1', 'H4', 'D1']) {
       await render({ symbol, precision, timeframe }, `range-${symbol}`)
@@ -353,6 +356,7 @@ try {
     assert.equal(duration(), '2d 3h 4m', 'Reversed ranges measure the same elapsed time')
     assert.equal(pips(), `${distance} · ${reversePercentage}`, 'Reversing anchors keeps pip magnitude and measures percentage from the new first price')
     assert.equal(dates(), '1 Jan 1970 - 3 Jan 1970', 'Reversed ranges keep dates in chronological order')
+    assert.equal(prices(), `${endPrice.toFixed(precision)} → ${startPrice.toFixed(precision)}`, 'Endpoint prices follow the anchor order')
     await React.act(async () => api.updateDrawingPoint(range.id, 0, { ...range.points[1], time: 1000 + span + 60 }, true))
     assert.equal(duration(), '2d 3h 5m', 'Editing an endpoint updates the duration label live')
   }
@@ -382,6 +386,7 @@ try {
   assert.equal(horizon(), '2 Oct 2026 - 5 Oct 2026', 'Editing an endpoint updates its displayed date')
   await React.act(async () => api.updateDrawingPoint(octoberRange.id, 0, { time: octoberStart, price: 0 }, true))
   assert.equal(host.querySelector('.drawing-range-pips .drawing-range-label').textContent, '120000.0 pips · % unavailable', 'A zero first price cannot provide a percentage baseline')
+  assert.equal(host.querySelector('.drawing-range-prices .drawing-range-label').textContent, '0.00000 → 12.00000', 'Editing an endpoint updates its displayed price')
   const novemberStart = Date.UTC(2026, 10, 2, 10, 5) / 1000, novemberEnd = Date.UTC(2026, 10, 2, 17, 45) / 1000
   timeline = [{ time: novemberStart }, { time: novemberStart + 86400 }]
   seed({ ...recordFor('date-price-range'), points: [{ time: novemberStart, price: 10 }, { time: novemberEnd, price: 12 }] })
@@ -391,6 +396,29 @@ try {
   const dateCard = host.querySelector('.drawing-range-dates .drawing-range-measure')
   assert.equal(Number(dateCard.querySelector('rect').getAttribute('width')), textLength(timeHorizon()) + 16, 'The card fits the wider time line')
   assert.equal(dateCard.querySelector('rect').getAttribute('height'), '40', 'The card accommodates both lines')
+  const labelRow = host.querySelector('.drawing-range-labels')
+  const transformValues = node => node.getAttribute('transform').match(/-?\d+(?:\.\d+)?/g).map(Number)
+  const [, rowY, rowScale] = transformValues(labelRow)
+  assert.equal(rowScale, 1, 'The row uses natural label widths when there is room')
+  assert.ok(rowY + 40 < Number(host.querySelector('.drawing-range').getAttribute('y')), 'All four labels sit above the range')
+  let rightEdge = 0
+  for (const name of ['dates', 'duration', 'pips', 'prices']) {
+    const card = labelRow.querySelector(`.drawing-range-${name} .drawing-range-measure`)
+    const [leftEdge, cardY] = transformValues(card)
+    const bounds = card.querySelector('rect')
+    assert.equal(leftEdge, rightEdge + (name === 'dates' ? 0 : 6), 'Consecutive labels sit side by side with a consistent gap')
+    assert.equal(cardY + Number(bounds.getAttribute('height')) / 2, 20, 'Labels share the same vertical center')
+    rightEdge = leftEdge + Number(bounds.getAttribute('width'))
+  }
+  const rangeMeasurements = textMeasurements
+  width = 240
+  await React.act(async () => chartFrame())
+  const [narrowX, , narrowScale] = transformValues(labelRow)
+  assert.ok(narrowX >= 2 && narrowScale < 1, 'Narrow panes fit the labels in one row')
+  close(narrowX + rightEdge * narrowScale, width - 2, 'The last card stays within the chart pane')
+  assert.equal(textMeasurements, rangeMeasurements, 'Resizing the pane does not remeasure unchanged label text')
+  width = 600
+  await React.act(async () => chartFrame())
   await React.act(async () => api.updateDrawingPoints('drawing', [{ time: novemberEnd, price: 12 }, { time: novemberStart, price: 10 }], true))
   assert.equal(timeHorizon(), '10:05 AM - 05:45 PM', 'Reversed anchors retain chronological endpoint times')
   await React.act(async () => api.updateDrawingPoints('drawing', [{ time: novemberStart + 12 * 3600 + 25 * 60, price: 10 }, { time: novemberStart + 15 * 3600 + 25 * 60, price: 12 }], true))
