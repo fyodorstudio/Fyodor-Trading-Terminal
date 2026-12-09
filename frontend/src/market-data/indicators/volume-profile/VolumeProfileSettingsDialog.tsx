@@ -1,5 +1,5 @@
 import { useEffect, useId, useRef, useState, type CSSProperties, type PointerEvent } from 'react'
-import { isProfilePercent, type ProfilePercentRange, type ProfileSensitivity } from './volume-profile'
+import { isProfilePercent, type ProfilePercentRange } from './volume-profile'
 import { defaultVolumeProfilePreferences, profileLabelSizeRange, profileModeOptions, readVolumeProfileSettingsOffset, saveVolumeProfileSettingsOffset,
   type VolumeProfilePreferences, type VolumeProfileSettingsOffset } from './volume-profile-preferences'
 import { VolumeProfilePreloadControls } from './VolumeProfilePreloadControls'
@@ -14,7 +14,7 @@ const { sensitivity: defaultSensitivity, ...defaultDraft } = defaultVolumeProfil
 
 export function VolumeProfileSettingsDialog({ preferences, symbol, connected, brokerOffset, preloadTimeout, onSave, onSensitivityChange, onClose }: {
   preferences: VolumeProfilePreferences; onSave: (value: typeof defaultDraft) => void; onClose: () => void
-  onSensitivityChange: (patch: Partial<ProfileSensitivity>) => void
+  onSensitivityChange: (patch: Partial<VolumeProfilePreferences['sensitivity']>) => void
   symbol: string; connected: boolean; brokerOffset: number; preloadTimeout?: number
 }) {
   const { sensitivity, ...settings } = preferences
@@ -137,10 +137,16 @@ export function VolumeProfileSettingsDialog({ preferences, symbol, connected, br
             onChange={event => patch({ rangeBox: { ...draft.rangeBox, opacity: Number(event.target.value) } })} />
             <output aria-hidden="true">{draft.rangeBox.opacity}%</output></span></label>
         </fieldset><fieldset><legend>Horizontal lines</legend>
-          {(['POC', 'HVN', 'LVN'] as const).map(node => <label key={node}>Show {node} line<input type="checkbox" checked={draft.lines[node]}
-            onChange={event => patch({ lines: { ...draft.lines, [node]: event.target.checked } })} /></label>)}
+          {(['POC', 'HVN', 'LVN', 'VAH', 'VAL'] as const).map(level => <label key={level}>Show {level} line<input type="checkbox" checked={draft.lines[level]}
+            onChange={event => patch({ lines: { ...draft.lines, [level]: event.target.checked } })} /></label>)}
+          {(['VAH', 'VAL'] as const).map(level => <label key={level}>{level} color<input type="color" value={draft.colors[level]}
+            onChange={event => patch({ colors: { ...draft.colors, [level]: event.target.value } })} /></label>)}
         </fieldset></> : <fieldset><legend>Chart levels</legend>
           <p>Sensitivity changes are saved immediately.</p>
+          <label>Value Area % <span className="vp-setting-range"><input type="range" min="1" max="100" step="1"
+            aria-label="Value Area %" value={sensitivity.valueAreaPercent} aria-valuetext={`${sensitivity.valueAreaPercent}%`}
+            onChange={event => onSensitivityChange({ valueAreaPercent: Number(event.target.value) })} />
+            <output aria-hidden="true">{sensitivity.valueAreaPercent}%</output></span></label>
           <label>POC smoothing<select value={sensitivity.pocRows} aria-describedby={`${id}-poc-help`} onChange={event => {
             const rows = Number(event.target.value)
             onSensitivityChange({ pocRows: rows === 3 || rows === 5 ? rows : 1 })

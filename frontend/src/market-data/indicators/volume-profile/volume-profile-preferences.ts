@@ -1,17 +1,18 @@
-import { defaultProfileSensitivity, isProfilePercent, profileRowResolutions, type ProfileMode, type ProfilePercentRange, type ProfileRowResolution, type ProfileSensitivity, type ProfileSide } from './volume-profile'
+import { defaultProfileSensitivity, isProfilePercent, profileRowResolutions, type ProfileMode, type ProfilePercentRange, type ProfileRowResolution, type ProfileSensitivity, type ProfileSide, type ProfileValueArea } from './volume-profile'
 
+type ProfileLine = 'POC' | 'HVN' | 'LVN' | keyof ProfileValueArea
 export type VolumeProfileStyle = {
-  side: ProfileSide; barStyle: 'total' | 'split' | 'delta'; colors: Record<'bars' | 'up' | 'down' | 'POC' | 'HVN' | 'LVN', string>
+  side: ProfileSide; barStyle: 'total' | 'split' | 'delta'; colors: Record<'bars' | 'up' | 'down' | ProfileLine, string>
   splitVolumeLabels: 'off' | 'nodes' | 'all'
   labelSize: number
-  lines: Record<'POC' | 'HVN' | 'LVN', boolean>
+  lines: Record<ProfileLine, boolean>
   rangeBox: { color: string; opacity: number }
 }
 export type VolumeProfilePreferences = VolumeProfileStyle & {
   mode: ProfileMode; cutoffSide: ProfileSide; lookbackMinutes: number; anchorRatio: number
   view: 'manual' | 'automatic'; autoLookbackMinutes: number; pocTiming: 'close' | 'live'
   rowResolution: ProfileRowResolution
-  sensitivity: ProfileSensitivity
+  sensitivity: ProfileSensitivity & { valueAreaPercent: number }
 }
 
 export const profileModeOptions = [
@@ -22,12 +23,12 @@ export const defaultVolumeProfilePreferences: VolumeProfilePreferences = {
   mode: 'visible', side: 'right', cutoffSide: 'right', lookbackMinutes: 360, anchorRatio: 0.94,
   view: 'automatic', autoLookbackMinutes: 360, pocTiming: 'close',
   rowResolution: profileRowResolutions[0],
-  sensitivity: defaultProfileSensitivity,
+  sensitivity: { ...defaultProfileSensitivity, valueAreaPercent: 70 },
   barStyle: 'total',
   splitVolumeLabels: 'off',
   labelSize: 10,
-  colors: { bars: '#5c82cc', up: '#089981', down: '#f23645', POC: '#d49b2d', HVN: '#25a596', LVN: '#8897a9' },
-  lines: { POC: true, HVN: true, LVN: true },
+  colors: { bars: '#5c82cc', up: '#089981', down: '#f23645', POC: '#d49b2d', HVN: '#25a596', LVN: '#8897a9', VAH: '#a78bfa', VAL: '#a78bfa' },
+  lines: { POC: true, HVN: true, LVN: true, VAH: true, VAL: true },
   rangeBox: { color: '#5e80df', opacity: 8 },
 }
 const storageKey = 'fyodor.indicators.volume-profile.v1'
@@ -65,6 +66,7 @@ export function readVolumeProfilePreferences(): VolumeProfilePreferences {
       rowResolution: profileRowResolutions.find(resolution => resolution === saved?.rowResolution) ?? defaults.rowResolution,
       sensitivity: {
         pocRows: sensitivity?.pocRows === 3 || sensitivity?.pocRows === 5 ? sensitivity.pocRows : defaults.sensitivity.pocRows,
+        valueAreaPercent: percent(sensitivity?.valueAreaPercent, 0) || defaults.sensitivity.valueAreaPercent,
         hvnRanges: readRanges(sensitivity?.hvnRanges, [percent(sensitivity?.hvnPercent, defaults.sensitivity.hvnRanges[0][0]), 100]),
         lvnRanges: readRanges(sensitivity?.lvnRanges, [0, percent(sensitivity?.lvnPercent, defaults.sensitivity.lvnRanges[0][1])]),
       },
@@ -79,8 +81,10 @@ export function readVolumeProfilePreferences(): VolumeProfilePreferences {
         ? saved.splitVolumeLabels : saved?.showNodeTotal === true || saved?.showNodeDelta === true ? 'nodes' : defaults.splitVolumeLabels,
       labelSize: Number.isInteger(saved?.labelSize) && saved.labelSize >= profileLabelSizeRange.min && saved.labelSize <= profileLabelSizeRange.max
         ? saved.labelSize : defaults.labelSize,
-      colors: { bars: color('bars'), up: color('up'), down: color('down'), POC: color('POC'), HVN: color('HVN'), LVN: color('LVN') },
-      lines: { POC: saved?.lines?.POC !== false, HVN: saved?.lines?.HVN !== false, LVN: saved?.lines?.LVN !== false },
+      colors: { bars: color('bars'), up: color('up'), down: color('down'), POC: color('POC'), HVN: color('HVN'), LVN: color('LVN'),
+        VAH: color('VAH'), VAL: color('VAL') },
+      lines: { POC: saved?.lines?.POC !== false, HVN: saved?.lines?.HVN !== false, LVN: saved?.lines?.LVN !== false,
+        VAH: saved?.lines?.VAH !== false, VAL: saved?.lines?.VAL !== false },
       rangeBox: {
         color: readColor(saved?.rangeBox?.color, defaults.rangeBox.color),
         opacity: Number.isInteger(opacity) && opacity >= 0 && opacity <= 100 ? opacity : defaults.rangeBox.opacity,

@@ -754,22 +754,27 @@ try {
   await click(profileTabs[1])
   const pocColor = [...profileDialog.querySelectorAll('label')].find(label => label.textContent.trim() === 'Point of control').querySelector('input')
   await React.act(async () => props(pocColor).onChange({ target: { value: '#a16f22' } }))
+  const vahColor = [...profileDialog.querySelectorAll('label')].find(label => label.textContent.trim() === 'VAH color').querySelector('input')
+  await React.act(async () => props(vahColor).onChange({ target: { value: '#a180f2' } }))
   assert.equal(profileRequests().length, profileRequestsBeforeSave, 'Settings are applied only after saving')
   await click(profileDialog.querySelector('button[type="submit"]'))
   await flush()
   assert.equal(profileRequests().length, profileRequestsBeforeSave, 'Style changes reuse the exact profile')
   drawProfile()
   assert.ok(profileStrokes.includes('#a16f22'), 'The saved POC style reaches the chart')
+  assert.ok(profileStrokes.includes('#a180f2') && profileStrokes.includes('#a78bfa'), 'Both Value Area boundary lines are drawn with their configured colors')
   await click(container.querySelector('[aria-label="Volume Profile settings"]'))
   await click(button('Style'))
   const levelLines = [...container.querySelectorAll('[role="dialog"] input[type="checkbox"]')]
   assert.deepEqual(levelLines.map(input => [input.closest('label').textContent, input.checked]),
-    [['Show POC line', true], ['Show HVN line', true], ['Show LVN line', true]])
+    [['Show POC line', true], ['Show HVN line', true], ['Show LVN line', true], ['Show VAH line', true], ['Show VAL line', true]])
   await click(levelLines[0])
+  await click(levelLines[3])
   await click(container.querySelector('[role="dialog"] button[type="submit"]'))
   drawProfile()
   assert.ok(!profileStrokes.includes('#a16f22'), 'Hiding the POC line preserves the histogram')
-  assert.deepEqual(JSON.parse(localStorage.getItem('fyodor.indicators.volume-profile.v1')).lines, { POC: false, HVN: true, LVN: true })
+  assert.ok(!profileStrokes.includes('#a180f2') && profileStrokes.includes('#a78bfa'), 'Hiding VAH keeps VAL visible')
+  assert.deepEqual(JSON.parse(localStorage.getItem('fyodor.indicators.volume-profile.v1')).lines, { POC: false, HVN: true, LVN: true, VAH: false, VAL: true })
   assert.equal(JSON.parse(localStorage.getItem('fyodor.indicators.volume-profile.v1')).cutoffSide, 'right')
   await chooseProfile('Volume profile range', 'visible')
   await React.act(async () => scale.setVisibleLogicalRange({ from: 735, to: 750 }))
@@ -790,7 +795,10 @@ try {
   const editRange = (label, value) => React.act(async () => props(sensitivityControl(label)).onChange({ target: { value } }))
   const savedSensitivity = () => savedProfile().sensitivity
   assert.deepEqual(sensitivityValues(), ['1', '35', '100', '0', '40'])
+  assert.equal(sensitivityControl('Value Area %').value, '70')
   const beforeSensitivity = requests.filter(url => url.startsWith('/api/v1/volume-profile')).length
+  await editRange('Value Area %', '85')
+  assert.equal(savedSensitivity().valueAreaPercent, 85, 'Value Area % applies immediately on the Sensitivity tab')
   await React.act(async () => {
     const smoothing = sensitivityPanel().querySelector('select')
     smoothing.value = '3'
@@ -806,7 +814,7 @@ try {
   await editRange('LVN range 2 minimum (%)', '95')
   assert.deepEqual(savedSensitivity().lvnRanges, [[34, 36]], 'Adding or partially editing a range preserves the last valid filter')
   await editRange('LVN range 2 maximum (%)', '97')
-  const expectedSensitivity = { pocRows: 3, hvnRanges: [[25, 100]], lvnRanges: [[34, 36], [95, 97]] }
+  const expectedSensitivity = { pocRows: 3, hvnRanges: [[25, 100]], lvnRanges: [[34, 36], [95, 97]], valueAreaPercent: 85 }
   assert.deepEqual(savedSensitivity(), expectedSensitivity, 'Both disjoint ranges are applied and saved immediately')
   const secondRangeVisibility = () => sensitivityControl('LVN range 2 visibility')
   assert.equal(secondRangeVisibility().getAttribute('aria-pressed'), 'true')
@@ -825,6 +833,7 @@ try {
   await click(container.querySelector('[aria-label="Volume Profile settings"]'))
   await click(button('Sensitivity'))
   assert.deepEqual(sensitivityValues(), ['3', '25', '100', '34', '36', '95', '98'])
+  assert.equal(sensitivityControl('Value Area %').value, '85')
   assert.equal(secondRangeVisibility().getAttribute('aria-pressed'), 'false')
   await click(secondRangeVisibility())
   assert.equal(secondRangeVisibility().getAttribute('aria-pressed'), 'true')
@@ -832,7 +841,8 @@ try {
   assert.deepEqual(savedSensitivity().lvnRanges, [[95, 98]])
   await click(button('Reset sensitivity'))
   assert.deepEqual(sensitivityValues(), ['1', '35', '100', '0', '40'])
-  assert.deepEqual(savedSensitivity(), { pocRows: 1, hvnRanges: [[35, 100]], lvnRanges: [[0, 40]] })
+  assert.equal(sensitivityControl('Value Area %').value, '70')
+  assert.deepEqual(savedSensitivity(), { pocRows: 1, hvnRanges: [[35, 100]], lvnRanges: [[0, 40]], valueAreaPercent: 70 })
   assert.equal(savedProfile().colors.POC, '#a16f22')
   await click(container.querySelector('[aria-label="Close Volume Profile settings"]'))
   const nodeVolumeControls = dialog => [...dialog.querySelectorAll('label')]

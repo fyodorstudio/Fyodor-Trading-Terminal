@@ -4,7 +4,7 @@ import type { IChartApi, ISeriesApi, LogicalRange, Time } from 'lightweight-char
 import { useDrawingViewport } from '../../chart-drawings/useDrawingViewport'
 import type { OhlcBar } from '../../contracts/OhlcBar'
 import { cameraProfileWindow, createVolumeProfileOverlay, profileBarAt, profileBarCoordinate, type FixedProfileWindow } from './volume-profile-overlay'
-import { applyProfileSensitivity, movingProfileWindow, profileCandleWindow, profileFromCutoff, profileRowResolutions, type ProfileMode } from './volume-profile'
+import { applyProfileSensitivity, calculateProfileValueArea, movingProfileWindow, profileCandleWindow, profileFromCutoff, profileRowResolutions, type ProfileMode } from './volume-profile'
 import { useVolumeProfile } from './useVolumeProfile'
 import { VolumeProfileCutoff } from './VolumeProfileCutoff'
 import { VolumeProfileMovingRange } from './VolumeProfileMovingRange'
@@ -29,6 +29,7 @@ export type VolumeProfileOptions = {
 export function VolumeProfileOverlay({ chart, series, bars, step, toolbar, symbol, scope, generation, precision, connected, brokerOffset, replayEnd, replaySeekRevision, replayFocusRevision, replayAnchorTime,
   drawingActive, onStartDrawing, preferences, onChangePreferences, onMonitor, zoneSound }: Chart & VolumeProfileOptions & { toolbar: HTMLElement }) {
   const { mode, cutoffSide, anchorRatio, view, rowResolution, sensitivity } = preferences
+  const { pocRows, hvnRanges, lvnRanges, valueAreaPercent } = sensitivity
   const automatic = view === 'automatic'
   const moving = automatic || mode === 'visible'
   const lookbackMinutes = automatic ? preferences.autoLookbackMinutes : preferences.lookbackMinutes
@@ -57,8 +58,10 @@ export function VolumeProfileOverlay({ chart, series, bars, step, toolbar, symbo
   const { current, profile: loadedProfile, retry } = useVolumeProfile(symbol, profileScope,
     generation, brokerOffset, connected ? range : null, replayEnd == null, !automatic && moving, undefined,
     automatic && replayEnd != null, directional, rowResolution)
-  const classifiedProfile = useMemo(() => loadedProfile && applyProfileSensitivity(loadedProfile, sensitivity), [loadedProfile, sensitivity])
+  const classifiedProfile = useMemo(() => loadedProfile && applyProfileSensitivity(loadedProfile, { pocRows, hvnRanges, lvnRanges }),
+    [loadedProfile, pocRows, hvnRanges, lvnRanges])
   const profile = connected && range ? classifiedProfile : null
+  const valueArea = useMemo(() => profile && calculateProfileValueArea(profile, valueAreaPercent), [profile, valueAreaPercent])
   if (drawing !== null && (drawingActive || drawing !== drawingKey)) setDrawing(null)
 
   useLayoutEffect(() => {
@@ -90,9 +93,9 @@ export function VolumeProfileOverlay({ chart, series, bars, step, toolbar, symbo
     return () => { tooltip.current = null; inspector.destroy() }
   }, [chart, series, canInspect])
   useLayoutEffect(() => {
-    overlay.current?.sync(profile, preferences, fixed, bars, step)
+    overlay.current?.sync(profile, preferences, fixed, bars, step, valueArea)
     tooltip.current?.refresh()
-  }, [profile, preferences, fixed, bars, step])
+  }, [profile, preferences, fixed, bars, step, valueArea])
   useEffect(() => {
     if (!fixed || picking || drawingActive) return
     const element = chart.chartElement()
@@ -125,7 +128,7 @@ export function VolumeProfileOverlay({ chart, series, bars, step, toolbar, symbo
   const sizeText = moving ? `${lookbackMinutes} min` : range ? `${(range.to - range.from) / 60} min` : '—'
   const pocPrice = poc ? ((poc.low + poc.high) / 2).toFixed(precision) : undefined
   const zoneWindow = automatic ? lookbackMinutes : verticalLine ? [mode, cutoffSide, cutoff] : [mode, selectedRange?.from, selectedRange?.to]
-  const zoneKey = JSON.stringify([scope, step, view, zoneWindow, rowResolution, sensitivity, connected, replayEnd != null])
+  const zoneKey = JSON.stringify([scope, step, view, zoneWindow, rowResolution, pocRows, hvnRanges, lvnRanges, connected, replayEnd != null])
   return <>
     {createPortal(<div className="volume-profile-controls" role="group" aria-label="Tick Volume Profile">
       <div className="volume-profile-controls-row">

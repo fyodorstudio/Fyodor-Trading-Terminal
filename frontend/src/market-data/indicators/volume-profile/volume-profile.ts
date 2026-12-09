@@ -9,6 +9,7 @@ export type TickLevel = [price: number, count: number, up?: number, down?: numbe
 type TickCounts = [count: number, up: number, down: number]
 export type ProfileRow = { low: number; high: number; count: number; up: number; down: number; node?: 'POC' | 'HVN' | 'LVN' }
 export type TickProfile = { rows: ProfileRow[]; poc: ProfileRow; peakCount: number; count: number; digits: number }
+export type ProfileValueArea = { VAH: number; VAL: number }
 export type ProfilePercentRange = readonly [minimum: number, maximum: number, disabled?: true]
 export type ProfileSensitivity = {
   pocRows: 1 | 3 | 5; hvnRanges: readonly ProfilePercentRange[]; lvnRanges: readonly ProfilePercentRange[]
@@ -102,6 +103,25 @@ function classifyProfileNodes(rows: readonly ProfileRow[], peakCount: number, se
 export function applyProfileSensitivity(profile: TickProfile, sensitivity: ProfileSensitivity): TickProfile {
   const marked = classifyProfileNodes(profile.rows, profile.peakCount, sensitivity)
   return marked.rows.every((row, index) => row === profile.rows[index]) ? profile : { ...profile, ...marked }
+}
+
+export function calculateProfileValueArea({ rows, poc, count }: TickProfile, percent: number): ProfileValueArea {
+  const center = rows.indexOf(poc)
+  let low = center, high = center, included = poc.count
+  const target = Math.ceil(count * percent / 100)
+  while (included < target && (low > 0 || high < rows.length - 1)) {
+    const below = rows[low - 1]?.count ?? -1
+    const above = rows[high + 1]?.count ?? -1
+    // For equal counts, take the closer row, favoring the upper row at equal distances.
+    if (above > below || (above === below && high - center <= center - low)) {
+      high += 1
+      included += above
+    } else {
+      low -= 1
+      included += below
+    }
+  }
+  return { VAH: rows[high].high, VAL: rows[low].low }
 }
 
 export function buildTickProfile(levels: ReadonlyMap<number, TickCounts>, digits: number,

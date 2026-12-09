@@ -1,7 +1,7 @@
 import type { IChartApi, IPrimitivePaneRenderer, ISeriesApi, ISeriesPrimitive, Logical, Time } from 'lightweight-charts'
 import { chartDrawingTimeline, drawingTimeToLogical, projectLogicalSlot, type DrawingTimeline } from '../../chart-drawings/drawing-coordinates'
 import type { OhlcBar } from '../../contracts/OhlcBar'
-import { movingProfileWindow, type ProfileRow, type ProfileSide, type ProfileWindow, type TickProfile } from './volume-profile'
+import { movingProfileWindow, type ProfileRow, type ProfileSide, type ProfileValueArea, type ProfileWindow, type TickProfile } from './volume-profile'
 import { defaultVolumeProfilePreferences, type VolumeProfileStyle } from './volume-profile-preferences'
 
 export type FixedProfileWindow = ProfileWindow & { price1: number; price2: number }
@@ -84,6 +84,7 @@ function rankProfileNodes({ rows, poc }: TickProfile) {
 
 export function createVolumeProfileOverlay(chart: IChartApi, series: ISeriesApi<'Candlestick', Time>) {
   let profile: TickProfile | null = null
+  let valueArea: ProfileValueArea | null = null
   let peakDelta = 0
   let nodeRanks = new Map<ProfileRow, number>()
   let style: VolumeProfileStyle = defaultVolumeProfilePreferences
@@ -122,17 +123,31 @@ export function createVolumeProfileOverlay(chart: IChartApi, series: ISeriesApi<
           const deltaMode = barStyle === 'delta'
           const volumeLabels = barStyle === 'split' ? style.splitVolumeLabels : 'off'
           const labelMargin = labelSize / 2 + 3
+          const drawLine = (y: number, color: string, opacity: number) => {
+            context.strokeStyle = color
+            context.globalAlpha = opacity
+            context.beginPath()
+            context.moveTo(0, y)
+            context.lineTo(width, y)
+            context.stroke()
+          }
+          const valueAreaLabels: { level: keyof ProfileValueArea; y: number }[] = []
+          if (valueArea) {
+            context.setLineDash([6, 4])
+            for (const level of ['VAH', 'VAL'] as const) {
+              if (!lines[level]) continue
+              const y = series.priceToCoordinate(valueArea[level])
+              if (y === null || y < 0 || y > height) continue
+              drawLine(y, colors[level], 0.7)
+              valueAreaLabels.push({ level, y })
+            }
+          }
           context.setLineDash([4, 4])
           for (const row of profile.rows) {
             if (!row.node || !lines[row.node]) continue
             const y = series.priceToCoordinate((row.low + row.high) / 2)
             if (y === null || y < 0 || y > height) continue
-            context.strokeStyle = colors[row.node]
-            context.globalAlpha = row.node === 'POC' ? 0.75 : 0.45
-            context.beginPath()
-            context.moveTo(0, y)
-            context.lineTo(width, y)
-            context.stroke()
+            drawLine(y, colors[row.node], row.node === 'POC' ? 0.75 : 0.45)
           }
           context.setLineDash([])
           if (deltaMode) {
@@ -244,6 +259,14 @@ export function createVolumeProfileOverlay(chart: IChartApi, series: ISeriesApi<
             } else continue
             printed.push(y)
           }
+          // Keep boundary labels on the opposite side from the histogram and its node labels.
+          context.textAlign = side === 'left' ? 'right' : 'left'
+          for (const { level, y } of valueAreaLabels) {
+            const above = level === 'VAH' ? y >= labelSize + 2 : y > height - labelSize - 2
+            context.textBaseline = above ? 'bottom' : 'top'
+            context.fillStyle = colors[level]
+            context.fillText(level, side === 'left' ? width - 4 : 4, y + (above ? -2 : 2))
+          }
         }
         context.restore()
       })
@@ -253,12 +276,13 @@ export function createVolumeProfileOverlay(chart: IChartApi, series: ISeriesApi<
   const primitive: ISeriesPrimitive<Time> = { paneViews: () => views, attached: params => { requestUpdate = params.requestUpdate } }
   series.attachPrimitive(primitive)
   return {
-    sync(next: TickProfile | null, appearance: VolumeProfileStyle, selection: FixedProfileWindow | null, timeline: DrawingTimeline, interval: number) {
+    sync(next: TickProfile | null, appearance: VolumeProfileStyle, selection: FixedProfileWindow | null, timeline: DrawingTimeline, interval: number,
+      boundaries: ProfileValueArea | null = null) {
       if (next !== profile) {
         peakDelta = next?.rows.reduce((peak, row) => Math.max(peak, Math.abs(row.up - row.down)), 0) ?? 0
         nodeRanks = next ? rankProfileNodes(next) : new Map()
       }
-      profile = next; style = appearance; fixed = selection; bars = timeline; step = interval
+      profile = next; valueArea = boundaries; style = appearance; fixed = selection; bars = timeline; step = interval
       requestUpdate?.()
     },
     rowAt(x: number, y: number, width: number, height: number) {

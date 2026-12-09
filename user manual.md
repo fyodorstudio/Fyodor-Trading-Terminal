@@ -367,9 +367,10 @@ to calculate from the earliest loaded candle up to the line, or **Right** to
 calculate from the marked candle through the latest loaded candle. The marked
 candle belongs to the right side. Drag the line to move the boundary.
 
-Use the gear beside **VP** to open **Inputs** and **Style**. **Inputs** has
-the Manual tools, Automatic Box Size and the POC-change timing. **Style** controls histogram placement and the colours of
-profile bars, **POC**, **HVN**, and **LVN**.
+Use the gear beside **VP** to open **Inputs**, **Style**, and **Sensitivity**.
+**Inputs** has the Manual tools, Automatic Box Size and POC-change timing.
+**Style** controls histogram placement, line visibility, and colours. Use
+**Show VAH line** and **Show VAL line** to toggle the Value Area boundaries.
 
 **Exact Ticks** counts MT5 ticks in each price band. Bid-based charts use quote
 ticks, including updates where Bid stays flat. Last-based charts use trade
@@ -380,6 +381,10 @@ constituent Bid feeds, grouped into one observation per millisecond.
 peaks and dips. The histogram numbers HVNs and LVNs separately from the POC.
 The closest of each type above it is **1**, and the closest below is **-1**.
 The count continues outward and includes nodes outside the visible price range.
+**Value Area %** under **Sensitivity** defaults to 70% and applies immediately.
+The Value Area expands from the displayed POC by adding the busier adjacent price
+row until it covers the target share of total ticks. **VAH** and **VAL** mark the
+upper and lower edges of that band.
 
 Under **VP → Inputs**, preload the current symbol or all 36 instruments. Open
 **View all 36 preload symbols** for the eight currency indices, seven USD majors,

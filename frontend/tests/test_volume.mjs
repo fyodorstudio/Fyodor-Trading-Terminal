@@ -14,7 +14,7 @@ const candle = (utc, ticks = 100, high = 2) => ({ time: utc / 1000, open: 1, hig
 try {
   const { createVolumeCalculator } = await server.ssrLoadModule('./src/market-data/indicators/volume/volume-calculation.ts')
   const { defaultVolumePreferences, readVolumePreferences, saveVolumePreferences } = await server.ssrLoadModule('./src/market-data/indicators/volume/volume-preferences.ts')
-  const { applyProfileSensitivity, buildTickProfile, defaultProfileSensitivity, mergeTickLevels, movingProfileWindow, profileCandleWindow } = await server.ssrLoadModule('./src/market-data/indicators/volume-profile/volume-profile.ts')
+  const { applyProfileSensitivity, buildTickProfile, calculateProfileValueArea, defaultProfileSensitivity, mergeTickLevels, movingProfileWindow, profileCandleWindow } = await server.ssrLoadModule('./src/market-data/indicators/volume-profile/volume-profile.ts')
   const { defaultVolumeProfilePreferences, readVolumeProfilePreferences, saveVolumeProfilePreferences } = await server.ssrLoadModule('./src/market-data/indicators/volume-profile/volume-profile-preferences.ts')
   const { createVolumeProfileOverlay } = await server.ssrLoadModule('./src/market-data/indicators/volume-profile/volume-profile-overlay.ts')
   const { createVolumeProfileTooltip } = await server.ssrLoadModule('./src/market-data/indicators/volume-profile/volume-profile-tooltip.ts')
@@ -177,6 +177,13 @@ try {
   assert.deepEqual(profile.rows.map(row => row.node), ['POC', 'LVN', 'HVN', undefined])
   const tiedProfile = buildTickProfile(mergeTickLevels(new Map(), [[15002, 10], [15000, 10]]), 2)
   assert.equal(tiedProfile.poc, tiedProfile.rows[0], 'Equal peaks use the lower band consistently')
+  assert.deepEqual(calculateProfileValueArea(profile, 70), { VAH: profile.rows[2].high, VAL: profile.poc.low },
+    'Value Area reaches the tick target with contiguous whole rows, including a quiet intervening row')
+  assert.deepEqual(calculateProfileValueArea(profile, 1), { VAH: profile.poc.high, VAL: profile.poc.low })
+  assert.deepEqual(calculateProfileValueArea(tiedProfile, 100), { VAH: tiedProfile.rows[2].high, VAL: tiedProfile.rows[0].low })
+  const adjacentPeaks = buildTickProfile(mergeTickLevels(new Map(), [[100, 3, 1, 2], [101, 9, 9, 0], [102, 12, 6, 6], [103, 10, 5, 5]]), 0)
+  assert.deepEqual(calculateProfileValueArea(adjacentPeaks, 59), { VAH: adjacentPeaks.rows[3].high, VAL: adjacentPeaks.poc.low },
+    'Value Area compares total ticks and favors the busier adjacent bin even when its split is balanced')
   const nodeProfile = buildTickProfile(mergeTickLevels(new Map(), [1, 100, 5, 45, 70, 35, 65, 5, 30, 2]
     .map((ticks, index) => [15000 + index, ticks])), 2)
   assert.equal(applyProfileSensitivity(nodeProfile, defaultProfileSensitivity), nodeProfile)
@@ -194,6 +201,8 @@ try {
   const restoredNodes = applyProfileSensitivity(tuned, defaultProfileSensitivity)
   assert.deepEqual(restoredNodes.rows.map(row => row.node), nodeProfile.rows.map(row => row.node), 'Defaults restore the original classifications')
   assert.equal(restoredNodes.poc.count, nodeProfile.poc.count)
+  assert.deepEqual(calculateProfileValueArea(tuned, 1), { VAH: tuned.poc.high, VAL: tuned.poc.low },
+    'Value Area starts at the displayed POC after smoothing')
   const smoothedTie = applyProfileSensitivity(tiedProfile, { ...defaultProfileSensitivity, pocRows: 5 })
   assert.equal(smoothedTie.poc, smoothedTie.rows[0], 'Smoothing stays on a traded peak and breaks equal scores by price')
   const rangeProfile = buildTickProfile(mergeTickLevels(new Map(), [1, 160, 35, 100, 60, 100, 96, 100, 1, 80, 1, 90, 1]
@@ -236,7 +245,7 @@ try {
   assert.equal(readVolumeProfilePreferences().rowResolution, 48, 'Existing preferences keep the original row resolution')
   assert.equal(readVolumeProfilePreferences().barStyle, 'split', 'The old Split ticks preference survives the new style selector')
   assert.equal(readVolumeProfilePreferences().splitVolumeLabels, 'off')
-  assert.deepEqual(readVolumeProfilePreferences().sensitivity, defaultProfileSensitivity, 'Existing profiles keep the current defaults')
+  assert.deepEqual(readVolumeProfilePreferences().sensitivity, defaultVolumeProfilePreferences.sensitivity, 'Existing profiles use the 70% default')
   for (const legacyOption of ['showNodeTotal', 'showNodeDelta']) {
     dom.localStorage.setItem('fyodor.indicators.volume-profile.v1', JSON.stringify({ [legacyOption]: true }))
     assert.equal(readVolumeProfilePreferences().splitVolumeLabels, 'nodes', 'Previously enabled labels migrate to node labels only')
@@ -245,19 +254,19 @@ try {
   assert.equal(readVolumeProfilePreferences().rowResolution, 192)
   assert.equal(readVolumeProfilePreferences().splitVolumeLabels, 'all')
   assert.equal(readVolumeProfilePreferences().labelSize, 20)
-  saveVolumeProfilePreferences({ ...defaultVolumeProfilePreferences, labelSize: 25, sensitivity: { pocRows: 2, hvnPercent: -10, lvnPercent: 200 } })
+  saveVolumeProfilePreferences({ ...defaultVolumeProfilePreferences, labelSize: 25, sensitivity: { pocRows: 2, hvnPercent: -10, lvnPercent: 200, valueAreaPercent: 0 } })
   assert.equal(readVolumeProfilePreferences().labelSize, 10)
-  assert.deepEqual(readVolumeProfilePreferences().sensitivity, defaultProfileSensitivity, 'Invalid saved thresholds are replaced with defaults')
+  assert.deepEqual(readVolumeProfilePreferences().sensitivity, defaultVolumeProfilePreferences.sensitivity, 'Invalid saved thresholds are replaced with defaults')
   dom.localStorage.setItem('fyodor.indicators.volume-profile.v1', JSON.stringify({ sensitivity: { pocRows: 5, hvnPercent: 60, lvnPercent: 66 } }))
-  assert.deepEqual(readVolumeProfilePreferences().sensitivity, { pocRows: 5, hvnRanges: [[60, 100]], lvnRanges: [[0, 66]] },
+  assert.deepEqual(readVolumeProfilePreferences().sensitivity, { pocRows: 5, hvnRanges: [[60, 100]], lvnRanges: [[0, 66]], valueAreaPercent: 70 },
     'Existing minimum and maximum thresholds migrate to equivalent ranges')
   saveVolumeProfilePreferences({ ...defaultVolumeProfilePreferences, barStyle: 'split',
     rangeBox: { color: '#cc6677', opacity: 0 },
-    sensitivity: { pocRows: 5, hvnRanges: [[62.5, 70], [85, 100, true], [95, 90]], lvnRanges: [] },
+    sensitivity: { pocRows: 5, hvnRanges: [[62.5, 70], [85, 100, true], [95, 90]], lvnRanges: [], valueAreaPercent: 81 },
     colors: { ...defaultVolumeProfilePreferences.colors, up: '#112233', down: '#445566' } })
   const splitStyle = readVolumeProfilePreferences()
   assert.equal(splitStyle.barStyle, 'split')
-  assert.deepEqual(splitStyle.sensitivity, { pocRows: 5, hvnRanges: [[62.5, 70], [85, 100, true]], lvnRanges: [] },
+  assert.deepEqual(splitStyle.sensitivity, { pocRows: 5, hvnRanges: [[62.5, 70], [85, 100, true]], lvnRanges: [], valueAreaPercent: 81 },
     'Range lists and visibility survive reload, and reversed bounds are ignored')
   assert.deepEqual(splitStyle.rangeBox, { color: '#cc6677', opacity: 0 }, 'A fully transparent fill survives reload')
   saveVolumeProfilePreferences({ ...splitStyle, barStyle: 'delta' })
