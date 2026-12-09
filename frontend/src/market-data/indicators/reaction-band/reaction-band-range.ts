@@ -1,7 +1,7 @@
 import type { OhlcBar } from '../../contracts/OhlcBar'
 
 export type Boundary = { lower: number; upper: number; from: OhlcBar['time']; revisitedAt: OhlcBar['time'] }
-type Range = { support: Boundary; resistance: Boundary; span: number }
+export type RangeCandidate = { support: Boundary; resistance: Boundary; span: number }
 type Turn = { side: 'low' | 'high'; price: number; time: OhlcBar['time'] }
 
 const opposite = (side: Turn['side']) => side === 'low' ? 'high' : 'low'
@@ -13,7 +13,7 @@ function extreme(bar: OhlcBar, side: Turn['side']): Turn {
   return { side, price: bar[side], time: bar.time }
 }
 
-function makeRange(turns: Turn[], bar: OhlcBar, minimumWidth: number, tickSize: number): Range | undefined {
+function makeRange(turns: Turn[], bar: OhlcBar, minimumWidth: number, tickSize: number): RangeCandidate | undefined {
   if (turns.length !== 4) return
   const [firstLow, lastLow] = turns.filter(turn => turn.side === 'low')
   const [firstHigh, lastHigh] = turns.filter(turn => turn.side === 'high')
@@ -78,7 +78,7 @@ export function createReactionRangeFinder(minimumWidth: number, tickSize: number
     trackers.push(createTurnTracker(distance, minimumWidth, tickSize))
   }
   return (bar: OhlcBar) => {
-    let best: Range | undefined
+    let best: RangeCandidate | undefined
     for (const track of trackers) {
       const range = track(bar)
       if (range && (!best || range.span > best.span)) best = range

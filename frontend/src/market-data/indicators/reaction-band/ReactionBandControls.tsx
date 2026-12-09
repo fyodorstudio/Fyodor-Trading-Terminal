@@ -1,7 +1,8 @@
 import { useCallback, useEffect, useId, useRef, useState, type ReactNode } from 'react'
 import { createPortal } from 'react-dom'
 import {
-  reactionBandInputFields, reactionBandInputKeys, reactionBandMarkerKinds, reactionBandMarkerLabels,
+  reactionBandHistoryOptions, reactionBandInputFields, reactionBandInputKeys, reactionBandMarkerKinds, reactionBandMarkerLabels,
+  reactionBandMarkerPlacements, reactionBandStyleFields,
   validReactionBandSettings, type ReactionBandPreferences,
 } from './reaction-band-preferences'
 import './reaction-band.css'
@@ -59,6 +60,13 @@ function SettingsPopover({ id, anchor, preferences, onSave, onClose }: {
   }, [anchor, onClose])
 
   const patch = (changes: Partial<ReactionBandPreferences>) => setDraft(current => ({ ...current, ...changes }))
+  const styleNumber = (key: keyof typeof reactionBandStyleFields) => {
+    const { label, min, max } = reactionBandStyleFields[key]
+    return <label>{label}
+      <input type="number" min={min} max={max} step="1" required
+        value={Number.isNaN(draft[key]) ? '' : draft[key]} onChange={event => patch({ [key]: event.currentTarget.valueAsNumber })} />
+    </label>
+  }
   const close = () => { onClose(); anchor.focus() }
   const valid = validReactionBandSettings(draft)
   return createPortal(<form ref={form} id={id} className="reaction-band-popover" role="dialog" aria-labelledby={`${id}-title`}
@@ -93,7 +101,22 @@ function SettingsPopover({ id, anchor, preferences, onSave, onClose }: {
         })}
       </> : <>
         <label>Band color<input type="color" value={draft.bandColor} onChange={event => patch({ bandColor: event.currentTarget.value })} /></label>
+        <label>Extend active bands<input type="checkbox" checked={draft.extendBands}
+          onChange={event => patch({ extendBands: event.currentTarget.checked })} /></label>
+        {styleNumber('projectionMinutes')}
+        <label>Range history<select value={draft.rangeHistory}
+          onChange={event => patch({ rangeHistory: event.currentTarget.value as ReactionBandPreferences['rangeHistory'] })}>
+          {Object.entries(reactionBandHistoryOptions).map(([value, label]) => <option key={value} value={value}>{label}</option>)}
+        </select></label>
         <label>Show markers<input type="checkbox" checked={draft.showMarkers} onChange={event => patch({ showMarkers: event.currentTarget.checked })} /></label>
+        <label>Marker placement<select value={draft.markerPlacement}
+          onChange={event => patch({ markerPlacement: event.currentTarget.value as ReactionBandPreferences['markerPlacement'] })}>
+          {Object.entries(reactionBandMarkerPlacements).map(([value, label]) => <option key={value} value={value}>{label}</option>)}
+        </select></label>
+        {styleNumber('markerSize')}
+        <label>Show marker numbers<input type="checkbox" checked={draft.showMarkerNumbers}
+          onChange={event => patch({ showMarkerNumbers: event.currentTarget.checked })} /></label>
+        {styleNumber('numberSize')}
         {reactionBandMarkerKinds.map(kind => <label key={kind}>{reactionBandMarkerLabels[kind]} color
           <input type="color" value={draft.markerColors[kind]}
             onChange={event => patch({ markerColors: { ...draft.markerColors, [kind]: event.currentTarget.value } })} />

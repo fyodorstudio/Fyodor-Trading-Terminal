@@ -25,11 +25,13 @@
   position: absolute;
   z-index: 5;
   pointer-events: none;
+  box-sizing: border-box;
+  max-width: calc(100% - 8px);
   background: var(--surface-panel);
   color: var(--text-strong);
   border: 1px solid var(--border-strong);
   border-radius: 6px;
   padding: 5px 8px;
   font-size: 11px;
-  white-space: nowrap;
+  white-space: pre-line;
 }

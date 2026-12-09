@@ -5,16 +5,31 @@ export const reactionBandInputFields = {
   lookback: { label: 'Lookback (candles)', min: 100, max: 10000 },
   minimumTicks: { label: 'Minimum band width (ticks)', min: 2, max: 1000 },
   departurePercent: { label: 'Departure (% of band)', min: 1, max: 300 },
-  sweepPercent: { label: 'Sweep depth (% of band)', min: 1, max: 300 },
+  sweepPercent: { label: 'Sweep close (% of band)', min: 1, max: 300 },
   breakoutPercent: { label: 'Breakaway close (% of band)', min: 1, max: 500 },
   holdPercent: { label: 'Hold and progress (% of band)', min: 1, max: 500 },
 }
 type InputKey = keyof typeof reactionBandInputFields
 export type ReactionBandInputs = Record<InputKey, number>
+export const reactionBandMarkerPlacements = { touch: 'Touch at band edge', close: 'Confirming close' } as const
+export const reactionBandHistoryOptions = { current: 'Current only', previous: 'Previous 3', all: 'Show all' } as const
+export const reactionBandStyleFields = {
+  markerSize: { label: 'Marker size (px)', min: 6, max: 48 },
+  numberSize: { label: 'Number size (px)', min: 6, max: 28 },
+  projectionMinutes: { label: 'Projection (minutes)', min: 1, max: 10080 },
+}
+const reactionBandStyleKeys = Object.keys(reactionBandStyleFields) as (keyof typeof reactionBandStyleFields)[]
 export type ReactionBandPreferences = ReactionBandInputs & {
   enabled: boolean
   bandColor: string
   showMarkers: boolean
+  showMarkerNumbers: boolean
+  markerPlacement: keyof typeof reactionBandMarkerPlacements
+  markerSize: number
+  numberSize: number
+  extendBands: boolean
+  projectionMinutes: number
+  rangeHistory: keyof typeof reactionBandHistoryOptions
   markerColors: Record<ReactionBandMarkerKind, string>
 }
 
@@ -23,6 +38,8 @@ export const reactionBandMarkerKinds = Object.keys(reactionBandMarkerLabels) as 
 export const defaultReactionBandPreferences: ReactionBandPreferences = {
   enabled: false, lookback: 3000, minimumTicks: 10, departurePercent: 50, sweepPercent: 25, breakoutPercent: 100, holdPercent: 50,
   bandColor: '#647aff', showMarkers: true,
+  showMarkerNumbers: true, markerPlacement: 'touch', markerSize: 16, numberSize: 10,
+  extendBands: true, projectionMinutes: 120, rangeHistory: 'current',
   markerColors: { rejection: '#52c2f2', sweep: '#e6bd45', breakout: '#22c997' },
 }
 
@@ -33,7 +50,8 @@ const color = (value: unknown): value is string => typeof value === 'string' && 
 
 export function validReactionBandSettings(settings: ReactionBandPreferences) {
   return reactionBandInputKeys.every(key => wholeNumber(settings[key], reactionBandInputFields[key].min, reactionBandInputFields[key].max)) &&
-    settings.holdPercent <= settings.breakoutPercent
+    settings.holdPercent <= settings.breakoutPercent &&
+    reactionBandStyleKeys.every(key => wholeNumber(settings[key], reactionBandStyleFields[key].min, reactionBandStyleFields[key].max))
 }
 
 export function readReactionBandPreferences(): ReactionBandPreferences {
@@ -52,6 +70,14 @@ export function readReactionBandPreferences(): ReactionBandPreferences {
     }
     preferences.enabled = stored?.enabled === true
     preferences.showMarkers = stored?.showMarkers !== false
+    preferences.showMarkerNumbers = stored?.showMarkerNumbers !== false
+    preferences.extendBands = stored?.extendBands !== false
+    if (stored?.markerPlacement === 'close') preferences.markerPlacement = 'close'
+    if (stored?.rangeHistory === 'all' || stored?.rangeHistory === 'previous') preferences.rangeHistory = stored.rangeHistory
+    for (const key of reactionBandStyleKeys) {
+      const { min, max } = reactionBandStyleFields[key]
+      if (wholeNumber(stored?.[key], min, max)) preferences[key] = stored[key]
+    }
     return preferences
   } catch {
     return defaults
