@@ -4,7 +4,7 @@ import type { IChartApi, ISeriesApi, LogicalRange, Time } from 'lightweight-char
 import { useDrawingViewport } from '../../chart-drawings/useDrawingViewport'
 import type { OhlcBar } from '../../contracts/OhlcBar'
 import { cameraProfileWindow, createVolumeProfileOverlay, profileBarAt, profileBarCoordinate, type FixedProfileWindow } from './volume-profile-overlay'
-import { applyProfileSensitivity, movingProfileWindow, profileCandleWindow, profileFromCutoff, type ProfileMode } from './volume-profile'
+import { applyProfileSensitivity, movingProfileWindow, profileCandleWindow, profileFromCutoff, profileRowResolutions, type ProfileMode } from './volume-profile'
 import { useVolumeProfile } from './useVolumeProfile'
 import { VolumeProfileCutoff } from './VolumeProfileCutoff'
 import { VolumeProfileMovingRange } from './VolumeProfileMovingRange'
@@ -28,7 +28,7 @@ export type VolumeProfileOptions = {
 
 export function VolumeProfileOverlay({ chart, series, bars, step, toolbar, symbol, scope, generation, precision, connected, brokerOffset, replayEnd, replaySeekRevision, replayFocusRevision, replayAnchorTime,
   drawingActive, onStartDrawing, preferences, onChangePreferences, onMonitor, zoneSound }: Chart & VolumeProfileOptions & { toolbar: HTMLElement }) {
-  const { mode, cutoffSide, anchorRatio, view, sensitivity } = preferences
+  const { mode, cutoffSide, anchorRatio, view, rowResolution, sensitivity } = preferences
   const automatic = view === 'automatic'
   const moving = automatic || mode === 'visible'
   const lookbackMinutes = automatic ? preferences.autoLookbackMinutes : preferences.lookbackMinutes
@@ -56,7 +56,7 @@ export function VolumeProfileOverlay({ chart, series, bars, step, toolbar, symbo
   const profileScope = `${scope}:${step}:${automatic ? 'automatic' : mode}:${replayEnd == null ? 'live' : `replay:${replayScope}`}${verticalLine ? `:${cutoffSide}` : ''}`
   const { current, profile: loadedProfile, retry } = useVolumeProfile(symbol, profileScope,
     generation, brokerOffset, connected ? range : null, replayEnd == null, !automatic && moving, undefined,
-    automatic && replayEnd != null, directional)
+    automatic && replayEnd != null, directional, rowResolution)
   const classifiedProfile = useMemo(() => loadedProfile && applyProfileSensitivity(loadedProfile, sensitivity), [loadedProfile, sensitivity])
   const profile = connected && range ? classifiedProfile : null
   if (drawing !== null && (drawingActive || drawing !== drawingKey)) setDrawing(null)
@@ -125,7 +125,7 @@ export function VolumeProfileOverlay({ chart, series, bars, step, toolbar, symbo
   const sizeText = moving ? `${lookbackMinutes} min` : range ? `${(range.to - range.from) / 60} min` : '—'
   const pocPrice = poc ? ((poc.low + poc.high) / 2).toFixed(precision) : undefined
   const zoneWindow = automatic ? lookbackMinutes : verticalLine ? [mode, cutoffSide, cutoff] : [mode, selectedRange?.from, selectedRange?.to]
-  const zoneKey = JSON.stringify([scope, step, view, zoneWindow, sensitivity, connected, replayEnd != null])
+  const zoneKey = JSON.stringify([scope, step, view, zoneWindow, rowResolution, sensitivity, connected, replayEnd != null])
   return <>
     {createPortal(<div className="volume-profile-controls" role="group" aria-label="Tick Volume Profile">
       <div className="volume-profile-controls-row">
@@ -151,7 +151,15 @@ export function VolumeProfileOverlay({ chart, series, bars, step, toolbar, symbo
         </button>}
         {automatic && onMonitor && <button type="button" onClick={onMonitor}>Monitor this symbol</button>}
         <div className="volume-profile-readout">
-          <span className="volume-profile-value">| BOX SIZE <b>({moving
+          <span aria-hidden="true">|</span>
+          <label className="volume-profile-value volume-profile-row-resolution" title="Target number of price rows">
+            ROW RES <input type="range" min={0} max={profileRowResolutions.length - 1} step={1}
+              value={profileRowResolutions.indexOf(rowResolution)} aria-label="Row resolution" aria-valuetext={`${rowResolution} target rows`}
+              onChange={event => onChangePreferences({ rowResolution: profileRowResolutions[event.currentTarget.valueAsNumber] })} />
+            <b aria-hidden="true">{rowResolution}</b>
+          </label>
+          <span aria-hidden="true">|</span>
+          <span className="volume-profile-value">BOX SIZE <b>({moving
             ? <BoxSizeEditor key={drawingKey} minutes={lookbackMinutes}
               onChange={minutes => onChangePreferences(automatic ? { autoLookbackMinutes: minutes } : { lookbackMinutes: minutes })} />
             : sizeText})</b> |</span>

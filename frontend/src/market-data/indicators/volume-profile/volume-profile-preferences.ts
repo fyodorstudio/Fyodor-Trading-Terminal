@@ -1,4 +1,4 @@
-import { defaultProfileSensitivity, isProfilePercent, type ProfileMode, type ProfilePercentRange, type ProfileSensitivity, type ProfileSide } from './volume-profile'
+import { defaultProfileSensitivity, isProfilePercent, profileRowResolutions, type ProfileMode, type ProfilePercentRange, type ProfileRowResolution, type ProfileSensitivity, type ProfileSide } from './volume-profile'
 
 export type VolumeProfileStyle = {
   side: ProfileSide; barStyle: 'total' | 'split' | 'delta'; colors: Record<'bars' | 'up' | 'down' | 'POC' | 'HVN' | 'LVN', string>
@@ -10,6 +10,7 @@ export type VolumeProfileStyle = {
 export type VolumeProfilePreferences = VolumeProfileStyle & {
   mode: ProfileMode; cutoffSide: ProfileSide; lookbackMinutes: number; anchorRatio: number
   view: 'manual' | 'automatic'; autoLookbackMinutes: number; pocTiming: 'close' | 'live'
+  rowResolution: ProfileRowResolution
   sensitivity: ProfileSensitivity
 }
 
@@ -20,6 +21,7 @@ export const profileLabelSizeRange = { min: 8, max: 24 }
 export const defaultVolumeProfilePreferences: VolumeProfilePreferences = {
   mode: 'visible', side: 'right', cutoffSide: 'right', lookbackMinutes: 360, anchorRatio: 0.94,
   view: 'automatic', autoLookbackMinutes: 360, pocTiming: 'close',
+  rowResolution: profileRowResolutions[0],
   sensitivity: defaultProfileSensitivity,
   barStyle: 'total',
   splitVolumeLabels: 'off',
@@ -60,6 +62,7 @@ export function readVolumeProfilePreferences(): VolumeProfilePreferences {
       autoLookbackMinutes: Number.isSafeInteger(saved?.autoLookbackMinutes) && saved.autoLookbackMinutes > 0 ? saved.autoLookbackMinutes
         : saved?.follow === 'price' && Number.isSafeInteger(saved?.lookbackMinutes) && saved.lookbackMinutes > 0 ? saved.lookbackMinutes : defaults.autoLookbackMinutes,
       pocTiming: saved?.pocTiming === 'live' ? 'live' : 'close',
+      rowResolution: profileRowResolutions.find(resolution => resolution === saved?.rowResolution) ?? defaults.rowResolution,
       sensitivity: {
         pocRows: sensitivity?.pocRows === 3 || sensitivity?.pocRows === 5 ? sensitivity.pocRows : defaults.sensitivity.pocRows,
         hvnRanges: readRanges(sensitivity?.hvnRanges, [percent(sensitivity?.hvnPercent, defaults.sensitivity.hvnRanges[0][0]), 100]),

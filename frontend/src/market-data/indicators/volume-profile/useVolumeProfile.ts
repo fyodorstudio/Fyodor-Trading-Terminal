@@ -1,13 +1,17 @@
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import { bridgeRequest, bridgeResponse } from '../../../system-connectivity/bridge-status/bridge-client'
-import { buildTickProfile, mergeTickLevels, type ProfileWindow, type TickLevel, type TickProfile } from './volume-profile'
+import { buildTickProfile, mergeTickLevels, type ProfileRowResolution, type ProfileWindow, type TickLevel } from './volume-profile'
 
 type TickPage = { digits: number; levels: TickLevel[]; missing_minutes: number | null; source_generation: number }
 type HistoryFrame = {
   digits: number | null; levels: TickLevel[]; source_generation: number
   done: boolean; incomplete: boolean; checked: number; total: number
 }
-type Reading = { key: string; scope: string; to: number; splitTicks: boolean; profile: TickProfile | null; loading: boolean; incomplete: boolean; failed: boolean; checked: number; total: number }
+type Reading = {
+  key: string; scope: string; to: number; splitTicks: boolean
+  ticks: { digits: number; levels: ReturnType<typeof mergeTickLevels> } | null
+  loading: boolean; incomplete: boolean; failed: boolean; checked: number; total: number
+}
 const secondsPerDay = 86_400
 
 async function readHistory(query: URLSearchParams, signal: AbortSignal, onFrame: (frame: HistoryFrame) => void) {
@@ -40,7 +44,7 @@ function subtractWindow(window: ProfileWindow, other: ProfileWindow) {
 }
 
 export function useVolumeProfile(symbol: string, scope: string, generation: number, offset: number, range: ProfileWindow | null,
-  refreshLive = true, moving = false, refreshInterval = 20_000, keepPrevious = false, splitTicks = false) {
+  refreshLive = true, moving = false, refreshInterval = 20_000, keepPrevious = false, splitTicks = false, rowResolution?: ProfileRowResolution) {
   const [reading, setReading] = useState<Reading | null>(null)
   const [retry, setRetry] = useState({ window: '', version: 0 })
   const [rollover, setRollover] = useState(0)
@@ -99,7 +103,8 @@ export function useVolumeProfile(symbol: string, scope: string, generation: numb
       const differentPrecision = !!live && live.digits !== digits
       const levels = live && !differentPrecision ? mergeTickLevels(new Map(historicalLevels), live.levels) : historicalLevels
       const next: Reading = {
-        key, scope, to: requestedEnd, splitTicks, profile: digits === undefined ? null : buildTickProfile(levels, digits),
+        key, scope, to: requestedEnd, splitTicks,
+        ticks: digits === undefined || !levels.size ? null : { digits, levels },
         loading: historyLoading || liveLoading,
         failed: historyFailed || liveFailed,
         incomplete: historyFailed || liveFailed || Boolean(history?.incomplete) || differentPrecision || (!!live && live.missing_minutes !== 0),
@@ -108,8 +113,8 @@ export function useVolumeProfile(symbol: string, scope: string, generation: numb
       if (moving && history?.done && !history.incomplete && history.digits !== null)
         aggregate.current = { scope, splitTicks, from: from!, to: historyEnd, digits: history.digits, levels: historicalLevels }
       setReading(previous => next.loading && previous?.scope === scope && previous.splitTicks === splitTicks &&
-        (keepPrevious ? Boolean(previous.profile) : refreshLive ? !next.profile : previous.to <= next.to)
-        ? { ...next, profile: previous.profile, to: previous.to } : next)
+        (keepPrevious ? Boolean(previous.ticks) : refreshLive ? !next.ticks : previous.to <= next.to)
+        ? { ...next, ticks: previous.ticks, to: previous.to } : next)
     }
     async function loadHistory() {
       if (!historyLoading) return
@@ -184,8 +189,12 @@ export function useVolumeProfile(symbol: string, scope: string, generation: numb
     return () => { controller.abort(); window.clearTimeout(timer); if (moving) movingRequest.current = false }
   }, [key, scope, from, to, symbol, generation, offset, attempt, refreshLive, moving, refreshInterval, keepPrevious, splitTicks])
 
-  return { current: key && reading?.key === key && from === desiredFrom && to === desiredTo ? reading : null,
+  const ticks = reading?.ticks
+  const profile = useMemo(() => ticks ? buildTickProfile(ticks.levels, ticks.digits, rowResolution) : null, [ticks, rowResolution])
+  const currentReading = key && reading?.key === key && from === desiredFrom && to === desiredTo ? reading : null
+  const current = useMemo(() => currentReading && { ...currentReading, profile }, [currentReading, profile])
+  return { current,
     profile: reading?.scope === scope && reading.splitTicks === splitTicks &&
-      (refreshLive || (to !== undefined && (keepPrevious || reading.to <= to))) ? reading.profile : null,
+      (refreshLive || (to !== undefined && (keepPrevious || reading.to <= to))) ? profile : null,
     retry: () => setRetry({ window: windowKey, version: attempt + 1 }) }
 }

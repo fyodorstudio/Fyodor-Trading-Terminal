@@ -337,12 +337,16 @@ Click **Lookback** to switch back. The lookback sets the maximum age of diagonal
 trendline anchors and defaults to 500 candles. At a swing strength of 200, set
 the lookback to at least 1,100 candles for major trendlines to qualify.
 
-Select **VP** beside **MS** to show the Tick Volume Profile on the price chart.
-Select **M** (Manual) or **A** (Automatic) in the VP toolbar above the focused chart.
+Select **VP** beside **MS** to show the Tick Volume Profile in each chart pane.
+Select **M** (Manual) or **A** (Automatic) in the VP toolbar.
+The **ROW RES** slider before **BOX SIZE** sets the target number of histogram
+rows to 48, 96, or 192 across chart panes. Higher settings show finer price
+bands where available and recalculate the chart's POC, HVNs, and LVNs.
 The toolbar shows Box Size, POC, and the price distance to the nearest POC,
 HVN, or LVN band. **Was at** shows the last band the toolbar observed price
 leave, and **POC changed** shows minutes since the displayed POC last moved.
 The **Band** and **POC** speaker checkboxes are saved separately for each pane.
+Sounds play for the focused pane.
 **Band** sounds when price enters a different band. **POC** sounds when the
 displayed POC price changes. Both use the configured VP Alerts sound. Replay
 seeks and rewinds establish a fresh, silent baseline.

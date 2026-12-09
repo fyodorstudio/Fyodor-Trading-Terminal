@@ -313,8 +313,8 @@ function TerminalWorkspaceContent() {
   const recordVpAlert = useCallback((message: string) => appendActivity('Chart', 'Volume Profile alert', message), [appendActivity])
   const vpAlerts = useProfileAlerts(brokerId, recordVpAlert)
   const enableVpSound = vpAlerts.enableSound
-  const toggleVpZoneSound = (trigger: 'band' | 'poc', enabled: boolean) => {
-    setSoundOnVpChange(trigger, enabled)
+  const toggleVpZoneSound = (id: ChartSlot, trigger: 'band' | 'poc', enabled: boolean) => {
+    setSoundOnVpChange(id, trigger, enabled)
     if (enabled) enableVpSound()
   }
   const [vpReplayTestScope, setVpReplayTestScope] = useState<string | null>(null)
@@ -322,8 +322,8 @@ function TerminalWorkspaceContent() {
   if (vpReplayTestScope !== null && (!replaying || vpReplayTestScope !== vpReplayScope)) setVpReplayTestScope(null)
   const vpReplayMonitor = vpAlerts.monitors.find(monitor => monitor.symbol === activeSymbol)
   const vpReplayTesting = replaying && bridge.connected && vpReplayTestScope === vpReplayScope && Boolean(vpReplayMonitor)
-  const monitorFromProfile = () => {
-    vpAlerts.monitor(activeSymbol, timeframe, volumeProfile.autoLookbackMinutes)
+  const monitorFromProfile = (symbol: string, timeframe: ChartTimeframe) => {
+    vpAlerts.monitor(symbol, timeframe, volumeProfile.autoLookbackMinutes)
     setLeftDockTab('vp-alerts')
     marketWatch.open()
   }
@@ -546,17 +546,6 @@ function TerminalWorkspaceContent() {
                     redCandleDivergenceColor: volume.redCandleDivergenceColor, greenCandleDivergenceColor: volume.greenCandleDivergenceColor,
                     tickDeltaDotsVisible: volume.tickDeltaDotsVisible, totalTicksDotsVisible: volume.totalTicksDotsVisible,
                   } : undefined,
-                  volumeProfile: volumeProfileEnabled && !trueReplay ? {
-                    symbol: activeSymbol, scope: `${brokerId}:${bridge.generation}:${groupId}:${id}:${activeSymbol}`, generation: bridge.generation, precision: quote?.precision ?? 5,
-                    connected: bridge.connected, brokerOffset: brokerOffsetSeconds, replayEnd: replay.end, replaySeekRevision: replay.seekRevision,
-                    replayFocusRevision: replay.focusRevision, replayAnchorTime: replay.anchor,
-                    drawingActive: Boolean(activeDrawingTool || wildcards.placing || wildcards.editor || chartPicking),
-                    onStartDrawing: () => { selectCrosshair(); wildcards.setPlacing(false) },
-                    preferences: volumeProfile, onChangePreferences: changeVolumeProfile,
-                    onMonitor: bridge.connected ? monitorFromProfile : undefined,
-                    zoneSound: { band: tab.soundOnVpChange === true, poc: tab.soundOnVpPocChange === true,
-                      onToggle: toggleVpZoneSound, onChange: vpAlerts.playConfiguredSound },
-                  } : undefined,
                   marketStructure: chartMarketStructure, replayClosedBars: trueReplay?.closedBars ?? (replay.partial ? replay.closedBars : undefined),
                   atr, efficiencyRatio, onChangeVolumeAxis: changeVolumeAxis, onToggleVolumeLayer: toggleVolumeLayer, rsi, macro,
                   msv2Enabled,
@@ -576,6 +565,18 @@ function TerminalWorkspaceContent() {
                 return <ChartFrame key={`${groupId}:${id}`} focused={focused && paneFocused} onFocus={() => focusPane(id)}
                   onError={error => appendActivity('Chart', 'Chart error caught', error.message, { severity: 'error' })}
                   chart={{ ...focusedControls, symbol, bars: paneBars, timeframe: paneTimeframe,
+                    volumeProfile: volumeProfileEnabled && (!focused || !trueReplay) ? {
+                      symbol, scope: `${brokerId}:${bridge.generation}:${groupId}:${id}:${symbol}`, generation: bridge.generation, precision: paneQuote?.precision ?? 5,
+                      connected: bridge.connected, brokerOffset: brokerOffsetSeconds, replayEnd: focused ? replay.end : null,
+                      replaySeekRevision: replay.seekRevision, replayFocusRevision: replay.focusRevision, replayAnchorTime: replay.anchor,
+                      drawingActive: !focused || Boolean(activeDrawingTool || wildcards.placing || wildcards.editor || chartPicking),
+                      onStartDrawing: () => { selectCrosshair(); wildcards.setPlacing(false) },
+                      preferences: volumeProfile, onChangePreferences: changeVolumeProfile,
+                      onMonitor: bridge.connected ? () => monitorFromProfile(symbol, paneTimeframe) : undefined,
+                      zoneSound: { band: tab.soundOnVpChange === true, poc: tab.soundOnVpPocChange === true,
+                        onToggle: (trigger, enabled) => toggleVpZoneSound(id, trigger, enabled),
+                        onChange: focused ? vpAlerts.playConfiguredSound : ignoreChartAction },
+                    } : undefined,
                     fitContentKey: `${symbol}:${paneTimeframe}`, viewportMemory: chartViewports?.[id], timeViewportRef: chartViewportRefs[id], sharedTimeline,
                     scrollOnNewCandle: tab.scrollOnNewCandle,
                     precision: paneQuote?.precision ?? 5, theme, appearance: chartAppearance, timeDisplay,

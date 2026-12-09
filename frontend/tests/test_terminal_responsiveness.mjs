@@ -3258,6 +3258,23 @@ try {
   assert.equal(container.querySelector('.market-chart-canvas'), primaryCanvas, 'Adding a second chart keeps the first chart instance')
   assert.ok(requests.some(url => url.startsWith('/api/v1/chart/candles?symbol=EURUSD') && url.includes('pane=2') && url.includes('focused=true')),
     'An active pinned pane uses the focused bridge priority')
+  await click(container.querySelector('[aria-label="Show Volume Profile"]'))
+  const vpToolbars = [...container.querySelectorAll('.chart-frame .market-chart-vp-toolbar')]
+  assert.equal(vpToolbars.length, 2, 'Each visible pane has a VP toolbar')
+  const rowSliders = vpToolbars.map(toolbar => toolbar.querySelector('[aria-label="Row resolution"]'))
+  for (const slider of rowSliders) {
+    assert.ok(slider)
+    assert.match(slider.closest('.volume-profile-readout').textContent, /ROW RES\s*48\s*\|\s*BOX SIZE/)
+  }
+  await React.act(async () => props(rowSliders[0]).onChange({ currentTarget: { valueAsNumber: 2 } }))
+  assert.deepEqual(rowSliders.map(slider => slider.getAttribute('aria-valuetext')), ['192 target rows', '192 target rows'])
+  assert.equal(savedProfileSettings().rowResolution, 192)
+  await React.act(async () => props(rowSliders[0]).onChange({ currentTarget: { valueAsNumber: 0 } }))
+  const firstPanePocSound = vpToolbars[0].querySelector('[aria-label="Sound on Volume Profile POC change"]')
+  await click(firstPanePocSound)
+  assert.deepEqual(savedGroups().groups[0].charts.tabs.map(tab => tab.soundOnVpPocChange), [true, undefined])
+  await click(firstPanePocSound)
+  await click(container.querySelector('[aria-label="Hide Volume Profile"]'))
   const suffixInput = () => container.querySelector('[aria-label="Symbol label suffix"]')
   const chartLabels = () => [...container.querySelectorAll('.chart-watermark strong')].map(node => node.textContent)
   await pointer(button('Settings'), 'pointerdown', 0, 0)

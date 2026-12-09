@@ -250,7 +250,8 @@ export function useTerminalWorkspace() {
   const changeChartLabelSuffix = useCallback((suffix: string) => changeTabs({ type: 'set-label-suffix', suffix }), [])
   const matchVisibleTimeframes = useCallback(() => changeTabs({ type: 'match-visible-timeframes' }), [])
   const setScrollOnNewCandle = useCallback((enabled: boolean) => changeTabs({ type: 'set-scroll-on-new-candle', enabled }), [])
-  const setSoundOnVpChange = useCallback((trigger: 'band' | 'poc', enabled: boolean) => changeTabs({ type: 'set-vp-sound', trigger, enabled }), [])
+  const setSoundOnVpChange = useCallback((id: ChartSlot, trigger: 'band' | 'poc', enabled: boolean) =>
+    changeTabs({ type: 'set-vp-sound', id, trigger, enabled }), [])
 
   const recordChartData = useCallback(
     (barCount: number) => appendActivity('Chart', 'Candle data applied', `${activeSymbol} ${timeframe} · ${barCount} bars`),

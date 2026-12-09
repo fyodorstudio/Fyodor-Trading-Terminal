@@ -4,9 +4,11 @@ import { fileURLToPath } from 'node:url'
 import { createServer } from 'vite'
 import { Window } from 'happy-dom'
 
-const dom = new Window({ url: 'http://localhost:5173' }), oldWindow = globalThis.window
-globalThis.window = dom
+const dom = new Window({ url: 'http://localhost:5173' })
 const server = await createServer({ root: path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..'), server: { middlewareMode: true, hmr: false } })
+const globals = { window: dom, document: dom.document, navigator: dom.navigator }
+const previousGlobals = Object.keys(globals).map(key => [key, Object.getOwnPropertyDescriptor(globalThis, key)])
+for (const [key, value] of Object.entries(globals)) Object.defineProperty(globalThis, key, { configurable: true, writable: true, value })
 const close = (a, b) => assert.ok(Math.abs(a - b) < 1e-9, `${a} vs ${b}`)
 const candle = (utc, ticks = 100, high = 2) => ({ time: utc / 1000, open: 1, high, low: 0, close: 1.5, tickVolume: ticks })
 try {
@@ -212,10 +214,26 @@ try {
   const movedPOC = buildTickProfile(movedLevels, 2).poc
   assert.deepEqual([movedPOC.count, movedPOC.up, movedPOC.down], [14, 6, 7], 'Moving windows add and remove directional ticks before grouping price levels')
 
+  const splitLevels = [[19200, 8, 6, 1], [19201, 9, 1, 7], [19202, 7, 5, 2], [19391, 3, 1, 0]]
+  const prices = mergeTickLevels(new Map(), splitLevels)
+  const coarse = buildTickProfile(prices, 2)
+  assert.deepEqual(coarse, buildTickProfile(prices, 2, 48))
+  assert.deepEqual([coarse.poc.count, coarse.poc.up, coarse.poc.down], [24, 12, 10])
+  const medium = buildTickProfile(prices, 2, 96)
+  assert.deepEqual([medium.poc.count, medium.poc.up, medium.poc.down], [17, 7, 8])
+  const fine = buildTickProfile(prices, 2, 192)
+  assert.deepEqual(fine.rows.filter(row => row.count).map(row => [row.count, row.up, row.down]),
+    splitLevels.map(([, ...counts]) => counts), 'Each quoted price keeps its own split tick counts at the finest resolution')
+  assert.equal(fine.count, coarse.count)
+  close(fine.poc.high - fine.poc.low, 0.01)
+  close((fine.poc.low + fine.poc.high) / 2, 192.01)
+
   assert.equal(readVolumeProfilePreferences().barStyle, 'total')
+  assert.equal(readVolumeProfilePreferences().rowResolution, 48)
   assert.equal(readVolumeProfilePreferences().labelSize, 10)
   assert.deepEqual(readVolumeProfilePreferences().rangeBox, { color: '#5e80df', opacity: 8 })
   dom.localStorage.setItem('fyodor.indicators.volume-profile.v1', JSON.stringify({ splitTicks: true }))
+  assert.equal(readVolumeProfilePreferences().rowResolution, 48, 'Existing preferences keep the original row resolution')
   assert.equal(readVolumeProfilePreferences().barStyle, 'split', 'The old Split ticks preference survives the new style selector')
   assert.equal(readVolumeProfilePreferences().splitVolumeLabels, 'off')
   assert.deepEqual(readVolumeProfilePreferences().sensitivity, defaultProfileSensitivity, 'Existing profiles keep the current defaults')
@@ -223,7 +241,8 @@ try {
     dom.localStorage.setItem('fyodor.indicators.volume-profile.v1', JSON.stringify({ [legacyOption]: true }))
     assert.equal(readVolumeProfilePreferences().splitVolumeLabels, 'nodes', 'Previously enabled labels migrate to node labels only')
   }
-  saveVolumeProfilePreferences({ ...defaultVolumeProfilePreferences, splitVolumeLabels: 'all', labelSize: 20 })
+  saveVolumeProfilePreferences({ ...defaultVolumeProfilePreferences, rowResolution: 192, splitVolumeLabels: 'all', labelSize: 20 })
+  assert.equal(readVolumeProfilePreferences().rowResolution, 192)
   assert.equal(readVolumeProfilePreferences().splitVolumeLabels, 'all')
   assert.equal(readVolumeProfilePreferences().labelSize, 20)
   saveVolumeProfilePreferences({ ...defaultVolumeProfilePreferences, labelSize: 25, sensitivity: { pocRows: 2, hvnPercent: -10, lvnPercent: 200 } })
@@ -392,5 +411,46 @@ try {
   assert.equal(deltaAnchors().length, 1)
   close(deltaAnchors()[0], 996 - 168 * .7 - 4)
   overlay.destroy()
+
+  const React = await import('react')
+  const { createRoot } = await import('react-dom/client')
+  const { useVolumeProfile } = await server.ssrLoadModule('./src/market-data/indicators/volume-profile/useVolumeProfile.ts')
+  const oldFetch = globalThis.fetch, oldActEnvironment = globalThis.IS_REACT_ACT_ENVIRONMENT
+  const profileRoot = createRoot(dom.document.createElement('div'))
+  const yesterday = Math.floor(Date.now() / 86_400_000) * 86_400 - 86_400
+  const range = { from: yesterday, to: yesterday + 60 }
+  const requests = []
+  let profileView
+  function ProfileHarness({ rowResolution }) {
+    const view = useVolumeProfile('EURUSD', 'profile-test', 1, 0, range, false, false, undefined, false, true, rowResolution)
+    React.useEffect(() => { profileView = view }, [view])
+    return null
+  }
+  globalThis.IS_REACT_ACT_ENVIRONMENT = true
+  globalThis.fetch = async (url, { signal }) => {
+    requests.push({ url, signal })
+    return new Response(`${JSON.stringify({ digits: 2, levels: splitLevels, source_generation: 1, done: true, incomplete: false, checked: 1, total: 1 })}\n`)
+  }
+  try {
+    await React.act(async () => profileRoot.render(React.createElement(ProfileHarness, { rowResolution: 48 })))
+    await React.act(async () => dom.happyDOM.waitUntilComplete())
+    assert.deepEqual(profileView.current.profile, coarse)
+    assert.match(requests[0].url, /split_ticks=true/)
+    await React.act(async () => profileRoot.render(React.createElement(ProfileHarness, { rowResolution: 192 })))
+    assert.deepEqual(profileView.current.profile, fine)
+    assert.equal(requests.length, 1, 'Changing resolution uses the loaded split ticks')
+    assert.equal(requests[0].signal.aborted, false, 'Changing resolution leaves the history request lifecycle intact')
+  } finally {
+    await React.act(async () => profileRoot.unmount())
+    globalThis.fetch = oldFetch
+    globalThis.IS_REACT_ACT_ENVIRONMENT = oldActEnvironment
+  }
   console.log('✓ Volume: automatic sessions/overlaps/header parity, session-relative ratios, prior-only baselines, DST/historical clocks, missing/zero data, mutable tail, correction/prepend, 100,000-bar live work = 1')
-} finally { await server.close(); await dom.happyDOM.close(); globalThis.window = oldWindow }
+} finally {
+  await server.close()
+  await dom.happyDOM.close()
+  for (const [key, descriptor] of previousGlobals) {
+    if (descriptor) Object.defineProperty(globalThis, key, descriptor)
+    else delete globalThis[key]
+  }
+}

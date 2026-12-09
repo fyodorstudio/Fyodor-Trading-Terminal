@@ -29,6 +29,9 @@
 }
 .volume-profile-value { font-variant-numeric: tabular-nums; }
 .volume-profile-value b { color: var(--accent); font-weight: 600; }
+.volume-profile-row-resolution { display: inline-flex; align-items: center; gap: 4px; }
+.volume-profile-row-resolution input { width: 56px; margin: 0; padding: 0; accent-color: var(--accent); }
+.volume-profile-row-resolution b { min-width: 3ch; }
 .volume-profile-controls button[aria-pressed="true"] { border-color: var(--accent); }
 .volume-profile-views { display: flex; align-items: center; gap: 3px; }
 .volume-profile-zone-sound, .volume-profile-zone-sound label { display: inline-flex; align-items: center; gap: 3px; }

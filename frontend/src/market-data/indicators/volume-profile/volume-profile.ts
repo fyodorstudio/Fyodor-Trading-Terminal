@@ -3,6 +3,8 @@ import type { OhlcBar } from '../../contracts/OhlcBar'
 export type ProfileWindow = { from: number; to: number }
 export type ProfileMode = 'visible' | 'fixed' | 'cutoff'
 export type ProfileSide = 'left' | 'right'
+export const profileRowResolutions = [48, 96, 192] as const
+export type ProfileRowResolution = typeof profileRowResolutions[number]
 export type TickLevel = [price: number, count: number, up?: number, down?: number]
 type TickCounts = [count: number, up: number, down: number]
 export type ProfileRow = { low: number; high: number; count: number; up: number; down: number; node?: 'POC' | 'HVN' | 'LVN' }
@@ -102,7 +104,8 @@ export function applyProfileSensitivity(profile: TickProfile, sensitivity: Profi
   return marked.rows.every((row, index) => row === profile.rows[index]) ? profile : { ...profile, ...marked }
 }
 
-export function buildTickProfile(levels: ReadonlyMap<number, TickCounts>, digits: number): TickProfile | null {
+export function buildTickProfile(levels: ReadonlyMap<number, TickCounts>, digits: number,
+  rowResolution: ProfileRowResolution = profileRowResolutions[0]): TickProfile | null {
   if (!levels.size) return null
   let min = Infinity, max = -Infinity, count = 0
   for (const [level, [ticks]] of levels) {
@@ -110,7 +113,7 @@ export function buildTickProfile(levels: ReadonlyMap<number, TickCounts>, digits
     max = Math.max(max, level)
     count += ticks
   }
-  const step = Math.max(1, Math.ceil((max - min + 1) / 48))
+  const step = Math.max(1, Math.ceil((max - min + 1) / rowResolution))
   const start = Math.floor(min / step) * step
   const size = Math.floor((max - start) / step) + 1
   const counts = new Array<number>(size).fill(0)
