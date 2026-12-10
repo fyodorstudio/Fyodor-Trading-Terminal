@@ -262,6 +262,12 @@ globalThis.fetch = (url, options = {}) => {
   }
   if (u.startsWith('/api/v1/candle-ticks?')) return Promise.resolve({ ok: true,
     json: async () => ({ up: 62, down: 38, flat: 7, unknown: 2, synthetic: false }) })
+  if (u.startsWith('/api/v1/reaction-history?')) {
+    const query = new URL(u, 'http://localhost').searchParams
+    assert.equal(query.get('generation'), String(generation))
+    assert.equal(query.has('timeframe'), false)
+    return Promise.resolve({ ok: true, json: async () => ({ bars, has_older: false }) })
+  }
   if (u.startsWith('/api/v1/reaction-quotes?')) {
     const query = new URL(u, 'http://localhost').searchParams
     assert.equal(query.get('generation'), String(generation))
@@ -1701,6 +1707,7 @@ try {
   assert.equal(primitives.size, beforeReactionBand + 1, 'RB attaches its own price-chart primitive')
   assert.equal(reactionPreferences().enabled, true)
   assert.ok(requests.some(url => url.startsWith('/api/v1/reaction-quotes?')), 'The chart requests raw broker quotes for RB')
+  assert.ok(requests.some(url => url.startsWith('/api/v1/reaction-history?')), 'RB requests its own market history')
   assert.equal(msv2Toggle.getAttribute('aria-pressed'), 'false')
   await click(container.querySelector('[aria-label="Hide Reaction Band"]'))
   assert.equal(primitives.size, beforeReactionBand)

@@ -92,7 +92,7 @@ function SettingsPopover({ id, anchor, preferences, onSave, onClose }: {
     </div>
     <div className="reaction-band-settings-body" role="tabpanel" id={`${id}-panel`} aria-labelledby={`${id}-${tab}`}>
       {tab === 'input' ? <>
-        <p>A clear turn starts a band. A separate reaction confirms it. Acceptance uses time beyond the band or a retest from the other side.</p>
+        <p>Separate reactions at nearby prices strengthen a band. RB uses shared broker history across chart timeframes.</p>
         {reactionBandInputKeys.map(key => {
           const { label, min, max } = reactionBandInputFields[key]
           return <label key={key}>{label}

@@ -7,12 +7,14 @@ export type PriceObservation = { at: number; price: number; high?: number; low?:
 type Counts = Record<BandRole, number[]>
 export type Marker = {
   id: number; role: BandRole; kind: ReactionBandMarkerKind; touchAt: number; time: number; price: number
+  touchPrice: number; retouchAt?: number; retouchPrice?: number
   quote: boolean; depth: number; inside: number; outside: number; separation: number
   breakAt?: number; acceptedAt?: number; flippedTo?: BandRole; counts?: Counts
 }
 type Visit = {
   id: number; at: number; depth: number; inside: number; outside: number; outsideRun: number
-  outsideCandles: number; separation: number; marker?: Marker; retestArmed?: boolean; retesting?: boolean; quote: boolean
+  outsideCandles: number; outsideDepth: number; separation: number; touchPrice: number; marker?: Marker; retestArmed?: boolean
+  retest?: { at: number; price: number }; quote: boolean
 }
 export type Band = Bounds & {
   id: number; role: BandRole; from: number; lastAt: number; confirmedAt?: number; active: boolean
@@ -20,17 +22,16 @@ export type Band = Bounds & {
 }
 export type BandSelection = { band: Band; role: BandRole; separation?: number }
 export type StructurePeriod = { from: number; episode: number; levels: BandSelection[] }
-type TrackedBand = Band & { initialWidth: number; structureMove?: number; separation?: number; awaySince?: number; armed: boolean; visit?: Visit }
+type TrackedBand = Band & { anchor: number; initialWidth: number; structureMove: number; awaySince?: number; armed: boolean; visit?: Visit }
 const opposite = (role: BandRole): BandRole => role === 'support' ? 'resistance' : 'support'
 const direction = (role: BandRole) => role === 'support' ? -1 : 1
-const maxMergedWidth = 2.2
+const maxMergedWidth = 3
 const areaSpan = (a: Bounds, b: Bounds) => Math.max(a.upper, b.upper) - Math.min(a.lower, b.lower)
 
 export function createReactionBands(settings: ReactionBandInputs, tick: number) {
   const bands: TrackedBand[] = []
   const minimumWidth = tick * settings.minimumTicks
   const turn = createTurnTracker(minimumWidth, tick)
-  const structuralTurn = createTurnTracker(minimumWidth, tick, true)
   const primary: Partial<Record<BandRole, TrackedBand>> = {}
   const structure: StructurePeriod[] = []
   let previous: PriceObservation | undefined
@@ -43,54 +44,14 @@ export function createReactionBands(settings: ReactionBandInputs, tick: number) 
   function recordStructure(at: number) {
     const levels = (['support', 'resistance'] as const).flatMap(role => {
       const band = primary[role]
-      return band ? [{ band, role, separation: band.separation }] : []
+      return band ? [{ band, role, separation: band.structureMove }] : []
     })
     const prior = structure.at(-1)
+    if (!prior && !levels.length) return
     if (prior && levels.length === prior.levels.length &&
       levels.every((level, index) => level.band === prior.levels[index].band && level.role === prior.levels[index].role)) return
     const replaced = prior?.levels.some(level => !levels.some(next => next.band === level.band))
     structure.push({ from: Math.max(at, prior?.from ?? at), episode: (prior?.episode ?? 1) + Number(!!replaced), levels })
-  }
-
-  function selection(band: TrackedBand | undefined, candidate: Turn) {
-    const { role, point: extreme, move } = candidate
-    const prior = primary[role]
-    const counterpart = primary[opposite(role)]
-    if (band && prior === band) return undefined
-    const sign = direction(role)
-    const beyond = (other: Band) => sign * (extreme.price - (sign === 1 ? other.upper : other.lower))
-    const contextStart = structure.at(-1)?.from ?? -Infinity
-    const relocated = band && [prior, counterpart].some(other => {
-      const breakAt = other?.visit?.marker?.breakAt
-      if (!other || breakAt === undefined || other.visit?.marker?.acceptedAt === undefined) return false
-      const fromBrokenSide = (extreme.price - (other.lower + other.upper) / 2) * direction(other.role)
-      return fromBrokenSide >= move && band.markers.filter(marker => marker.kind === 'rejection' && marker.touchAt > breakAt).length >= 2
-    })
-    const rejection = band?.markers.at(-1)
-    const nearerEdge = prior ? sign * (extreme.price - (sign === 1 ? prior.lower : prior.upper)) : 0
-    const closerTest = prior && band?.confirmedAt !== undefined && prior.lastAt < contextStart &&
-      nearerEdge < 0 && nearerEdge >= -1.5 * move && rejection?.kind === 'rejection' && rejection.touchAt === extreme.at
-    const newRangeEdge = prior && counterpart && prior.lastAt < contextStart && extreme.at >= contextStart &&
-      beyond(counterpart) >= 3 * move && -beyond(prior) >= Math.max(2 * move, beyond(counterpart) * 0.65)
-    const expansion = prior && counterpart && (prior.role === 'support' ? counterpart.upper - prior.lower : prior.upper - counterpart.lower)
-    const extendsRange = prior?.visit?.marker?.acceptedAt !== undefined && expansion !== undefined &&
-      beyond(prior) >= Math.max(move, expansion)
-    if (prior && !relocated && !extendsRange &&
-      (prior.visit?.marker || (!closerTest && !newRangeEdge && beyond(prior) < Math.max(move * 0.75, bandWidth(prior))))) return undefined
-    if (counterpart && !relocated && beyond(counterpart) <= 0) return undefined
-    return { dropCounterpart: Boolean(relocated && counterpart && beyond(counterpart) <= 0) }
-  }
-
-  function select(band: TrackedBand, candidate: Turn) {
-    const selected = selection(band, candidate)
-    if (!selected) return
-    const { role, point: extreme } = candidate
-    if (selected.dropCounterpart) delete primary[opposite(role)]
-    primary[role] = band
-    band.structureMove = candidate.move
-    if (candidate.typicalRange > 0) band.separation = candidate.move * 1.25
-    const previous = band.markers.findLast(marker => marker.role === role && marker.kind === 'rejection' && marker.touchAt < extreme.at)
-    recordStructure(previous && previous.time === extreme.at ? previous.touchAt : extreme.at)
   }
 
   function counts(band: Band, paired: boolean): Counts {
@@ -108,7 +69,7 @@ export function createReactionBands(settings: ReactionBandInputs, tick: number) 
 
   function mark(band: TrackedBand, visit: Visit, point: PriceObservation, kind: ReactionBandMarkerKind) {
     if (!visit.marker) {
-      visit.marker = { id: visit.id, role: band.role, touchAt: visit.at, kind, time: point.at, price: point.price,
+      visit.marker = { id: visit.id, role: band.role, touchAt: visit.at, touchPrice: visit.touchPrice, kind, time: point.at, price: point.price,
         quote: visit.quote, depth: visit.depth, inside: visit.inside, outside: visit.outside, separation: visit.separation }
       band.markers.push(visit.marker)
     }
@@ -125,8 +86,9 @@ export function createReactionBands(settings: ReactionBandInputs, tick: number) 
     return marker
   }
 
-  function newVisit(at: number, exact: boolean, separation = Infinity): Visit {
-    return { id: ++visitId, at, depth: 0, inside: 0, outside: 0, outsideRun: 0, outsideCandles: 0, separation, quote: exact }
+  function newVisit(at: number, exact: boolean, separation: number | undefined, touchPrice: number): Visit {
+    return { id: ++visitId, at, depth: 0, inside: 0, outside: 0, outsideRun: 0, outsideCandles: 0, outsideDepth: 0,
+      separation: separation ?? Infinity, touchPrice, quote: exact }
   }
 
   function updateBand(band: TrackedBand, point: PriceObservation) {
@@ -134,7 +96,7 @@ export function createReactionBands(settings: ReactionBandInputs, tick: number) 
     const near = sign === 1 ? band.lower : band.upper
     const far = sign === 1 ? band.upper : band.lower
     const close = point.price
-    const width = bandWidth(band)
+    const width = Math.min(bandWidth(band), band.structureMove * 0.6)
     const leave = departure(band)
     const sweep = Math.max(2 * tick, width * settings.sweepPercent / 100)
     const breakout = Math.max(sweep, width * settings.breakoutPercent / 100)
@@ -145,7 +107,7 @@ export function createReactionBands(settings: ReactionBandInputs, tick: number) 
     const extreme = sign === 1 ? (point.high ?? close) : (point.low ?? close)
 
     if (!band.visit && band.armed && (extreme - near) * sign >= -epsilon) {
-      band.visit = newVisit(point.touchAt ?? point.at, quote(point), band.awaySince)
+      band.visit = newVisit(point.touchAt ?? point.at, quote(point), band.awaySince, extreme)
       band.armed = false
       band.lastAt = point.at
       band.active = true
@@ -170,10 +132,15 @@ export function createReactionBands(settings: ReactionBandInputs, tick: number) 
     } else if (depth + epsilon < hold || elapsed > 30 || !visit.quote) visit.outsideRun = 0
     // Whole consecutive candles clear of the buffer are historical evidence of
     // trading outside. They do not establish the time of any individual quote.
-    const nearest = sign === 1 ? point.low : point.high
-    if (point.touchAt !== undefined && nearest !== undefined && (nearest - far) * sign + epsilon >= hold) {
-      visit.outsideCandles = previous?.at === point.touchAt ? visit.outsideCandles + 1 : 1
-    } else visit.outsideCandles = 0
+    const nearest = sign === 1 ? point.low ?? close : point.high ?? close
+    if (point.touchAt !== undefined && (nearest - far) * sign + epsilon >= tick) {
+      const consecutive = previous?.at === point.touchAt
+      visit.outsideCandles = consecutive ? visit.outsideCandles + 1 : 1
+      visit.outsideDepth = Math.max(consecutive ? visit.outsideDepth : 0, (extreme - far) * sign)
+    } else {
+      visit.outsideCandles = 0
+      visit.outsideDepth = 0
+    }
 
     if (away + epsilon >= leave) {
       const developed = visit.marker?.acceptedAt !== undefined || visit.outside >= Math.min(5, settings.acceptanceSeconds / 2)
@@ -193,20 +160,23 @@ export function createReactionBands(settings: ReactionBandInputs, tick: number) 
     }
     if (!visit.marker) return
 
-    const outsideDeparture = Math.max(leave, hold)
+    const outsideDeparture = Math.max(leave, hold, band.structureMove * 0.25)
     const wasArmed = visit.retestArmed
-    if (depth + epsilon >= outsideDeparture) visit.retestArmed = true
-    if (wasArmed && depth <= epsilon) {
-      visit.retesting = true
+    if (depth + epsilon >= outsideDeparture && (visit.quote || visit.marker.acceptedAt !== undefined ||
+      depth + epsilon >= Math.min(scale, band.structureMove) * 0.65)) visit.retestArmed = true
+    const previousOutside = priorDepth > 0
+    if (wasArmed && previousOutside && (nearest - far) * sign <= epsilon && !visit.retest) {
+      visit.retest = { at: point.touchAt ?? point.at, price: nearest }
       band.active = true
       band.lastAt = point.at
     }
-    const approachesFromOutside = visit.quote || band.structureMove === undefined ||
-      (visit.outsideCandles >= 2 && depth + epsilon >= band.structureMove)
-    if (visit.retesting && depth + epsilon >= outsideDeparture && approachesFromOutside) {
+    // A retest from the established outside side can confirm on the same candle.
+    if (visit.retest && depth + epsilon >= outsideDeparture) {
       const marker = accept(band, visit, point)
       band.role = opposite(band.role)
       marker.flippedTo = band.role
+      marker.retouchAt = visit.retest.at
+      marker.retouchPrice = visit.retest.price
       band.confirmedAt ??= point.at
       band.active = true
       band.visit = undefined
@@ -216,7 +186,8 @@ export function createReactionBands(settings: ReactionBandInputs, tick: number) 
     }
     const acceptedFromQuotes = visit.outsideRun >= settings.acceptanceSeconds && visit.depth + epsilon >= breakout + hold
     const acceptedFromCandles = visit.outsideCandles >= 2 &&
-      depth + epsilon >= Math.max(breakout + hold, (band.structureMove ?? 0) * 1.5)
+      depth + epsilon >= Math.max(breakout + hold, Math.min(scale, band.structureMove) * 0.65) &&
+      visit.outsideDepth + epsilon >= Math.min(scale, band.structureMove)
     if (visit.marker.acceptedAt === undefined && (acceptedFromQuotes || acceptedFromCandles)) accept(band, visit, point)
     if (visit.marker.acceptedAt !== undefined && depth >= Math.max(6 * width, breakout + hold)) band.active = false
   }
@@ -233,7 +204,7 @@ export function createReactionBands(settings: ReactionBandInputs, tick: number) 
         existing.touchAt <= event.time && event.touchAt <= existing.time)
       if (!duplicate || event === band.visit?.marker) band.markers.push(event)
     }
-    band.markers.sort((a, b) => a.id - b.id)
+    band.markers.sort((a, b) => a.touchAt - b.touchAt || a.id - b.id)
     bands.splice(bands.indexOf(other), 1)
     for (const role of ['support', 'resistance'] as const) {
       if (primary[role] === other) primary[role] = band
@@ -243,93 +214,166 @@ export function createReactionBands(settings: ReactionBandInputs, tick: number) 
     }
   }
 
+  function mergedArea(band: TrackedBand, other: TrackedBand) {
+    if (other.role !== band.role || (band.visit && other.visit) || !samePriceArea(band, other, tick)) return
+    const width = Math.max(band.initialWidth, other.initialWidth)
+    const gap = Math.abs(band.anchor - other.anchor)
+    if (gap > width * 1.5) return
+    const lower = Math.min(band.lower, other.lower), upper = Math.max(band.upper, other.upper)
+    const sameAnchor = gap <= width * 0.35
+    const cap = width * (sameAnchor ? maxMergedWidth : 1.7)
+    if (upper - lower <= cap + epsilon) return { lower, upper }
+    if (!sameAnchor) return
+    // Two nearly identical anchors can accumulate different skirts. Keep the
+    // shared reaction prices and trim the side farthest from their centers.
+    return band.anchor + other.anchor > lower + upper ? { lower: upper - cap, upper } : { lower, upper: lower + cap }
+  }
+
   function mergeNeighbors(band: TrackedBand, neighbors: TrackedBand[]) {
     for (const other of neighbors) {
-      if (other === band || (band.visit && other.visit) || !samePriceArea(band, other, tick)) continue
-      if (areaSpan(band, other) > Math.max(band.initialWidth, other.initialWidth) * maxMergedWidth) continue
-      band.lower = Math.min(band.lower, other.lower)
-      band.upper = Math.max(band.upper, other.upper)
+      if (other.id <= band.id) continue
+      const area = mergedArea(band, other)
+      if (!area) continue
+      band.lower = area.lower
+      band.upper = area.upper
       merge(band, other)
     }
   }
 
+  function reconcileArea(band: TrackedBand) {
+    const older = bands.find(other => other.id < band.id && mergedArea(other, band))
+    mergeNeighbors(older ?? band, older ? [band] : bands.slice())
+  }
+
   type Turn = NonNullable<ReturnType<typeof turn>>
-  function registerTurn(candidate: Turn, point: PriceObservation, structural: boolean) {
-    const { role, bounds, point: extreme } = candidate
-    const dependencies = structural ? Object.values(primary) : bands
-    // A penetration being tracked by a band should resolve before it seeds a new area here.
-    if (dependencies.some(band => band.visit?.marker && extreme.price >= band.lower - departure(band) &&
-      extreme.price <= band.upper + departure(band) && band.role !== role)) return
-    if (dependencies.some(band => {
+  let scale = minimumWidth * 2
+  let selectionAt = -Infinity
+
+  function registerTurn(candidate: Turn, point: PriceObservation) {
+    const { role, bounds, point: extreme, move } = candidate
+    scale = move
+    // Excursions already recorded as sweeps or failed auctions belong to their original zone.
+    if (bands.some(band => {
       const event = band.markers.at(-1)
       return event?.role === role && event.depth > 0 && event.touchAt <= extreme.at && extreme.at <= event.time &&
-        (event.kind === 'sweep' || event.kind === 'failedAuction' || event.kind === 'rejection')
+        (event.kind === 'sweep' || event.kind === 'failedAuction')
     })) return
-
-    const matches = bands.filter(band => band.role === role && samePriceArea(band, bounds, tick) &&
+    const matching = bands.filter(band => samePriceArea(band, bounds, tick) &&
+      Math.abs(extreme.price - band.anchor) <= 1.2 * Math.max(band.initialWidth, bandWidth(bounds)) + epsilon &&
       areaSpan(band, bounds) <= Math.max(band.initialWidth, bandWidth(bounds)) * maxMergedWidth)
-    if (matches.length) {
-      const selected = primary[role]
-      const band = selected && matches.includes(selected) ? selected : matches[0]
-      if (!band.visit) {
-        const approachedEdge = role === 'support' ? band.upper : band.lower
-        const nearby = direction(role) * (extreme.price - approachedEdge) < 0
-        if (nearby && extreme.at > band.lastAt && band.armed) {
-          mark(band, newVisit(extreme.at, extreme.exact && quote(point)), point, 'rejection')
-          band.confirmedAt ??= point.at
-          band.active = true
-        }
-        if (extreme.price < band.lower || extreme.price > band.upper) {
-          band.lower = Math.min(band.lower, bounds.lower)
-          band.upper = Math.max(band.upper, bounds.upper)
-        }
+      .sort((a, b) => a.id - b.id)
+    const band = matching[0]
+    if (band) {
+      if (!band.visit && band.role === role && band.armed && extreme.at > band.lastAt) {
+        // This turn is the independent approach when its extreme stops just short of the previous edge.
+        mark(band, newVisit(extreme.at, extreme.exact && quote(point), band.awaySince, extreme.price), point, 'rejection')
+        band.confirmedAt ??= point.at
+        band.awaySince = Math.abs(point.price - extreme.price)
+        band.active = true
       }
-      mergeNeighbors(band, matches)
-      if (structural) select(band, candidate)
+      if (band.role === role && !band.visit) {
+        band.lower = Math.min(band.lower, extreme.price)
+        band.upper = Math.max(band.upper, extreme.price)
+      }
+      mergeNeighbors(band, matching)
       return
     }
 
-    const peers = roleBands(role)
-    const sign = direction(role)
-    const interior = peers.some(band => (extreme.price - (sign === 1 ? band.lower : band.upper)) * sign < 0)
-    const outsideOpposite = roleBands(opposite(role)).some(band => band.visit?.marker?.acceptedAt !== undefined &&
-      (extreme.price - (sign === 1 ? band.lower : band.upper)) * sign < 0)
-    if (interior && !outsideOpposite && (!structural || !selection(undefined, candidate))) return
-    const band: TrackedBand = { ...bounds, id: ++bandId, from: extreme.at, lastAt: point.at, role, active: true,
-      armed: true, initialWidth: bandWidth(bounds), markers: [] }
-    // Preserve the initial reaction as soon as the departure is observed.
-    mark(band, newVisit(extreme.at, extreme.exact && quote(point)), point, 'rejection')
-    bands.push(band)
-    for (const peer of peers) {
-      if (primary[role] !== peer && !peer.visit && !peer.confirmedAt) peer.active = false
+    const created: TrackedBand = { ...bounds, id: ++bandId, from: extreme.at, lastAt: point.at, role, active: true,
+      armed: true, anchor: extreme.price, initialWidth: bandWidth(bounds), structureMove: move, markers: [],
+      awaySince: Math.abs(point.price - extreme.price) }
+    mark(created, newVisit(extreme.at, extreme.exact && quote(point), Infinity, extreme.price), point, 'rejection')
+    bands.push(created)
+  }
+
+  function chooseLevels(point: PriceObservation) {
+    const best: Partial<Record<BandRole, { band: TrackedBand; score: number }>> = {}
+    for (const band of bands) {
+      const distance = Math.max(band.lower - point.price, point.price - band.upper, 0)
+      const incumbent = primary[band.role] === band
+      const current = primary[band.role]
+      const nearby = distance <= scale * (incumbent ? 8 : 6)
+      const rightSide = (point.price - (band.upper + band.lower) / 2) * direction(band.role) <= 0
+      const testing = band.visit !== undefined && (incumbent || band.active)
+      if (!nearby || (!rightSide && !testing)) {
+        if (band.active && !nearby) band.active = false
+        continue
+      }
+      if (!incumbent && current && band.confirmedAt === undefined && !testing &&
+        (current.anchor - band.anchor) * direction(band.role) > 0 &&
+        Math.abs(current.anchor - point.price) <= scale * 6) continue
+      let evidence = 0, remaining = 6
+      for (let i = band.markers.length - 1; i >= 0 && remaining > 0; i--) {
+        const visit = band.markers[i]
+        if (visit.kind !== 'rejection' && visit.flippedTo === undefined) continue
+        if (visit.separation < band.structureMove && band.markers[i - 1]?.role === visit.role && visit.kind === 'rejection') continue
+        const ageDays = Math.max(0, point.at - visit.time) / 86_400
+        const travel = Math.abs(visit.price - visit.touchPrice) / Math.max(scale, tick)
+        evidence += (1 + Math.min(travel, 2) * 0.45) / (1 + ageDays / 7)
+        remaining--
+      }
+      const approached = band.confirmedAt !== undefined && distance <= bandWidth(band) * 0.5
+      const latest = band.markers.at(-1)
+      const retested = latest?.flippedTo === band.role && latest.time === point.at
+      const score = evidence - distance / (3 * scale) + (testing || approached ? 0.65 : 0) +
+        (incumbent ? 0.3 : 0) + (retested ? 2 : 0)
+      const prior = best[band.role]
+      if (!prior || score > prior.score) best[band.role] = { band, score }
     }
-    if (structural) select(band, candidate)
+    const support = best.support, resistance = best.resistance
+    if (support && resistance && support.band.upper >= resistance.band.lower) {
+      delete best[support.score < resistance.score ? 'support' : 'resistance']
+    }
+    let from = point.at
+    for (const role of ['support', 'resistance'] as const) {
+      const next = best[role]?.band
+      if (next === primary[role]) continue
+      if (next) {
+        primary[role] = next
+        next.active = true
+        const latest = next.markers.at(-1)
+        if (latest?.time === point.at) from = Math.min(from, latest.retouchAt ?? latest.touchAt)
+      } else delete primary[role]
+    }
+    recordStructure(from)
   }
 
   function observe(point: PriceObservation) {
     if (!Number.isFinite(point.price) || !Number.isFinite(point.at)) return
-    let flips: TrackedBand[] | undefined
-    for (const band of bands) if (updateBand(band, point)) (flips ??= []).push(band)
-    if (flips) for (const band of flips) if (bands.includes(band)) {
-      const priorRole = opposite(band.role)
-      if (primary[priorRole] === band) {
-        delete primary[priorRole]
-        const peer = primary[band.role]
-        const exterior = peer && (band.role === 'support' ? band.lower < peer.lower : band.upper > peer.upper)
-        if (!peer || exterior) primary[band.role] = band
+    let changed = false
+    let settled: TrackedBand[] | undefined
+    for (const band of bands) {
+      const distance = Math.max(band.lower - (point.high ?? point.price), (point.low ?? point.price) - band.upper, 0)
+      if (!band.active && !band.visit && distance > scale * 6) continue
+      if (previous && primary[band.role] !== band && band.confirmedAt !== undefined) {
+        const buffer = bandWidth(band) * 0.5
+        const previousDistance = Math.max(band.lower - previous.price, previous.price - band.upper, 0)
+        changed ||= distance <= buffer && previousDistance > buffer
       }
-      mergeNeighbors(band, bands.filter(other => other.role === band.role))
-      recordStructure(point.at)
+      const lastAt = band.lastAt
+      if (updateBand(band, point)) {
+        const oldRole = opposite(band.role)
+        if (primary[oldRole] === band) {
+          delete primary[oldRole]
+        }
+        (settled ??= []).push(band)
+        changed = true
+      } else if (band.lastAt !== lastAt && !band.visit) (settled ??= []).push(band)
+      changed ||= band.lastAt !== lastAt
     }
-    const major = structuralTurn(point), minor = turn(point)
-    if (major) registerTurn(major, point, true)
-    if (minor && (!major || minor.point.at !== major.point.at || minor.role !== major.role)) registerTurn(minor, point, false)
+    if (settled) for (const band of settled) if (bands.includes(band)) reconcileArea(band)
+    const candidate = turn(point)
+    if (candidate) registerTurn(candidate, point)
+    if (candidate || changed || point.at - selectionAt >= 60) {
+      chooseLevels(point)
+      selectionAt = point.at
+    }
     previous = point
   }
 
   function status(band: Band) {
     const visit = bands.find(item => item === band)?.visit
-    if (visit?.retesting) return 'Retest from the other side'
+    if (visit?.retest) return 'Retest from the other side'
     if (visit?.marker?.acceptedAt !== undefined) return 'Price accepted beyond band'
     if (visit?.marker) return 'Break attempt · acceptance pending'
     return visit ? 'Testing band' : undefined

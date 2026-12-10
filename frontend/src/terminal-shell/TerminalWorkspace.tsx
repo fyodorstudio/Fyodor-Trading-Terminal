@@ -550,6 +550,7 @@ function TerminalWorkspaceContent() {
                   atr, efficiencyRatio, onChangeVolumeAxis: changeVolumeAxis, onToggleVolumeLayer: toggleVolumeLayer, rsi, macro,
                   msv2Enabled,
                   reactionBand,
+                  reactionHistoryGeneration: bridge.connected ? bridge.generation : undefined,
                   reactionQuoteGeneration: bridge.connected && !paneQuote?.synthetic && !trueReplay ? bridge.generation : undefined,
                   msv2AlertsAvailable: Boolean(!trueReplay && brokerId && quote && priceAlerts.live && feed.chartStatus === 'live'),
                   pctlSwingStrength: pctl.enabled ? pctlSwingStrength : undefined,

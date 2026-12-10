@@ -85,7 +85,8 @@ def run_mt5_adapter(
                     if symbol in SYMBOLS and account_info and account_info.server == SERVER:
                         result = index_history.read(mt5, symbol, timeframe, count, arguments.get("before"))
                     else:
-                        result = read_ohlc(mt5, symbol, timeframe, int(arguments["start_pos"]), count)
+                        result = read_ohlc(mt5, symbol, timeframe, int(arguments["start_pos"]), count,
+                                           arguments.get("native_before"))
                 elif operation == "candle-ticks":
                     result = tick_reader.read(mt5, **arguments)
                 elif operation == "candle-replay":

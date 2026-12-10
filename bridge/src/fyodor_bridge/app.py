@@ -299,6 +299,27 @@ def get_candle_replay(
         raise bridge_error(error) from error
 
 
+@app.get("/api/v1/reaction-history")
+def get_reaction_history(
+    symbol: Annotated[str, Query(min_length=1, max_length=64, pattern=r"^[A-Za-z0-9._#-]+$")],
+    before: CandleStart,
+    generation: Annotated[int, Query(ge=0)],
+    count: Annotated[int, Query(ge=2, le=5000)] = 5000,
+) -> dict[str, object]:
+    try:
+        if mt5_worker.snapshot()["generation"] != generation:
+            raise Mt5UnavailableError("MT5 session changed before the reaction history read")
+        page = mt5_worker.submit("reaction-history", "ohlc",
+                                 dict(symbol=symbol, timeframe="H1", count=count, start_pos=0,
+                                      before=before, native_before=before),
+                                 priority=9, supersede=False)
+        if mt5_worker.snapshot()["generation"] != generation:
+            raise Mt5UnavailableError("MT5 session changed during the reaction history read")
+        return {"bars": page["bars"], "has_older": page["has_older"]}
+    except Exception as error:
+        raise bridge_error(error) from error
+
+
 @app.get("/api/v1/reaction-quotes")
 def get_reaction_quotes(
     symbol: Annotated[str, Query(min_length=1, max_length=64)],

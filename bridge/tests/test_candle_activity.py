@@ -8,6 +8,7 @@ from fyodor_bridge.candle_activity import (
     CandleTickReader, basket_moves, count_moves, read_candle_replay, read_currency_activity, read_reaction_quotes,
 )
 from fyodor_bridge.currency_indices import ANCHOR, CURRENCIES, CurrencyIndexHistory
+from fyodor_bridge.market_data import read_ohlc
 from fyodor_bridge.volume_profile import VolumeProfileReader, read_volume_profile
 
 
@@ -55,6 +56,21 @@ class FakeMt5:
 
 
 class CandleActivityTest(unittest.TestCase):
+    def test_native_reaction_history_pages_by_broker_time(self):
+        class NativeMt5(FakeMt5):
+            TIMEFRAME_H1 = 60
+
+            def copy_rates_from(self, symbol, frame, timestamp, count):
+                if frame != self.TIMEFRAME_H1 or count != 3 or int(timestamp.timestamp()) != START - 1:
+                    raise AssertionError("Reaction history must use an exclusive broker-time cutoff")
+                dtype = [("time", "i8"), ("open", "f8"), ("high", "f8"), ("low", "f8"),
+                         ("close", "f8"), ("tick_volume", "i8")]
+                return np.array([(START - age, 10, 12, 9, 11, 10) for age in (10800, 7200, 3600)], dtype=dtype)
+
+        result = read_ohlc(NativeMt5(), "EURX", "H1", 0, 2, before=START)
+        self.assertEqual([bar["time"] for bar in result["bars"]], [START - 7200, START - 3600])
+        self.assertTrue(result["has_older"])
+
     def test_reaction_quotes_keep_order_and_precise_page_boundaries(self):
         self.assertEqual(read_reaction_quotes(FakeMt5(), "EURUSD", START * 1000 + 1, START * 1000 + 2),
                          [(START * 1000 + 1, 1.10002), (START * 1000 + 1, 1.10001)])

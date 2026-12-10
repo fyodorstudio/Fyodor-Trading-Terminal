@@ -5,7 +5,7 @@ export const reactionBandMarkerLabels = {
 export type ReactionBandMarkerKind = keyof typeof reactionBandMarkerLabels
 
 export const reactionBandInputFields = {
-  lookback: { label: 'Lookback (candles)', min: 100, max: 10000 },
+  historyDays: { label: 'History (calendar days)', min: 30, max: 1095 },
   minimumTicks: { label: 'Minimum band width (ticks)', min: 2, max: 1000 },
   departurePercent: { label: 'Departure (% of band)', min: 1, max: 300 },
   sweepPercent: { label: 'Sweep depth (% of band)', min: 1, max: 300 },
@@ -15,7 +15,7 @@ export const reactionBandInputFields = {
 }
 type InputKey = keyof typeof reactionBandInputFields
 export type ReactionBandInputs = Record<InputKey, number>
-export const reactionBandMarkerPlacements = { touch: 'Touch at band edge', close: 'Confirmation price' } as const
+export const reactionBandMarkerPlacements = { touch: 'Touch price', close: 'Confirmation price' } as const
 export const reactionBandHistoryOptions = { current: 'Structure', previous: 'Structure + previous 3', all: 'Show all' } as const
 export const reactionBandStyleFields = {
   markerSize: { label: 'Marker size (px)', min: 6, max: 48 },
@@ -45,7 +45,7 @@ export type ReactionBandPreferences = ReactionBandInputs & {
 export const reactionBandInputKeys = Object.keys(reactionBandInputFields) as InputKey[]
 export const reactionBandMarkerKinds = Object.keys(reactionBandMarkerLabels) as ReactionBandMarkerKind[]
 export const defaultReactionBandPreferences: ReactionBandPreferences = {
-  enabled: false, lookback: 3000, minimumTicks: 10, departurePercent: 50, sweepPercent: 25, breakoutPercent: 100, holdPercent: 50,
+  enabled: false, historyDays: 730, minimumTicks: 10, departurePercent: 50, sweepPercent: 25, breakoutPercent: 100, holdPercent: 50,
   acceptanceSeconds: 30, supportColor: '#29c99a', resistanceColor: '#f16a75', fillOpacity: 18, pastOpacity: 100, showMarkers: true,
   showMarkerNumbers: true, markerPlacement: 'touch', markerSize: 16, numberSize: 10,
   extendBands: true, projectionMinutes: 120, rangeHistory: 'current',

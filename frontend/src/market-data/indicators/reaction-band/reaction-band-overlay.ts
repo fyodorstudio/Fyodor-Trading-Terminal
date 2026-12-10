@@ -12,10 +12,11 @@ type DisplayBand = BandSelection & { from: number; to?: number; numbers: VisitNu
 type BandHit = { view: DisplayBand; left: number; right: number; top: number; bottom: number }
 type MarkerHit = { view: DisplayBand; marker: Marker; x: number; y: number; radius: number }
 type Feed = {
-  bars: OhlcBar[]; timeline: DrawingTimeline; step: number; cutoff: number; inclusive: boolean
+  bars: OhlcBar[]; timeline: DrawingTimeline; step: number; historyStep?: number; cutoff: number; inclusive: boolean
   scope: string; tape?: ReactionQuoteTape
 }
 const roleName = (role: Band['role']) => role === 'support' ? 'Support' : 'Resistance'
+const markerTouch = (marker: Marker) => marker.retouchAt ?? marker.touchAt
 
 function numberColor(color: string) {
   const red = Number.parseInt(color.slice(1, 3), 16), green = Number.parseInt(color.slice(3, 5), 16), blue = Number.parseInt(color.slice(5, 7), 16)
@@ -23,7 +24,7 @@ function numberColor(color: string) {
 }
 
 function numberVisits(numbers: VisitNumbers, visits: Marker[]) {
-  visits.sort((a, b) => a.touchAt - b.touchAt || a.id - b.id)
+  visits.sort((a, b) => markerTouch(a) - markerTouch(b) || a.id - b.id)
   for (const marker of visits) if (!numbers.has(marker)) numbers.set(marker, numbers.size + 1)
 }
 
@@ -42,7 +43,7 @@ function bandsForDisplay(engine: ReturnType<typeof createReactionBands>, history
       const markers: Marker[] = []
       let last = prior?.numbers === group.numbers ? prior.markers.at(-1) : undefined
       for (const marker of band.markers) {
-        if (marker.touchAt < from || (to !== undefined && marker.touchAt >= to)) continue
+        if (markerTouch(marker) < from || (to !== undefined && markerTouch(marker) >= to)) continue
         // Repeated taps without a move at the structure's scale share a marker.
         if (marker.kind === 'rejection' && last?.kind === 'rejection' && marker.role === last.role &&
           marker.separation < separation) continue
@@ -73,7 +74,7 @@ function bandsForDisplay(engine: ReturnType<typeof createReactionBands>, history
     function addGap(start: number, end: number) {
       function add(left: number, right: number) {
         additional.push({ band, role, from: left, to: right, numbers,
-          markers: band.markers.filter(marker => marker.touchAt >= left && marker.touchAt < right) })
+          markers: band.markers.filter(marker => markerTouch(marker) >= left && markerTouch(marker) < right) })
       }
       for (const segment of occupied) {
         if (segment.from >= end) break
@@ -144,6 +145,9 @@ export function createReactionBandOverlay(chart: IChartApi, series: ISeriesApi<'
       if (marker.kind === 'breakout') lines.push('Price moved above resistance')
       if (marker.breakAt !== undefined) lines.push(`Break attempt ${stamp(marker.breakAt)}`)
       if (marker.acceptedAt !== undefined) lines.push(`Price acceptance ${stamp(marker.acceptedAt)}`)
+      if (marker.retouchAt !== undefined && marker.retouchPrice !== undefined) {
+        lines.push(`Retest ${stamp(marker.retouchAt)} · ${format(marker.retouchPrice)}`)
+      }
       if (marker.kind === 'failedAuction') lines.push(`Reclaimed ${stamp(marker.time)}`)
       if (marker.flippedTo) lines.push(`Retest held · Became ${roleName(marker.flippedTo).toLowerCase()}`)
       if (marker.quote) lines.push(`Observed in band ${marker.inside.toFixed(1)}s · Beyond buffer ${marker.outside.toFixed(1)}s`)
@@ -226,9 +230,10 @@ export function createReactionBandOverlay(chart: IChartApi, series: ISeriesApi<'
             const radius = settings.showMarkerNumbers
               ? Math.max(settings.markerSize / 2, (context.measureText(label).width + 4) / 2, settings.numberSize / 2 + 2)
               : settings.markerSize / 2
-            const x = xAt(settings.markerPlacement === 'touch' ? marker.touchAt : marker.time)
-            const anchor = settings.markerPlacement === 'close' ? series.priceToCoordinate(marker.price) :
-              marker.role === 'support' ? lower + radius + 3 : upper - radius - 3
+            const x = xAt(settings.markerPlacement === 'touch' ? markerTouch(marker) : marker.time)
+            const touch = series.priceToCoordinate(marker.retouchPrice ?? marker.touchPrice)
+            const anchor = settings.markerPlacement === 'close' ? series.priceToCoordinate(marker.price) : touch === null ? null :
+              touch + ((marker.flippedTo ?? marker.role) === 'support' ? radius + 3 : -radius - 3)
             if (x === null || anchor === null || x < 0 || x > mediaSize.width || 2 * radius + 2 > mediaSize.height) continue
             const y = Math.max(radius + 1, Math.min(anchor, mediaSize.height - radius - 1))
             const markerColor = settings.markerColors[marker.kind]
@@ -257,19 +262,20 @@ export function createReactionBandOverlay(chart: IChartApi, series: ISeriesApi<'
   return {
     sync(nextFeed: Feed, next: ReactionBandPreferences, tick: number) {
       const { bars, cutoff, inclusive, step, tape } = nextFeed
+      const historyStep = nextFeed.historyStep ?? step
       const limit = Math.round(cutoff * 1000) + Number(inclusive)
       const firstQuote = tape?.quotes[0]?.[0]
       const nextTape = firstQuote !== undefined && firstQuote < limit ? tape : undefined
       const changedBar = feed && feed.bars !== bars ? changedRecentBarStart(bars, feed.bars) : null
       const seedChanged = feed && barIndex > 0 && feed.bars !== bars &&
         (feed.bars[0] !== bars[0] || feed.bars[barIndex - 1] !== bars[barIndex - 1])
-      const reset = !engine || nextFeed.scope !== feed?.scope || step !== feed?.step || cutoff < feed.cutoff ||
+      const reset = !engine || !feed || nextFeed.scope !== feed.scope || historyStep !== (feed.historyStep ?? feed.step) || cutoff < feed.cutoff ||
         cutoff === feed.cutoff && feed.inclusive && !inclusive || quoteSource !== nextTape?.source || priceStep !== tick ||
         reactionBandInputKeys.some(key => preferences?.[key] !== next[key]) ||
         seedChanged || (changedBar !== null && changedBar < barIndex)
       if (reset) {
         engine = createReactionBands(next, tick)
-        barIndex = Math.max(0, bars.length - next.lookback)
+        barIndex = 0
         quoteIndex = nextTape?.offset ?? 0
         lastQuoteAt = -Infinity
         through = undefined
@@ -283,13 +289,13 @@ export function createReactionBandOverlay(chart: IChartApi, series: ISeriesApi<'
       // in a candle, the engine only uses that candle's observed quote path.
       while (true) {
         const bar = bars[barIndex]
-        const closeAt = bar ? bar.time + step : Infinity
+        const closeAt = bar ? bar.time + historyStep : Infinity
         const offset = nextTape ? quoteIndex - nextTape.offset : 0
         const nextQuote = nextTape && offset < nextTape.length ? nextTape.quotes[offset] : undefined
         if (closeAt <= coarseEnd && (!nextQuote || closeAt * 1000 <= nextQuote[0])) {
           barIndex++
           if (!bar.closeOnly && lastQuoteAt < bar.time) {
-            scan.observe(candleObservation(bar, step))
+            scan.observe(candleObservation(bar, historyStep))
             through = closeAt
           }
         } else if (nextQuote && nextQuote[0] < limit) {
@@ -299,7 +305,8 @@ export function createReactionBandOverlay(chart: IChartApi, series: ISeriesApi<'
           quoteIndex++
         } else break
       }
-      const changed = reset || startBar !== barIndex || startQuote !== quoteIndex || previousThrough !== through || next !== preferences
+      const changed = reset || startBar !== barIndex || startQuote !== quoteIndex || previousThrough !== through ||
+        next !== preferences || feed?.timeline !== nextFeed.timeline || feed?.step !== step
       feed = nextFeed
       preferences = next
       priceStep = tick

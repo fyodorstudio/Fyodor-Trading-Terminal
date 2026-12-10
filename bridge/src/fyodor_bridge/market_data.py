@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from datetime import datetime, timezone
 from typing import Any
 
 
@@ -58,12 +59,14 @@ def read_ohlc(
     timeframe: str,
     start_pos: int,
     count: int,
+    before: int | None = None,
 ) -> dict[str, object]:
     mt5_timeframe_name = TIMEFRAME_NAMES[timeframe]
     mt5_timeframe = getattr(mt5, mt5_timeframe_name)
     if not mt5.symbol_select(symbol, True):
         raise _last_error(mt5, f"Unable to select {symbol}")
-    rates = mt5.copy_rates_from_pos(symbol, mt5_timeframe, start_pos, count + 1)
+    rates = (mt5.copy_rates_from_pos(symbol, mt5_timeframe, start_pos, count + 1) if before is None else
+             mt5.copy_rates_from(symbol, mt5_timeframe, datetime.fromtimestamp(before - 1, timezone.utc), count + 1))
     if rates is None:
         raise _last_error(mt5, f"No {timeframe} history returned for {symbol}")
 

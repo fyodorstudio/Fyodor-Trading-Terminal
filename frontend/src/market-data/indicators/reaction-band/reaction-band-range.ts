@@ -8,7 +8,7 @@ export function samePriceArea(a: Bounds, b: Bounds, tick: number) {
   return gap <= Math.max(2 * tick, Math.min(bandWidth(a), bandWidth(b)) * 0.2)
 }
 
-export function createTurnTracker(minimumWidth: number, tick: number, structural = false) {
+export function createTurnTracker(minimumWidth: number, tick: number) {
   let rising: boolean | undefined
   let low: { price: number; at: number; exact: boolean } | undefined
   let high: { price: number; at: number; exact: boolean } | undefined
@@ -21,14 +21,14 @@ export function createTurnTracker(minimumWidth: number, tick: number, structural
   return ({ at, price, high: upper = price, low: lower = price, touchAt }: PriceObservation) => {
     const exact = touchAt === undefined
     firstAt ??= at
-    const minute = Math.floor(at / 900)
-    if (!bucket || bucket.at !== minute) {
+    const hour = Math.floor((touchAt ?? at) / 3600)
+    if (!bucket || bucket.at !== hour) {
       if (bucket && bucket.high > bucket.low) {
         ranges.push(bucket.high - bucket.low)
         if (ranges.length > 12) ranges.shift()
         typicalRange = [...ranges].sort((a, b) => a - b)[ranges.length >> 1]
       }
-      bucket = { at: minute, high: upper, low: lower }
+      bucket = { at: hour, high: upper, low: lower }
     } else {
       bucket.high = Math.max(bucket.high, upper)
       bucket.low = Math.min(bucket.low, lower)
@@ -37,20 +37,19 @@ export function createTurnTracker(minimumWidth: number, tick: number, structural
     if (rising !== false && (!high || upper > high.price)) high = { price: upper, at: touchAt ?? at, exact }
     const up = low ? price - low.price : 0
     const down = high ? high.price - price : 0
-    const move = Math.max(minimumWidth * 2, typicalRange * (structural ? 1.75 : 0.28), leg * (structural ? 0.34 : 0.18))
+    const move = Math.max(minimumWidth * 2, typicalRange * 1.35, leg * 0.22)
     const role: BandRole = rising === true || (rising === undefined && down > up) ? 'resistance' : 'support'
     const support = role === 'support'
     const point = support ? low : high
     const departure = support ? up : down
     if (!point || departure < move) return
     const incoming = support ? high && high.price - point.price : low && point.price - low.price
-    const width = Math.ceil(Math.max(minimumWidth, Math.min(move * 0.75, (incoming ?? departure) * 0.1)) / tick) * tick
-    const footprint = structural ? Math.max(width, Math.ceil(move * 0.36 / tick) * tick) : width
+    const width = Math.ceil(Math.max(minimumWidth, Math.min(move * 0.55, (incoming ?? departure) * 0.18)) / tick) * tick
     if (incoming && incoming >= move) leg = leg ? leg * 0.65 + incoming * 0.35 : incoming
     rising = support
     high = low = { price, at, exact }
     if (point.exact && point.at === firstAt) return
-    return { role, point, move, typicalRange, bounds: support ? { lower: point.price - (footprint - width), upper: point.price + width }
-      : { lower: point.price - footprint, upper: point.price } }
+    return { role, point, move, bounds: support ? { lower: point.price, upper: point.price + width }
+      : { lower: point.price - width, upper: point.price } }
   }
 }

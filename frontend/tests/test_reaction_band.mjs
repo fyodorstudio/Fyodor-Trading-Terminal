@@ -87,21 +87,20 @@ try {
   const [merging, original] = seed()
   observe(merging, [[9, 171], [10, 111], [11, 145]])
   assert.equal(merging.bands.filter(band => band.role === 'support').length, 1)
-  assert.equal(original.upper, 121)
+  assert.equal(original.upper, 111, 'The band grows to the actual turn price')
   assert.equal(original.markers.at(-1).touchAt, 10, 'A nearby distinct visit belongs to the original level')
   observe(merging, [[13, 160], [14, 112], [15, 160]])
   assert.equal(original.markers.filter(marker => marker.touchAt === 14).length, 1, 'A matching turn does not duplicate a tracked visit')
 
   const [structure] = seed()
-  const established = structure.bands.length
   const originalStructure = structure.structure.at(-1)
-  observe(structure, [[30, 160], [31, 132], [33, 162], [35, 129], [36, 153]])
-  assert.equal(structure.bands.length, established, 'Interior stair steps do not introduce new bands')
-  assert.equal(structure.structure.at(-1), originalStructure)
+  observe(structure, [[30, 160], [31, 132]])
+  assert.equal(structure.structure.at(-1), originalStructure, 'Single interior turns do not displace the selected levels')
+  observe(structure, [[33, 162], [35, 129], [36, 153]])
+  assert.ok(structure.structure.at(-1).levels.some(({ band }) => band.upper === 162), 'Repeated local reactions can establish a new boundary')
   observe(structure, [[40, 195], [41, 242], [42, 216]])
-  assert.equal(structure.bands.filter(band => band.role === 'resistance').length, 2, 'A separate upper area stays separate')
+  assert.ok(structure.bands.some(band => band.role === 'resistance' && band.upper === 242), 'A separate upper area stays separate')
   assert.ok(structure.structure.every(period => period.levels.length <= 2), 'Older levels do not all project through the structure')
-  assert.equal(structure.structure.at(-1), originalStructure, 'An unresolved outside excursion does not displace the selected pair')
 
   const [coarse, coarseBand] = seed()
   coarse.observe(candleObservation({ time: 12, open: 118, high: 120, low: 89, close: 117 }, 60))
@@ -116,6 +115,11 @@ try {
   assert.equal(historicalBreak.kind, 'breakdown')
   assert.equal(historicalBreak.outside, 0, 'Whole candles establish separation without claiming intrabar time')
   assert.ok(history.structure.at(-1).levels.some(({ band }) => band === historicalSupport))
+  const [wick, wickBand] = seed()
+  candles(wick, [[60, 118, 120, 80, 82], [120, 82, 89, 78, 80], [180, 80, 100, 80, 89]])
+  assert.equal(wickBand.role, 'resistance', 'A wick from the established outside side can confirm a role flip')
+  assert.equal(wickBand.markers.at(-1).retouchAt, 180)
+  assert.equal(wickBand.markers.at(-1).retouchPrice, 100)
   candles(history, [[240, 74, 123, 73, 119]])
   assert.equal(historicalBreak.kind, 'failedAuction')
   assert.equal(historicalSupport.role, 'support')
@@ -157,14 +161,15 @@ try {
     priceToCoordinate: price => priceBaseline - price, priceFormatter: () => ({ format: String }),
   }
   const overlay = createReactionBandOverlay(chart, series)
-  const raw = [...initial, [17, 106], [17.45, 117]].map(([at, price]) => [Math.round(at * 1000), price])
+  const raw = [...initial, [12, 135], [17, 106], [17.45, 117]].map(([at, price]) => [Math.round(at * 1000), price])
   const tape = { quotes: raw, length: raw.length, through: 300_000, offset: 0, source: {} }
   let markers
   const context = { save() {}, restore() {}, fillRect() {}, strokeRect() {}, beginPath() {}, setLineDash() {}, fill() {},
     arc(x, y, radius) { markers.push({ x, y, radius }) }, fillText() {}, measureText: label => ({ width: label.length * 5 }) }
-  function render(cutoff, inclusive = true) {
+  function render(cutoff, inclusive = true, chartStep = 60) {
     markers = []
-    overlay.sync({ bars: chartBars, timeline: chartBars, cutoff, inclusive, step: 60, scope: 'GER40', tape }, settings, 1)
+    const timeline = chartStep === 60 ? chartBars : [{ time: 0 }, { time: chartStep }]
+    overlay.sync({ bars: chartBars, timeline, cutoff, inclusive, historyStep: 60, step: chartStep, scope: 'GER40', tape }, settings, 1)
     primitive.paneViews()[0].renderer().draw({
       useMediaCoordinateSpace: draw => draw({ context, mediaSize: { width: 400, height: 300 } }),
     })
@@ -173,6 +178,8 @@ try {
   const before = render(17.45, false).length
   const confirmed = render(17.45)
   assert.equal(confirmed.length, before + 1, 'Replay reveals a raw quote on its timestamp within the open candle')
+  assert.deepEqual(render(17.45, true, 30).map(({ y, radius }) => [y, radius]),
+    confirmed.map(({ y, radius }) => [y, radius]), 'Display timeframe cannot change reactions on the same history and cutoff')
   assert.equal(render(16).length, before, 'Seeking back removes future reactions on the same fetched tape')
   const visible = render(17.45)
   const lastSupport = visible.reduce((latest, marker) => marker.x > latest.x ? marker : latest)
