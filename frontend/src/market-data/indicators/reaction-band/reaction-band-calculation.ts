@@ -3,7 +3,7 @@ import type { ReactionBandInputs, ReactionBandMarkerKind } from './reaction-band
 import { bandWidth, createTurnTracker, samePriceArea, type Bounds } from './reaction-band-range'
 
 export type BandRole = 'support' | 'resistance'
-export type PriceObservation = { at: number; price: number; high?: number; low?: number; touchAt?: number }
+export type PriceObservation = { at: number; price: number; open?: number; high?: number; low?: number; touchAt?: number }
 type Counts = Record<BandRole, number[]>
 export type Marker = {
   id: number; role: BandRole; kind: ReactionBandMarkerKind; touchAt: number; time: number; price: number
@@ -25,7 +25,6 @@ export type StructurePeriod = { from: number; episode: number; levels: BandSelec
 type TrackedBand = Band & { anchor: number; initialWidth: number; structureMove: number; awaySince?: number; armed: boolean; visit?: Visit }
 const opposite = (role: BandRole): BandRole => role === 'support' ? 'resistance' : 'support'
 const direction = (role: BandRole) => role === 'support' ? -1 : 1
-const maxMergedWidth = 3
 const areaSpan = (a: Bounds, b: Bounds) => Math.max(a.upper, b.upper) - Math.min(a.lower, b.lower)
 
 export function createReactionBands(settings: ReactionBandInputs, tick: number) {
@@ -208,6 +207,8 @@ export function createReactionBands(settings: ReactionBandInputs, tick: number) 
     bands.splice(bands.indexOf(other), 1)
     for (const role of ['support', 'resistance'] as const) {
       if (primary[role] === other) primary[role] = band
+      const turn = latestTurn[role]
+      if (turn?.band === other) turn.band = band
     }
     for (const period of structure) {
       for (const level of period.levels) if (level.band === other) level.band = band
@@ -216,14 +217,13 @@ export function createReactionBands(settings: ReactionBandInputs, tick: number) 
 
   function mergedArea(band: TrackedBand, other: TrackedBand) {
     if (other.role !== band.role || (band.visit && other.visit) || !samePriceArea(band, other, tick)) return
-    const width = Math.max(band.initialWidth, other.initialWidth)
+    const width = Math.min(band.initialWidth, other.initialWidth)
     const gap = Math.abs(band.anchor - other.anchor)
-    if (gap > width * 1.5) return
+    if (gap > Math.max(2 * tick, width * 0.6) + epsilon) return
+    if (Math.max(band.initialWidth, other.initialWidth) > width * 1.5 && gap > 2 * tick + epsilon) return
     const lower = Math.min(band.lower, other.lower), upper = Math.max(band.upper, other.upper)
-    const sameAnchor = gap <= width * 0.35
-    const cap = width * (sameAnchor ? maxMergedWidth : 1.7)
+    const cap = Math.floor((width + Math.max(2 * tick, width * 0.35) + epsilon) / tick) * tick
     if (upper - lower <= cap + epsilon) return { lower, upper }
-    if (!sameAnchor) return
     // Two nearly identical anchors can accumulate different skirts. Keep the
     // shared reaction prices and trim the side farthest from their centers.
     return band.anchor + other.anchor > lower + upper ? { lower: upper - cap, upper } : { lower, upper: lower + cap }
@@ -246,6 +246,7 @@ export function createReactionBands(settings: ReactionBandInputs, tick: number) 
   }
 
   type Turn = NonNullable<ReturnType<typeof turn>>
+  const latestTurn: Partial<Record<BandRole, { at: number; band: TrackedBand }>> = {}
   let scale = minimumWidth * 2
   let selectionAt = -Infinity
 
@@ -256,14 +257,28 @@ export function createReactionBands(settings: ReactionBandInputs, tick: number) 
     if (bands.some(band => {
       const event = band.markers.at(-1)
       return event?.role === role && event.depth > 0 && event.touchAt <= extreme.at && extreme.at <= event.time &&
-        (event.kind === 'sweep' || event.kind === 'failedAuction')
+        (event.kind === 'failedAuction' || (event.kind === 'sweep' &&
+          Math.abs(extreme.price - band.anchor) <= band.initialWidth * 2))
     })) return
-    const matching = bands.filter(band => samePriceArea(band, bounds, tick) &&
-      Math.abs(extreme.price - band.anchor) <= 1.2 * Math.max(band.initialWidth, bandWidth(bounds)) + epsilon &&
-      areaSpan(band, bounds) <= Math.max(band.initialWidth, bandWidth(bounds)) * maxMergedWidth)
-      .sort((a, b) => a.id - b.id)
+    const matching = bands.filter(band => {
+      const distance = Math.max(band.lower - extreme.price, extreme.price - band.upper, 0)
+      const edgeDistance = Math.abs(extreme.price - band.anchor)
+      const core = Math.min(band.initialWidth, bandWidth(bounds))
+      const onApproachSide = role === 'resistance' ? extreme.price < band.lower - epsilon : extreme.price > band.upper + epsilon
+      const latest = band.markers.at(-1)
+      const observedRetest = distance <= epsilon && latest?.kind === 'rejection' && latest.touchAt === extreme.at &&
+        bandWidth(band) <= bandWidth(bounds) * 1.35 + epsilon
+      // A wick inside an existing band can confirm it. Beyond the edge, the
+      // turn itself must be close; overlap of the two padded boxes is insufficient.
+      return distance <= Math.max(2 * tick, band.initialWidth * 0.2) + epsilon &&
+        (observedRetest || (onApproachSide && band.initialWidth <= bandWidth(bounds) * 1.5 + epsilon) || role !== band.role ||
+          edgeDistance <= Math.max(2 * tick, core * 0.5) + epsilon) &&
+        areaSpan(band, { lower: extreme.price, upper: extreme.price }) <=
+          band.initialWidth + Math.max(2 * tick, band.initialWidth * 0.35) + epsilon
+    }).sort((a, b) => Math.abs(extreme.price - a.anchor) - Math.abs(extreme.price - b.anchor) || a.id - b.id)
     const band = matching[0]
     if (band) {
+      latestTurn[role] = { at: extreme.at, band }
       if (!band.visit && band.role === role && band.armed && extreme.at > band.lastAt) {
         // This turn is the independent approach when its extreme stops just short of the previous edge.
         mark(band, newVisit(extreme.at, extreme.exact && quote(point), band.awaySince, extreme.price), point, 'rejection')
@@ -284,6 +299,7 @@ export function createReactionBands(settings: ReactionBandInputs, tick: number) 
       awaySince: Math.abs(point.price - extreme.price) }
     mark(created, newVisit(extreme.at, extreme.exact && quote(point), Infinity, extreme.price), point, 'rejection')
     bands.push(created)
+    latestTurn[role] = { at: extreme.at, band: created }
   }
 
   function chooseLevels(point: PriceObservation) {
@@ -292,14 +308,21 @@ export function createReactionBands(settings: ReactionBandInputs, tick: number) 
       const distance = Math.max(band.lower - point.price, point.price - band.upper, 0)
       const incumbent = primary[band.role] === band
       const current = primary[band.role]
+      const turningPoint = latestTurn[band.role]
+      const recentTurn = turningPoint?.band === band && point.at - turningPoint.at < 86_400
+      const overlapsCurrent = current !== undefined && !incumbent && samePriceArea(current, band, tick)
+      const tighterTurn = recentTurn && overlapsCurrent && bandWidth(current) - bandWidth(band) >= tick - epsilon
+      const widerNeighbor = overlapsCurrent && bandWidth(band) - bandWidth(current) >= tick - epsilon
+      if (widerNeighbor && (turningPoint?.band === current || current.confirmedAt !== undefined)) continue
       const nearby = distance <= scale * (incumbent ? 8 : 6)
-      const rightSide = (point.price - (band.upper + band.lower) / 2) * direction(band.role) <= 0
+      const far = band.role === 'resistance' ? band.upper : band.lower
+      const rightSide = (point.price - far) * direction(band.role) <= epsilon
       const testing = band.visit !== undefined && (incumbent || band.active)
       if (!nearby || (!rightSide && !testing)) {
         if (band.active && !nearby) band.active = false
         continue
       }
-      if (!incumbent && current && band.confirmedAt === undefined && !testing &&
+      if (!incumbent && current && band.confirmedAt === undefined && !testing && !tighterTurn &&
         (current.anchor - band.anchor) * direction(band.role) > 0 &&
         Math.abs(current.anchor - point.price) <= scale * 6) continue
       let evidence = 0, remaining = 6
@@ -315,10 +338,16 @@ export function createReactionBands(settings: ReactionBandInputs, tick: number) 
       const approached = band.confirmedAt !== undefined && distance <= bandWidth(band) * 0.5
       const latest = band.markers.at(-1)
       const retested = latest?.flippedTo === band.role && latest.time === point.at
+      const testedLocally = incumbent && band.confirmedAt !== undefined && latest?.kind === 'rejection' &&
+        point.at - latest.time <= 2 * 86_400 && distance <= 3 * scale
       const score = evidence - distance / (3 * scale) + (testing || approached ? 0.65 : 0) +
-        (incumbent ? 0.3 : 0) + (retested ? 2 : 0)
+        (testedLocally ? 2 : incumbent ? 0.3 : 0) + (recentTurn ? 1.5 : 0) + (retested ? 2 : 0) - (widerNeighbor ? 1.5 : 0)
       const prior = best[band.role]
-      if (!prior || score > prior.score) best[band.role] = { band, score }
+      // A fresh, tighter footprint owns the local turn even when a broad
+      // overlapping historical zone has accumulated more old reactions.
+      if (!prior || tighterTurn || score > prior.score) {
+        best[band.role] = { band, score: tighterTurn ? Infinity : score }
+      }
     }
     const support = best.support, resistance = best.resistance
     if (support && resistance && support.band.upper >= resistance.band.lower) {
@@ -382,5 +411,5 @@ export function createReactionBands(settings: ReactionBandInputs, tick: number) 
 }
 
 export function candleObservation(bar: OhlcBar, step: number): PriceObservation {
-  return { at: bar.time + step, touchAt: bar.time, high: bar.high, low: bar.low, price: bar.close }
+  return { at: bar.time + step, touchAt: bar.time, open: bar.open, high: bar.high, low: bar.low, price: bar.close }
 }

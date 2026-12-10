@@ -109,6 +109,21 @@ try {
 
   const candles = (engine, rows) => rows.forEach(([time, open, high, low, close]) =>
     engine.observe(candleObservation({ time, open, high, low, close }, 60)))
+  const narrow = createReactionBands(settings, 0.1)
+  const hourly = [
+    ...Array.from({ length: 12 }, () => [1053.8, 1054.3, 1053.3, 1053.8]),
+    [1053.8, 1055.8, 1053.8, 1055.5], [1055.5, 1055.5, 1054.7, 1055.1],
+    [1055.1, 1055.1, 1054.5, 1054.4], [1054.4, 1054.6, 1053.3, 1053.6],
+    [1053.6, 1055.5, 1053.6, 1054.8], [1054.8, 1054.9, 1053.7, 1053.9],
+  ]
+  hourly.forEach(([open, high, low, close], index) => {
+    narrow.observe(candleObservation({ time: (index + 1) * 3600, open, high, low, close }, 3600))
+  })
+  const narrowResistance = narrow.structure.at(-1).levels.find(level => level.role === 'resistance').band
+  assert.equal(narrowResistance.upper, 1055.8)
+  assert.ok(narrowResistance.lower >= 1055.3 && narrowResistance.lower <= 1055.5, 'A large arrival leg leaves a narrow wick-level band')
+  assert.deepEqual(narrowResistance.markers.map(marker => marker.touchPrice), [1055.8, 1055.5])
+
   const [history, historicalSupport] = seed()
   candles(history, [[60, 118, 120, 52, 55], [120, 55, 72, 48, 65], [180, 65, 78, 61, 69]])
   const historicalBreak = historicalSupport.markers.at(-1)
@@ -165,6 +180,7 @@ try {
   const tape = { quotes: raw, length: raw.length, through: 300_000, offset: 0, source: {} }
   let markers
   const context = { save() {}, restore() {}, fillRect() {}, strokeRect() {}, beginPath() {}, setLineDash() {}, fill() {},
+    moveTo() {}, lineTo() {}, stroke() {},
     arc(x, y, radius) { markers.push({ x, y, radius }) }, fillText() {}, measureText: label => ({ width: label.length * 5 }) }
   function render(cutoff, inclusive = true, chartStep = 60) {
     markers = []

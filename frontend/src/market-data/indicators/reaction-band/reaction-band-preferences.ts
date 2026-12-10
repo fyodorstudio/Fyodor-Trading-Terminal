@@ -6,7 +6,7 @@ export type ReactionBandMarkerKind = keyof typeof reactionBandMarkerLabels
 
 export const reactionBandInputFields = {
   historyDays: { label: 'History (calendar days)', min: 30, max: 1095 },
-  minimumTicks: { label: 'Minimum band width (ticks)', min: 2, max: 1000 },
+  minimumTicks: { label: 'Turn sensitivity (ticks)', min: 2, max: 1000 },
   departurePercent: { label: 'Departure (% of band)', min: 1, max: 300 },
   sweepPercent: { label: 'Sweep depth (% of band)', min: 1, max: 300 },
   breakoutPercent: { label: 'Breakaway distance (% of band)', min: 1, max: 500 },

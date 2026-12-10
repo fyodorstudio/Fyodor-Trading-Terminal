@@ -8,7 +8,9 @@ import type { ReactionQuoteTape } from './use-reaction-quotes'
 import './reaction-band.css'
 
 type VisitNumbers = Map<Marker, number>
-type DisplayBand = BandSelection & { from: number; to?: number; numbers: VisitNumbers; markers: Marker[] }
+type DisplayBand = BandSelection & {
+  from: number; to?: number; numbers: VisitNumbers; markers: Marker[]; joinsLeft?: boolean; joinsRight?: boolean
+}
 type BandHit = { view: DisplayBand; left: number; right: number; top: number; bottom: number }
 type MarkerHit = { view: DisplayBand; marker: Marker; x: number; y: number; radius: number }
 type Feed = {
@@ -38,8 +40,12 @@ function bandsForDisplay(engine: ReturnType<typeof createReactionBands>, history
     const group = episodes.get(period.episode) ?? { numbers: new Map<Marker, number>(), markers: [] as Marker[] }
     episodes.set(period.episode, group)
     for (const { band, role, separation = 0 } of period.levels) {
-      const from = Math.max(band.from, period.from)
       const prior = previous.get(band)
+      const origin = band.markers[0]
+      // A newly visible band can start at the wick that formed it even when
+      // an unrelated boundary changed during the wait for confirmation.
+      const forming = !prior && origin?.role === role && origin.time >= period.from && origin.time <= (to ?? Infinity)
+      const from = forming ? band.from : Math.max(band.from, period.from)
       const markers: Marker[] = []
       let last = prior?.numbers === group.numbers ? prior.markers.at(-1) : undefined
       for (const marker of band.markers) {
@@ -51,11 +57,13 @@ function bandsForDisplay(engine: ReturnType<typeof createReactionBands>, history
         last = marker
       }
       for (const marker of markers) group.markers.push(marker)
-      if (prior && prior.role === role && prior.numbers === group.numbers && prior.to === from) {
+      const contiguous = prior?.role === role && prior.to === from
+      if (contiguous && prior.numbers === group.numbers) {
         prior.to = to
         for (const marker of markers) prior.markers.push(marker)
       } else {
-        const segment = { band, role, from, to, markers, numbers: group.numbers }
+        if (contiguous) prior.joinsRight = true
+        const segment = { band, role, from, to, markers, numbers: group.numbers, joinsLeft: contiguous }
         displayed.push(segment)
         previous.set(band, segment)
       }
@@ -221,7 +229,18 @@ export function createReactionBandOverlay(chart: IChartApi, series: ISeriesApi<'
           context.fillRect(start, upper, width, height)
           context.globalAlpha = opacity
           context.setLineDash(band.confirmedAt === undefined ? [4, 3] : [])
-          context.strokeRect(start, upper, width, height)
+          const joinsLeft = view.joinsLeft && settings.pastOpacity > 0
+          if (joinsLeft || view.joinsRight) {
+            const stop = start + width, bottom = upper + height
+            context.beginPath()
+            context.moveTo(start, upper)
+            context.lineTo(stop, upper)
+            if (view.joinsRight) context.moveTo(stop, bottom)
+            else context.lineTo(stop, bottom)
+            context.lineTo(start, bottom)
+            if (!joinsLeft) context.lineTo(start, upper)
+            context.stroke()
+          } else context.strokeRect(start, upper, width, height)
           bandHits.push({ view, left: start, right: start + width, top: upper, bottom: upper + height })
 
           if (!settings.showMarkers) continue

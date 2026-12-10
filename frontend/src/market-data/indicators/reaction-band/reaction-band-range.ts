@@ -10,15 +10,15 @@ export function samePriceArea(a: Bounds, b: Bounds, tick: number) {
 
 export function createTurnTracker(minimumWidth: number, tick: number) {
   let rising: boolean | undefined
-  let low: { price: number; at: number; exact: boolean } | undefined
-  let high: { price: number; at: number; exact: boolean } | undefined
+  let low: { price: number; at: number; exact: boolean; wick?: number } | undefined
+  let high: { price: number; at: number; exact: boolean; wick?: number } | undefined
   let firstAt: number | undefined
   let leg = 0
   let bucket: { at: number; high: number; low: number } | undefined
   const ranges: number[] = []
   let typicalRange = 0
 
-  return ({ at, price, high: upper = price, low: lower = price, touchAt }: PriceObservation) => {
+  return ({ at, price, open, high: upper = price, low: lower = price, touchAt }: PriceObservation) => {
     const exact = touchAt === undefined
     firstAt ??= at
     const hour = Math.floor((touchAt ?? at) / 3600)
@@ -33,21 +33,33 @@ export function createTurnTracker(minimumWidth: number, tick: number) {
       bucket.high = Math.max(bucket.high, upper)
       bucket.low = Math.min(bucket.low, lower)
     }
-    if (rising !== true && (!low || lower < low.price)) low = { price: lower, at: touchAt ?? at, exact }
-    if (rising !== false && (!high || upper > high.price)) high = { price: upper, at: touchAt ?? at, exact }
+    if (rising !== true && (!low || lower < low.price)) {
+      low = { price: lower, at: touchAt ?? at, exact, wick: open === undefined ? undefined : Math.min(open, price) - lower }
+    }
+    if (rising !== false && (!high || upper > high.price)) {
+      high = { price: upper, at: touchAt ?? at, exact, wick: open === undefined ? undefined : upper - Math.max(open, price) }
+    }
     const up = low ? price - low.price : 0
     const down = high ? high.price - price : 0
-    const move = Math.max(minimumWidth * 2, typicalRange * 1.35, leg * 0.22)
+    const move = Math.max(typicalRange > 0 ? minimumWidth : minimumWidth * 2, typicalRange * 1.35, leg * 0.22)
     const role: BandRole = rising === true || (rising === undefined && down > up) ? 'resistance' : 'support'
     const support = role === 'support'
     const point = support ? low : high
     const departure = support ? up : down
     if (!point || departure < move) return
     const incoming = support ? high && high.price - point.price : low && point.price - low.price
-    const width = Math.ceil(Math.max(minimumWidth, Math.min(move * 0.55, (incoming ?? departure) * 0.18)) / tick) * tick
+    const footprint = typicalRange > 0 ? Math.max(2 * tick, Math.min(typicalRange * 0.55, move * 0.35,
+      point.wick === undefined ? Infinity : point.wick + 2 * tick)) : minimumWidth
+    const width = Math.max(2, Math.ceil(footprint / tick - 1e-8)) * tick
     if (incoming && incoming >= move) leg = leg ? leg * 0.65 + incoming * 0.35 : incoming
     rising = support
     high = low = { price, at, exact }
+    // If the old extreme was in an earlier candle, this candle's opposite
+    // wick is already after it. It can start the next leg immediately.
+    if (touchAt !== undefined && point.at < touchAt) {
+      if (support) high = { price: upper, at: touchAt, exact, wick: open === undefined ? undefined : upper - Math.max(open, price) }
+      else low = { price: lower, at: touchAt, exact, wick: open === undefined ? undefined : Math.min(open, price) - lower }
+    }
     if (point.exact && point.at === firstAt) return
     return { role, point, move, bounds: support ? { lower: point.price, upper: point.price + width }
       : { lower: point.price - width, upper: point.price } }
