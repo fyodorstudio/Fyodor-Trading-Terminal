@@ -5,6 +5,7 @@ import {
   reactionBandMarkerPlacements, reactionBandStyleFields,
   validReactionBandSettings, type ReactionBandPreferences,
 } from './reaction-band-preferences'
+import '../../chart-settings/anchored-settings-popover.css'
 import './reaction-band.css'
 
 export function ReactionBandControls({ preferences, onChange, settingsIcon }: {
@@ -69,7 +70,7 @@ function SettingsPopover({ id, anchor, preferences, onSave, onClose }: {
   }
   const close = () => { onClose(); anchor.focus() }
   const valid = validReactionBandSettings(draft)
-  return createPortal(<form ref={form} id={id} className="reaction-band-popover" role="dialog" aria-labelledby={`${id}-title`}
+  return createPortal(<form ref={form} id={id} className="anchored-settings-popover reaction-band-popover" role="dialog" aria-labelledby={`${id}-title`}
     style={position} noValidate onSubmit={event => {
       event.preventDefault()
       if (!valid) { setSubmitted(true); return }
