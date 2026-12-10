@@ -3,7 +3,7 @@ import type { OhlcBar } from '../contracts/OhlcBar'
 
 export type CandleFrame = [offsetMs: number, high: number, low: number, close: number, updates: number, intervalHigh?: number, intervalLow?: number]
 type CandleReplay = { open?: number; frames: CandleFrame[]; ranges?: [high: number, low: number][] }
-export type ReplayInstrument = { symbol: string; timeframe: string; generation: number; precision: number; ticksAvailable: boolean }
+export type ReplayInstrument = { symbol: string; timeframe: string; generation: number; precision: number; ticksAvailable: boolean; detailed?: boolean }
 
 export function matchingCandleFrames(recorded: OhlcBar, sample: CandleReplay, precision: number): CandleFrame[] {
   const last = sample.frames.at(-1)
@@ -13,9 +13,10 @@ export function matchingCandleFrames(recorded: OhlcBar, sample: CandleReplay, pr
     samePrice(recorded.low, last[2]) && samePrice(recorded.close, last[3]) ? sample.frames : []
 }
 
-export async function readCandleFrames(candle: OhlcBar, { symbol, timeframe, generation, precision }: Omit<ReplayInstrument, 'ticksAvailable'>,
+export async function readCandleFrames(candle: OhlcBar, { symbol, timeframe, generation, precision, detailed }: Omit<ReplayInstrument, 'ticksAvailable'>,
   signal: AbortSignal) {
   const query = new URLSearchParams({ symbol, timeframe, start: String(candle.time), generation: String(generation) })
+  if (detailed) query.set('detailed', 'true')
   const sample = await bridgeRequest<CandleReplay>(`/candle-replay?${query}`, signal)
   const matching = matchingCandleFrames(candle, sample, precision)
   const frames = matching.map<CandleFrame>(([offset, high, low, close, updates], index) => {

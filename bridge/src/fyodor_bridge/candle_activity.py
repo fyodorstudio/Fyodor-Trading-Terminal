@@ -109,7 +109,33 @@ def account_identity(mt5):
     return account.server, account.login
 
 
-def read_candle_replay(mt5, symbol, timeframe, start):
+def read_reaction_quotes(mt5, symbol, start_ms, end_ms):
+    """Read chart prices in a half-open interval of broker clock milliseconds."""
+    account = account_identity(mt5)
+    info = mt5.symbol_info(symbol)
+    if info is None or not mt5.symbol_select(symbol, True):
+        raise RuntimeError(f"Unable to select {symbol} for reaction quotes")
+    use_last = getattr(info, "chart_mode", 0) == CHART_MODE_LAST
+    try:
+        ticks = read_ticks(mt5, symbol, start_ms // 1000, (end_ms + 999) // 1000,
+                           mt5.COPY_TICKS_TRADE if use_last else None)
+    except RuntimeError:
+        if mt5.last_error()[0] != -4:
+            raise
+        ticks = None
+    if account_identity(mt5) != account:
+        raise RuntimeError("MT5 account changed during the reaction quote read")
+    if ticks is None or not len(ticks):
+        return []
+    # Read the containing seconds, then trim precisely without losing same-ms updates.
+    times, prices = ticks["time_msc"], ticks["last" if use_last else "bid"]
+    valid = (times >= start_ms) & (times < end_ms) & np.isfinite(prices) & (prices > 0)
+    times, prices = times[valid], prices[valid]
+    order = np.argsort(times, kind="stable")
+    return list(zip(times[order].tolist(), prices[order].tolist()))
+
+
+def read_candle_replay(mt5, symbol, timeframe, start, detailed=False):
     account = account_identity(mt5)
     info = mt5.symbol_info(symbol)
     if info is None or not mt5.symbol_select(symbol, True):
@@ -134,7 +160,8 @@ def read_candle_replay(mt5, symbol, timeframe, start):
         return {"frames": []}
     # Retain each interval's last quote and cumulative extremes while bounding
     # the response size even for a high-volume daily candle.
-    intervals = offsets * REPLAY_FRAMES // (duration * 1000)
+    frame_count = max(REPLAY_FRAMES, min(720, duration // 5)) if detailed else REPLAY_FRAMES
+    intervals = offsets * frame_count // (duration * 1000)
     ends = np.r_[np.flatnonzero(np.diff(intervals)), len(prices) - 1]
     highs, lows = np.maximum.accumulate(prices), np.minimum.accumulate(prices)
     # Manual entries can start mid-candle and only see the ranges of later intervals.

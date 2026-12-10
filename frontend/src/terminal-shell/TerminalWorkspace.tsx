@@ -194,7 +194,7 @@ function TerminalWorkspaceContent() {
   const backtestOpen = bottomDockWindow === 'backtest'
   const replayOpen = bottomDockWindow === 'replay'
   const replayInstrument = { symbol: activeSymbol, timeframe, generation: bridge.generation, precision: quote?.precision ?? 5,
-    ticksAvailable: bridge.connected && !quote?.synthetic }
+    ticksAvailable: bridge.connected && !quote?.synthetic, detailed: reactionBand.enabled }
   const replay = useChartReplay(replayOpen, chartScope, bars, timeframeToSeconds(timeframe), brokerOffsetSeconds, backtestOpen, replayInstrument)
   const manual = useManualReplayTrades(replayOpen, chartScope, replay, replayInstrument)
   const backtest = useBacktest(backtestOpen, chartScope, bars, replay.latest, {
@@ -550,6 +550,7 @@ function TerminalWorkspaceContent() {
                   atr, efficiencyRatio, onChangeVolumeAxis: changeVolumeAxis, onToggleVolumeLayer: toggleVolumeLayer, rsi, macro,
                   msv2Enabled,
                   reactionBand,
+                  reactionQuoteGeneration: bridge.connected && !paneQuote?.synthetic && !trueReplay ? bridge.generation : undefined,
                   msv2AlertsAvailable: Boolean(!trueReplay && brokerId && quote && priceAlerts.live && feed.chartStatus === 'live'),
                   pctlSwingStrength: pctl.enabled ? pctlSwingStrength : undefined,
                   onToggleMacroMetric: toggleMacroSeries, onToggleMacroForecast: toggleMacroForecastSeries, onToggleMacroNumbers: toggleMacroNumberSeries,

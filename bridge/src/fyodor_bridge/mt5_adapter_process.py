@@ -3,7 +3,7 @@ from __future__ import annotations
 from queue import Empty
 from typing import Any
 
-from .candle_activity import CandleTickReader, read_candle_replay, read_currency_activity
+from .candle_activity import CandleTickReader, read_candle_replay, read_currency_activity, read_reaction_quotes
 from .currency_indices import SERVER, SYMBOLS, CurrencyIndexHistory
 from .market_data import read_market_watch, read_ohlc
 from .trading import reconcile_trade, submit_trade, trade_snapshot
@@ -90,6 +90,8 @@ def run_mt5_adapter(
                     result = tick_reader.read(mt5, **arguments)
                 elif operation == "candle-replay":
                     result = read_candle_replay(mt5, **arguments)
+                elif operation == "reaction-quotes":
+                    result = read_reaction_quotes(mt5, **arguments)
                 elif operation == "currency-activity":
                     result = read_currency_activity(mt5, arguments["timeframe"], arguments["start"])
                 elif operation == "volume-profile":

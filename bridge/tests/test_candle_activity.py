@@ -4,7 +4,9 @@ from types import SimpleNamespace
 
 import numpy as np
 
-from fyodor_bridge.candle_activity import CandleTickReader, basket_moves, count_moves, read_candle_replay, read_currency_activity
+from fyodor_bridge.candle_activity import (
+    CandleTickReader, basket_moves, count_moves, read_candle_replay, read_currency_activity, read_reaction_quotes,
+)
 from fyodor_bridge.currency_indices import ANCHOR, CURRENCIES, CurrencyIndexHistory
 from fyodor_bridge.volume_profile import VolumeProfileReader, read_volume_profile
 
@@ -53,6 +55,12 @@ class FakeMt5:
 
 
 class CandleActivityTest(unittest.TestCase):
+    def test_reaction_quotes_keep_order_and_precise_page_boundaries(self):
+        self.assertEqual(read_reaction_quotes(FakeMt5(), "EURUSD", START * 1000 + 1, START * 1000 + 2),
+                         [(START * 1000 + 1, 1.10002), (START * 1000 + 1, 1.10001)])
+        self.assertEqual(read_reaction_quotes(FakeMt5(), "EURUSD", START * 1000, START * 1000 + 1),
+                         [(START * 1000, 1.10001)])
+
     def test_replay_preserves_cumulative_extremes_and_excludes_next_candle(self):
         self.assertEqual(read_candle_replay(FakeMt5(), "EURUSD", "M1", START),
                          {"open": 1.10001, "frames": [(1, 1.10002, 1.10001, 1.10001, 3)],
@@ -76,6 +84,8 @@ class CandleActivityTest(unittest.TestCase):
         self.assertEqual(len(replay["frames"]), 32)
         self.assertEqual(replay["frames"][-1], (59900, 25.0599, 25, 25.0599, 600))
         self.assertEqual(len(replay["ranges"]), 32)
+        self.assertEqual(read_reaction_quotes(ExchangeMt5(), "EXCHANGE", START * 1000 + 100, START * 1000 + 200),
+                         [(START * 1000 + 100, 25.0001)])
         self.assertEqual(replay["ranges"][-1], (25.0599, 25.0582))
 
     def test_counts_use_previous_quote_and_exclude_next_candle_boundary(self):

@@ -1,88 +1,55 @@
-import type { OhlcBar } from '../../contracts/OhlcBar'
+import type { BandRole, PriceObservation } from './reaction-band-calculation'
 
-export type Boundary = { lower: number; upper: number; from: OhlcBar['time']; revisitedAt: OhlcBar['time'] }
-export type RangeCandidate = { support: Boundary; resistance: Boundary; span: number }
-type Turn = { side: 'low' | 'high'; price: number; time: OhlcBar['time'] }
+export type Bounds = { lower: number; upper: number }
+export const bandWidth = ({ lower, upper }: Bounds) => upper - lower
 
-const opposite = (side: Turn['side']) => side === 'low' ? 'high' : 'low'
-const reactionFraction = 1 / 3
-const matchFraction = 0.12
-const bandFraction = 0.08
-
-function extreme(bar: OhlcBar, side: Turn['side']): Turn {
-  return { side, price: bar[side], time: bar.time }
+export function samePriceArea(a: Bounds, b: Bounds, tick: number) {
+  const gap = Math.max(a.lower, b.lower) - Math.min(a.upper, b.upper)
+  return gap <= Math.max(2 * tick, Math.min(bandWidth(a), bandWidth(b)) * 0.2)
 }
 
-function makeRange(turns: Turn[], bar: OhlcBar, minimumWidth: number, tickSize: number): RangeCandidate | undefined {
-  if (turns.length !== 4) return
-  const [firstLow, lastLow] = turns.filter(turn => turn.side === 'low')
-  const [firstHigh, lastHigh] = turns.filter(turn => turn.side === 'high')
-  const low = Math.min(firstLow.price, lastLow.price), high = Math.max(firstHigh.price, lastHigh.price)
-  const span = (firstHigh.price + lastHigh.price - firstLow.price - lastLow.price) / 2
-  const tolerance = span * matchFraction
-  if (span < minimumWidth * 4 || Math.abs(firstLow.price - lastLow.price) > tolerance ||
-    Math.abs(firstHigh.price - lastHigh.price) > tolerance) return
-  if (bar.close < low || bar.close > high) return
+export function createTurnTracker(minimumWidth: number, tick: number) {
+  let rising: boolean | undefined
+  let low: { price: number; at: number; exact: boolean } | undefined
+  let high: { price: number; at: number; exact: boolean } | undefined
+  let firstAt: number | undefined
+  let leg = 0
+  let bucket: { at: number; high: number; low: number } | undefined
+  const ranges: number[] = []
+  let typicalRange = 0
 
-  const padding = Math.max(minimumWidth, Math.ceil(span * bandFraction / tickSize) * tickSize)
-  const support = { lower: low, upper: Math.max(low + padding, firstLow.price, lastLow.price),
-    from: firstLow.time, revisitedAt: lastLow.time }
-  const resistance = { lower: Math.min(high - padding, firstHigh.price, lastHigh.price), upper: high,
-    from: firstHigh.time, revisitedAt: lastHigh.time }
-  const latest = turns[3]
-  const departure = latest.side === 'low' ? bar.close - support.upper : resistance.lower - bar.close
-  if (departure < span * reactionFraction) return
-  return { support, resistance, span }
-}
-
-function createTurnTracker(distance: number, minimumWidth: number, tickSize: number) {
-  let initialHigh: Turn | undefined
-  let initialLow: Turn | undefined
-  let candidate: Turn | undefined
-  const turns: Turn[] = []
-
-  function confirm(turn: Turn, bar: OhlcBar) {
-    turns.push(turn)
-    if (turns.length > 4) turns.shift()
-    candidate = extreme(bar, opposite(turn.side))
-    return makeRange(turns, bar, minimumWidth, tickSize)
-  }
-
-  return (bar: OhlcBar) => {
-    if (!candidate) {
-      if (!initialHigh || bar.high > initialHigh.price) initialHigh = extreme(bar, 'high')
-      if (!initialLow || bar.low < initialLow.price) initialLow = extreme(bar, 'low')
-      const up = bar.close - initialLow.price, down = initialHigh.price - bar.close
-      if (initialLow.time < bar.time && up >= distance && (up >= down || initialHigh.time === bar.time)) {
-        return confirm(initialLow, bar)
+  return ({ at, price, high: upper = price, low: lower = price, touchAt }: PriceObservation) => {
+    const exact = touchAt === undefined
+    firstAt ??= at
+    const minute = Math.floor(at / 900)
+    if (!bucket || bucket.at !== minute) {
+      if (bucket && bucket.high > bucket.low) {
+        ranges.push(bucket.high - bucket.low)
+        if (ranges.length > 12) ranges.shift()
+        typicalRange = [...ranges].sort((a, b) => a - b)[ranges.length >> 1]
       }
-      if (initialHigh.time < bar.time && down >= distance) return confirm(initialHigh, bar)
-      return
+      bucket = { at: minute, high: upper, low: lower }
+    } else {
+      bucket.high = Math.max(bucket.high, upper)
+      bucket.low = Math.min(bucket.low, lower)
     }
-    const next = bar[candidate.side]
-    const farther = candidate.side === 'low' ? next < candidate.price : next > candidate.price
-    if (farther) {
-      candidate = extreme(bar, candidate.side)
-      return
-    }
-    const away = candidate.side === 'low' ? bar.close - candidate.price : candidate.price - bar.close
-    if (away >= distance) return confirm(candidate, bar)
-  }
-}
-
-export function createReactionRangeFinder(minimumWidth: number, tickSize: number, observedSpan: number) {
-  const trackers: ReturnType<typeof createTurnTracker>[] = []
-  // Each scale uses a price reversal to confirm a turn. A scale wider than the
-  // loaded span cannot contribute a turn, even if the last candle sets that span.
-  for (let distance = minimumWidth; distance <= observedSpan; distance *= 1.5) {
-    trackers.push(createTurnTracker(distance, minimumWidth, tickSize))
-  }
-  return (bar: OhlcBar) => {
-    let best: RangeCandidate | undefined
-    for (const track of trackers) {
-      const range = track(bar)
-      if (range && (!best || range.span > best.span)) best = range
-    }
-    return best
+    if (rising !== true && (!low || lower < low.price)) low = { price: lower, at: touchAt ?? at, exact }
+    if (rising !== false && (!high || upper > high.price)) high = { price: upper, at: touchAt ?? at, exact }
+    const up = low ? price - low.price : 0
+    const down = high ? high.price - price : 0
+    const move = Math.max(minimumWidth * 2, typicalRange * 0.28, leg * 0.18)
+    const role: BandRole = rising === true || (rising === undefined && down > up) ? 'resistance' : 'support'
+    const support = role === 'support'
+    const point = support ? low : high
+    const departure = support ? up : down
+    if (!point || departure < move) return
+    const incoming = support ? high && high.price - point.price : low && point.price - low.price
+    const width = Math.ceil(Math.max(minimumWidth, Math.min(move * 0.75, (incoming ?? departure) * 0.1)) / tick) * tick
+    if (incoming && incoming >= move) leg = leg ? leg * 0.65 + incoming * 0.35 : incoming
+    rising = support
+    high = low = { price, at, exact }
+    if (point.exact && point.at === firstAt) return
+    return { role, point, bounds: support ? { lower: point.price, upper: point.price + width }
+      : { lower: point.price - width, upper: point.price } }
   }
 }

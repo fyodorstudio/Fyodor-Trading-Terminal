@@ -1,27 +1,36 @@
-export const reactionBandMarkerLabels = { rejection: 'Rejection', sweep: 'Sweep', breakout: 'Breakout' } as const
+export const reactionBandMarkerLabels = {
+  rejection: 'Rejection', sweep: 'Sweep', breakoutAttempt: 'Breakout attempt', breakdownAttempt: 'Breakdown attempt',
+  breakout: 'Breakout', breakdown: 'Breakdown', failedAuction: 'Failed auction',
+} as const
 export type ReactionBandMarkerKind = keyof typeof reactionBandMarkerLabels
 
 export const reactionBandInputFields = {
   lookback: { label: 'Lookback (candles)', min: 100, max: 10000 },
   minimumTicks: { label: 'Minimum band width (ticks)', min: 2, max: 1000 },
   departurePercent: { label: 'Departure (% of band)', min: 1, max: 300 },
-  sweepPercent: { label: 'Sweep close (% of band)', min: 1, max: 300 },
-  breakoutPercent: { label: 'Breakaway close (% of band)', min: 1, max: 500 },
-  holdPercent: { label: 'Hold and progress (% of band)', min: 1, max: 500 },
+  sweepPercent: { label: 'Sweep depth (% of band)', min: 1, max: 300 },
+  breakoutPercent: { label: 'Breakaway distance (% of band)', min: 1, max: 500 },
+  holdPercent: { label: 'Acceptance buffer (% of band)', min: 1, max: 500 },
+  acceptanceSeconds: { label: 'Acceptance time (seconds)', min: 1, max: 600 },
 }
 type InputKey = keyof typeof reactionBandInputFields
 export type ReactionBandInputs = Record<InputKey, number>
-export const reactionBandMarkerPlacements = { touch: 'Touch at band edge', close: 'Confirming close' } as const
+export const reactionBandMarkerPlacements = { touch: 'Touch at band edge', close: 'Confirmation price' } as const
 export const reactionBandHistoryOptions = { current: 'Current only', previous: 'Previous 3', all: 'Show all' } as const
 export const reactionBandStyleFields = {
   markerSize: { label: 'Marker size (px)', min: 6, max: 48 },
   numberSize: { label: 'Number size (px)', min: 6, max: 28 },
   projectionMinutes: { label: 'Projection (minutes)', min: 1, max: 10080 },
+  fillOpacity: { label: 'Band fill opacity (%)', min: 0, max: 100 },
+  pastOpacity: { label: 'Past band opacity (%)', min: 0, max: 100 },
 }
 const reactionBandStyleKeys = Object.keys(reactionBandStyleFields) as (keyof typeof reactionBandStyleFields)[]
 export type ReactionBandPreferences = ReactionBandInputs & {
   enabled: boolean
-  bandColor: string
+  supportColor: string
+  resistanceColor: string
+  fillOpacity: number
+  pastOpacity: number
   showMarkers: boolean
   showMarkerNumbers: boolean
   markerPlacement: keyof typeof reactionBandMarkerPlacements
@@ -37,10 +46,11 @@ export const reactionBandInputKeys = Object.keys(reactionBandInputFields) as Inp
 export const reactionBandMarkerKinds = Object.keys(reactionBandMarkerLabels) as ReactionBandMarkerKind[]
 export const defaultReactionBandPreferences: ReactionBandPreferences = {
   enabled: false, lookback: 3000, minimumTicks: 10, departurePercent: 50, sweepPercent: 25, breakoutPercent: 100, holdPercent: 50,
-  bandColor: '#647aff', showMarkers: true,
+  acceptanceSeconds: 30, supportColor: '#29c99a', resistanceColor: '#f16a75', fillOpacity: 18, pastOpacity: 100, showMarkers: true,
   showMarkerNumbers: true, markerPlacement: 'touch', markerSize: 16, numberSize: 10,
   extendBands: true, projectionMinutes: 120, rangeHistory: 'current',
-  markerColors: { rejection: '#52c2f2', sweep: '#e6bd45', breakout: '#22c997' },
+  markerColors: { rejection: '#52c2f2', sweep: '#e6bd45', breakoutAttempt: '#8a9cae', breakdownAttempt: '#8a9cae',
+    breakout: '#22c997', breakdown: '#f16a75', failedAuction: '#c493ff' },
 }
 
 const storageKey = 'fyodor.indicators.reaction-band.v1'
@@ -64,7 +74,9 @@ export function readReactionBandPreferences(): ReactionBandPreferences {
       if (wholeNumber(stored?.[key], min, max)) preferences[key] = stored[key]
     }
     if (preferences.holdPercent > preferences.breakoutPercent) preferences.holdPercent = preferences.breakoutPercent
-    if (color(stored?.bandColor)) preferences.bandColor = stored.bandColor
+    const oldColor = color(stored?.bandColor) && stored.bandColor !== '#647aff' ? stored.bandColor : undefined
+    if (color(stored?.supportColor) || oldColor) preferences.supportColor = color(stored?.supportColor) ? stored.supportColor : oldColor
+    if (color(stored?.resistanceColor) || oldColor) preferences.resistanceColor = color(stored?.resistanceColor) ? stored.resistanceColor : oldColor
     for (const kind of reactionBandMarkerKinds) {
       if (color(stored?.markerColors?.[kind])) preferences.markerColors[kind] = stored.markerColors[kind]
     }

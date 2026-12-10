@@ -284,16 +284,39 @@ def get_candle_replay(
     timeframe: CandleTimeframe,
     start: CandleStart,
     generation: Annotated[int, Query(ge=0)],
+    detailed: bool = False,
 ) -> dict[str, object]:
     if mt5_worker.snapshot()["generation"] != generation:
         raise bridge_error(Mt5UnavailableError("MT5 session changed before the candle read"))
     try:
         result = mt5_worker.submit("candle-replay", "candle-replay",
-                                   dict(symbol=symbol, timeframe=timeframe, start=start),
+                                   dict(symbol=symbol, timeframe=timeframe, start=start, detailed=detailed),
                                    priority=8, supersede=False)
         if mt5_worker.snapshot()["generation"] != generation:
             raise Mt5UnavailableError("MT5 session changed during the candle read")
         return result
+    except Exception as error:
+        raise bridge_error(error) from error
+
+
+@app.get("/api/v1/reaction-quotes")
+def get_reaction_quotes(
+    symbol: Annotated[str, Query(min_length=1, max_length=64)],
+    start_ms: Annotated[int, Query(ge=1, le=253402214399999)],
+    end_ms: Annotated[int, Query(ge=1, le=253402214399999)],
+    generation: Annotated[int, Query(ge=0)],
+) -> dict[str, object]:
+    if not 0 < end_ms - start_ms <= 300_000:
+        raise HTTPException(status_code=422, detail="Reaction quote windows must be between 1 ms and 5 minutes")
+    try:
+        if mt5_worker.snapshot()["generation"] != generation:
+            raise Mt5UnavailableError("MT5 session changed before the reaction quote read")
+        quotes = mt5_worker.submit("reaction-quotes", "reaction-quotes",
+                                   dict(symbol=symbol, start_ms=start_ms, end_ms=end_ms),
+                                   priority=8, supersede=False)
+        if mt5_worker.snapshot()["generation"] != generation:
+            raise Mt5UnavailableError("MT5 session changed during the reaction quote read")
+        return {"quotes": quotes}
     except Exception as error:
         raise bridge_error(error) from error
 

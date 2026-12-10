@@ -9,10 +9,10 @@ type ReplayPosition = {
   scope: string; time: number; playing: boolean; seekRevision: number; focusRevision: number | null; advanceRevision?: number
   anchor?: number; tick?: TickProgress
 }
-type CandleLoad = { scope: string; candle: OhlcBar; retry: number } & ({ open: number; frames: CandleFrame[] } | { error: string })
+type CandleLoad = { scope: string; candle: OhlcBar; retry: number; detailed: boolean } & ({ open: number; frames: CandleFrame[] } | { error: string })
 
 export function useChartReplay(open: boolean, scope: string, source: OhlcBar[], step: number, offset: number,
-  suspended: boolean, { ticksAvailable, symbol, timeframe, generation, precision }: ReplayInstrument) {
+  suspended: boolean, { ticksAvailable, symbol, timeframe, generation, precision, detailed = false }: ReplayInstrument) {
   const [position, setPosition] = useState<ReplayPosition | null>(null)
   const [pickerScope, setPickerScope] = useState<string | null>(null)
   const [speed, setSpeed] = useState<ChartReplaySpeed>({ kind: 'standard', value: 1 })
@@ -46,7 +46,7 @@ export function useChartReplay(open: boolean, scope: string, source: OhlcBar[], 
   const closedBars = useMemo(() => active ? source.slice(0, closedIndex + 1) : source, [active, source, closedIndex])
   const bars = useMemo(() => partial ? [...closedBars, partial.bar] : closedBars, [closedBars, partial])
   const ticks = speed.kind === 'ticks'
-  const page = load && load.scope === scope && load.candle === nextCandle && load.retry === retry ? load : undefined
+  const page = load && load.scope === scope && load.candle === nextCandle && load.retry === retry && load.detailed === detailed ? load : undefined
   const sample = tick ?? (page && 'frames' in page ? page : undefined)
   const error = ticks && !tick && page && 'error' in page ? page.error : undefined
 
@@ -60,14 +60,14 @@ export function useChartReplay(open: boolean, scope: string, source: OhlcBar[], 
   useEffect(() => {
     if (!ticks || !nextCandle || !ticksAvailable || tick) return
     const request = new AbortController()
-    const key = { scope, candle: nextCandle, retry }
-    void readCandleFrames(nextCandle, { symbol, timeframe, generation, precision }, request.signal)
+    const key = { scope, candle: nextCandle, retry, detailed }
+    void readCandleFrames(nextCandle, { symbol, timeframe, generation, precision, detailed }, request.signal)
       .then(result => { if (!request.signal.aborted) setLoad({ ...key, ...result }) })
       .catch((reason: unknown) => {
         if (!request.signal.aborted) setLoad({ ...key, error: reason instanceof Error ? reason.message : 'Unable to load ticks' })
       })
     return () => request.abort()
-  }, [ticks, nextCandle, ticksAvailable, tick, scope, retry, symbol, timeframe, generation, precision])
+  }, [ticks, nextCandle, ticksAvailable, tick, scope, retry, symbol, timeframe, generation, precision, detailed])
 
   useEffect(() => {
     if (!playing || !cursor || !nextCandle || (speed.kind === 'ticks' && (!ticksAvailable || !sample))) return

@@ -1,157 +1,246 @@
 import type { OhlcBar } from '../../contracts/OhlcBar'
 import type { ReactionBandInputs, ReactionBandMarkerKind } from './reaction-band-preferences'
-import { createReactionRangeFinder, type Boundary, type RangeCandidate } from './reaction-band-range'
+import { bandWidth, createTurnTracker, samePriceArea, type Bounds } from './reaction-band-range'
 
-type Approach = 1 | -1
-type Visit = { approach: Approach; touchAt: OhlcBar['time']; closeDepth: number; breakaway: boolean }
-type Marker = { kind: ReactionBandMarkerKind; touchAt: OhlcBar['time']; time: OhlcBar['time']; price: number }
-type Band = Omit<Boundary, 'revisitedAt'> & { confirmedAt: OhlcBar['time']; markers: Marker[] }
-type TrackedBand = { band: Band; armed?: Approach; visit?: Visit }
-type RangeState = { support: TrackedBand; resistance: TrackedBand; span: number }
-type RangeBands = { support: Band; resistance: Band }
-type EndedRange = RangeBands & { endedAt: OhlcBar['time']; span: number }
-type Result = { active?: RangeBands; history: EndedRange[] }
+export type BandRole = 'support' | 'resistance'
+export type PriceObservation = { at: number; price: number; high?: number; low?: number; touchAt?: number }
+type Counts = Record<BandRole, number[]>
+export type Marker = {
+  id: number; role: BandRole; kind: ReactionBandMarkerKind; touchAt: number; time: number; price: number
+  quote: boolean; depth: number; inside: number; outside: number
+  breakAt?: number; acceptedAt?: number; flippedTo?: BandRole; counts?: Counts
+}
+type Visit = {
+  id: number; at: number; depth: number; inside: number; outside: number; outsideRun: number
+  marker?: Marker; retestArmed?: boolean; retesting?: boolean; quote: boolean
+}
+export type Band = Bounds & {
+  id: number; role: BandRole; from: number; lastAt: number; confirmedAt?: number; active: boolean
+  markers: Marker[]
+}
+type TrackedBand = Band & { initialWidth: number; armed: boolean; visit?: Visit }
+const opposite = (role: BandRole): BandRole => role === 'support' ? 'resistance' : 'support'
+const direction = (role: BandRole) => role === 'support' ? -1 : 1
+const maxMergedWidth = 2.2
+const areaSpan = (a: Bounds, b: Bounds) => Math.max(a.upper, b.upper) - Math.min(a.lower, b.lower)
 
-const approaches = [-1, 1] as const
-type Bounds = Pick<Band, 'lower' | 'upper'>
-const width = ({ lower, upper }: Bounds) => upper - lower
-const nearEdge = ({ lower, upper }: Bounds, approach: Approach) => approach === 1 ? lower : upper
-const farEdge = ({ lower, upper }: Bounds, approach: Approach) => approach === 1 ? upper : lower
-const wick = (bar: OhlcBar, approach: Approach) => approach === 1 ? bar.high : bar.low
-const rangeBands = ({ support, resistance }: RangeState) => ({ support: support.band, resistance: resistance.band })
+export function createReactionBands(settings: ReactionBandInputs, tick: number) {
+  const bands: TrackedBand[] = []
+  const minimumWidth = tick * settings.minimumTicks
+  const turn = createTurnTracker(minimumWidth, tick)
+  let previous: PriceObservation | undefined
+  let bandId = 0, visitId = 0
+  const epsilon = tick / 1000
+  const departure = (band: Band) => Math.max(2 * tick, bandWidth(band) * settings.departurePercent / 100)
+  const quote = (point: PriceObservation) => point.touchAt === undefined
+  const roleBands = (role: BandRole) => bands.filter(band => band.active && band.role === role)
 
-export function calculateReactionBands(bars: readonly OhlcBar[], settings: ReactionBandInputs, tickSize: number, allBarsClosed = false): Result {
-  const closedCount = allBarsClosed ? bars.length : Math.max(0, bars.length - 1)
-  const minimumWidth = tickSize * settings.minimumTicks
-  const history: EndedRange[] = []
-  if (!Number.isFinite(minimumWidth) || minimumWidth <= 0 || !Number.isFinite(tickSize) || tickSize <= 0) return { history }
-  const first = Math.max(0, closedCount - settings.lookback)
-  let highest = -Infinity, lowest = Infinity
-  for (let index = first; index < closedCount; index++) {
-    const bar = bars[index]
-    if (bar.closeOnly) continue
-    highest = Math.max(highest, bar.high)
-    lowest = Math.min(lowest, bar.low)
-  }
-  if (!Number.isFinite(highest - lowest)) return { history }
-  const findRange = createReactionRangeFinder(minimumWidth, tickSize, highest - lowest)
-  const epsilon = tickSize / 1000
-  const departure = (band: Band) => width(band) * settings.departurePercent / 100
-  const hold = (band: Bounds) => width(band) * settings.holdPercent / 100
-  let active: RangeState | undefined
-
-  function clearSide(bar: OhlcBar, band: Band, formationApproach?: Approach) {
-    return approaches.find(approach => (formationApproach === undefined || approach === formationApproach) &&
-      (nearEdge(band, approach) - bar.close) * approach + epsilon >= departure(band))
-  }
-
-  function breaksAway(band: Bounds, approach: Approach, index: number) {
-    const bar = bars[index]
-    if (bar.closeOnly) return false
-    const distance = (bar.close - farEdge(band, approach)) * approach
-    const progress = index >= 2 && !bars[index - 2].closeOnly ? (bar.close - bars[index - 2].close) * approach : 0
-    return distance + epsilon >= width(band) * settings.breakoutPercent / 100 && progress + epsilon >= hold(band)
-  }
-
-  function updateVisit(state: TrackedBand, bar: OhlcBar, index: number, formationApproach?: Approach) {
-    const { band, armed } = state
-    if (!state.visit && armed !== undefined && (wick(bar, armed) - nearEdge(band, armed)) * armed >= -epsilon) {
-      state.visit = { approach: armed, touchAt: bar.time, closeDepth: 0, breakaway: false }
+  function counts(band: Band, paired: boolean): Counts {
+    const result: Counts = { support: [], resistance: [] }
+    const counterpart = paired ? roleBands(opposite(band.role)).filter(other => band.role === 'support'
+      ? other.lower > band.upper : other.upper < band.lower)
+      .sort((a, b) => band.role === 'support' ? a.lower - b.lower : b.upper - a.upper)[0] : undefined
+    for (const zone of counterpart ? [band, counterpart] : [band]) {
+      for (const marker of zone.markers) if (marker.kind === 'rejection') result[marker.role].push(marker.id)
     }
-    const visit = state.visit
+    for (const role of ['support', 'resistance'] as const) result[role].sort((a, b) => a - b)
+    return result
+  }
+
+  function mark(band: TrackedBand, visit: Visit, point: PriceObservation, kind: ReactionBandMarkerKind) {
+    if (!visit.marker) {
+      visit.marker = { id: visit.id, role: band.role, touchAt: visit.at, kind, time: point.at, price: point.price,
+        quote: visit.quote, depth: visit.depth, inside: visit.inside, outside: visit.outside }
+      band.markers.push(visit.marker)
+    }
+    const marker = visit.marker
+    Object.assign(marker, { kind, time: point.at, price: point.price, quote: visit.quote,
+      depth: visit.depth, inside: visit.inside, outside: visit.outside })
+    band.lastAt = point.at
+    return marker
+  }
+
+  function accept(band: TrackedBand, visit: Visit, point: PriceObservation) {
+    const marker = mark(band, visit, point, band.role === 'support' ? 'breakdown' : 'breakout')
+    marker.acceptedAt ??= point.at
+    return marker
+  }
+
+  function newVisit(at: number, exact: boolean): Visit {
+    return { id: ++visitId, at, depth: 0, inside: 0, outside: 0, outsideRun: 0, quote: exact }
+  }
+
+  function updateBand(band: TrackedBand, point: PriceObservation) {
+    const sign = direction(band.role)
+    const near = sign === 1 ? band.lower : band.upper
+    const far = sign === 1 ? band.upper : band.lower
+    const close = point.price
+    const width = bandWidth(band)
+    const leave = departure(band)
+    const sweep = Math.max(2 * tick, width * settings.sweepPercent / 100)
+    const breakout = Math.max(sweep, width * settings.breakoutPercent / 100)
+    const hold = Math.max(2 * tick, width * settings.holdPercent / 100)
+    const away = (near - close) * sign
+    const depth = (close - far) * sign
+    const extreme = sign === 1 ? (point.high ?? close) : (point.low ?? close)
+
+    if (!band.visit && band.armed && (extreme - near) * sign >= -epsilon) {
+      band.visit = newVisit(point.touchAt ?? point.at, quote(point))
+      band.lastAt = point.at
+      band.active = true
+    }
+    const visit = band.visit
     if (!visit) {
-      state.armed = clearSide(bar, band, formationApproach) ?? armed
+      if (away + epsilon >= leave) band.armed = true
       return
     }
 
-    const { approach } = visit
-    const closeThrough = (bar.close - farEdge(band, approach)) * approach
-    visit.closeDepth = Math.max(visit.closeDepth, closeThrough)
-    let kind: ReactionBandMarkerKind | undefined
-    if (visit.breakaway && closeThrough + epsilon >= hold(band)) kind = 'breakout'
-    else if ((nearEdge(band, approach) - bar.close) * approach + epsilon >= departure(band)) {
-      const sweep = Math.max(2 * tickSize, width(band) * settings.sweepPercent / 100)
-      kind = visit.closeDepth + epsilon >= sweep ? 'sweep' : 'rejection'
-    }
-    if (!kind) {
-      visit.breakaway = formationApproach === undefined && breaksAway(band, approach, index)
+    visit.quote &&= quote(point)
+    visit.depth = Math.max(visit.depth, depth)
+    const priorDepth = previous ? (previous.price - far) * sign : 0
+    const elapsed = previous && quote(point) && quote(previous) ? point.at - previous.at : 0
+    // A feed gap is missing evidence. Closed candles also have no intrabar clock.
+    const continuous = elapsed > 0 && elapsed <= 30
+    if (continuous && priorDepth >= -width && priorDepth <= 0 && depth >= -width && depth <= 0) visit.inside += elapsed
+    if (depth + epsilon >= hold && priorDepth + epsilon >= hold && continuous) {
+      visit.outside += elapsed
+      visit.outsideRun += elapsed
+    } else if (depth + epsilon < hold || elapsed > 30 || !visit.quote) visit.outsideRun = 0
+
+    if (away + epsilon >= leave) {
+      const developed = visit.marker?.acceptedAt !== undefined || visit.outside >= Math.min(5, settings.acceptanceSeconds / 2)
+      const kind = visit.marker && developed ? 'failedAuction' : visit.depth + epsilon >= sweep ? 'sweep' : 'rejection'
+      mark(band, visit, point, kind)
+      if (kind === 'rejection' || kind === 'sweep') band.confirmedAt ??= point.at
+      band.active = true
+      band.visit = undefined
+      band.armed = true
       return
     }
-    band.markers.push({ kind, touchAt: visit.touchAt, time: bar.time, price: bar.close })
-    state.visit = undefined
-    state.armed = clearSide(bar, band, formationApproach)
-    return kind
+    if (!visit.marker && depth + epsilon >= breakout) {
+      const marker = mark(band, visit, point, band.role === 'support' ? 'breakdownAttempt' : 'breakoutAttempt')
+      marker.breakAt = point.at
+      marker.counts = counts(band, true)
+    }
+    if (!visit.marker) return
+
+    const outsideDeparture = Math.max(leave, hold)
+    const wasArmed = visit.retestArmed
+    if (depth + epsilon >= outsideDeparture) visit.retestArmed = true
+    if (wasArmed && depth <= epsilon) {
+      visit.retesting = true
+      band.active = true
+      band.lastAt = point.at
+    }
+    if (visit.retesting && depth + epsilon >= outsideDeparture) {
+      const marker = accept(band, visit, point)
+      band.role = opposite(band.role)
+      marker.flippedTo = band.role
+      band.confirmedAt ??= point.at
+      band.active = true
+      band.visit = undefined
+      band.armed = true
+      return true
+    }
+    if (visit.marker.acceptedAt === undefined && visit.outsideRun >= settings.acceptanceSeconds &&
+      visit.depth + epsilon >= breakout + hold) accept(band, visit, point)
+    if (visit.marker.acceptedAt !== undefined && depth >= Math.max(6 * width, breakout + hold)) band.active = false
   }
 
-  function formationStart(range: RangeCandidate, confirmed: number) {
-    const earliest = Math.min(range.support.from, range.resistance.from)
-    // Stop at the last accepted escape before the first selected turn so older
-    // visits at the same prices do not get attached to this range.
-    let index = confirmed
-    while (index > first && bars[index].time >= earliest) index--
-    for (; index > first; index--) {
-      const bar = bars[index]
-      if (bar.closeOnly) continue
-      if ((range.support.lower - bar.close + epsilon >= hold(range.support) && breaksAway(range.support, -1, index - 1)) ||
-        ((bar.close - range.resistance.upper) + epsilon >= hold(range.resistance) && breaksAway(range.resistance, 1, index - 1))) {
-        return index + 1
+  function merge(band: TrackedBand, other: TrackedBand) {
+    band.from = Math.min(band.from, other.from)
+    band.lastAt = Math.max(band.lastAt, other.lastAt)
+    if (other.confirmedAt !== undefined) band.confirmedAt = Math.min(band.confirmedAt ?? Infinity, other.confirmedAt)
+    band.active ||= other.active
+    band.armed ||= other.armed
+    band.visit ??= other.visit
+    for (const event of other.markers) {
+      const duplicate = band.markers.some(existing => existing.kind === event.kind && existing.role === event.role &&
+        existing.touchAt <= event.time && event.touchAt <= existing.time)
+      if (!duplicate || event === band.visit?.marker) band.markers.push(event)
+    }
+    band.markers.sort((a, b) => a.id - b.id)
+    bands.splice(bands.indexOf(other), 1)
+  }
+
+  function mergeNeighbors(band: TrackedBand, neighbors: TrackedBand[]) {
+    for (const other of neighbors) {
+      if (other === band || (band.visit && other.visit) || !samePriceArea(band, other, tick)) continue
+      if (areaSpan(band, other) > Math.max(band.initialWidth, other.initialWidth) * maxMergedWidth) continue
+      band.lower = Math.min(band.lower, other.lower)
+      band.upper = Math.max(band.upper, other.upper)
+      merge(band, other)
+    }
+  }
+
+  function observe(point: PriceObservation) {
+    if (!Number.isFinite(point.price) || !Number.isFinite(point.at)) return
+    let flips: TrackedBand[] | undefined
+    for (const band of bands) if (updateBand(band, point)) (flips ??= []).push(band)
+    for (const band of flips ?? []) if (bands.includes(band)) {
+      mergeNeighbors(band, bands.filter(other => other.role === band.role))
+    }
+    const candidate = turn(point)
+    previous = point
+    if (!candidate) return
+
+    const { role, bounds, point: extreme } = candidate
+    // A penetration being tracked by a band should resolve before it seeds a new area here.
+    if (bands.some(band => band.visit?.marker && extreme.price >= band.lower - departure(band) &&
+      extreme.price <= band.upper + departure(band) && band.role !== role)) return
+    if (bands.some(band => {
+      const event = band.markers.at(-1)
+      return event?.role === role && event.depth > 0 && event.touchAt <= extreme.at && extreme.at <= event.time &&
+        (event.kind === 'sweep' || event.kind === 'failedAuction' || event.kind === 'rejection')
+    })) return
+
+    const matches = bands.filter(band => band.role === role && samePriceArea(band, bounds, tick) &&
+      areaSpan(band, bounds) <= Math.max(band.initialWidth, bandWidth(bounds)) * maxMergedWidth)
+    if (matches.length) {
+      const band = matches[0]
+      if (!band.visit) {
+        const approachedEdge = role === 'support' ? band.upper : band.lower
+        const nearby = direction(role) * (extreme.price - approachedEdge) < 0
+        if (nearby && extreme.at > band.lastAt && band.armed) {
+          mark(band, newVisit(extreme.at, extreme.exact && quote(point)), point, 'rejection')
+          band.confirmedAt ??= point.at
+          band.active = true
+        }
+        if (extreme.price < band.lower || extreme.price > band.upper) {
+          band.lower = Math.min(band.lower, bounds.lower)
+          band.upper = Math.max(band.upper, bounds.upper)
+        }
       }
-    }
-    return first
-  }
-
-  function startBoundary({ from, lower, upper }: Boundary, start: number, confirmed: number, approach: Approach): TrackedBand {
-    const band: Band = { from, lower, upper, confirmedAt: bars[confirmed].time, markers: [] }
-    const startingPrice = bars[start - 1]?.close ?? bars[start].open
-    const armed = (nearEdge(band, approach) - startingPrice) * approach >= -epsilon ? approach : undefined
-    const state: TrackedBand = { band, armed }
-    // The pair becomes visible on confirmation. Its earlier reactions are chart history.
-    for (let index = start; index <= confirmed; index++) {
-      if (!bars[index].closeOnly) updateVisit(state, bars[index], index, approach)
-    }
-    const firstTouch = band.markers[0]?.touchAt
-    if (firstTouch !== undefined && firstTouch < band.from) band.from = firstTouch
-    return state
-  }
-
-  for (let index = first; index < closedCount; index++) {
-    const bar = bars[index]
-    if (bar.closeOnly) {
-      if (active?.support.visit) active.support.visit.breakaway = false
-      if (active?.resistance.visit) active.resistance.visit.breakaway = false
-      continue
-    }
-    if (active) {
-      const support = updateVisit(active.support, bar, index)
-      const resistance = updateVisit(active.resistance, bar, index)
-      if (support === 'breakout' || resistance === 'breakout') {
-        history.push({ ...rangeBands(active), span: active.span, endedAt: bar.time })
-        active = undefined
-      }
+      mergeNeighbors(band, matches)
+      return
     }
 
-    const range = findRange(bar)
-    if (!range) continue
-    if (active) {
-      // Interior rotations cannot replace an established pair of boundaries.
-      const surrounds = range.span >= active.span * 1.25 && range.support.lower <= active.support.band.lower &&
-        range.resistance.upper >= active.resistance.band.upper
-      const movedOutside = (range.support.lower > active.resistance.band.upper || range.resistance.upper < active.support.band.lower) &&
-        range.support.from > active.support.band.confirmedAt && range.resistance.from > active.resistance.band.confirmedAt
-      if (!surrounds && !movedOutside) continue
-      history.push({ ...rangeBands(active), span: active.span, endedAt: bar.time })
-    } else {
-      const completed = history.at(-1)
-      if (completed && range.span < completed.span * 1.25 &&
-        (range.support.revisitedAt <= completed.endedAt || range.resistance.revisitedAt <= completed.endedAt)) continue
-    }
-    const start = formationStart(range, index)
-    active = {
-      support: startBoundary(range.support, start, index, -1),
-      resistance: startBoundary(range.resistance, start, index, 1),
-      span: range.span,
+    const peers = roleBands(role)
+    const sign = direction(role)
+    const interior = peers.some(band => (extreme.price - (sign === 1 ? band.lower : band.upper)) * sign < 0)
+    const outsideOpposite = roleBands(opposite(role)).some(band => band.visit?.marker?.acceptedAt !== undefined &&
+      (extreme.price - (sign === 1 ? band.lower : band.upper)) * sign < 0)
+    if (interior && !outsideOpposite) return
+    const band: TrackedBand = { ...bounds, id: ++bandId, from: extreme.at, lastAt: point.at, role, active: true,
+      armed: true, initialWidth: bandWidth(bounds), markers: [] }
+    // Preserve the initial reaction as soon as the departure is observed.
+    mark(band, newVisit(extreme.at, extreme.exact && quote(point)), point, 'rejection')
+    bands.push(band)
+    for (const peer of peers) {
+      if (!peer.visit && !peer.confirmedAt) peer.active = false
     }
   }
 
-  return { active: active && rangeBands(active), history }
+  function status(band: Band) {
+    const visit = bands.find(item => item === band)?.visit
+    if (visit?.retesting) return 'Retest from the other side'
+    if (visit?.marker?.acceptedAt !== undefined) return 'Price accepted beyond band'
+    if (visit?.marker) return 'Break attempt · acceptance pending'
+    return visit ? 'Testing band' : undefined
+  }
+  return { observe, bands, counts, status }
+}
+
+export function candleObservation(bar: OhlcBar, step: number): PriceObservation {
+  return { at: bar.time + step, touchAt: bar.time, high: bar.high, low: bar.low, price: bar.close }
 }

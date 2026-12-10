@@ -47,6 +47,7 @@ import { Msv2Toolbar } from '../indicators/msv2/Msv2Toolbar'
 import { createPctlOverlay } from '../indicators/pctl/pctl-overlay'
 import { createReactionBandOverlay } from '../indicators/reaction-band/reaction-band-overlay'
 import type { ReactionBandPreferences } from '../indicators/reaction-band/reaction-band-preferences'
+import { useReactionQuotes } from '../indicators/reaction-band/use-reaction-quotes'
 import type { RsiPreferences } from '../indicators/rsi/rsi-preferences'
 import { createMacroPane } from '../indicators/macro/macro-pane'
 import { supportsMacro, type MacroIndicator, type MacroReading } from '../indicators/macro/macro-data'
@@ -114,6 +115,7 @@ type MarketCandlestickChartProps = {
   marketStructure?: MarketStructurePreferences
   replayClosedBars?: OhlcBar[]
   reactionBand?: ReactionBandPreferences
+  reactionQuoteGeneration?: number
   msv2Enabled?: boolean
   msv2AlertsAvailable?: boolean
   pctlSwingStrength?: number
@@ -187,6 +189,7 @@ function MarketCandlestickChartComponent({
   marketStructure,
   replayClosedBars,
   reactionBand,
+  reactionQuoteGeneration,
   msv2Enabled,
   msv2AlertsAvailable = false,
   pctlSwingStrength,
@@ -828,6 +831,8 @@ function MarketCandlestickChartComponent({
   }, [candles, marketStructure, replayClosedBars, replayEnd])
 
   const indicatorReplaying = replayEnd != null
+  const reactionQuotes = useReactionQuotes(Boolean(reactionBand?.enabled && reactionQuoteGeneration !== undefined),
+    symbol ?? '', reactionQuoteGeneration ?? 0, clock.brokerOffsetSeconds, replayEnd ?? null, candles.at(-1)?.time)
   useLayoutEffect(() => {
     const chart = chartRef.current
     const series = seriesRef.current
@@ -837,14 +842,14 @@ function MarketCandlestickChartComponent({
       reactionBandRef.current = null
       return
     }
-    const lastTime = candles.at(-1)?.time
-    const latestClosed = lastTime !== undefined &&
-      lastTime + timeframeToSeconds(timeframe) <= Date.now() / 1000 + clock.brokerOffsetSeconds
+    const step = timeframeToSeconds(timeframe)
+    const cutoff = replayEnd ?? Date.now() / 1000 + clock.brokerOffsetSeconds
+    const last = candles.at(-1)
+    const inclusive = replayEnd == null || (last !== undefined && last.time + step > replayEnd)
     reactionBandRef.current ??= createReactionBandOverlay(chart, series)
-    reactionBandRef.current.sync(replayClosedBars ?? candles, reactionBand, 10 ** -precision,
-      replayClosedBars !== undefined || indicatorReplaying || latestClosed, `${clock.brokerId}:${fitContentKey}`,
-      lastTime, timeframeToSeconds(timeframe))
-  }, [candles, reactionBand, replayClosedBars, indicatorReplaying, precision, timeframe, clock.brokerOffsetSeconds, clock.brokerId, fitContentKey])
+    reactionBandRef.current.sync({ bars: replayClosedBars ?? candles, timeline: prevTimelineRef.current, step, cutoff, inclusive, tape: reactionQuotes,
+      scope: `${clock.brokerId}:${fitContentKey}:${indicatorReplaying}` }, reactionBand, 10 ** -precision)
+  }, [candles, reactionBand, replayClosedBars, replayEnd, indicatorReplaying, reactionQuotes, precision, timeframe, clock.brokerOffsetSeconds, clock.brokerId, fitContentKey])
 
   useLayoutEffect(() => {
     const chart = chartRef.current

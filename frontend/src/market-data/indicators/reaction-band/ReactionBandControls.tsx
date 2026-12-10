@@ -92,7 +92,7 @@ function SettingsPopover({ id, anchor, preferences, onSave, onClose }: {
     </div>
     <div className="reaction-band-settings-body" role="tabpanel" id={`${id}-panel`} aria-labelledby={`${id}-${tab}`}>
       {tab === 'input' ? <>
-        <p>Repeated turns with substantial moves away confirm the range boundaries. Marker distances use each band’s width.</p>
+        <p>A clear turn starts a band. A separate reaction confirms it. Acceptance uses time beyond the band or a retest from the other side.</p>
         {reactionBandInputKeys.map(key => {
           const { label, min, max } = reactionBandInputFields[key]
           return <label key={key}>{label}
@@ -101,7 +101,10 @@ function SettingsPopover({ id, anchor, preferences, onSave, onClose }: {
           </label>
         })}
       </> : <>
-        <label>Band color<input type="color" value={draft.bandColor} onChange={event => patch({ bandColor: event.currentTarget.value })} /></label>
+        <label>Support Band color<input type="color" value={draft.supportColor} onChange={event => patch({ supportColor: event.currentTarget.value })} /></label>
+        <label>Resistance Band color<input type="color" value={draft.resistanceColor} onChange={event => patch({ resistanceColor: event.currentTarget.value })} /></label>
+        {styleNumber('fillOpacity')}
+        {styleNumber('pastOpacity')}
         <label>Extend active bands<input type="checkbox" checked={draft.extendBands}
           onChange={event => patch({ extendBands: event.currentTarget.checked })} /></label>
         {styleNumber('projectionMinutes')}

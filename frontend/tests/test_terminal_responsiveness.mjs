@@ -262,6 +262,13 @@ globalThis.fetch = (url, options = {}) => {
   }
   if (u.startsWith('/api/v1/candle-ticks?')) return Promise.resolve({ ok: true,
     json: async () => ({ up: 62, down: 38, flat: 7, unknown: 2, synthetic: false }) })
+  if (u.startsWith('/api/v1/reaction-quotes?')) {
+    const query = new URL(u, 'http://localhost').searchParams
+    assert.equal(query.get('generation'), String(generation))
+    assert.ok(Number(query.get('end_ms')) - Number(query.get('start_ms')) <= 300_000)
+    assert.equal(query.has('timeframe'), false)
+    return Promise.resolve({ ok: true, json: async () => ({ quotes: [] }) })
+  }
   if (u.startsWith('/api/v1/candle-replay?')) {
     const query = new URL(u, 'http://localhost').searchParams
     assert.equal(query.get('generation'), String(generation))
@@ -1657,16 +1664,17 @@ try {
   assert.equal(reactionTabs[0].getAttribute('aria-selected'), 'true')
   const reactionField = name => [...reactionSettings.querySelectorAll('label')]
     .find(label => label.firstChild.textContent === name).querySelector('input, select')
-  assert.equal(reactionField('Breakaway close (% of band)').value, '100')
+  assert.equal(reactionField('Breakaway distance (% of band)').value, '100')
   const setReactionNumber = (name, valueAsNumber) => React.act(async () =>
     props(reactionField(name)).onChange({ currentTarget: { valueAsNumber } }))
   const applyReactionSettings = reactionSettings.querySelector('button[type="submit"]')
-  await setReactionNumber('Hold and progress (% of band)', 101)
+  await setReactionNumber('Acceptance buffer (% of band)', 101)
   await click(applyReactionSettings)
   assert.match(reactionSettings.querySelector('[role="alert"]').textContent, /Hold cannot exceed breakaway/)
-  await setReactionNumber('Hold and progress (% of band)', 50)
+  await setReactionNumber('Acceptance buffer (% of band)', 50)
   await click(reactionTabs[1])
   assert.equal(reactionTabs[1].getAttribute('aria-selected'), 'true')
+  assert.equal(reactionField('Past band opacity (%)').value, '100')
   await click(reactionField('Show markers'))
   await click(reactionField('Extend active bands'))
   await setReactionNumber('Projection (minutes)', 90)
@@ -1692,6 +1700,7 @@ try {
   await click(reactionBandToggle)
   assert.equal(primitives.size, beforeReactionBand + 1, 'RB attaches its own price-chart primitive')
   assert.equal(reactionPreferences().enabled, true)
+  assert.ok(requests.some(url => url.startsWith('/api/v1/reaction-quotes?')), 'The chart requests raw broker quotes for RB')
   assert.equal(msv2Toggle.getAttribute('aria-pressed'), 'false')
   await click(container.querySelector('[aria-label="Hide Reaction Band"]'))
   assert.equal(primitives.size, beforeReactionBand)
