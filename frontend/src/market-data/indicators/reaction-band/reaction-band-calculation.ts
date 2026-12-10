@@ -4,6 +4,7 @@ import { bandWidth, createTurnTracker, samePriceArea, type Bounds } from './reac
 
 export type BandRole = 'support' | 'resistance'
 export type PriceObservation = { at: number; price: number; open?: number; high?: number; low?: number; touchAt?: number }
+export type MarketHour = { at: number; close: number }
 type Counts = Record<BandRole, number[]>
 export type Marker = {
   id: number; role: BandRole; kind: ReactionBandMarkerKind; touchAt: number; time: number; price: number
@@ -18,11 +19,9 @@ type Visit = {
 }
 export type Band = Bounds & {
   id: number; role: BandRole; from: number; lastAt: number; confirmedAt?: number; active: boolean
-  markers: Marker[]
+  structureMove: number; markers: Marker[]
 }
-export type BandSelection = { band: Band; role: BandRole; separation?: number }
-export type StructurePeriod = { from: number; episode: number; levels: BandSelection[] }
-type TrackedBand = Band & { anchor: number; initialWidth: number; structureMove: number; awaySince?: number; armed: boolean; visit?: Visit }
+type TrackedBand = Band & { anchor: number; initialWidth: number; awaySince?: number; armed: boolean; visit?: Visit }
 const opposite = (role: BandRole): BandRole => role === 'support' ? 'resistance' : 'support'
 const direction = (role: BandRole) => role === 'support' ? -1 : 1
 const areaSpan = (a: Bounds, b: Bounds) => Math.max(a.upper, b.upper) - Math.min(a.lower, b.lower)
@@ -32,26 +31,13 @@ export function createReactionBands(settings: ReactionBandInputs, tick: number) 
   const minimumWidth = tick * settings.minimumTicks
   const turn = createTurnTracker(minimumWidth, tick)
   const primary: Partial<Record<BandRole, TrackedBand>> = {}
-  const structure: StructurePeriod[] = []
+  const marketHours: MarketHour[] = []
   let previous: PriceObservation | undefined
   let bandId = 0, visitId = 0
   const epsilon = tick / 1000
   const departure = (band: Band) => Math.max(2 * tick, bandWidth(band) * settings.departurePercent / 100)
   const quote = (point: PriceObservation) => point.touchAt === undefined
   const roleBands = (role: BandRole) => bands.filter(band => band.active && band.role === role)
-
-  function recordStructure(at: number) {
-    const levels = (['support', 'resistance'] as const).flatMap(role => {
-      const band = primary[role]
-      return band ? [{ band, role, separation: band.structureMove }] : []
-    })
-    const prior = structure.at(-1)
-    if (!prior && !levels.length) return
-    if (prior && levels.length === prior.levels.length &&
-      levels.every((level, index) => level.band === prior.levels[index].band && level.role === prior.levels[index].role)) return
-    const replaced = prior?.levels.some(level => !levels.some(next => next.band === level.band))
-    structure.push({ from: Math.max(at, prior?.from ?? at), episode: (prior?.episode ?? 1) + Number(!!replaced), levels })
-  }
 
   function counts(band: Band, paired: boolean): Counts {
     const result: Counts = { support: [], resistance: [] }
@@ -210,9 +196,6 @@ export function createReactionBands(settings: ReactionBandInputs, tick: number) 
       const turn = latestTurn[role]
       if (turn?.band === other) turn.band = band
     }
-    for (const period of structure) {
-      for (const level of period.levels) if (level.band === other) level.band = band
-    }
   }
 
   function mergedArea(band: TrackedBand, other: TrackedBand) {
@@ -353,22 +336,22 @@ export function createReactionBands(settings: ReactionBandInputs, tick: number) 
     if (support && resistance && support.band.upper >= resistance.band.lower) {
       delete best[support.score < resistance.score ? 'support' : 'resistance']
     }
-    let from = point.at
     for (const role of ['support', 'resistance'] as const) {
       const next = best[role]?.band
       if (next === primary[role]) continue
       if (next) {
         primary[role] = next
         next.active = true
-        const latest = next.markers.at(-1)
-        if (latest?.time === point.at) from = Math.min(from, latest.retouchAt ?? latest.touchAt)
       } else delete primary[role]
     }
-    recordStructure(from)
   }
 
   function observe(point: PriceObservation) {
     if (!Number.isFinite(point.price) || !Number.isFinite(point.at)) return
+    const hour = Math.floor((point.touchAt ?? point.at) / 3600) * 3600
+    const currentHour = marketHours.at(-1)
+    if (currentHour?.at === hour) currentHour.close = point.price
+    else marketHours.push({ at: hour, close: point.price })
     let changed = false
     let settled: TrackedBand[] | undefined
     for (const band of bands) {
@@ -407,7 +390,7 @@ export function createReactionBands(settings: ReactionBandInputs, tick: number) 
     if (visit?.marker) return 'Break attempt · acceptance pending'
     return visit ? 'Testing band' : undefined
   }
-  return { observe, bands, counts, status, structure }
+  return { observe, bands, counts, status, marketHours }
 }
 
 export function candleObservation(bar: OhlcBar, step: number): PriceObservation {

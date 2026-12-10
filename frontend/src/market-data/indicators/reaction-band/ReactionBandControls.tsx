@@ -2,7 +2,7 @@ import { useCallback, useEffect, useId, useRef, useState, type ReactNode } from 
 import { createPortal } from 'react-dom'
 import {
   reactionBandHistoryOptions, reactionBandInputFields, reactionBandInputKeys, reactionBandMarkerKinds, reactionBandMarkerLabels,
-  reactionBandMarkerPlacements, reactionBandStyleFields,
+  reactionBandMarkerPlacements, reactionBandMarkerVisibility, reactionBandStyleFields,
   validReactionBandSettings, type ReactionBandPreferences,
 } from './reaction-band-preferences'
 import '../../chart-settings/anchored-settings-popover.css'
@@ -105,14 +105,17 @@ function SettingsPopover({ id, anchor, preferences, onSave, onClose }: {
         <label>Resistance Band color<input type="color" value={draft.resistanceColor} onChange={event => patch({ resistanceColor: event.currentTarget.value })} /></label>
         {styleNumber('fillOpacity')}
         {styleNumber('pastOpacity')}
-        <label>Extend active bands<input type="checkbox" checked={draft.extendBands}
+        <label>Project bands during a test<input type="checkbox" checked={draft.extendBands}
           onChange={event => patch({ extendBands: event.currentTarget.checked })} /></label>
         {styleNumber('projectionMinutes')}
         <label>Range history<select value={draft.rangeHistory}
           onChange={event => patch({ rangeHistory: event.currentTarget.value as ReactionBandPreferences['rangeHistory'] })}>
           {Object.entries(reactionBandHistoryOptions).map(([value, label]) => <option key={value} value={value}>{label}</option>)}
         </select></label>
-        <label>Show markers<input type="checkbox" checked={draft.showMarkers} onChange={event => patch({ showMarkers: event.currentTarget.checked })} /></label>
+        <label>Markers<select value={draft.markerVisibility}
+          onChange={event => patch({ markerVisibility: event.currentTarget.value as ReactionBandPreferences['markerVisibility'] })}>
+          {Object.entries(reactionBandMarkerVisibility).map(([value, label]) => <option key={value} value={value}>{label}</option>)}
+        </select></label>
         <label>Marker placement<select value={draft.markerPlacement}
           onChange={event => patch({ markerPlacement: event.currentTarget.value as ReactionBandPreferences['markerPlacement'] })}>
           {Object.entries(reactionBandMarkerPlacements).map(([value, label]) => <option key={value} value={value}>{label}</option>)}

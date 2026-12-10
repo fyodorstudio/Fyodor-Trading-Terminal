@@ -16,7 +16,8 @@ export const reactionBandInputFields = {
 type InputKey = keyof typeof reactionBandInputFields
 export type ReactionBandInputs = Record<InputKey, number>
 export const reactionBandMarkerPlacements = { touch: 'Touch price', close: 'Confirmation price' } as const
-export const reactionBandHistoryOptions = { current: 'Structure', previous: 'Structure + previous 3', all: 'Show all' } as const
+export const reactionBandMarkerVisibility = { hover: 'On hover', always: 'Always', off: 'Hidden' } as const
+export const reactionBandHistoryOptions = { current: 'Focused', previous: 'Focused + 3 more', all: 'All established bands' } as const
 export const reactionBandStyleFields = {
   markerSize: { label: 'Marker size (px)', min: 6, max: 48 },
   numberSize: { label: 'Number size (px)', min: 6, max: 28 },
@@ -31,7 +32,7 @@ export type ReactionBandPreferences = ReactionBandInputs & {
   resistanceColor: string
   fillOpacity: number
   pastOpacity: number
-  showMarkers: boolean
+  markerVisibility: keyof typeof reactionBandMarkerVisibility
   showMarkerNumbers: boolean
   markerPlacement: keyof typeof reactionBandMarkerPlacements
   markerSize: number
@@ -46,9 +47,9 @@ export const reactionBandInputKeys = Object.keys(reactionBandInputFields) as Inp
 export const reactionBandMarkerKinds = Object.keys(reactionBandMarkerLabels) as ReactionBandMarkerKind[]
 export const defaultReactionBandPreferences: ReactionBandPreferences = {
   enabled: false, historyDays: 730, minimumTicks: 10, departurePercent: 50, sweepPercent: 25, breakoutPercent: 100, holdPercent: 50,
-  acceptanceSeconds: 30, supportColor: '#29c99a', resistanceColor: '#f16a75', fillOpacity: 18, pastOpacity: 100, showMarkers: true,
+  acceptanceSeconds: 30, supportColor: '#29c99a', resistanceColor: '#f16a75', fillOpacity: 18, pastOpacity: 100, markerVisibility: 'hover',
   showMarkerNumbers: true, markerPlacement: 'touch', markerSize: 16, numberSize: 10,
-  extendBands: true, projectionMinutes: 120, rangeHistory: 'current',
+  extendBands: false, projectionMinutes: 120, rangeHistory: 'current',
   markerColors: { rejection: '#52c2f2', sweep: '#e6bd45', breakoutAttempt: '#8a9cae', breakdownAttempt: '#8a9cae',
     breakout: '#22c997', breakdown: '#f16a75', failedAuction: '#c493ff' },
 }
@@ -81,11 +82,14 @@ export function readReactionBandPreferences(): ReactionBandPreferences {
       if (color(stored?.markerColors?.[kind])) preferences.markerColors[kind] = stored.markerColors[kind]
     }
     preferences.enabled = stored?.enabled === true
-    preferences.showMarkers = stored?.showMarkers !== false
+    if (stored?.markerVisibility === 'always' || stored?.markerVisibility === 'off') preferences.markerVisibility = stored.markerVisibility
+    else if (stored?.showMarkers === false) preferences.markerVisibility = 'off'
     preferences.showMarkerNumbers = stored?.showMarkerNumbers !== false
-    preferences.extendBands = stored?.extendBands !== false
     if (stored?.markerPlacement === 'close') preferences.markerPlacement = 'close'
-    if (stored?.rangeHistory === 'all' || stored?.rangeHistory === 'previous') preferences.rangeHistory = stored.rangeHistory
+    if (stored?.displayVersion === 2) {
+      preferences.extendBands = stored.extendBands === true
+      if (stored.rangeHistory === 'all' || stored.rangeHistory === 'previous') preferences.rangeHistory = stored.rangeHistory
+    }
     for (const key of reactionBandStyleKeys) {
       const { min, max } = reactionBandStyleFields[key]
       if (wholeNumber(stored?.[key], min, max)) preferences[key] = stored[key]
@@ -97,6 +101,6 @@ export function readReactionBandPreferences(): ReactionBandPreferences {
 }
 
 export function saveReactionBandPreferences(preferences: ReactionBandPreferences) {
-  try { window.localStorage.setItem(storageKey, JSON.stringify(preferences)) }
+  try { window.localStorage.setItem(storageKey, JSON.stringify({ ...preferences, displayVersion: 2 })) }
   catch { /* Settings remain usable for this session. */ }
 }
