@@ -8,7 +8,7 @@ export function samePriceArea(a: Bounds, b: Bounds, tick: number) {
   return gap <= Math.max(2 * tick, Math.min(bandWidth(a), bandWidth(b)) * 0.2)
 }
 
-export function createTurnTracker(minimumWidth: number, tick: number) {
+export function createTurnTracker(minimumWidth: number, tick: number, structural = false) {
   let rising: boolean | undefined
   let low: { price: number; at: number; exact: boolean } | undefined
   let high: { price: number; at: number; exact: boolean } | undefined
@@ -37,7 +37,7 @@ export function createTurnTracker(minimumWidth: number, tick: number) {
     if (rising !== false && (!high || upper > high.price)) high = { price: upper, at: touchAt ?? at, exact }
     const up = low ? price - low.price : 0
     const down = high ? high.price - price : 0
-    const move = Math.max(minimumWidth * 2, typicalRange * 0.28, leg * 0.18)
+    const move = Math.max(minimumWidth * 2, typicalRange * (structural ? 1.75 : 0.28), leg * (structural ? 0.34 : 0.18))
     const role: BandRole = rising === true || (rising === undefined && down > up) ? 'resistance' : 'support'
     const support = role === 'support'
     const point = support ? low : high
@@ -45,11 +45,12 @@ export function createTurnTracker(minimumWidth: number, tick: number) {
     if (!point || departure < move) return
     const incoming = support ? high && high.price - point.price : low && point.price - low.price
     const width = Math.ceil(Math.max(minimumWidth, Math.min(move * 0.75, (incoming ?? departure) * 0.1)) / tick) * tick
+    const footprint = structural ? Math.max(width, Math.ceil(move * 0.36 / tick) * tick) : width
     if (incoming && incoming >= move) leg = leg ? leg * 0.65 + incoming * 0.35 : incoming
     rising = support
     high = low = { price, at, exact }
     if (point.exact && point.at === firstAt) return
-    return { role, point, bounds: support ? { lower: point.price, upper: point.price + width }
-      : { lower: point.price - width, upper: point.price } }
+    return { role, point, move, typicalRange, bounds: support ? { lower: point.price - (footprint - width), upper: point.price + width }
+      : { lower: point.price - footprint, upper: point.price } }
   }
 }

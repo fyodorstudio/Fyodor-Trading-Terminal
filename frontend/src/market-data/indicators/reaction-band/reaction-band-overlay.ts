@@ -1,14 +1,16 @@
 import type { IChartApi, IPrimitivePaneRenderer, ISeriesApi, ISeriesPrimitive, Logical, MouseEventParams, Time } from 'lightweight-charts'
 import type { OhlcBar } from '../../contracts/OhlcBar'
-import { drawingTimeToLogical, type DrawingTimeline } from '../../chart-drawings/drawing-coordinates'
+import { drawingLogicalToTime, drawingTimeToLogical, type DrawingTimeline } from '../../chart-drawings/drawing-coordinates'
 import { changedRecentBarStart } from '../../mt5-feed/market-snapshots'
-import { candleObservation, createReactionBands, type Band, type Marker } from './reaction-band-calculation'
+import { candleObservation, createReactionBands, type Band, type BandSelection, type Marker } from './reaction-band-calculation'
 import { reactionBandInputKeys, reactionBandMarkerLabels, type ReactionBandPreferences } from './reaction-band-preferences'
 import type { ReactionQuoteTape } from './use-reaction-quotes'
 import './reaction-band.css'
 
-type BandHit = { band: Band; left: number; right: number; top: number; bottom: number }
-type MarkerHit = { band: Band; marker: Marker; x: number; y: number; radius: number }
+type VisitNumbers = Map<Marker, number>
+type DisplayBand = BandSelection & { from: number; to?: number; numbers: VisitNumbers; markers: Marker[] }
+type BandHit = { view: DisplayBand; left: number; right: number; top: number; bottom: number }
+type MarkerHit = { view: DisplayBand; marker: Marker; x: number; y: number; radius: number }
 type Feed = {
   bars: OhlcBar[]; timeline: DrawingTimeline; step: number; cutoff: number; inclusive: boolean
   scope: string; tape?: ReactionQuoteTape
@@ -20,9 +22,75 @@ function numberColor(color: string) {
   return (red * 299 + green * 587 + blue * 114) / 1000 >= 128 ? '#111824' : '#ffffff'
 }
 
-function bandsForDisplay(bands: Band[], history: ReactionBandPreferences['rangeHistory']) {
-  const past = bands.filter(band => !band.active).sort((a, b) => a.lastAt - b.lastAt)
-  return [...(history === 'all' ? past : history === 'previous' ? past.slice(-3) : []), ...bands.filter(band => band.active)]
+function numberVisits(numbers: VisitNumbers, visits: Marker[]) {
+  visits.sort((a, b) => a.touchAt - b.touchAt || a.id - b.id)
+  for (const marker of visits) if (!numbers.has(marker)) numbers.set(marker, numbers.size + 1)
+}
+
+function bandsForDisplay(engine: ReturnType<typeof createReactionBands>, history: ReactionBandPreferences['rangeHistory']) {
+  const displayed: DisplayBand[] = []
+  const episodes = new Map<number, { numbers: VisitNumbers; markers: Marker[] }>()
+  const previous = new Map<Band, DisplayBand>()
+  for (const [index, period] of engine.structure.entries()) {
+    const to = engine.structure[index + 1]?.from
+    if (to === period.from) continue
+    const group = episodes.get(period.episode) ?? { numbers: new Map<Marker, number>(), markers: [] as Marker[] }
+    episodes.set(period.episode, group)
+    for (const { band, role, separation = 0 } of period.levels) {
+      const from = Math.max(band.from, period.from)
+      const prior = previous.get(band)
+      const markers: Marker[] = []
+      let last = prior?.numbers === group.numbers ? prior.markers.at(-1) : undefined
+      for (const marker of band.markers) {
+        if (marker.touchAt < from || (to !== undefined && marker.touchAt >= to)) continue
+        // Repeated taps without a move at the structure's scale share a marker.
+        if (marker.kind === 'rejection' && last?.kind === 'rejection' && marker.role === last.role &&
+          marker.separation < separation) continue
+        markers.push(marker)
+        last = marker
+      }
+      for (const marker of markers) group.markers.push(marker)
+      if (prior && prior.role === role && prior.numbers === group.numbers && prior.to === from) {
+        prior.to = to
+        for (const marker of markers) prior.markers.push(marker)
+      } else {
+        const segment = { band, role, from, to, markers, numbers: group.numbers }
+        displayed.push(segment)
+        previous.set(band, segment)
+      }
+    }
+  }
+  for (const group of episodes.values()) numberVisits(group.numbers, group.markers)
+  if (history === 'current') return displayed
+  const extras = engine.bands.filter(band => !previous.has(band)).sort((a, b) => a.lastAt - b.lastAt)
+  const additional: DisplayBand[] = []
+  for (const band of history === 'previous' ? extras.slice(-3) : engine.bands) {
+    const occupied = displayed.filter(segment => segment.band === band)
+    const numbers: VisitNumbers = new Map()
+    numberVisits(numbers, [...band.markers])
+    let from = band.from
+    let role = band.markers[0]?.role ?? band.role
+    function addGap(start: number, end: number) {
+      function add(left: number, right: number) {
+        additional.push({ band, role, from: left, to: right, numbers,
+          markers: band.markers.filter(marker => marker.touchAt >= left && marker.touchAt < right) })
+      }
+      for (const segment of occupied) {
+        if (segment.from >= end) break
+        if ((segment.to ?? Infinity) <= start) continue
+        if (segment.from > start) add(start, segment.from)
+        start = Math.max(start, segment.to ?? Infinity)
+      }
+      if (end > start) add(start, end)
+    }
+    for (const marker of band.markers.filter(marker => marker.flippedTo).sort((a, b) => a.time - b.time)) {
+      addGap(from, marker.time)
+      from = marker.time
+      role = marker.flippedTo!
+    }
+    addGap(from, band.lastAt)
+  }
+  return [...additional, ...displayed]
 }
 
 export function createReactionBandOverlay(chart: IChartApi, series: ISeriesApi<'Candlestick', Time>) {
@@ -41,26 +109,35 @@ export function createReactionBandOverlay(chart: IChartApi, series: ISeriesApi<'
   let barIndex = 0, quoteIndex = 0
   let lastQuoteAt = -Infinity
   let through: number | undefined
+  let display: DisplayBand[] = []
   let requestUpdate: (() => void) | undefined
   let pointer: { x: number; y: number } | undefined
   const bandHits: BandHit[] = [], markerHits: MarkerHit[] = []
 
   function refreshTooltip() {
     const point = pointer
-    const hit = point && markerHits.findLast(marker => Math.hypot(marker.x - point.x, marker.y - point.y) <= marker.radius + 3)
-    const band = hit?.band ?? (point && bandHits.findLast(box => point.x >= box.left && point.x <= box.right &&
-      point.y >= box.top && point.y <= box.bottom)?.band)
-    if (!point || !band || !engine) {
+    let hit: MarkerHit | undefined
+    let nearest = Infinity
+    if (point) for (const marker of markerHits) {
+      const distance = Math.hypot(marker.x - point.x, marker.y - point.y)
+      if (distance > marker.radius + 3 || distance > nearest) continue
+      hit = marker
+      nearest = distance
+    }
+    const view = hit?.view ?? (point && bandHits.findLast(box => point.x >= box.left && point.x <= box.right &&
+      point.y >= box.top && point.y <= box.bottom)?.view)
+    if (!point || !view || !engine || !feed) {
       tooltip.hidden = true
       return
     }
     const format = (price: number) => series.priceFormatter().format(price)
     const timeFormatter = chart.options().localization.timeFormatter
     const stamp = (at: number) => timeFormatter?.(Math.floor(at) as Time) ?? new Date(at * 1000).toISOString()
+    const { band, role, numbers } = view
     const interval = `${format(band.lower)}–${format(band.upper)}`
     const marker = hit?.marker
-    const lines = [marker ? `#${marker.id} ${reactionBandMarkerLabels[marker.kind]} · ${interval}` :
-      `${roleName(band.role)} Band · ${interval}`]
+    const lines = [marker ? `#${numbers.get(marker)} ${reactionBandMarkerLabels[marker.kind]} · ${interval}` :
+      `${roleName(role)} Band · ${interval}`]
     if (marker) {
       lines.push(`Touch ${stamp(marker.touchAt)} · ${marker.quote ? 'Updated' : 'Candle evidence through'} ${stamp(marker.time)}`)
       if (marker.kind === 'breakdown') lines.push('Price moved below support')
@@ -72,13 +149,17 @@ export function createReactionBandOverlay(chart: IChartApi, series: ISeriesApi<'
       if (marker.quote) lines.push(`Observed in band ${marker.inside.toFixed(1)}s · Beyond buffer ${marker.outside.toFixed(1)}s`)
       if (marker.depth > 0) lines.push(`Maximum penetration ${format(marker.depth)}`)
     } else {
-      const status = engine.status(band)
+      const status = view.to === undefined ? engine.status(band) : undefined
       lines.push(status ?? (band.confirmedAt === undefined ? 'Watching for a retest' : `Confirmed ${stamp(band.confirmedAt)}`))
     }
-    const counts = marker?.counts ?? engine.counts(band, true)
+    const logical = scale.coordinateToLogical?.(point.x)
+    const cursorTime = logical == null ? undefined : drawingLogicalToTime(logical, feed.timeline, feed.step)
+    const asOf = marker?.breakAt ?? marker?.time ?? Math.min(view.to ?? through ?? Infinity, cursorTime ?? Infinity)
     for (const role of ['resistance', 'support'] as const) {
-      const visits = counts[role]
-      lines.push(`${roleName(role)} rejections · ${visits.length}${visits.length ? ` (${visits.map(id => `#${id}`).join('/')})` : ''}`)
+      const frozen = marker?.counts?.[role]
+      const visits = [...numbers].filter(([visit]) => visit.kind === 'rejection' && visit.role === role &&
+        visit.time <= asOf && (frozen === undefined || frozen.includes(visit.id))).map(([, number]) => number)
+      lines.push(`${roleName(role)} rejections · ${visits.length}${visits.length ? ` (${visits.map(number => `#${number}`).join('/')})` : ''}`)
     }
     tooltip.textContent = lines.join('\n')
     tooltip.hidden = false
@@ -114,40 +195,42 @@ export function createReactionBandOverlay(chart: IChartApi, series: ISeriesApi<'
         return
       }
       const end = xAt(through + (settings.extendBands ? settings.projectionMinutes * 60 : 0))
-      const bands = bandsForDisplay(engine.bands, settings.rangeHistory)
       target.useMediaCoordinateSpace(({ context, mediaSize }) => {
         context.save()
         context.lineWidth = 1
         context.font = `600 ${settings.numberSize}px sans-serif`
         context.textAlign = 'center'
         context.textBaseline = 'middle'
-        for (const band of bands) {
-          const left = xAt(band.from), right = band.active ? end : xAt(band.lastAt)
+        for (const view of display) {
+          const { band, role, numbers } = view
+          const left = xAt(view.from), right = view.to === undefined && band.active ? end : xAt(view.to ?? band.lastAt)
           const upper = series.priceToCoordinate(band.upper), lower = series.priceToCoordinate(band.lower)
-          if (left === null || right === null || upper === null || lower === null || right < 0 || left >= mediaSize.width) continue
-          const opacity = band.active ? 1 : settings.pastOpacity / 100
+          if (left === null || right === null || upper === null || lower === null || right <= 0 || left >= mediaSize.width ||
+            lower < 0 || upper > mediaSize.height) continue
+          const opacity = view.to === undefined ? 1 : settings.pastOpacity / 100
           if (!opacity) continue
           const start = Math.max(-1, left)
           const height = Math.max(1, lower - upper), width = Math.max(1, Math.min(mediaSize.width + 1, right) - start)
-          const color = band.role === 'support' ? settings.supportColor : settings.resistanceColor
+          const color = role === 'support' ? settings.supportColor : settings.resistanceColor
           context.strokeStyle = context.fillStyle = color
           context.globalAlpha = opacity * settings.fillOpacity / 100
           context.fillRect(start, upper, width, height)
           context.globalAlpha = opacity
           context.setLineDash(band.confirmedAt === undefined ? [4, 3] : [])
           context.strokeRect(start, upper, width, height)
-          bandHits.push({ band, left: start, right: start + width, top: upper, bottom: upper + height })
+          bandHits.push({ view, left: start, right: start + width, top: upper, bottom: upper + height })
 
           if (!settings.showMarkers) continue
-          for (const marker of band.markers) {
-            const label = String(marker.id)
+          for (const marker of view.markers) {
+            const label = String(numbers.get(marker))
             const radius = settings.showMarkerNumbers
               ? Math.max(settings.markerSize / 2, (context.measureText(label).width + 4) / 2, settings.numberSize / 2 + 2)
               : settings.markerSize / 2
             const x = xAt(settings.markerPlacement === 'touch' ? marker.touchAt : marker.time)
-            const y = settings.markerPlacement === 'close' ? series.priceToCoordinate(marker.price) :
+            const anchor = settings.markerPlacement === 'close' ? series.priceToCoordinate(marker.price) :
               marker.role === 'support' ? lower + radius + 3 : upper - radius - 3
-            if (x === null || y === null || x < 0 || x > mediaSize.width || y + radius < 0 || y - radius > mediaSize.height) continue
+            if (x === null || anchor === null || x < 0 || x > mediaSize.width || 2 * radius + 2 > mediaSize.height) continue
+            const y = Math.max(radius + 1, Math.min(anchor, mediaSize.height - radius - 1))
             const markerColor = settings.markerColors[marker.kind]
             context.fillStyle = markerColor
             context.beginPath()
@@ -157,7 +240,7 @@ export function createReactionBandOverlay(chart: IChartApi, series: ISeriesApi<'
               context.fillStyle = numberColor(markerColor)
               context.fillText(label, x, y)
             }
-            markerHits.push({ band, marker, x, y, radius })
+            markerHits.push({ view, marker, x, y, radius })
           }
         }
         context.restore()
@@ -221,7 +304,10 @@ export function createReactionBandOverlay(chart: IChartApi, series: ISeriesApi<'
       preferences = next
       priceStep = tick
       quoteSource = nextTape?.source
-      if (changed) requestUpdate?.()
+      if (changed) {
+        display = bandsForDisplay(scan, next.rangeHistory)
+        requestUpdate?.()
+      }
     },
     destroy() {
       chart.unsubscribeCrosshairMove(onHover)

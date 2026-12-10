@@ -16,7 +16,7 @@ export const reactionBandInputFields = {
 type InputKey = keyof typeof reactionBandInputFields
 export type ReactionBandInputs = Record<InputKey, number>
 export const reactionBandMarkerPlacements = { touch: 'Touch at band edge', close: 'Confirmation price' } as const
-export const reactionBandHistoryOptions = { current: 'Current only', previous: 'Previous 3', all: 'Show all' } as const
+export const reactionBandHistoryOptions = { current: 'Structure', previous: 'Structure + previous 3', all: 'Show all' } as const
 export const reactionBandStyleFields = {
   markerSize: { label: 'Marker size (px)', min: 6, max: 48 },
   numberSize: { label: 'Number size (px)', min: 6, max: 28 },

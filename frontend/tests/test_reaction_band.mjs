@@ -69,6 +69,8 @@ try {
   assert.equal(level.role, 'support')
   assert.equal(level.id, id)
   assert.equal(level.markers.at(-1).kind, 'breakout')
+  assert.equal(flipping.structure[0].levels.find(selection => selection.band === level).role, 'support',
+    'Past periods retain the original role through two flips')
 
   const [gapEngine, gapBand] = seed()
   observe(gapEngine, [[10, 105], [11, 84], [80_000, 83]])
@@ -92,15 +94,42 @@ try {
 
   const [structure] = seed()
   const established = structure.bands.length
+  const originalStructure = structure.structure.at(-1)
   observe(structure, [[30, 160], [31, 132], [33, 162], [35, 129], [36, 153]])
   assert.equal(structure.bands.length, established, 'Interior stair steps do not introduce new bands')
+  assert.equal(structure.structure.at(-1), originalStructure)
   observe(structure, [[40, 195], [41, 242], [42, 216]])
   assert.equal(structure.bands.filter(band => band.role === 'resistance').length, 2, 'A separate upper area stays separate')
+  assert.ok(structure.structure.every(period => period.levels.length <= 2), 'Older levels do not all project through the structure')
+  assert.equal(structure.structure.at(-1), originalStructure, 'An unresolved outside excursion does not displace the selected pair')
 
   const [coarse, coarseBand] = seed()
   coarse.observe(candleObservation({ time: 12, open: 118, high: 120, low: 89, close: 117 }, 60))
   assert.equal(coarseBand.markers.at(-1).kind, 'rejection')
   assert.equal(coarseBand.markers.at(-1).quote, false, 'OHLC evidence does not claim exact sweep order or time')
+
+  const candles = (engine, rows) => rows.forEach(([time, open, high, low, close]) =>
+    engine.observe(candleObservation({ time, open, high, low, close }, 60)))
+  const [history, historicalSupport] = seed()
+  candles(history, [[60, 118, 120, 52, 55], [120, 55, 72, 48, 65], [180, 65, 78, 61, 69]])
+  const historicalBreak = historicalSupport.markers.at(-1)
+  assert.equal(historicalBreak.kind, 'breakdown')
+  assert.equal(historicalBreak.outside, 0, 'Whole candles establish separation without claiming intrabar time')
+  assert.ok(history.structure.at(-1).levels.some(({ band }) => band === historicalSupport))
+  candles(history, [[240, 74, 123, 73, 119]])
+  assert.equal(historicalBreak.kind, 'failedAuction')
+  assert.equal(historicalSupport.role, 'support')
+  assert.equal(historicalBreak.time, 300)
+  assert.ok(history.structure.at(-1).levels.some(({ band }) => band === historicalSupport))
+  const [quick, quickSupport] = seed()
+  candles(quick, [[60, 118, 120, 87, 88], [120, 88, 119, 87, 117]])
+  assert.equal(quickSupport.markers.at(-1).kind, 'sweep')
+  const [shallow, shallowBand] = seed()
+  candles(shallow, [[60, 118, 120, 55, 60], [120, 60, 94, 61, 91], [180, 91, 94, 90, 93]])
+  assert.equal(shallowBand.markers.at(-1).kind, 'breakdownAttempt', 'A deep initial move alone cannot confirm later shallow chop')
+  const [cluster, clusterSupport] = seed()
+  observe(cluster, [[10, 105], [11, 115], [12, 108], [13, 116]])
+  assert.equal(clusterSupport.markers.filter(marker => marker.touchAt >= 10).length, 1, 'Touching the edge again requires a clear departure')
 
   const storageKey = 'fyodor.indicators.reaction-band.v1'
   assert.equal(settings.pastOpacity, 100)
@@ -116,6 +145,7 @@ try {
   const host = dom.document.createElement('div')
   const chartBars = [{ time: 0 }, { time: 60 }]
   let primitive, hover
+  let priceBaseline = 250
   const chart = {
     timeScale: () => ({ logicalToCoordinate: index => index * 100 + 20 }),
     chartElement: () => host, subscribeCrosshairMove: callback => { hover = callback }, unsubscribeCrosshairMove() {},
@@ -124,14 +154,14 @@ try {
   }
   const series = {
     attachPrimitive: item => { primitive = item; item.attached({ requestUpdate() {} }) }, detachPrimitive() {},
-    priceToCoordinate: price => 250 - price, priceFormatter: () => ({ format: String }),
+    priceToCoordinate: price => priceBaseline - price, priceFormatter: () => ({ format: String }),
   }
   const overlay = createReactionBandOverlay(chart, series)
   const raw = [...initial, [17, 106], [17.45, 117]].map(([at, price]) => [Math.round(at * 1000), price])
   const tape = { quotes: raw, length: raw.length, through: 300_000, offset: 0, source: {} }
   let markers
   const context = { save() {}, restore() {}, fillRect() {}, strokeRect() {}, beginPath() {}, setLineDash() {}, fill() {},
-    arc(x, y) { markers.push({ x, y }) }, fillText() {}, measureText: label => ({ width: label.length * 5 }) }
+    arc(x, y, radius) { markers.push({ x, y, radius }) }, fillText() {}, measureText: label => ({ width: label.length * 5 }) }
   function render(cutoff, inclusive = true) {
     markers = []
     overlay.sync({ bars: chartBars, timeline: chartBars, cutoff, inclusive, step: 60, scope: 'GER40', tape }, settings, 1)
@@ -145,8 +175,18 @@ try {
   assert.equal(confirmed.length, before + 1, 'Replay reveals a raw quote on its timestamp within the open candle')
   assert.equal(render(16).length, before, 'Seeking back removes future reactions on the same fetched tape')
   const visible = render(17.45)
-  hover({ paneIndex: 0, point: visible.at(-1) })
+  const lastSupport = visible.reduce((latest, marker) => marker.x > latest.x ? marker : latest)
+  hover({ paneIndex: 0, point: lastSupport })
   assert.match(host.querySelector('[role="tooltip"]').textContent, /Support rejections · 3/)
+  assert.match(host.querySelector('[role="tooltip"]').textContent, /#4 Rejection/)
+  priceBaseline = 205
+  const upperEdge = render(17.45).find(marker => marker.y < 20)
+  assert.equal(upperEdge.y - upperEdge.radius, 1, 'Resistance marker is fully visible at the top of the pane')
+  hover({ paneIndex: 0, point: upperEdge })
+  assert.match(host.querySelector('[role="tooltip"]').textContent, /#2 Rejection/)
+  priceBaseline = 395
+  const lowerEdge = render(17.45).find(marker => marker.y > 280)
+  assert.equal(lowerEdge.y + lowerEdge.radius, 299, 'Support marker is fully visible at the bottom of the pane')
   overlay.destroy()
   console.log('✓ Reaction Band: causal quotes, visits, acceptance, reclaims, role flips, merging, replay and settings')
 } finally {
