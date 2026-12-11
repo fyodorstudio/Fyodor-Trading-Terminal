@@ -202,7 +202,8 @@ try {
   const latestY = () => series.priceToCoordinate(scrollingBars.at(-1).close)
   const originalY = latestY()
   const assertPriceAnchor = (expected, label) => assert.ok(Math.abs(latestY() - expected) < 1e-8, label)
-  const scroll = { scrollOnNewCandle: true }
+  const scroll = { chartFollowMode: 'both' }
+  const horizontalOnly = { chartFollowMode: 'horizontal' }
   await renderCandles(scrollingBars, false, scroll)
   assert.deepEqual(range, { from: 1.25, to: 4.75 }, 'Enabling live scrolling does not reposition the camera')
   assert.deepEqual(priceRange, { from: 1, to: 3 })
@@ -235,8 +236,8 @@ try {
   priceAutoScale = true
   await renderCandles(scrollingBars, false, scroll)
   assert.equal(priceAutoScale, false, 'Follow can temporarily take over an automatic price scale')
-  await renderCandles(scrollingBars)
-  assert.equal(priceAutoScale, true, 'Disabling follow restores the automatic price scale it took over')
+  await renderCandles(scrollingBars, false, horizontalOnly)
+  assert.equal(priceAutoScale, true, 'Switching to horizontal-only restores the automatic price scale')
   await renderCandles(scrollingBars, false, scroll)
   priceRange = { from: 1.2, to: 2.2 }
   await renderCandles(scrollingBars)
@@ -268,6 +269,19 @@ try {
   await renderCandles(advancedBars, false, { ...steppedReplay, replayEnd: advancedReplay.replayEnd, replaySeekRevision: 4 })
   assert.deepEqual(range, steppedRange, 'Rewinding does not trigger the replay scroll toggle')
   assert.deepEqual(priceRange, steppedPrices, 'Rewinding preserves the price viewport')
+  await React.act(async () => root.render(null))
+  const horizontalBars = make(0, 1, 2, 3, 4, 5)
+  await renderCandles(horizontalBars, false, horizontalOnly)
+  await pan({ from: 1.25, to: 4.75 })
+  const manualPrices = { from: 1, to: 3 }
+  priceRange = manualPrices; priceAutoScale = false
+  const horizontalTick = replaceRecentBars(horizontalBars, [{ ...horizontalBars.at(-1), close: 1.9 }])
+  await renderCandles(horizontalTick, false, horizontalOnly)
+  assert.deepEqual(range, { from: 1.25, to: 4.75 }, 'Horizontal-only keeps the time range steady on a tick')
+  assert.equal(priceRange, manualPrices, 'Horizontal-only leaves the price scale alone on a tick')
+  await renderCandles(replaceRecentBars(horizontalTick, make(6)), false, horizontalOnly)
+  assert.deepEqual(range, { from: 2.25, to: 5.75 }, 'Horizontal-only follows a new candle in time')
+  assert.equal(priceRange, manualPrices, 'Horizontal-only leaves the price scale alone on a new candle')
   await React.act(async () => root.render(null))
   await renderCandles(liveBars, true)
   assert.deepEqual(range, { from: 0, to: liveBars.length + 7 }, 'StrictMode replay with preloaded candles still fits prices, not the future endpoint')

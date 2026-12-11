@@ -141,7 +141,7 @@ function TerminalWorkspaceContent() {
     rsi, changeRsi, toggleRsi, rsiSettingsOpen, setRsiSettingsOpen,
     macro, toggleMacro, macroPreferences, changeMacro, macroSettingsOpen, setMacroSettingsOpen,
     timeframe, chartTabs, chartGroups, selectedTab, focusChart, addChart, closeChart, selectChartLayout, addChartGroup, selectChartGroup, deleteChartGroup,
-    renameChartGroup, moveChartGroup, changeChartLabelSuffix, matchVisibleTimeframes, setScrollOnNewCandle, setSoundOnVpChange,
+    renameChartGroup, moveChartGroup, changeChartLabelSuffix, matchVisibleTimeframes, cycleChartFollowMode, setSoundOnVpChange,
     theme, chartAppearance, timeDisplay, activeDrawingTool, selectedDrawingId, setSelectedDrawingId,
     drawingToolbarVisible, eventIconMode, cycleEventIcons, bottomDockWindow, dockSize, settingsOpen, setSettingsOpen, marketWatch, appendActivity,
     bridge, marketData, activeSymbol, bars, brokerId, inspector, quote, drawings, drawingsBySymbol, pairDrawingCount,
@@ -460,9 +460,9 @@ function TerminalWorkspaceContent() {
             refocusDisabled={!bars.length}
             onMatchVisibleCharts={matchVisibleCharts}
             matchVisibleChartsDisabled={!paneFocused || !bars.length || visiblePanes.length < 2}
-            scrollOnNewCandle={selectedTab?.scrollOnNewCandle === true}
-            scrollOnNewCandleDisabled={!selectedTab || chartPicking}
-            onToggleScrollOnNewCandle={() => setScrollOnNewCandle(!selectedTab?.scrollOnNewCandle)}
+            chartFollowMode={selectedTab?.chartFollowMode}
+            chartFollowDisabled={!selectedTab || chartPicking}
+            onCycleChartFollowMode={cycleChartFollowMode}
             msv2Enabled={msv2Enabled}
             onToggleMsv2={() => setMsv2Enabled(enabled => !enabled)}
             reactionBand={reactionBand} onChangeReactionBand={setReactionBand}
@@ -589,7 +589,7 @@ function TerminalWorkspaceContent() {
                         onChange: focused ? vpAlerts.playConfiguredSound : ignoreChartAction },
                     } : undefined,
                     fitContentKey: `${symbol}:${paneTimeframe}`, viewportMemory: chartViewports?.[id], timeViewportRef: chartViewportRefs[id], sharedTimeline,
-                    scrollOnNewCandle: tab.scrollOnNewCandle,
+                    chartFollowMode: tab.chartFollowMode,
                     precision: paneQuote?.precision ?? 5, theme, appearance: chartAppearance, timeDisplay,
                     refocusRequest: refocusRequests[id] ?? 0,
                     hasDailyCloseHistory: paneQuote?.synthetic === true && paneTimeframe === 'D1' && paneBars.some(bar => bar.closeOnly),

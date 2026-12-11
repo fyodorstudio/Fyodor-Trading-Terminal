@@ -23,6 +23,7 @@ import type { ChartAppearance } from '../chart-settings/chart-appearance-prefere
 import type { ChartTimeframe } from '../contracts/ChartTimeframe'
 import type { OhlcBar } from '../contracts/OhlcBar'
 import { changedRecentBarStart } from '../mt5-feed/market-snapshots'
+import type { ChartFollowMode } from './chart-tabs'
 import { lightweightChartOptions } from './lightweight-chart-options'
 import { advanceDateWindow, captureDateWindow, projectDateWindow, type ChartDateWindow } from './chart-viewport'
 import { createFutureTimeline } from './future-timeline'
@@ -94,7 +95,7 @@ type MarketCandlestickChartProps = {
   onReplayStep?: (direction: -1 | 1) => void
   onReplayTogglePlay?: () => void
   liveCandleJump?: number
-  scrollOnNewCandle?: boolean
+  chartFollowMode?: ChartFollowMode
   replayAnchor?: ReplayAnchorSelection
   fitContentKey: string
   precision: number
@@ -170,7 +171,7 @@ function MarketCandlestickChartComponent({
   onReplayStep,
   onReplayTogglePlay,
   liveCandleJump,
-  scrollOnNewCandle = false,
+  chartFollowMode = 'off',
   replayAnchor,
   fitContentKey,
   precision,
@@ -645,7 +646,7 @@ function MarketCandlestickChartComponent({
       // A separate price pan, zoom, or reset takes ownership of the range.
       if (priceScale.options().autoScale || current?.from !== lastFollowRange.from || current.to !== lastFollowRange.to)
         followAutoscaleRange.current = null
-      else if (!scrollOnNewCandle) {
+      else if (chartFollowMode !== 'both') {
         followAutoscaleRange.current = null
         priceScale.applyOptions({ autoScale: true })
       }
@@ -707,8 +708,8 @@ function MarketCandlestickChartComponent({
     const last = bars.at(-1)
     const canFollow = !replayRefocused && !isNewKey && !pendingWindowRef.current
     const newCandle = canFollow && (replayEnd == null ? !replaySeeked : replayAdvanced) && previousLast && last && last.time > previousLast.time
-    const scrollForward = newCandle && scrollOnNewCandle
-    const followPrice = scrollOnNewCandle && canFollow && previousLast && last &&
+    const scrollForward = newCandle && chartFollowMode !== 'off'
+    const followPrice = chartFollowMode === 'both' && canFollow && previousLast && last &&
       (newCandle || (!replaySeeked && last.time === previousLast.time))
     const priceDelta = followPrice ? last.close - previousLast.close : 0
     const suspendAutoscale = followPrice && priceScale.options().autoScale
@@ -854,7 +855,7 @@ function MarketCandlestickChartComponent({
       updateAxisYear(readLogicalRange())
     }
   }, [bars, sharedTimeline, hasDailyCloseHistory, fitContentKey, symbol, onDataApplied, precision, timeframe, clock.brokerId, readLogicalRange, setLogicalRange, updateRightGutter,
-    replaySeekRevision, replayFocusRevision, replayAdvanceRevision, replayEnd, scrollOnNewCandle, applyMatchedPrice, updateAxisYear])
+    replaySeekRevision, replayFocusRevision, replayAdvanceRevision, replayEnd, chartFollowMode, applyMatchedPrice, updateAxisYear])
 
   useLayoutEffect(() => {
     const chart = chartRef.current

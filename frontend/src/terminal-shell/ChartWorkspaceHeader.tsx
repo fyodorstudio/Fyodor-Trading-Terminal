@@ -1,4 +1,5 @@
 import { Fragment, useId, useState, type ReactNode } from 'react'
+import type { ChartFollowMode } from '../market-data/candlestick-chart/chart-tabs'
 import type { ChartTimeframe } from '../market-data/contracts/ChartTimeframe'
 import type { SymbolQuote } from '../market-data/contracts/SymbolQuote'
 import type { MarketWatchDock } from '../workspace-docking/left-dock/useMarketWatchDock'
@@ -17,6 +18,7 @@ import '../market-data/indicators/rsi/rsi.css'
 const eventIconLabels: Record<EventIconMode, string> = {
   off: 'Off', wildcards: 'Wildcards only', inspector: 'Inspector only', all: 'All', special: 'Special filter',
 }
+const chartFollowLabels: Record<ChartFollowMode, string> = { off: 'Off', horizontal: 'Horizontal only', both: 'Both' }
 
 const timeframes: ChartTimeframe[] = ['M1', 'M5', 'M15', 'M30', 'H1', 'H4', 'D1']
 const utilityButtons = new Set<ChartHeaderButton>(['eventIcons', 'drawingToolbar', 'recentEvents', 'detail', 'ranking', 'news'])
@@ -32,9 +34,9 @@ type ChartWorkspaceHeaderProps = {
   refocusDisabled?: boolean
   onMatchVisibleCharts?: () => void
   matchVisibleChartsDisabled?: boolean
-  scrollOnNewCandle?: boolean
-  scrollOnNewCandleDisabled?: boolean
-  onToggleScrollOnNewCandle?: () => void
+  chartFollowMode?: ChartFollowMode
+  chartFollowDisabled?: boolean
+  onCycleChartFollowMode?: () => void
   drawingToolbarVisible?: boolean
   onToggleDrawingToolbar?: () => void
   reactionBand?: ReactionBandPreferences
@@ -120,9 +122,9 @@ export function ChartWorkspaceHeader({
   refocusDisabled = false,
   onMatchVisibleCharts,
   matchVisibleChartsDisabled = false,
-  scrollOnNewCandle = false,
-  scrollOnNewCandleDisabled = false,
-  onToggleScrollOnNewCandle,
+  chartFollowMode = 'off',
+  chartFollowDisabled = false,
+  onCycleChartFollowMode,
   drawingToolbarVisible = true,
   onToggleDrawingToolbar,
   reactionBand,
@@ -409,12 +411,15 @@ export function ChartWorkspaceHeader({
           </svg>
         </button>}
         <div className="chart-scroll-controls">
-          {onToggleScrollOnNewCandle && <button type="button" className="chart-scroll-tick-button" aria-label="Scroll chart to end of tick"
-            title="Scroll chart to end of tick · Keep the latest price in the same screen position" aria-pressed={scrollOnNewCandle}
-            disabled={scrollOnNewCandleDisabled} onClick={onToggleScrollOnNewCandle}>
+          {onCycleChartFollowMode && <button type="button" className={`chart-scroll-tick-button${chartFollowMode === 'off' ? '' : ' active'}`}
+            aria-label={`Scroll chart to end of tick · ${chartFollowLabels[chartFollowMode]}`}
+            title={`Scroll chart to end of tick · ${chartFollowLabels[chartFollowMode]} · Click to change mode`}
+            disabled={chartFollowDisabled} onClick={onCycleChartFollowMode}>
             <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8"
               strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-              <path d="M4 12h12m-5-5 5 5-5 5m8-12v14" />
+              {chartFollowMode === 'both'
+                ? <path d="M12 3v18m-3-15 3-3 3 3m-6 12 3 3 3-3M3 12h18m-3-3 3 3-3 3M6 9l-3 3 3 3" />
+                : <path d="M4 12h12m-5-5 5 5-5 5m8-12v14" />}
             </svg>
           </button>}
           <ChartHeaderSettings layout={headerLayout} onApply={applyHeaderLayout} settingsIcon={<IndicatorSettingsIcon />} />

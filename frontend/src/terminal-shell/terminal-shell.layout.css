@@ -179,7 +179,7 @@
 .chart-refocus-button:focus-visible, .chart-sync-time-button:focus-visible, .chart-scroll-tick-button:focus-visible,
 .chart-header-settings-button:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 
-.chart-drawing-toggle.active, .chart-event-toggle.active, .chart-scroll-tick-button[aria-pressed='true'], .chart-recent-events-toggle.active, .chart-detail-toggle.active {
+.chart-drawing-toggle.active, .chart-event-toggle.active, .chart-scroll-tick-button.active, .chart-recent-events-toggle.active, .chart-detail-toggle.active {
   color: #ffffff;
   background: var(--accent);
   border-color: var(--accent);

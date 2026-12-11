@@ -1043,11 +1043,11 @@ try {
   assert.ok(button('Play'), 'Space pauses replay from the chart')
   await click(container.querySelector('[aria-label="Hide Volume Profile"]'))
   const followDock = container.querySelector('[aria-label="Chart replay"]')
-  const replayScroll = container.querySelector('[aria-label="Scroll chart to end of tick"]')
+  const replayScroll = container.querySelector('.chart-scroll-tick-button')
   assert.equal(replayScroll.disabled, false, 'The scroll toggle is available during replay')
   const beforeFollow = { ...logicalRange }
   await click(replayScroll)
-  assert.equal(replayScroll.getAttribute('aria-pressed'), 'true')
+  assert.equal(replayScroll.getAttribute('aria-label'), 'Scroll chart to end of tick · Horizontal only')
   assert.deepEqual(logicalRange, beforeFollow, 'Turning on replay scroll does not jump the viewport')
   await click(followDock.querySelector('[aria-label="Next candle"]'))
   assert.equal(plotted.at(-1).time, bars[replayIndex + 3].time)
@@ -1065,6 +1065,9 @@ try {
   assert.equal(plotted.at(-1).time, bars[replayIndex + 1].time)
   assert.deepEqual(logicalRange, followedRange, 'Rewind preserves the viewport with replay scroll enabled')
   await click(replayScroll)
+  assert.equal(replayScroll.getAttribute('aria-label'), 'Scroll chart to end of tick · Both')
+  await click(replayScroll)
+  assert.equal(replayScroll.getAttribute('aria-label'), 'Scroll chart to end of tick · Off')
   await React.act(async () => props(followDock.querySelector('[aria-label="Replay playhead"]')).onChange({ target: { valueAsNumber: replayIndex } }))
   await click(button('Inspector'))
   assert.equal(plotted.at(-1).time, bars[replayIndex].time, 'Inspector retains the replay position')
@@ -2333,12 +2336,12 @@ try {
   assert.equal(refocusButton.textContent.trim(), '⛶')
   assert.equal(container.querySelector('.timeframe-selector').nextElementSibling, refocusButton)
   const syncTimeButton = container.querySelector('[aria-label="Refocus Multi-Pane"]')
-  const scrollTickButton = container.querySelector('[aria-label="Scroll chart to end of tick"]')
+  const scrollTickButton = container.querySelector('.chart-scroll-tick-button')
   const headerSettingsButton = container.querySelector('[aria-label="Customize header buttons"]')
   assert.equal(refocusButton.nextElementSibling, syncTimeButton)
   assert.equal(syncTimeButton.nextElementSibling, scrollTickButton.parentElement)
   assert.equal(scrollTickButton.nextElementSibling, headerSettingsButton)
-  assert.equal(scrollTickButton.getAttribute('aria-pressed'), 'false')
+  assert.equal(scrollTickButton.getAttribute('aria-label'), 'Scroll chart to end of tick · Off')
   assert.equal(syncTimeButton.disabled, true, 'A single chart has no peer to synchronize')
   const headerSettings = () => document.querySelector('.chart-header-settings')
   const headerActionOrder = () => [...container.querySelector('.chart-header-actions').children]
@@ -3495,9 +3498,9 @@ try {
   } finally { scale.setVisibleLogicalRange = setVisibleRange }
   await pointer(scrollTickButton.querySelector('path'), 'pointerdown', 0, 0)
   await click(scrollTickButton)
-  assert.equal(scrollTickButton.getAttribute('aria-pressed'), 'true')
+  assert.equal(scrollTickButton.getAttribute('aria-label'), 'Scroll chart to end of tick · Horizontal only')
   assert.equal(focusedFrame(), pinnedFrame, 'The scroll toggle keeps the source pane selected')
-  assert.deepEqual(savedGroups().groups[0].charts.tabs.map(tab => tab.scrollOnNewCandle), [undefined, true], 'Only the selected chart saves the scroll toggle')
+  assert.deepEqual(savedGroups().groups[0].charts.tabs.map(tab => tab.chartFollowMode), ['off', 'horizontal'], 'Only the selected chart changes follow mode')
   await click(container.querySelector('[aria-label="Horizontal Price Alert"]'))
   const pinnedDrawingSvg = container.querySelector('.chart-frame[data-focused="true"] .chart-drawing-overlay')
   await pointer(pinnedDrawingSvg, 'pointerdown', 320, pinnedDrawingSvg.getBoundingClientRect().top + 1.31 * 100 + priceShift)
@@ -3508,7 +3511,7 @@ try {
   await pointer(container.querySelector('.chart-frame'), 'pointerdown', 0, 0); await flush()
   assert.equal(container.querySelectorAll('.timeframe-selector').length, 1)
   assert.equal(container.querySelector('.timeframe-selector .active').textContent, alternateTimeframe)
-  assert.equal(scrollTickButton.getAttribute('aria-pressed'), 'false', 'The button follows the selected pane')
+  assert.equal(scrollTickButton.getAttribute('aria-label'), 'Scroll chart to end of tick · Off', 'The button follows the selected pane')
   assert.equal(container.querySelector('.market-title-row h1').textContent, 'GBPX')
   await click([...container.querySelectorAll('.timeframe-selector button')].find(node => node.textContent === primaryTimeframe))
   while (pending.get('ohlc')?.length) await reply('ohlc')
@@ -3622,7 +3625,20 @@ try {
   await dragGroup(0, 190)
   assert.equal(savedGroups().activeGroupId, 1, 'Reordering leaves the active group selected')
   assert.deepEqual(savedGroups().groups.find(group => group.id === 1).charts, firstGroupCharts)
-  const { changeChartGroups } = await server.ssrLoadModule('./src/market-data/candlestick-chart/chart-tabs.ts')
+  const { changeChartGroups, readChartGroups } = await server.ssrLoadModule('./src/market-data/candlestick-chart/chart-tabs.ts')
+  const chartGroupsKey = 'fyodor.chart-groups.v1'
+  const savedFollowModes = localStorage.getItem(chartGroupsKey)
+  const previousFollowModes = savedGroups()
+  const [legacyFollowTab, modernFollowTab] = previousFollowModes.groups.find(group => group.id === 1).charts.tabs
+  delete legacyFollowTab.chartFollowMode
+  legacyFollowTab.scrollOnNewCandle = true
+  modernFollowTab.scrollOnNewCandle = true
+  try {
+    localStorage.setItem(chartGroupsKey, JSON.stringify(previousFollowModes))
+    const tabs = readChartGroups().groups.find(group => group.id === 1).charts.tabs
+    assert.deepEqual(tabs.map(tab => tab.chartFollowMode), ['both', 'horizontal'], 'Legacy On becomes Both and an explicit mode wins')
+    assert.ok(tabs.every(tab => !Object.hasOwn(tab, 'scrollOnNewCandle')))
+  } finally { localStorage.setItem(chartGroupsKey, savedFollowModes) }
   const differentSymbol = changeChartGroups(savedGroups(), { type: 'select', symbol: 'AUDCAD' })
   const replacedChart = differentSymbol.groups.find(group => group.id === 1).charts.tabs.find(tab => tab.symbol === 'AUDCAD')
   assert.equal(replacedChart.labelSuffix, undefined, 'Switching the underlying symbol starts with a blank suffix')
@@ -3649,7 +3665,8 @@ try {
     assert.ok(readmeCredit().querySelector('a'), 'Attribution remains accessible with the logo hidden')
     await closeChartSettings()
     assert.deepEqual(chartLabels(), [`EURUSD | ${groupOneSuffix}`], 'The active group restores the selected chart suffix after refresh')
-    assert.equal(container.querySelector('[aria-label="Scroll chart to end of tick"]').getAttribute('aria-pressed'), 'true', 'The scroll toggle survives refresh for its pane')
+    assert.equal(container.querySelector('.chart-scroll-tick-button').getAttribute('aria-label'),
+      'Scroll chart to end of tick · Horizontal only', 'The follow mode survives refresh for its pane')
     await click(groupButtons()[0])
     assert.equal(container.querySelector('.market-title-row h1').textContent, 'TEST1')
     assert.deepEqual(chartLabels(), ['TEST1 | SECOND GROUP', 'TEST2', 'TEST3', 'TEST4', 'TEST5', 'TEST6'], 'Six saved charts and their labels restore after refresh')

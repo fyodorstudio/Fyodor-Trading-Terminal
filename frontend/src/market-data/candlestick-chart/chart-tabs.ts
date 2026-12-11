@@ -2,8 +2,9 @@ import type { ChartTimeframe } from '../contracts/ChartTimeframe'
 
 export const chartSlots = [1, 2, 3, 4, 5, 6] as const
 export type ChartSlot = typeof chartSlots[number]
+export type ChartFollowMode = 'off' | 'horizontal' | 'both'
 export type ChartTab = {
-  id: ChartSlot; symbol: string; timeframe: ChartTimeframe; labelSuffix?: string; scrollOnNewCandle?: boolean
+  id: ChartSlot; symbol: string; timeframe: ChartTimeframe; labelSuffix?: string; chartFollowMode?: ChartFollowMode
   soundOnVpChange?: boolean; soundOnVpPocChange?: boolean
 }
 export type ChartTabsState = { tabs: ChartTab[]; panes: ChartSlot[]; focused: ChartSlot; layout: ChartSlot }
@@ -13,6 +14,7 @@ const legacyStorageKey = 'fyodor.chart-tabs.v1'
 const storageKey = 'fyodor.chart-groups.v1'
 const defaultTabs: ChartTabsState = { tabs: [{ id: 1, symbol: 'EURUSD', timeframe: 'H1' }], panes: [1], focused: 1, layout: 1 }
 const timeframes = new Set(['M1', 'M5', 'M15', 'M30', 'H1', 'H4', 'D1'])
+const nextFollowMode: Record<ChartFollowMode, ChartFollowMode> = { off: 'horizontal', horizontal: 'both', both: 'off' }
 
 function normalizeLabelSuffix(value: unknown) {
   return typeof value === 'string' ? value.trim().slice(0, symbolLabelSuffixLimit).trimEnd() || undefined : undefined
@@ -28,10 +30,15 @@ function validChartTabs(saved: ChartTabsState | null | undefined): saved is Char
       && /^[A-Za-z0-9._#-]{1,64}$/.test(tab.symbol) && timeframes.has(tab.timeframe))
 }
 
-function readChartTabs(saved: ChartTabsState) {
-  return { ...saved, tabs: saved.tabs.map(tab => ({ ...tab, labelSuffix: normalizeLabelSuffix(tab.labelSuffix),
-    scrollOnNewCandle: tab.scrollOnNewCandle === true ? true : undefined, soundOnVpChange: tab.soundOnVpChange === true ? true : undefined,
-    soundOnVpPocChange: tab.soundOnVpPocChange === true ? true : undefined })) }
+function readChartTabs(saved: Omit<ChartTabsState, 'tabs'> & { tabs: (ChartTab & { scrollOnNewCandle?: boolean })[] }): ChartTabsState {
+  return { ...saved, tabs: saved.tabs.map(({ scrollOnNewCandle, ...tab }) => {
+    const mode = tab.chartFollowMode
+    const chartFollowMode = mode === 'off' || mode === 'horizontal' || mode === 'both'
+      ? mode : scrollOnNewCandle === true ? 'both' : undefined
+    return { ...tab, labelSuffix: normalizeLabelSuffix(tab.labelSuffix), chartFollowMode,
+      soundOnVpChange: tab.soundOnVpChange === true ? true : undefined,
+      soundOnVpPocChange: tab.soundOnVpPocChange === true ? true : undefined }
+  }) }
 }
 
 type ChartTabsAction = { type: 'focus' | 'close'; id: ChartSlot }
@@ -39,7 +46,7 @@ type ChartTabsAction = { type: 'focus' | 'close'; id: ChartSlot }
   | { type: 'add'; symbol: string }
   | { type: 'select'; symbol?: string; timeframe?: ChartTimeframe }
   | { type: 'set-label-suffix'; suffix: string }
-  | { type: 'set-scroll-on-new-candle'; enabled: boolean }
+  | { type: 'cycle-chart-follow-mode' }
   | { type: 'set-vp-sound'; id: ChartSlot; trigger: 'band' | 'poc'; enabled: boolean }
   | { type: 'match-visible-timeframes' }
 
@@ -61,11 +68,16 @@ function changeChartTabs(state: ChartTabsState, action: ChartTabsAction): ChartT
     return { ...state, tabs: state.tabs.map(tab => tab === selected ? { ...tab, labelSuffix } : tab) }
   }
 
-  if (action.type === 'set-scroll-on-new-candle' || action.type === 'set-vp-sound') {
+  if (action.type === 'cycle-chart-follow-mode') {
+    if (!state.tabs.length) return state
+    return { ...state, tabs: state.tabs.map(tab => tab.id === state.focused
+      ? { ...tab, chartFollowMode: nextFollowMode[tab.chartFollowMode ?? 'off'] } : tab) }
+  }
+
+  if (action.type === 'set-vp-sound') {
     const enabled = action.enabled || undefined
-    const field = action.type === 'set-scroll-on-new-candle' ? 'scrollOnNewCandle' : action.trigger === 'band' ? 'soundOnVpChange' : 'soundOnVpPocChange'
-    const id = action.type === 'set-vp-sound' ? action.id : state.focused
-    const selected = state.tabs.find(tab => tab.id === id)
+    const field = action.trigger === 'band' ? 'soundOnVpChange' : 'soundOnVpPocChange'
+    const selected = state.tabs.find(tab => tab.id === action.id)
     if (!selected || selected[field] === enabled) return state
     return { ...state, tabs: state.tabs.map(tab => tab === selected ? { ...tab, [field]: enabled } : tab) }
   }
