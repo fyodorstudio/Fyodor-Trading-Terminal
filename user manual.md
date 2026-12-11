@@ -442,11 +442,28 @@ the playhead. Their hover cards show the schedule with Actual hidden until the
 playhead reaches the release. Drawing tools work on the replay chart.
 With no selection, **Play** starts near the end of
 the loaded history. Use **Load earlier
-candles** to extend the timeline and **Return to live** to leave replay. Use the
-speed selector for 0.25× through 2×. You can pan, zoom, and hover while replay
-runs. Use **Refocus chart** to follow the playhead again. Candle indicators,
+candles** to extend the timeline and **Return to live** to leave replay. **Hide
+timeline** collapses the playhead ruler. **Candle speed** groups historical
+**Tick** speeds in seconds per candle, **Standard** speeds in multiples, and
+**Fast** speeds in completed candles per second. You can pan, zoom, and hover
+while replay runs. Use **Refocus chart** to follow the playhead again. Candle indicators,
 MFDI, and VP follow the playhead. Opening an MFDI release pauses replay for
 inspection. Armed alerts keep monitoring the live market.
+
+**Strategy** sets the rules for new live paper and replay trades. In **SL**,
+choose a stop distance in pips or as a multiple of ATR at entry. In **TP**,
+choose either unit independently or leave the target off. When an ATR rule is
+selected, set the ATR period in the same panel.
+
+For a **Step trail**, choose a first profit threshold in **R** or **pips**. One R
+is the distance from the entry to the original stop. At the threshold, move
+the stop to breakeven or a chosen offset from entry. Enable **Repeat after the
+first move** to set the next profit interval and how far each step tightens the
+stop. For example, a 20-pip stop can lock in 20 pips once profit reaches 40 pips
+and use an optional 100-pip target. A **Moving ATR trail** makes that first move
+at the chosen threshold, then uses the current ATR to trail the best price.
+Trail changes arm after the candle closes. The table shows the target and exit
+reason. **Delete** removes a closed trade and its chart marker from the session.
 
 The chart axis shows the year at its right edge. Hover a candle to see its
 abbreviated weekday, full date, and time in the display timezone. In the rightmost **Settings** popover,

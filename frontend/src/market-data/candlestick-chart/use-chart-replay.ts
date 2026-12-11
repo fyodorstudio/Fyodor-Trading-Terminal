@@ -1,5 +1,6 @@
-import { useCallback, useEffect, useMemo, useState } from 'react'
+import { useCallback, useEffect, useInsertionEffect, useMemo, useRef, useState } from 'react'
 import type { OhlcBar } from '../contracts/OhlcBar'
+import { changedRecentBarStart, recordRecentBarChange } from '../mt5-feed/market-snapshots'
 import { candleFrameDelay, readCandleFrames, type CandleFrame, type ReplayInstrument } from './replay-candle-frames'
 import { fastForwardInterval, type ChartReplaySpeed } from './replay-speeds'
 
@@ -10,6 +11,7 @@ type ReplayPosition = {
   anchor?: number; tick?: TickProgress
 }
 type CandleLoad = { scope: string; candle: OhlcBar; retry: number; detailed: boolean } & ({ open: number; frames: CandleFrame[] } | { error: string })
+type ReplaySnapshot = { scope: string; source: OhlcBar[]; closedBars: OhlcBar[]; bars: OhlcBar[] }
 
 export function useChartReplay(open: boolean, scope: string, source: OhlcBar[], step: number, offset: number,
   suspended: boolean, { ticksAvailable, symbol, timeframe, generation, precision, detailed = false }: ReplayInstrument) {
@@ -19,6 +21,7 @@ export function useChartReplay(open: boolean, scope: string, source: OhlcBar[], 
   const [load, setLoad] = useState<CandleLoad>()
   const [retry, setRetry] = useState(0)
   const [jump, setJump] = useState(1)
+  const [timelineHidden, setTimelineHidden] = useState(false)
   const [observed, setObserved] = useState(Date.now)
   const now = observed / 1000 + offset
   const scopedPosition = position?.scope === scope ? position : null
@@ -43,8 +46,20 @@ export function useChartReplay(open: boolean, scope: string, source: OhlcBar[], 
   }, [tick])
   const active = cursor !== null && closedIndex >= 0
   const end = !active ? null : partial ? partial.time + partial.at / 1000 : source[closedIndex].time + step
+  const forming = partial?.bar
   const closedBars = useMemo(() => active ? source.slice(0, closedIndex + 1) : source, [active, source, closedIndex])
-  const bars = useMemo(() => partial ? [...closedBars, partial.bar] : closedBars, [closedBars, partial])
+  const bars = useMemo(() => forming ? [...closedBars, forming] : closedBars, [closedBars, forming])
+  const committed = useRef<ReplaySnapshot | null>(null)
+  // Register the shared prefix before child chart layout effects apply the new snapshot.
+  useInsertionEffect(() => {
+    const prior = active && committed.current?.scope === scope ? committed.current : null
+    committed.current = active ? { scope, source, closedBars, bars } : null
+    const prefix = prior ? (source === prior.source ? source.length : changedRecentBarStart(source, prior.source) ?? 0) : 0
+    if (prior && closedBars.length >= prior.closedBars.length && prefix >= prior.closedBars.length) {
+      recordRecentBarChange(prior.closedBars, closedBars, prior.closedBars.length)
+      if (bars.length >= prior.bars.length) recordRecentBarChange(prior.bars, bars, prior.closedBars.length)
+    }
+  }, [active, scope, source, closedBars, bars])
   const ticks = speed.kind === 'ticks'
   const page = load && load.scope === scope && load.candle === nextCandle && load.retry === retry && load.detailed === detailed ? load : undefined
   const sample = tick ?? (page && 'frames' in page ? page : undefined)
@@ -123,11 +138,11 @@ export function useChartReplay(open: boolean, scope: string, source: OhlcBar[], 
 
   return {
     bars, closedBars, partial, end, seekRevision: cursor?.seekRevision ?? null, index, latest, playing, speed, setSpeed, pause,
-    ticksAvailable, ticksLoading: ticks && !!nextCandle && ticksAvailable && !sample && !error,
+    ticksAvailable,
     closeOnlyPlayback: ticks && (sample?.frames.length === 0 || nextCandle?.closeOnly === true),
     tickError: error, retryTicks() { setRetry(value => value + 1) },
     focusRevision: cursor?.focusRevision ?? null, advanceRevision: cursor?.advanceRevision ?? null,
-    anchor, picking, pickAnchor, cancelPicking, jump,
+    anchor, picking, pickAnchor, cancelPicking, jump, timelineHidden, setTimelineHidden,
     setJump(value: number) { if (Number.isSafeInteger(value) && value > 0) setJump(value) },
     stepBy(direction: -1 | 1) { cancelPicking(); setIndex((direction > 0 ? closedIndex : index) + direction * jump, false, false) },
     startPicking() { pause(); setPickerScope(scope) },

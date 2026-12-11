@@ -1,7 +1,6 @@
 .chart-replay { display: grid; gap: 10px; padding: 10px 16px; color: var(--text-strong); max-height: 100%; overflow: auto; }
 .chart-replay-controls { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
 .chart-replay-controls output { margin: 0 auto 0 8px; font-size: 12px; }
-.chart-replay-controls select { margin-left: 4px; }
 .replay-settings-actions { display: inline-flex; align-items: center; gap: 8px; }
 .chart-replay-ruler { border-top: 1px solid var(--border-strong); }
 .chart-replay-ruler input {
@@ -32,11 +31,32 @@
 .replay-trades :is(th, td) { padding: 4px 8px; border-bottom: 1px solid var(--border-strong); white-space: nowrap; }
 .replay-trades th { color: var(--text-muted); }
 .replay-trades button { padding: 2px 8px; }
-.replay-atr-settings {
-  position: fixed; z-index: 1000; width: min(276px, calc(100vw - 16px)); box-sizing: border-box;
-  display: grid; gap: 8px; padding: 12px; border: 1px solid var(--border-strong); border-radius: 6px;
+.replay-popover {
+  position: fixed; z-index: 1000; width: min(440px, calc(100vw - 16px)); box-sizing: border-box; overflow: auto;
+  display: grid; gap: 10px; padding: 12px; border: 1px solid var(--border-strong); border-radius: 8px;
   background: var(--surface-panel); color: var(--text-strong); box-shadow: 0 8px 24px #0005; font-size: 12px;
 }
-.replay-atr-settings label { display: grid; grid-template-columns: 1fr 118px; align-items: center; gap: 8px; }
-.replay-atr-settings input { min-width: 0; }
+.replay-popover button, .replay-popover :is(input, select):not([type="checkbox"]) {
+  min-height: 30px; padding: 4px 8px; border: 1px solid var(--border-strong); border-radius: 5px;
+  background: var(--surface-inset); color: var(--text-strong); font: inherit;
+}
+.replay-popover button { cursor: pointer; }
+.replay-popover button:disabled { opacity: .55; cursor: default; }
+.replay-popover button:hover:not(:disabled) { background: var(--surface-hover); }
+.replay-popover button[aria-pressed="true"], .replay-popover button[type="submit"] { color: white; background: var(--accent); border-color: var(--accent); }
+.replay-popover :is(button, input, select):focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.replay-popover-sections { display: flex; gap: 4px; padding: 4px; border-radius: 6px; background: var(--surface-inset); }
+.replay-popover-sections button { flex: 1; border-color: transparent; }
+.replay-speed-options { display: flex; flex-wrap: wrap; gap: 6px; }
+.replay-speed-options button { flex: 1 0 auto; }
+.replay-popover-note { margin: 0; color: var(--text-muted); line-height: 1.4; }
+.replay-strategy, .replay-strategy-fields, .replay-strategy-trail { display: grid; gap: 8px; }
+.replay-strategy label { display: grid; grid-template-columns: minmax(0, 1fr) minmax(95px, 132px); align-items: center; gap: 8px; }
+.replay-strategy :is(input, select) { min-width: 0; }
+.replay-strategy .replay-strategy-check { display: flex; }
+.replay-strategy-check input { margin: 0; accent-color: var(--accent); }
+.replay-strategy-trail { min-width: 0; margin: 0; padding: 8px; border: 1px solid var(--border-strong); border-radius: 6px; }
+.replay-strategy-trail legend { padding: 0 4px; }
+.replay-strategy footer { display: flex; justify-content: flex-end; align-items: center; gap: 6px; }
+.replay-strategy footer small { margin-right: auto; color: var(--negative); }
 .replay-ticks-error { font-size: 12px; }

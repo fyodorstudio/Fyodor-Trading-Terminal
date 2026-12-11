@@ -1,8 +1,11 @@
 import { useCallback, useMemo, useRef, useState } from 'react'
 import { useSimulatedLots } from '../../backtest/use-simulated-lots'
-import { defaultAtrTrailSettings, type TradeRisk } from '../../backtest/trade-risk'
+import type { TradeRisk } from '../../backtest/trade-risk'
+import { getPipMultiplier } from '../../entry-trade/contracts/entry-trade-types'
 import { createAtrCalculator } from '../indicators/atr/atr-calculation'
 import { completedCandle, projectManualTick, projectManualTrade, type ManualReplayOrder } from './manual-replay-trades'
+import { defaultPaperStrategy, paperStrategyUsesAtr, paperStrategyValid, resolvePaperStrategy } from './paper-strategy'
+import type { ReplayInstrument } from './replay-candle-frames'
 import type { useChartReplay } from './use-chart-replay'
 
 const noOrders: ManualReplayOrder[] = []
@@ -10,9 +13,9 @@ type Mode = 'live' | 'replay'
 type Session = { scope: string } & Record<Mode, ManualReplayOrder[]>
 
 export function useManualReplayTrades(open: boolean, scope: string, replay: ReturnType<typeof useChartReplay>,
-  { symbol, generation, ticksAvailable }: { symbol: string; generation: number; ticksAvailable: boolean }) {
+  { symbol, generation, precision, ticksAvailable }: ReplayInstrument) {
   const volume = useSimulatedLots(open && ticksAvailable && Boolean(symbol), generation, symbol)
-  const [settings, setSettings] = useState(defaultAtrTrailSettings)
+  const [settings, setSettings] = useState(defaultPaperStrategy)
   const [session, setSession] = useState<Session>()
   const [picker, setPicker] = useState<{ scope: string; mode: Mode; side: TradeRisk['side'] }>()
   const [error, setError] = useState<string>()
@@ -25,10 +28,6 @@ export function useManualReplayTrades(open: boolean, scope: string, replay: Retu
   const mode = replay.end === null ? 'live' : 'replay'
   const picking = open && picker?.scope === scope && picker.mode === mode ? picker.side : undefined
   if (picker && !picking) setPicker(undefined)
-  const { stopAtrPeriod, stopAtrMultiplier, atrStepR, atrTrailMoveR } = settings
-  const validSettings = Number.isInteger(stopAtrPeriod) && stopAtrPeriod >= 1 && stopAtrPeriod <= 1000 &&
-    Number.isFinite(stopAtrMultiplier) && stopAtrMultiplier > 0 && Number.isFinite(atrStepR) && atrStepR > 0 &&
-    (atrTrailMoveR === null || (Number.isFinite(atrTrailMoveR) && atrTrailMoveR > 0))
   const orders = session?.scope === scope ? session[mode] : noOrders
   const { bars, closedBars, partial: replayPartial, pause } = replay
   const closedCount = mode === 'replay' ? closedBars.length : replay.latest + 1
@@ -40,8 +39,22 @@ export function useManualReplayTrades(open: boolean, scope: string, replay: Retu
     const trade = partial ? projectManualTick(order, partial, closedTrades[index]) : closedTrades[index]
     return trade ? [trade] : []
   }), [orders, closedTrades, partial])
+  // Keep an observed tick fill when the candle later becomes OHLC. A later
+  // touch of the other level must not reverse an already observed outcome.
+  if (partial && session?.scope === scope) {
+    const fills = trades.filter(trade => trade.exit?.time === partial.bar.time && trade.exit.reason !== 'manual')
+    if (fills.length) {
+      const next = orders.map(order => {
+        const exit = fills.find(trade => trade.id === order.id)?.exit
+        const known = order.observedExit
+        if (!exit || (known && (known.time < exit.time || (known.time === exit.time && known.frame <= partial.frame)))) return order
+        return { ...order, observedExit: { ...exit, frame: partial.frame } }
+      })
+      if (next.some((order, index) => order !== orders[index])) setSession({ ...session, [mode]: next })
+    }
+  }
   const { lots, validLots, metadataLoading, usd } = volume
-  const canEnter = open && closedCount > 0 && validLots && !metadataLoading && validSettings
+  const canEnter = open && closedCount > 0 && validLots && !metadataLoading && paperStrategyValid(settings)
 
   const cancelPicking = useCallback(() => {
     setPicker(undefined)
@@ -57,15 +70,20 @@ export function useManualReplayTrades(open: boolean, scope: string, replay: Retu
       return true
     }
     if (!candle || candle.closeOnly) return false
-    const atr = createAtrCalculator().sync(closedBars, stopAtrPeriod, scope).atr[candleIndex]
-    const risk = atr && 'value' in atr ? atr.value * stopAtrMultiplier : 0
-    const stop = candle.close + (picking === 'long' ? -risk : risk)
-    if (risk <= 0 || !Number.isFinite(stop) || stop === candle.close) {
+    const needsAtr = paperStrategyUsesAtr(settings)
+    const atr = needsAtr ? createAtrCalculator().sync(closedBars, settings.atrPeriod, scope).atr[candleIndex] : undefined
+    const atrValue = atr && 'value' in atr && typeof atr.value === 'number' ? atr.value : 0
+    if (needsAtr && !(atrValue > 0 && Number.isFinite(atrValue))) {
       setError('ATR is unavailable here. Pick a candle with more price history.')
       return true
     }
+    const levels = resolvePaperStrategy(settings, picking, candle.close, 1 / getPipMultiplier(symbol, precision), atrValue)
+    if (!levels) {
+      setError('The strategy distances do not produce valid prices for this candle.')
+      return true
+    }
     const order: ManualReplayOrder = {
-      id: ++nextId.current, side: picking, stop, lots, usd, settings,
+      id: ++nextId.current, side: picking, ...levels, lots, usd,
       entry: { time, price: candle.close, frame: onTick ? replayPartial.frame : completedCandle },
       entryFrames: onTick ? replayPartial.frames : undefined,
     }
@@ -75,7 +93,7 @@ export function useManualReplayTrades(open: boolean, scope: string, replay: Retu
     })
     cancelPicking()
     return true
-  }, [picking, canEnter, mode, replayPartial, closedBars, closedCount, stopAtrPeriod, stopAtrMultiplier, scope, lots, usd, settings, cancelPicking])
+  }, [picking, canEnter, mode, replayPartial, closedBars, closedCount, symbol, precision, scope, lots, usd, settings, cancelPicking])
 
   const toggleTrade = useCallback((id: number) => setExpanded(previous => {
     const next = new Set(previous[mode])
@@ -85,7 +103,7 @@ export function useManualReplayTrades(open: boolean, scope: string, replay: Retu
   }), [mode])
 
   return {
-    ...volume, mode, settings, setSettings, validSettings, trades, expanded: expanded[mode], toggleTrade,
+    ...volume, mode, settings, setSettings, trades, expanded: expanded[mode], toggleTrade,
     markPrice: mark?.close, markTime: mark?.time, picking, canEnter, error,
     cancelPicking, pickEntry,
     startPicking(side: TradeRisk['side']) {
@@ -98,6 +116,16 @@ export function useManualReplayTrades(open: boolean, scope: string, replay: Retu
       cancelPicking()
       setSession(current => current?.scope === scope ? { ...current, [mode]: noOrders } : current)
       setExpanded(current => ({ ...current, [mode]: undefined }))
+    },
+    deleteClosedTrade(id: number) {
+      if (!trades.some(trade => trade.id === id && trade.exit)) return
+      setSession(current => current?.scope === scope
+        ? { ...current, [mode]: current[mode].filter(order => order.id !== id) }
+        : current)
+      setExpanded(previous => {
+        const next = new Set(previous[mode])
+        return next.delete(id) ? { ...previous, [mode]: next } : previous
+      })
     },
     exit(id: number) {
       if (!mark || !trades.some(trade => trade.id === id && !trade.exit)) return

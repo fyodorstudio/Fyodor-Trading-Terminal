@@ -1,11 +1,12 @@
+import { useId } from 'react'
 import { formatChartCrosshairTime } from '../../appearance/time-display/time-display-preference'
 import { useDisplayClock } from '../../appearance/time-display/useDisplayClock'
 import type { OhlcBar } from '../contracts/OhlcBar'
-import { fastForwardSpeeds, standardReplaySpeeds, tickSpeeds } from './replay-speeds'
 import type { useChartReplay } from './use-chart-replay'
 import type { useManualReplayTrades } from './use-manual-replay-trades'
 import { ManualReplayTradeTable } from './ManualReplayTradeTable'
-import { ReplayAtrSettings } from './ReplayAtrSettings'
+import { ReplaySpeed } from './ReplaySpeed'
+import { ReplayStrategy } from './ReplayStrategy'
 import './chart-replay.css'
 
 type Props = {
@@ -22,6 +23,7 @@ type Props = {
 
 export function ChartReplayDock({ source, replay, manual, precision, historyLoading, hasEarlier, loadEarlier, onPickStart, onPickTrade }: Props) {
   const clock = useDisplayClock()
+  const timelineId = useId()
   const current = replay.index < 0 ? null : source[replay.index]
   const label = (bar: OhlcBar) => formatChartCrosshairTime(bar.time, clock.preference, clock.scope)
   return <section className="chart-replay" aria-label="Chart replay" onKeyDown={event => {
@@ -47,29 +49,12 @@ export function ChartReplayDock({ source, replay, manual, precision, historyLoad
         onClick={() => replay.stepBy(1)}>▶</button>
       <label>Jump by <input type="number" min="1" step="1" inputMode="numeric" value={replay.jump}
         onChange={event => replay.setJump(event.target.valueAsNumber)} /> candles</label>
-      <label>Candle speed <select value={replay.speed.kind === 'standard' ? replay.speed.value : `${replay.speed.kind}-${replay.speed.value}`}
-        onChange={event => {
-          const value = event.target.value
-          const standard = standardReplaySpeeds.find(speed => String(speed) === value)
-          const ticks = tickSpeeds.find(speed => `ticks-${speed}` === value)
-          const fast = fastForwardSpeeds.find(speed => `fast-forward-${speed}` === value)
-          if (standard !== undefined) replay.setSpeed({ kind: 'standard', value: standard })
-          if (ticks !== undefined) replay.setSpeed({ kind: 'ticks', value: ticks })
-          if (fast !== undefined) replay.setSpeed({ kind: 'fast-forward', value: fast })
-        }}>
-        <optgroup label="Standard">
-          {standardReplaySpeeds.map(speed => <option key={speed} value={speed}>{speed.toFixed(speed === 1 || speed === 2 ? 0 : 2)}×</option>)}
-        </optgroup>
-        <optgroup label="Historical ticks" disabled={!replay.ticksAvailable}>
-          {tickSpeeds.map(speed => <option key={speed} value={`ticks-${speed}`}>{speed === 0.10 ? speed.toFixed(2) : speed} s / candle</option>)}
-        </optgroup>
-        <optgroup label="Fast-forward · completed candles">
-          {fastForwardSpeeds.map(speed => <option key={speed} value={`fast-forward-${speed}`}>{speed} candles / s</option>)}
-        </optgroup>
-      </select></label>
+      <ReplaySpeed speed={replay.speed} onChange={replay.setSpeed} ticksAvailable={replay.ticksAvailable} closeOnly={replay.closeOnlyPlayback} />
       <output>{replay.picking ? 'Click a completed candle · Esc to cancel' : replay.end !== null && current ? label(current) : 'Live'}</output>
       <div className="replay-settings-actions">
-        <ReplayAtrSettings settings={manual.settings} onChange={manual.setSettings} valid={manual.validSettings} />
+        <button type="button" aria-expanded={!replay.timelineHidden} aria-controls={timelineId}
+          onClick={() => replay.setTimelineHidden(!replay.timelineHidden)}>{replay.timelineHidden ? 'Show timeline' : 'Hide timeline'}</button>
+        <ReplayStrategy settings={manual.settings} onChange={manual.setSettings} />
         <button type="button" disabled={replay.end === null} onClick={() => { manual.reset(); replay.returnToLive() }}>Return to live</button>
       </div>
       {hasEarlier && <button type="button" disabled={historyLoading} onClick={loadEarlier}>
@@ -77,10 +62,8 @@ export function ChartReplayDock({ source, replay, manual, precision, historyLoad
       </button>}
     </header>
     {replay.speed.kind === 'ticks' && !replay.ticksAvailable && <small>MT5 historical ticks are unavailable for this instrument.</small>}
-    {replay.ticksLoading && <small>Loading historical ticks…</small>}
-    {replay.closeOnlyPlayback && <small>Matching ticks unavailable · playing completed candle</small>}
     {replay.tickError && <div className="replay-ticks-error" role="status">{replay.tickError} <button type="button" onClick={replay.retryTicks}>Retry</button></div>}
-    <div className="chart-replay-ruler">
+    <div className="chart-replay-ruler" id={timelineId} hidden={replay.timelineHidden}>
       <input type="range" aria-label="Replay playhead" aria-valuetext={current ? label(current) : 'No completed candles loaded'}
         min={0} max={Math.max(1, replay.latest)} value={Math.max(0, replay.index)} disabled={replay.latest < 1}
         onChange={event => { manual.cancelPicking(); replay.seek(event.target.valueAsNumber) }} />
@@ -97,6 +80,7 @@ export function ChartReplayDock({ source, replay, manual, precision, historyLoad
       {manual.picking && <small role="status">{manual.error ??
         `Click ${manual.mode === 'live' ? 'a completed candle' : 'a candle'} to enter ${manual.picking} · Esc to cancel`}</small>}
     </div>
-    <ManualReplayTradeTable mode={manual.mode} trades={manual.trades} markPrice={manual.markPrice} exit={manual.exit} precision={precision} />
+    <ManualReplayTradeTable mode={manual.mode} trades={manual.trades} markPrice={manual.markPrice} exit={manual.exit}
+      deleteClosedTrade={manual.deleteClosedTrade} precision={precision} />
   </section>
 }

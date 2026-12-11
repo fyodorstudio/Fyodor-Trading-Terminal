@@ -13,7 +13,7 @@ export function retainSymbolQuotes(current: SymbolQuote[], incoming: SymbolQuote
 }
 
 const snapshotIds = new WeakMap<readonly OhlcBar[], number>()
-const changes = new WeakMap<readonly OhlcBar[], { previousId: number; from: number }>()
+const changes = new WeakMap<readonly OhlcBar[], { previousId: number; from: number }[]>()
 let nextId = 0
 function snapshotId(bars: readonly OhlcBar[]) {
   const known = snapshotIds.get(bars)
@@ -69,11 +69,23 @@ export function replaceRecentBars(current: OhlcBar[], incoming: OhlcBar[]) {
   if (from === current.length && current.length === start + tail.length) return current
   // Tokens avoid retaining previous full histories through a metadata chain.
   const next = [...current.slice(0, start), ...tail]
-  changes.set(next, { previousId: snapshotId(current), from: Math.min(from, next.length) })
+  recordRecentBarChange(current, next, Math.min(from, next.length))
   return next
 }
 
+/** A replay candle can extend both the completed history and the plotted history with a forming candle. */
+export function recordRecentBarChange(previous: OhlcBar[], next: OhlcBar[], from: number) {
+  if (previous === next) return
+  const previousId = snapshotId(previous)
+  const known = changes.get(next)
+  const change = { previousId, from }
+  if (!known) changes.set(next, [change])
+  else if (!known.some(item => item.previousId === previousId)) known.push(change)
+}
+
 export function changedRecentBarStart(next: OhlcBar[], previous: OhlcBar[]) {
-  const change = changes.get(next)
-  return change?.previousId === snapshotId(previous) ? change.from : null
+  const known = changes.get(next)
+  if (!known) return null
+  const previousId = snapshotId(previous)
+  return known.find(change => change.previousId === previousId)?.from ?? null
 }
