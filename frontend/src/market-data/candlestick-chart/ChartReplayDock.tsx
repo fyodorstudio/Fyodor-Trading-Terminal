@@ -86,7 +86,7 @@ export function ChartReplayDock({ source, replay, manual, precision, historyLoad
         onChange={event => { manual.cancelPicking(); replay.seek(event.target.valueAsNumber) }} />
       {replay.latest >= 0 && <div className="chart-replay-endpoints"><span>{label(source[0])}</span><span>{label(source[replay.latest])}</span></div>}
     </div>
-    <div className="replay-trade-controls" role="group" aria-label="Manual replay trade">
+    <div className="replay-trade-controls" role="group" aria-label={manual.mode === 'live' ? 'Live paper trade' : 'Manual replay trade'}>
       <button type="button" data-side="long" disabled={!manual.canEnter} aria-pressed={manual.picking === 'long'}
         onClick={() => manual.picking === 'long' ? manual.cancelPicking() : onPickTrade('long')}>Long</button>
       <button type="button" data-side="short" disabled={!manual.canEnter} aria-pressed={manual.picking === 'short'}
@@ -94,8 +94,9 @@ export function ChartReplayDock({ source, replay, manual, precision, historyLoad
       <label>Lots <input type="number" min={manual.lotQuote?.volume_min ?? Number.EPSILON} max={manual.lotQuote?.volume_max}
         step={manual.lotQuote?.volume_step ?? 'any'} value={Number.isNaN(manual.lots) ? '' : manual.lots}
         aria-invalid={!manual.validLots} onChange={event => manual.setLots(event.target.valueAsNumber)} /></label>
-      {manual.picking && <small role="status">{manual.error ?? `Click a candle to enter ${manual.picking} · Esc to cancel`}</small>}
+      {manual.picking && <small role="status">{manual.error ??
+        `Click ${manual.mode === 'live' ? 'a completed candle' : 'a candle'} to enter ${manual.picking} · Esc to cancel`}</small>}
     </div>
-    <ManualReplayTradeTable trades={manual.trades} markPrice={manual.markPrice} exit={manual.exit} precision={precision} />
+    <ManualReplayTradeTable mode={manual.mode} trades={manual.trades} markPrice={manual.markPrice} exit={manual.exit} precision={precision} />
   </section>
 }

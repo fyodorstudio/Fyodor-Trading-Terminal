@@ -4,11 +4,11 @@ import type { useManualReplayTrades } from './use-manual-replay-trades'
 
 const exitLabel = { manual: 'Manual exit', 'atr-stop': 'ATR stop', 'atr-trail': 'ATR trail' }
 
-export function ManualReplayTradeTable({ trades, markPrice, exit, precision }: Pick<
-  ReturnType<typeof useManualReplayTrades>, 'trades' | 'markPrice' | 'exit'> & { precision: number }) {
+export function ManualReplayTradeTable({ mode, trades, markPrice, exit, precision }: Pick<
+  ReturnType<typeof useManualReplayTrades>, 'mode' | 'trades' | 'markPrice' | 'exit'> & { precision: number }) {
   if (!trades.length) return null
   return <div className="replay-trades-scroll">
-    <table className="replay-trades" aria-label="Manual replay trades">
+    <table className="replay-trades" aria-label={mode === 'live' ? 'Live paper trades' : 'Manual replay trades'}>
       <thead><tr>{['Side', 'P/L USD', 'R', 'Lots', 'Entry', 'Stop', 'Exit / status'].map(name =>
         <th key={name} scope="col">{name}</th>)}</tr></thead>
       <tbody>{trades.map(trade => {
@@ -23,7 +23,7 @@ export function ManualReplayTradeTable({ trades, markPrice, exit, precision }: P
           <td>{trade.entry.price.toFixed(precision)}</td>
           <td>{activeTradeStop(trade)?.toFixed(precision)}</td>
           <td>{trade.exit ? `${trade.exit.price.toFixed(precision)} · ${exitLabel[trade.exit.reason]}` :
-            <button type="button" aria-label={`Exit ${trade.side} replay trade ${trade.id}`} onClick={() => exit(trade.id)}>Exit</button>}</td>
+            <button type="button" aria-label={`Close position ${trade.id} (${trade.side})`} onClick={() => exit(trade.id)}>Close position</button>}</td>
         </tr>
       })}</tbody>
     </table>

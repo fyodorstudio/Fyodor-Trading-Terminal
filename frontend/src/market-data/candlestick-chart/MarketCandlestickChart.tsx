@@ -532,15 +532,16 @@ function MarketCandlestickChartComponent({
   }, [rememberUserRange, updateAxisYear, readLogicalRange, setLogicalRange, viewportMemory])
 
   useEffect(() => {
-    if (!chartApi || !seriesApi || !onSessionCursor) return
+    const chart = chartApi
+    if (!chart || !seriesApi || !onSessionCursor) return
+    const scale = chart.timeScale()
     let last: number | null = null
-    function hover(event: MouseEventParams<Time>) {
-      const isPricePane = event.point && event.point.y >= 0 && event.point.y < (chartApi?.paneSize(0).height ?? 0)
-      const time = event.time
-      const visibleBars = prevBarsRef.current
-      const index = isPricePane && typeof time === 'number' ? drawingTimeToLogical(time, visibleBars, previousStepRef.current) : null
-      const now = index !== null && typeof time === 'number' && visibleBars[Math.floor(index)]?.time === time
-        ? chartClockToUtc(time * 1000, clock) : null
+    const hover = (event: MouseEventParams<Time>) => {
+      const { point, paneIndex } = event
+      const isPricePane = point && (paneIndex == null || paneIndex === 0) && point.x >= 0 && point.x < scale.width() &&
+        point.y >= 0 && point.y < chart.paneSize(0).height
+      const time = isPricePane ? event.time ?? scale.coordinateToTime(point.x) : null
+      const now = typeof time === 'number' ? chartClockToUtc(time * 1000, clock) : null
       if (now !== last) { last = now; onSessionCursor?.(now) }
     }
     chartApi.subscribeCrosshairMove(hover)
@@ -551,12 +552,12 @@ function MarketCandlestickChartComponent({
     if (!chartApi || !seriesApi) return
     if (appearance.showSessionBreaks && timeframe !== 'D1') {
       sessionBreaksRef.current ??= createSessionBreaks(chartApi, seriesApi, () => futureTimelineRef.current?.endTime())
-      sessionBreaksRef.current.update(bars, timeframe, clock, replayEnd ?? null, appearance.sessionBreakSessions)
+      sessionBreaksRef.current.update(bars, timeframe, clock, replayEnd ?? null, appearance.sessionBreakSessions, appearance.sessionBreakColors)
     } else {
       sessionBreaksRef.current?.destroy()
       sessionBreaksRef.current = null
     }
-  }, [chartApi, seriesApi, bars, timeframe, clock, appearance.showSessionBreaks, appearance.sessionBreakSessions, replayEnd])
+  }, [chartApi, seriesApi, bars, timeframe, clock, appearance.showSessionBreaks, appearance.sessionBreakSessions, appearance.sessionBreakColors, replayEnd])
 
   useLayoutEffect(() => {
     if (!chartApi || !seriesApi) return

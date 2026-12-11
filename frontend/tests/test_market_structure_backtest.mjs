@@ -46,6 +46,14 @@ try {
   assert.equal(projectManualTrade(exitedOrder, manualBars.slice(0, 1)).exit, undefined, 'A rewind hides a recorded manual exit')
   assert.deepEqual(projectManualTrade(exitedOrder, manualBars).exit, { time: 2, price: 104, reason: 'manual' },
     'An exit fills at the replay price and supersedes later price moves')
+  const liveOrder = { ...manualOrder, manualExit: { time: 2, price: 104, frame: 0, bar: tickBar } }
+  assert.equal(projectManualTrade(manualOrder, manualBars, 1).stopSteps, undefined, 'A forming candle cannot advance the trail')
+  assert.deepEqual(projectManualTick(manualOrder, { bar: { ...tickBar, low: 89 }, frame: 0 }, atEntry).exit,
+    { time: 2, price: 90, reason: 'atr-stop' }, 'Live extrema can trigger the existing ATR stop')
+  assert.deepEqual(projectManualTick(liveOrder, { bar: tickBar, frame: 0 }, atEntry).exit,
+    { time: 2, price: 104, reason: 'manual' }, 'Closing during a live candle records its current price')
+  assert.deepEqual(projectManualTrade(liveOrder, [manualBars[0], { ...tickBar, low: 89 }]).exit,
+    { time: 2, price: 104, reason: 'manual' }, 'Later ticks cannot change an already closed position')
   const tickOrder = { ...manualOrder, entry: { ...manualOrder.entry, frame: 1 },
     entryFrames: [[0, 120, 80, 100, 1, 120, 80], [500, 120, 80, 104, 3, 104, 88]] }
   assert.equal(projectManualTick(tickOrder, { bar: manualBars[0], frame: 1 }).exit, undefined)

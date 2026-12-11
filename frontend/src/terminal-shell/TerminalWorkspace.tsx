@@ -257,8 +257,7 @@ function TerminalWorkspaceContent() {
   [marketStructure, backtestStructureSettings])
   const chartAnchor = backtestOpen ? backtest : replay
   const chartPicking = chartAnchor.picking || !!manual.picking
-  const { trades: manualTrades, expanded: manualExpanded, toggleTrade: toggleManualTrade } = manual
-  const manualThrough = replay.end === null ? undefined : replay.bars.at(-1)?.time
+  const { mode: manualMode, markTime: manualThrough, trades: manualTrades, expanded: manualExpanded, toggleTrade: toggleManualTrade } = manual
   const replayClosedBars = replay.closedBars
   const paneBars = visiblePanes.map(id => id === chartTabs.focused ? chartBars : marketData.chartFeeds[id].bars)
   const matchStep = timeframeToSeconds(matchedRequest?.timeframe)
@@ -381,13 +380,13 @@ function TerminalWorkspaceContent() {
         onToggle={time => toggleBacktestEntry(backtestChartRun.id, time)} />}
     {!backtestOpen && manualTrades.length > 0 && manualThrough !== undefined && !activeDrawingTool &&
       <BacktestChartLayer chartApi={chartApi} seriesApi={seriesApi} trades={manualTrades}
-        bars={replayClosedBars} through={manualThrough} replaying label="Replay" precision={replayInstrument.precision}
+        bars={replayClosedBars} through={manualThrough} replaying label={manualMode === 'live' ? 'Live paper' : 'Replay'} precision={replayInstrument.precision}
         expanded={manualExpanded} onToggle={toggleManualTrade} />}
     <LedgerCandlePicker chartApi={chartApi} bars={chartBars} />
     <WildcardChartLayer chartApi={chartApi} seriesApi={seriesApi} bars={chartBars} step={timeframeToSeconds(timeframe)} visible={wildcardIconsVisible} context={`${brokerId}:${activeSymbol}:${timeframe}`} />
   </>, [renderChartOverlay, chartBars, chartReplayEnd, chartPause, timeframe, wildcardIconsVisible, brokerId, activeSymbol, activeTradeDraft, activeDrawingTool,
     backtestChartRun, backtestChartTrades, backtestChartThrough, backtestRiskBars, backtestReplaying, expandedBacktestEntries, toggleBacktestEntry,
-    backtestOpen, manualTrades, manualThrough, replayClosedBars, replayInstrument.precision, manualExpanded, toggleManualTrade])
+    backtestOpen, manualMode, manualTrades, manualThrough, replayClosedBars, replayInstrument.precision, manualExpanded, toggleManualTrade])
   const closeRsiSettings = useCallback(() => setRsiSettingsOpen(false), [setRsiSettingsOpen])
   const closeAtrSettings = useCallback(() => setAtrSettingsOpen(false), [setAtrSettingsOpen])
   const closeEfficiencyRatioSettings = useCallback(() => setEfficiencyRatioSettingsOpen(false), [setEfficiencyRatioSettingsOpen])

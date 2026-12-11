@@ -10,7 +10,7 @@ type ChartTrade = TradeRisk & { id?: number; exit?: { time: number; price: numbe
 export function BacktestChartLayer({ chartApi, seriesApi, trades, bars, through, replaying, precision, expanded, onToggle, label = 'Backtest' }: {
   chartApi: IChartApi; seriesApi: ISeriesApi<'Candlestick', Time>; trades: ChartTrade[]; through: number; precision: number
   bars: readonly OhlcBar[]; replaying: boolean
-  expanded?: ReadonlySet<number>; onToggle: (id: number) => void; label?: 'Backtest' | 'Replay'
+  expanded?: ReadonlySet<number>; onToggle: (id: number) => void; label?: 'Backtest' | 'Replay' | 'Live paper'
 }) {
   const overlay = useRef<SVGSVGElement>(null)
   const { width, height } = useDrawingViewport(chartApi, seriesApi, overlay)

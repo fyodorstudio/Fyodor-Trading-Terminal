@@ -16,6 +16,7 @@ export type ChartAppearance = {
   showSessionCursor?: boolean
   showSessionBreaks?: boolean
   sessionBreakSessions?: readonly ForexSessionName[]
+  sessionBreakColors?: Partial<Record<ForexSessionName, string>>
   vpPreloadTimeout?: number
   barSpacing: number
   scrollbarStyle: ScrollbarStyle
@@ -45,6 +46,11 @@ export function readChartAppearance(): ChartAppearance {
   try {
     const parsed = JSON.parse(window.localStorage.getItem(storageKey) ?? '{}') as Partial<ChartAppearance>
     const { sessionBreakSessions } = parsed
+    const sessionBreakColors: ChartAppearance['sessionBreakColors'] = {}
+    for (const session of forexSessionNames) {
+      const color = parsed.sessionBreakColors?.[session]
+      if (typeof color === 'string' && colorPattern.test(color)) sessionBreakColors[session] = color
+    }
     const validScrollbarStyle: ScrollbarStyle =
       parsed.scrollbarStyle === 'charcoal' || parsed.scrollbarStyle === 'blue' || parsed.scrollbarStyle === 'red'
         ? parsed.scrollbarStyle
@@ -59,6 +65,7 @@ export function readChartAppearance(): ChartAppearance {
       showSessionBreaks: parsed.showSessionBreaks === true,
       sessionBreakSessions: Array.isArray(sessionBreakSessions)
         ? forexSessionNames.filter(name => sessionBreakSessions.includes(name)) : forexSessionNames,
+      sessionBreakColors,
       vpPreloadTimeout: Number.isInteger(parsed.vpPreloadTimeout) && parsed.vpPreloadTimeout! >= 1 && parsed.vpPreloadTimeout! <= 600
         ? parsed.vpPreloadTimeout : undefined,
       barSpacing: typeof parsed.barSpacing === 'number' && parsed.barSpacing >= 3 && parsed.barSpacing <= 16

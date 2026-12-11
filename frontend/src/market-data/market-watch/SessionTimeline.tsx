@@ -25,7 +25,7 @@ export const SessionTimeline = memo(function SessionTimeline({ cursorTime }: { c
       <div className="session-timeline-labels">{timeline.sessions.map(session => <span key={session.name}
         className={active.has(session.name) ? 'session-timeline-cursor-active' : undefined}>{session.name}</span>)}</div>
       <svg viewBox="0 0 1440 40" preserveAspectRatio="none" role="img"
-        aria-label={cursorLabel ? `Session timeline. Now and hovered candle. ${cursorLabel}` : 'Session timeline. Solid line marks now.'}>
+        aria-label={cursorLabel ? `Session timeline. Now and chart cursor. ${cursorLabel}` : 'Session timeline. Solid line marks now.'}>
         {[0, 360, 720, 1080, 1440].map(x => <line key={x} x1={x} x2={x} y1="0" y2="40" className="session-timeline-grid" />)}
         {timeline.sessions.map((session, index) => session.windows.map(window => <rect key={`${session.name}:${window.open}`}
           x={window.from * 1440} width={(window.to - window.from) * 1440} y={index * 10 + 2} height="6" rx="3"

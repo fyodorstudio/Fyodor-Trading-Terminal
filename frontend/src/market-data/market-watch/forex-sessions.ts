@@ -11,6 +11,8 @@ const sessions = [
 ] as const
 export type ForexSessionName = typeof sessions[number]['name']
 export const forexSessionNames: readonly ForexSessionName[] = sessions.map(session => session.name)
+export const forexSessionColors: Readonly<Record<ForexSessionName, string>> =
+  Object.fromEntries(sessions.map(({ name, color }) => [name, color])) as Record<ForexSessionName, string>
 const formatters = new Map<string, Intl.DateTimeFormat>()
 function localParts(time: number, zone: string) {
   let formatter = formatters.get(zone)

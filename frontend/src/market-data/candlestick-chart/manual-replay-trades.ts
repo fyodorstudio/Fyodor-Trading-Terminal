@@ -79,10 +79,10 @@ export function projectManualTick(order: ManualReplayOrder, partial: PartialBar,
   return trade
 }
 
-export function projectManualTrade(order: ManualReplayOrder, closed: readonly OhlcBar[]) {
+export function projectManualTrade(order: ManualReplayOrder, closed: readonly OhlcBar[], closedCount = closed.length) {
   const first = candleIndex(closed, order.entry.time)
-  if (closed[first]?.time !== order.entry.time) return
+  if (first >= closedCount || closed[first]?.time !== order.entry.time) return
   const trade = openTrade(order)
-  for (let index = first; index < closed.length && !trade.exit; index++) applyBar(trade, order, closed[index], completedCandle)
+  for (let index = first; index < closedCount && !trade.exit; index++) applyBar(trade, order, closed[index], completedCandle)
   return trade
 }

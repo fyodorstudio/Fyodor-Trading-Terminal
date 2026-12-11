@@ -45,30 +45,32 @@ try {
   const guide = createSessionBreaks({ timeScale: () => sessionScale }, {
     attachPrimitive: primitive => { sessionPrimitive = primitive }, detachPrimitive: () => { sessionPrimitive = null },
   }, () => sessionHorizon)
-  const guides = [], grabGuides = (replayEnd, sessions) => {
+  const guides = [], grabGuides = (replayEnd, sessions, colors) => {
     guides.length = 0
     let dash = [], lines = []
-    guide.update([candle(brokerTime(6)), candle(brokerTime(7))], 'H1', sessionClock, replayEnd, sessions)
+    guide.update([candle(brokerTime(6)), candle(brokerTime(7))], 'H1', sessionClock, replayEnd, sessions, colors)
     sessionPrimitive.paneViews()[0].renderer().draw({ useMediaCoordinateSpace: draw => draw({ mediaSize: { width: 180, height: 80 }, context: {
       save() {}, restore() {}, setLineDash(value) { dash = value }, beginPath() { lines = [] },
-      moveTo(x) { lines.push(x) }, lineTo() {}, stroke() { guides.push({ dash, lines }) },
+      moveTo(x) { lines.push(x) }, lineTo() {}, stroke() { guides.push({ color: this.strokeStyle, dash, lines }) },
     } }) })
   }
   const now = Date.now
   try {
     Date.now = () => brokerTime(10) * 1000
     grabGuides(null)
-    assert.ok(guides[0].lines.includes(20.5), 'London open already elapsed in live time')
-    assert.deepEqual(guides[1], { dash: [4, 4], lines: [70.5] }, 'New York open appears in future whitespace')
+    assert.ok(guides.some(group => group.color === '#b45309' && !group.dash.length && group.lines.includes(20.5)), 'London open already elapsed in live time')
+    assert.deepEqual(guides.find(group => group.color === '#059669'), { color: '#059669', dash: [4, 4], lines: [70.5] }, 'New York open appears in future whitespace')
     grabGuides(brokerTime(8))
-    assert.ok(guides.find(group => group.dash.length).lines.includes(20.5), 'A boundary after the replay candle uses the upcoming style')
+    assert.ok(guides.some(group => group.dash.length && group.lines.includes(20.5)), 'A boundary after the replay candle uses the upcoming style')
     const newYork = ['New York']
-    grabGuides(null, newYork)
-    assert.deepEqual(guides, [{ dash: [4, 4], lines: [70.5] }], 'Only New York remains in the same visible range')
+    const customColors = { 'New York': '#aabbcc' }
+    grabGuides(null, newYork, customColors)
+    assert.deepEqual(guides, [{ color: '#aabbcc', dash: [4, 4], lines: [70.5] }], 'Only New York remains in the same visible range and adopts its custom color')
     sessionHorizon = brokerTime(23)
     Date.now = () => brokerTime(20) * 1000
-    grabGuides(null, newYork)
-    assert.deepEqual(guides, [{ dash: [], lines: [70.5] }, { dash: [4, 4], lines: [160.5] }], 'New York open and close are the only boundaries')
+    grabGuides(null, newYork, customColors)
+    assert.deepEqual(guides, [{ color: '#aabbcc', dash: [], lines: [70.5] }, { color: '#aabbcc', dash: [4, 4], lines: [160.5] }],
+      'Both New York boundaries use the custom color')
     grabGuides(null, [])
     assert.deepEqual(guides, [], 'An empty selection draws no boundaries')
   } finally { Date.now = now; guide.destroy() }
