@@ -1,8 +1,10 @@
-export type MaLine = { id: number; mode: 'simple' | 'exponential'; length: number; color: string }
+export const maLineWidths = [1, 2, 3, 4] as const
+
+export type MaLine = { id: number; mode: 'simple' | 'exponential'; length: number; color: string; lineWidth: (typeof maLineWidths)[number] }
 export type MaPreferences = { enabled: boolean; lines: MaLine[] }
 
 const colors = ['#4079e2', '#cf7831', '#00a68b', '#b865ca', '#d34f75', '#87972c', '#2894b3', '#aa8356']
-const defaultLine: MaLine = { id: 0, mode: 'simple', length: 20, color: colors[0] }
+const defaultLine: MaLine = { id: 0, mode: 'simple', length: 20, color: colors[0], lineWidth: 1 }
 const defaults: MaPreferences = { enabled: false, lines: [defaultLine] }
 const storageKey = 'fyodor.indicators.ma.v1'
 
@@ -29,7 +31,8 @@ export function readMaPreferences(): MaPreferences {
       if (!Number.isSafeInteger(line.length) || line.length < 1) continue
       used.add(line.id)
       const color = typeof line.color === 'string' && /^#[\da-f]{6}$/i.test(line.color) ? line.color : defaultColor(line.id)
-      lines.push({ id: line.id, mode: line.mode, length: line.length, color })
+      const lineWidth = maLineWidths.find(width => width === line.lineWidth) ?? defaultLine.lineWidth
+      lines.push({ id: line.id, mode: line.mode, length: line.length, color, lineWidth })
     }
     if (!lines.length && saved.lines.length) return defaults
     return { enabled: saved.enabled === true && lines.length > 0, lines }

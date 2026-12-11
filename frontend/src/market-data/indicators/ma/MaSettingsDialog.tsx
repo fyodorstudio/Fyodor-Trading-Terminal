@@ -1,5 +1,5 @@
 import { useId, useLayoutEffect, useRef, useState } from 'react'
-import { createMaLine, type MaLine } from './ma-preferences'
+import { createMaLine, maLineWidths, type MaLine } from './ma-preferences'
 import '../rsi/rsi.css'
 import './ma-settings.css'
 
@@ -56,6 +56,10 @@ export function MaSettingsDialog({ lines, onSave, onClose }: {
             <label>Length<input type="number" min={1} max={Number.MAX_SAFE_INTEGER} step={1} required
               value={line.length} onChange={event => updateLine(line.id, { length: event.currentTarget.value })} /></label>
             <label>Color<input type="color" value={line.color} onChange={event => updateLine(line.id, { color: event.currentTarget.value })} /></label>
+            <label>Thickness<select value={line.lineWidth}
+              onChange={event => updateLine(line.id, { lineWidth: Number(event.currentTarget.value) as MaLine['lineWidth'] })}>
+              {maLineWidths.map(width => <option key={width} value={width}>{width} px</option>)}
+            </select></label>
             <button type="button" title="Remove line" aria-label={`Remove MA line ${index + 1}`}
               onClick={() => setDraft(current => current.filter(item => item.id !== line.id))}>×</button>
           </div>

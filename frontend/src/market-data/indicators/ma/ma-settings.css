@@ -1,11 +1,17 @@
-.ma-settings-dialog { box-sizing: border-box; width: min(430px, calc(100% - 32px)); padding: 0; }
+.ma-settings-dialog { box-sizing: border-box; width: min(460px, calc(100% - 32px)); padding: 0; }
 .ma-settings-dialog:not([open]) { display: none; }
 .ma-settings-dialog::backdrop { background: rgb(0 0 0 / 30%); }
 .ma-settings-dialog form { display: flex; flex-direction: column; min-height: 0; }
 .ma-settings-dialog .rsi-settings-body fieldset { margin: 8px 0 16px; min-width: 0; }
 .ma-settings-dialog .rsi-settings-body legend { margin-bottom: 6px; }
-.ma-line-settings { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 4.5rem) 2.75rem auto; align-items: end; gap: 8px; }
-.ma-line-settings label { display: grid; gap: 4px; margin: 0; }
+.ma-line-settings { display: grid; grid-template-columns: minmax(0, 1fr) 4.5rem 2.75rem 4.75rem auto; align-items: end; gap: 8px; }
+.ma-line-settings label { display: grid; grid-template-columns: minmax(0, 1fr); gap: 4px; margin: 0; min-width: 0; }
 .ma-line-settings input, .ma-line-settings select { width: 100%; }
 .ma-line-settings input[type="color"] { padding: 3px; }
 .ma-line-settings button, .ma-settings-dialog footer button:first-child { font-size: 16px; line-height: 16px; }
+
+@media (max-width: 440px) {
+  .ma-line-settings { grid-template-columns: 2.75rem minmax(0, 1fr) 4.5rem; }
+  .ma-line-settings label:first-child { grid-column: span 2; }
+  .ma-line-settings button { justify-self: end; }
+}

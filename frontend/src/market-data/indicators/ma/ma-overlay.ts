@@ -1,10 +1,14 @@
 import { LineSeries, type IChartApi, type ISeriesApi, type Time } from 'lightweight-charts'
 import type { OhlcBar } from '../../contracts/OhlcBar'
 import { createMaCalculator } from './ma-calculation'
-import type { MaPreferences } from './ma-preferences'
+import type { MaLine, MaPreferences } from './ma-preferences'
 
 export function createMaOverlay(chart: IChartApi) {
-  const entries = new Map<number, { series: ISeriesApi<'Line', Time>; color: string; calculator: ReturnType<typeof createMaCalculator> }>()
+  const entries = new Map<number, {
+    series: ISeriesApi<'Line', Time>
+    style: Pick<MaLine, 'color' | 'lineWidth'>
+    calculator: ReturnType<typeof createMaCalculator>
+  }>()
   return {
     sync(bars: OhlcBar[], preferences: MaPreferences | undefined, scope: string) {
       const lines = preferences?.enabled ? preferences.lines : []
@@ -15,17 +19,18 @@ export function createMaOverlay(chart: IChartApi) {
         entries.delete(id)
       }
       for (const line of lines) {
+        const { color, lineWidth } = line
         let entry = entries.get(line.id)
         if (!entry) {
           const series = chart.panes()[0].addSeries(LineSeries, {
-            color: line.color, lineWidth: 1, priceScaleId: 'right',
+            color, lineWidth, priceScaleId: 'right',
             priceLineVisible: false, lastValueVisible: false, crosshairMarkerVisible: false,
           })
-          entry = { series, color: line.color, calculator: createMaCalculator() }
+          entry = { series, style: line, calculator: createMaCalculator() }
           entries.set(line.id, entry)
-        } else if (entry.color !== line.color) {
-          entry.series.applyOptions({ color: line.color })
-          entry.color = line.color
+        } else if (entry.style.color !== color || entry.style.lineWidth !== lineWidth) {
+          entry.series.applyOptions({ color, lineWidth })
+          entry.style = line
         }
         const { points, from, replace } = entry.calculator.sync(bars, line, scope)
         if (replace) entry.series.setData(points)

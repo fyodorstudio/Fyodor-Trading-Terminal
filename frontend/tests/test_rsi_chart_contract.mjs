@@ -203,13 +203,14 @@ try {
   const pricePane = chart.panes()[0]
   const existingPriceSeries = pricePane.getSeries()
   const ma = { enabled: true, lines: [
-    { id: 0, mode: 'simple', length: 3, color: '#4079e2' },
-    { id: 1, mode: 'exponential', length: 2, color: '#cf7831' },
+    { id: 0, mode: 'simple', length: 3, color: '#4079e2', lineWidth: 1 },
+    { id: 1, mode: 'exponential', length: 2, color: '#cf7831', lineWidth: 2 },
   ] }
   await render({ ma })
   assert.equal(chart.panes().length, 1, 'MA lines share the candle pane')
   const [sma, ema] = pricePane.getSeries().slice(existingPriceSeries.length)
   assert.notEqual(sma.options().color, ema.options().color)
+  assert.deepEqual([sma.options().lineWidth, ema.options().lineWidth], [1, 2])
   assert.equal(sma.options().priceScaleId, 'right')
   assert.equal(ema.options().priceScaleId, 'right')
   assert.equal(sma.data()[0].time, bars[2].time)
@@ -218,9 +219,14 @@ try {
   close(ema.data()[0].value, seed, 'EMA starts with the simple average')
   close(ema.data()[1].value, seed + 2 / 3 * (bars[2].close - seed), 'EMA weights the next close')
   closeRange(chart.timeScale().getVisibleLogicalRange(), viewport)
-  await render({ ma: { ...ma, lines: [ma.lines[0], { ...ma.lines[1], color: '#9050a0' }] } })
+  const coloredEma = { ...ma.lines[1], color: '#9050a0' }
+  await render({ ma: { ...ma, lines: [ma.lines[0], coloredEma] } })
   assert.equal(ema.options().color, '#9050a0')
   assert.equal(sma.options().color, ma.lines[0].color, 'Changing one line color leaves the other line alone')
+  const emaData = ema.data()
+  await render({ ma: { ...ma, lines: [ma.lines[0], { ...coloredEma, lineWidth: 4 }] } })
+  assert.deepEqual([sma.options().lineWidth, ema.options().lineWidth], [1, 4], 'Changing EMA thickness leaves SMA thickness alone')
+  assert.deepEqual(ema.data(), emaData)
   const previousEma = ema.data().at(-2).value
   let maBars = bars
   for (const closePrice of [105, 97]) {

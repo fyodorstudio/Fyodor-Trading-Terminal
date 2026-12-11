@@ -31,6 +31,9 @@ dom.requestAnimationFrame = fn => { frames.set(++sequence, fn); return sequence 
 dom.cancelAnimationFrame = id => frames.delete(id)
 dom.HTMLElement.prototype.scrollTo = function(options) { count('alertScroll'); this.scrollTop = options.top }
 localStorage.setItem('fyodor.time-display.v1', JSON.stringify({ mode: 'utc', utcOffsetMinutes: 0 }))
+localStorage.setItem('fyodor.indicators.ma.v1', JSON.stringify({ enabled: false, lines: [
+  { id: 0, mode: 'simple', length: 20, color: '#4079e2' },
+] }))
 const legacyCharts = { tabs: [{ id: 1, symbol: 'EURUSD', timeframe: 'H1' }], panes: [1], focused: 1, layout: 1 }
 localStorage.setItem('fyodor.chart-tabs.v1', JSON.stringify(legacyCharts))
 // This regression exercises a user's intentionally empty MFDI setup after initial population.
@@ -1963,22 +1966,28 @@ try {
   await click(maSettingsButton)
   const maDialog = container.querySelector('dialog[open].ma-settings-dialog')
   assert.equal(maDialog.querySelector('input[type="number"]').value, '20')
+  assert.equal(maDialog.querySelectorAll('select')[1].value, '1', 'MA settings saved before thickness use 1 px')
   await click(maDialog.querySelector('[aria-label="Add MA line"]'))
-  const [mode, length, color, remove] = maDialog.querySelectorAll('fieldset:nth-child(2) select, fieldset:nth-child(2) input, fieldset:nth-child(2) button')
+  const [mode, length, color, thickness, remove] = maDialog.querySelector('fieldset:nth-child(2)').querySelectorAll('select, input, button')
   assert.equal(color.type, 'color')
+  assert.equal(thickness.parentElement.firstChild.textContent, 'Thickness')
+  assert.deepEqual([...thickness.options].map(option => option.textContent), ['1 px', '2 px', '3 px', '4 px'])
+  assert.equal(thickness.value, '1')
   assert.equal(remove.textContent, '×')
   await React.act(async () => {
     mode.value = 'exponential'
     mode.dispatchEvent(new dom.Event('change', { bubbles: true }))
     props(length).onChange({ currentTarget: { value: '50' } })
     props(color).onChange({ currentTarget: { value: '#9050a0' } })
+    thickness.value = '3'
+    thickness.dispatchEvent(new dom.Event('change', { bubbles: true }))
   })
   await click(maDialog.querySelector('button[type="submit"]'))
   const { readMaPreferences } = await server.ssrLoadModule('./src/market-data/indicators/ma/ma-preferences.ts')
   const maPreferences = readMaPreferences()
   assert.deepEqual(maPreferences, { enabled: true, lines: [
-    { id: 0, mode: 'simple', length: 20, color: '#4079e2' },
-    { id: 1, mode: 'exponential', length: 50, color: '#9050a0' },
+    { id: 0, mode: 'simple', length: 20, color: '#4079e2', lineWidth: 1 },
+    { id: 1, mode: 'exponential', length: 50, color: '#9050a0', lineWidth: 3 },
   ] })
   await click(container.querySelector('[aria-label="Hide MA"]'))
   assert.deepEqual(readMaPreferences(), { ...maPreferences, enabled: false }, 'Hiding MA keeps both line settings')

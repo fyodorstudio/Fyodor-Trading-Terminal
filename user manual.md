@@ -273,10 +273,10 @@ removes them.
 
 Click **MA** in the chart header to show or hide its lines on the active price chart.
 Open the MA gear and click **+** to add a line. Choose **Simple** or **Exponential**
-and set **Length** and **Color** for each line, then click **Apply**. The default is
-Simple with a length of 20. Both modes use closing prices, and Exponential starts
-with the simple average of its first full window. Settings and visibility are saved
-across reloads.
+and set **Length**, **Color**, and **Thickness** for each line, then click **Apply**.
+The default is Simple with a length of 20 and a thickness of 1 px. Both modes use
+closing prices, and Exponential starts with the simple average of its first full
+window. Settings and visibility are saved across reloads.
 
 ## ATR, RSI and Volume
 
