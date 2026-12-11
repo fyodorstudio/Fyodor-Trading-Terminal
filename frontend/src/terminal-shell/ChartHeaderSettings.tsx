@@ -1,9 +1,14 @@
-import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
+import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState, type DragEvent, type ReactNode } from 'react'
 import { createPortal } from 'react-dom'
 import {
-  chartHeaderButtonLabels, defaultChartHeaderLayout, type ChartHeaderLayout,
+  chartHeaderButtonLabels, defaultChartHeaderLayout, type ChartHeaderButton, type ChartHeaderLayout,
 } from './chart-header-preferences'
 import '../market-data/chart-settings/anchored-settings-popover.css'
+
+function dropAfterRow(event: DragEvent<HTMLLIElement>) {
+  const row = event.currentTarget.getBoundingClientRect()
+  return event.clientY > row.top + row.height / 2
+}
 
 export function ChartHeaderSettings({ layout, onApply, settingsIcon }: {
   layout: ChartHeaderLayout
@@ -34,6 +39,8 @@ function HeaderSettingsPopover({ id, anchor, layout, onApply, onClose }: {
   const [draft, setDraft] = useState(layout)
   const form = useRef<HTMLFormElement>(null)
   const moveFocus = useRef<HTMLButtonElement | null>(null)
+  const dragged = useRef<ChartHeaderButton | null>(null)
+  const [dropTarget, setDropTarget] = useState<{ id: ChartHeaderButton; after: boolean } | null>(null)
   const [position] = useState(() => {
     const box = anchor.getBoundingClientRect()
     const left = Math.max(8, Math.min(box.left, window.innerWidth - 336))
@@ -73,14 +80,18 @@ function HeaderSettingsPopover({ id, anchor, layout, onApply, onClose }: {
     button.scrollIntoView({ block: 'nearest' })
   }, [draft])
 
-  function move(index: number, direction: -1 | 1, button: HTMLButtonElement) {
-    const next = index + direction
-    if (next < 0 || next >= draft.length) return
+  function move(from: number, to: number, button?: HTMLButtonElement) {
+    if (from < 0 || to < 0 || to >= draft.length || from === to) return
     const reordered = [...draft]
-    reordered[index] = draft[next]
-    reordered[next] = draft[index]
-    moveFocus.current = button
+    const [item] = reordered.splice(from, 1)
+    reordered.splice(to, 0, item)
+    moveFocus.current = button ?? null
     setDraft(reordered)
+  }
+
+  function clearDrag() {
+    dragged.current = null
+    setDropTarget(null)
   }
 
   function close() {
@@ -99,15 +110,48 @@ function HeaderSettingsPopover({ id, anchor, layout, onApply, onClose }: {
     <ul className="chart-header-settings-list">
       {draft.map((button, index) => {
         const label = chartHeaderButtonLabels[button.id]
-        return <li key={button.id}>
+        const dropPosition = dropTarget?.id === button.id ? dropTarget.after ? 'after' : 'before' : undefined
+        return <li key={button.id} data-drop-position={dropPosition}
+          onDragOver={event => {
+            if (dragged.current === null) return
+            event.preventDefault()
+            event.dataTransfer.dropEffect = 'move'
+            const after = dropAfterRow(event)
+            if (dragged.current === button.id) setDropTarget(null)
+            else if (dropTarget?.id !== button.id || dropTarget.after !== after) setDropTarget({ id: button.id, after })
+          }}
+          onDragLeave={event => {
+            if (event.relatedTarget instanceof Node && event.currentTarget.contains(event.relatedTarget)) return
+            setDropTarget(current => current?.id === button.id ? null : current)
+          }}
+          onDrop={event => {
+            if (dragged.current === null) return
+            event.preventDefault()
+            const from = draft.findIndex(item => item.id === dragged.current)
+            const insertion = index + (dropAfterRow(event) ? 1 : 0)
+            move(from, insertion - (from < insertion ? 1 : 0))
+            clearDrag()
+          }}>
           <label><input type="checkbox" checked={button.visible} onChange={event => {
             const visible = event.currentTarget.checked
             setDraft(current => current.map(item => item.id === button.id ? { ...item, visible } : item))
           }} />{label}</label>
-          <button type="button" aria-label={`Move ${label} up`} title="Move up" aria-disabled={index === 0}
-            onClick={event => move(index, -1, event.currentTarget)}>↑</button>
-          <button type="button" aria-label={`Move ${label} down`} title="Move down" aria-disabled={index === draft.length - 1}
-            onClick={event => move(index, 1, event.currentTarget)}>↓</button>
+          <button type="button" className="chart-header-drag-handle" draggable aria-label={`Reorder ${label}`}
+            aria-keyshortcuts="ArrowUp ArrowDown" title="Drag to reorder or use the Up and Down keys"
+            onDragStart={event => {
+              dragged.current = button.id
+              event.dataTransfer.effectAllowed = 'move'
+              event.dataTransfer.setData('text/plain', label)
+              const row = event.currentTarget.parentElement!
+              const bounds = row.getBoundingClientRect()
+              event.dataTransfer.setDragImage(row, event.clientX - bounds.left, event.clientY - bounds.top)
+            }}
+            onDragEnd={clearDrag}
+            onKeyDown={event => {
+              if (event.key !== 'ArrowUp' && event.key !== 'ArrowDown') return
+              event.preventDefault()
+              move(index, index + (event.key === 'ArrowUp' ? -1 : 1), event.currentTarget)
+            }}>⋮⋮</button>
         </li>
       })}
     </ul>

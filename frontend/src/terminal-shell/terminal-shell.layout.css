@@ -199,7 +199,10 @@
   overflow-y: auto;
   list-style: none;
 }
-.chart-header-settings-list li { display: flex; align-items: center; gap: 6px; padding: 4px 0; }
+.chart-header-settings-list li { position: relative; display: flex; align-items: center; gap: 6px; padding: 4px 0; }
+.chart-header-settings-list li[data-drop-position]::after { content: ''; position: absolute; inset-inline: 0; height: 2px; background: var(--accent); pointer-events: none; }
+.chart-header-settings-list li[data-drop-position='before']::after { top: 0; }
+.chart-header-settings-list li[data-drop-position='after']::after { bottom: 0; }
 .chart-header-settings-list label { display: flex; align-items: center; gap: 8px; flex: 1; cursor: pointer; }
 .chart-header-settings-list input { margin: 0; accent-color: var(--accent); }
 .chart-header-settings button {
@@ -212,8 +215,9 @@
   font: inherit;
   cursor: pointer;
 }
-.chart-header-settings button:hover:not([aria-disabled='true']) { background: var(--surface-hover); }
-.chart-header-settings button[aria-disabled='true'] { opacity: 0.45; cursor: default; }
+.chart-header-settings button:hover { background: var(--surface-hover); }
+.chart-header-settings .chart-header-drag-handle { cursor: grab; }
+.chart-header-settings .chart-header-drag-handle:active { cursor: grabbing; }
 .chart-header-settings :is(button, input):focus-visible { outline: 2px solid var(--accent); }
 .chart-header-settings footer button:first-child { margin-right: auto; }
 .chart-header-settings button[type='submit'] { background: var(--accent); color: #fff; border-color: var(--accent); }

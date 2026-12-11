@@ -10,6 +10,7 @@ import {
   type TimeDisplayMode,
 } from '../../appearance/time-display/time-display-preference'
 import { symbolLabelSuffixLimit } from '../candlestick-chart/chart-tabs'
+import { forexSessionNames } from '../market-watch/forex-sessions'
 import {
   chartAttribution,
   currentPriceLineColor,
@@ -101,6 +102,7 @@ export function ChartSettingsPopover({
   onClose,
 }: ChartSettingsPopoverProps) {
   const jakarta = timeDisplay.mode === 'fixed-offset' && timeDisplay.utcOffsetMinutes === 420
+  const breakSessions = appearance.sessionBreakSessions ?? forexSessionNames
   useEffect(() => {
     const closeOnEscape = (event: KeyboardEvent) => {
       if (event.key === 'Escape') onClose()
@@ -153,6 +155,16 @@ export function ChartSettingsPopover({
             <span><strong>Session breaks</strong><small>Show past and upcoming forex session opens and closes on intraday charts</small></span>
             <input type="checkbox" checked={appearance.showSessionBreaks === true} onChange={event => onChange({ ...appearance, showSessionBreaks: event.target.checked })} />
           </label>
+          {appearance.showSessionBreaks && <div className="session-break-options" role="group" aria-label="Sessions to show">
+            {forexSessionNames.map(session => <label key={session}>
+              <input type="checkbox" checked={breakSessions.includes(session)} onChange={event => {
+                const checked = event.currentTarget.checked
+                onChange({ ...appearance, sessionBreakSessions: forexSessionNames.filter(name =>
+                  name === session ? checked : breakSessions.includes(name)) })
+              }} />
+              {session}
+            </label>)}
+          </div>}
           <label className="range-setting">
             <span><strong>VP preload timeout</strong><small>Seconds per MT5 call. Blank uses the bridge default.</small></span>
             <input type="number" min="1" max="600" step="1" placeholder="Bridge default" value={appearance.vpPreloadTimeout ?? ''}

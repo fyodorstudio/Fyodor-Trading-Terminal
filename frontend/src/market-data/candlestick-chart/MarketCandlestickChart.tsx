@@ -551,12 +551,12 @@ function MarketCandlestickChartComponent({
     if (!chartApi || !seriesApi) return
     if (appearance.showSessionBreaks && timeframe !== 'D1') {
       sessionBreaksRef.current ??= createSessionBreaks(chartApi, seriesApi, () => futureTimelineRef.current?.endTime())
-      sessionBreaksRef.current.update(bars, timeframe, clock, replayEnd ?? null)
+      sessionBreaksRef.current.update(bars, timeframe, clock, replayEnd ?? null, appearance.sessionBreakSessions)
     } else {
       sessionBreaksRef.current?.destroy()
       sessionBreaksRef.current = null
     }
-  }, [chartApi, seriesApi, bars, timeframe, clock, appearance.showSessionBreaks, replayEnd])
+  }, [chartApi, seriesApi, bars, timeframe, clock, appearance.showSessionBreaks, appearance.sessionBreakSessions, replayEnd])
 
   useLayoutEffect(() => {
     if (!chartApi || !seriesApi) return

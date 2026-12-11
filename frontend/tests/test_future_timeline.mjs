@@ -38,16 +38,18 @@ try {
   const { inspectorMarkerCoordinate } = await server.ssrLoadModule('./src/inspector/marker-position.ts')
   const { formatChartTick, formatChartCrosshairTime } = await server.ssrLoadModule('./src/appearance/time-display/time-display-preference.ts')
   const brokerTime = hour => Date.UTC(2026, 11, 1, hour) / 1000
-  const sessionScale = { getVisibleRange: () => ({ from: brokerTime(6), to: brokerTime(16) }), logicalToCoordinate: index => index * 10 }
+  const sessionScale = { getVisibleRange: () => ({ from: brokerTime(6), to: brokerTime(23) }), logicalToCoordinate: index => index * 10 }
+  let sessionHorizon = brokerTime(14)
+  const sessionClock = { brokerId: null, brokerOffsetSeconds: 0 }
   let sessionPrimitive
   const guide = createSessionBreaks({ timeScale: () => sessionScale }, {
     attachPrimitive: primitive => { sessionPrimitive = primitive }, detachPrimitive: () => { sessionPrimitive = null },
-  }, () => brokerTime(14))
-  const guides = [], grabGuides = (replayEnd) => {
+  }, () => sessionHorizon)
+  const guides = [], grabGuides = (replayEnd, sessions) => {
     guides.length = 0
     let dash = [], lines = []
-    guide.update([candle(brokerTime(6)), candle(brokerTime(7))], 'H1', { brokerId: null, brokerOffsetSeconds: 0 }, replayEnd)
-    sessionPrimitive.paneViews()[0].renderer().draw({ useMediaCoordinateSpace: draw => draw({ mediaSize: { width: 140, height: 80 }, context: {
+    guide.update([candle(brokerTime(6)), candle(brokerTime(7))], 'H1', sessionClock, replayEnd, sessions)
+    sessionPrimitive.paneViews()[0].renderer().draw({ useMediaCoordinateSpace: draw => draw({ mediaSize: { width: 180, height: 80 }, context: {
       save() {}, restore() {}, setLineDash(value) { dash = value }, beginPath() { lines = [] },
       moveTo(x) { lines.push(x) }, lineTo() {}, stroke() { guides.push({ dash, lines }) },
     } }) })
@@ -60,6 +62,15 @@ try {
     assert.deepEqual(guides[1], { dash: [4, 4], lines: [70.5] }, 'New York open appears in future whitespace')
     grabGuides(brokerTime(8))
     assert.ok(guides.find(group => group.dash.length).lines.includes(20.5), 'A boundary after the replay candle uses the upcoming style')
+    const newYork = ['New York']
+    grabGuides(null, newYork)
+    assert.deepEqual(guides, [{ dash: [4, 4], lines: [70.5] }], 'Only New York remains in the same visible range')
+    sessionHorizon = brokerTime(23)
+    Date.now = () => brokerTime(20) * 1000
+    grabGuides(null, newYork)
+    assert.deepEqual(guides, [{ dash: [], lines: [70.5] }, { dash: [4, 4], lines: [160.5] }], 'New York open and close are the only boundaries')
+    grabGuides(null, [])
+    assert.deepEqual(guides, [], 'An empty selection draws no boundaries')
   } finally { Date.now = now; guide.destroy() }
   assert.equal(sessionPrimitive, null)
   for (const step of [60, 300, 900, 1800, 3600, 14400, 86400]) {

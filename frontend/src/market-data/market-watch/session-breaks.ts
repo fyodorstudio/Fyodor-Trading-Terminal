@@ -3,21 +3,22 @@ import { chartClockToUtc, utcToChartClock, type ChartClockScope } from '../../ap
 import { drawingCoordinates, type DrawingTimeline } from '../chart-drawings/drawing-coordinates'
 import { timeframeToSeconds } from '../chart-drawings/position-drawing-geometry'
 import type { ChartTimeframe } from '../contracts/ChartTimeframe'
-import { forexSessionDay, forexSessionDayStart, forexSessions } from './forex-sessions'
+import { forexSessionDay, forexSessionDayStart, forexSessionNames, forexSessions, type ForexSessionName } from './forex-sessions'
 
 export function createSessionBreaks(chart: IChartApi, series: ISeriesApi<'Candlestick', Time>, horizon: () => number | undefined) {
   let timeline: DrawingTimeline = []
   let timeframe: ChartTimeframe | undefined
   let clock: ChartClockScope
   let replayEnd: number | null = null
+  let sessions = forexSessionNames
   let refresh: (() => void) | undefined
   const days = new Map<number, number[]>()
   let visibleBreaks: { from: number; to: number; clock: ChartClockScope; times: { utc: number; chart: UTCTimestamp }[] } | undefined
   function breaks(day: number) {
     let values = days.get(day)
     if (!values) {
-      values = [...new Set(forexSessions(day).sessions.flatMap(session =>
-        session.windows.flatMap(window => [window.open, window.close])))]
+      values = [...new Set(forexSessions(day).sessions.filter(session => sessions.includes(session.name))
+        .flatMap(session => session.windows.flatMap(window => [window.open, window.close])))]
         .filter(time => time >= day && time < day + forexSessionDay)
       days.set(day, values)
       if (days.size > 512) days.delete(days.keys().next().value!)
@@ -39,6 +40,7 @@ export function createSessionBreaks(chart: IChartApi, series: ISeriesApi<'Candle
   }
   const renderer: IPrimitivePaneRenderer = {
     draw(target) {
+      if (!sessions.length) return
       const visible = chart.timeScale().getVisibleRange()
       if (!timeline.length || !visible || typeof visible.from !== 'number' || typeof visible.to !== 'number') return
       const from = chartClockToUtc(Math.max(visible.from, timeline[0].time) * 1000, clock)
@@ -81,11 +83,17 @@ export function createSessionBreaks(chart: IChartApi, series: ISeriesApi<'Candle
   }
   series.attachPrimitive(primitive)
   return {
-    update(bars: DrawingTimeline, frame: ChartTimeframe | undefined, scope: ChartClockScope, end: number | null) {
+    update(bars: DrawingTimeline, frame: ChartTimeframe | undefined, scope: ChartClockScope, end: number | null,
+      selectedSessions: readonly ForexSessionName[] = forexSessionNames) {
       timeline = bars
       timeframe = frame
       clock = scope
       replayEnd = end
+      if (sessions !== selectedSessions) {
+        sessions = selectedSessions
+        days.clear()
+        visibleBreaks = undefined
+      }
       refresh?.()
     },
     destroy() { series.detachPrimitive(primitive) },
