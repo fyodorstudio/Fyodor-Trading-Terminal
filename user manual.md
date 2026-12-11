@@ -450,7 +450,9 @@ while replay runs. Use **Refocus chart** to follow the playhead again. Candle in
 MFDI, and VP follow the playhead. Opening an MFDI release pauses replay for
 inspection. Armed alerts keep monitoring the live market.
 
-**Strategy** sets the rules for new live paper and replay trades. In **SL**,
+**Strategy** applies valid edits immediately to paper trades in the active Live
+or Replay session, including entries already placed on the chart. It recalculates
+levels from the original entries and uses the ATR at each entry for ATR rules. In **SL**,
 choose a stop distance in pips or as a multiple of ATR at entry. In **TP**,
 choose either unit independently or leave the target off. When an ATR rule is
 selected, set the ATR period in the same panel.
@@ -463,7 +465,8 @@ stop. For example, a 20-pip stop can lock in 20 pips once profit reaches 40 pips
 and use an optional 100-pip target. A **Moving ATR trail** makes that first move
 at the chosen threshold, then uses the current ATR to trail the best price.
 Trail changes arm after the candle closes. The table shows the target and exit
-reason. **Delete** removes a closed trade and its chart marker from the session.
+reason. Click an entry arrow to see its stop and target on the chart. **Delete**
+removes a closed trade and its chart marker from the session.
 
 The chart axis shows the year at its right edge. Hover a candle to see its
 abbreviated weekday, full date, and time in the display timezone. In the rightmost **Settings** popover,

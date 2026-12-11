@@ -1,9 +1,10 @@
 import { useCallback, useEffect, useId, useRef, useState, type CSSProperties, type ReactNode } from 'react'
 import { createPortal } from 'react-dom'
 
-export function ReplayPopover({ label, buttonText = label, children }: {
+export function ReplayPopover({ label, buttonText = label, width = 440, children }: {
   label: string
   buttonText?: string
+  width?: number
   children: (close: () => void) => ReactNode
 }) {
   const id = useId()
@@ -39,9 +40,10 @@ export function ReplayPopover({ label, buttonText = label, children }: {
         const box = event.currentTarget.getBoundingClientRect()
         const above = box.top - 14
         const below = window.innerHeight - box.bottom - 14
-        const left = Math.max(8, Math.min(box.left, window.innerWidth - 448))
-        setPosition(above >= below ? { left, bottom: window.innerHeight - box.top + 6, maxHeight: above } :
-          { left, top: box.bottom + 6, maxHeight: below })
+        const panelWidth = Math.min(width, window.innerWidth - 16)
+        const left = Math.max(8, Math.min(box.left, window.innerWidth - panelWidth - 8))
+        setPosition(above >= below ? { left, width: panelWidth, bottom: window.innerHeight - box.top + 6, maxHeight: above } :
+          { left, width: panelWidth, top: box.bottom + 6, maxHeight: below })
       }}>{buttonText}</button>
     {open && createPortal(<div ref={panel} id={id} className="replay-popover" role="dialog" aria-label={label} style={position}
       onKeyDown={event => {

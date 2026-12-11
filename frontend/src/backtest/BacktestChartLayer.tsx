@@ -5,7 +5,7 @@ import type { OhlcBar } from '../market-data/contracts/OhlcBar'
 import { tradePriceMove, type TradeRisk } from './trade-risk'
 import './backtest.css'
 
-type ChartTrade = TradeRisk & { id?: number; exit?: { time: number; price: number } }
+type ChartTrade = TradeRisk & { id?: number; takeProfit?: number; exit?: { time: number; price: number } }
 
 export function BacktestChartLayer({ chartApi, seriesApi, trades, bars, through, replaying, precision, expanded, onToggle, label = 'Backtest' }: {
   chartApi: IChartApi; seriesApi: ISeriesApi<'Candlestick', Time>; trades: ChartTrade[]; through: number; precision: number
@@ -77,6 +77,8 @@ function RiskLadder({ trade, stop, bars, seriesApi, xAt, x, y, right, width, hei
 
   const stopY = seriesApi.priceToCoordinate(stop)
   if (!risk || stopY === null) return null
+  const target = label === 'Backtest' ? undefined : trade.takeProfit
+  const targetY = target === undefined ? null : seriesApi.priceToCoordinate(target)
   const yAtR = (rung: number) => seriesApi.priceToCoordinate(entry.price + direction * rung * risk)
   const labelX = Math.max(4, Math.min(x + 5, width - 95))
   const stops = [{ x, y: stopY, price: stop }]
@@ -136,5 +138,9 @@ function RiskLadder({ trade, stop, bars, seriesApi, xAt, x, y, right, width, hei
     <text className="backtest-stop-label" x={labelX} y={Math.max(12, Math.min(stopY - 5, height - 4))}>
       SL {stop.toFixed(precision)}
     </text>
+    {target !== undefined && targetY !== null && targetY >= 0 && targetY <= height && <g className="paper-trade-target">
+      <line x1={x} x2={right} y1={targetY} y2={targetY} />
+      <text x={labelX} y={Math.max(12, targetY - 5)}>TP {target.toFixed(precision)}</text>
+    </g>}
   </g>
 }

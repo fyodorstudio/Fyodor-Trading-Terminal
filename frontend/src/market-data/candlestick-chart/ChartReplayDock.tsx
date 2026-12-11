@@ -54,7 +54,7 @@ export function ChartReplayDock({ source, replay, manual, precision, historyLoad
       <div className="replay-settings-actions">
         <button type="button" aria-expanded={!replay.timelineHidden} aria-controls={timelineId}
           onClick={() => replay.setTimelineHidden(!replay.timelineHidden)}>{replay.timelineHidden ? 'Show timeline' : 'Hide timeline'}</button>
-        <ReplayStrategy settings={manual.settings} onChange={manual.setSettings} />
+        <ReplayStrategy settings={manual.settings} onChange={manual.updateStrategy} entriesUnavailable={manual.strategyEntriesUnavailable} />
         <button type="button" disabled={replay.end === null} onClick={() => { manual.reset(); replay.returnToLive() }}>Return to live</button>
       </div>
       {hasEarlier && <button type="button" disabled={historyLoading} onClick={loadEarlier}>

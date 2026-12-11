@@ -20,6 +20,7 @@ export type ManualReplayOrder = {
   usd?: BacktestRun['usd']
   manualExit?: ReplayTradeMoment & { bar?: OhlcBar }
   observedExit?: PaperExit & { frame: number }
+  strategyUnavailable?: true
 }
 
 export type ManualReplayTrade = TradeRisk & {
@@ -42,7 +43,7 @@ function rangeAfterEntry(price: number, frames: CandleFrame[], from: number, thr
   return { open: price, high, low }
 }
 
-function candleIndex(bars: readonly OhlcBar[], time: number) {
+export function candleIndex(bars: readonly OhlcBar[], time: number) {
   let left = 0, right = bars.length
   while (left < right) {
     const middle = (left + right) >>> 1

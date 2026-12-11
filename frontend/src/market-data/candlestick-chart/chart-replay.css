@@ -43,20 +43,27 @@
 .replay-popover button { cursor: pointer; }
 .replay-popover button:disabled { opacity: .55; cursor: default; }
 .replay-popover button:hover:not(:disabled) { background: var(--surface-hover); }
-.replay-popover button[aria-pressed="true"], .replay-popover button[type="submit"] { color: white; background: var(--accent); border-color: var(--accent); }
+.replay-popover button[aria-pressed="true"] { color: white; background: var(--accent); border-color: var(--accent); }
 .replay-popover :is(button, input, select):focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 .replay-popover-sections { display: flex; gap: 4px; padding: 4px; border-radius: 6px; background: var(--surface-inset); }
 .replay-popover-sections button { flex: 1; border-color: transparent; }
 .replay-speed-options { display: flex; flex-wrap: wrap; gap: 6px; }
 .replay-speed-options button { flex: 1 0 auto; }
 .replay-popover-note { margin: 0; color: var(--text-muted); line-height: 1.4; }
-.replay-strategy, .replay-strategy-fields, .replay-strategy-trail { display: grid; gap: 8px; }
-.replay-strategy label { display: grid; grid-template-columns: minmax(0, 1fr) minmax(95px, 132px); align-items: center; gap: 8px; }
-.replay-strategy :is(input, select) { min-width: 0; }
+.replay-strategy, .replay-strategy-fields, .replay-strategy-group { display: grid; align-content: start; gap: 8px; }
+.replay-strategy-columns { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px 16px; }
+.replay-strategy label { display: grid; grid-template-columns: minmax(0, 1fr) minmax(110px, 136px); align-items: center; gap: 8px; min-height: 32px; }
+.replay-strategy :is(input, select) { box-sizing: border-box; min-width: 0; }
+.replay-strategy label:has(:disabled) { opacity: .5; }
 .replay-strategy .replay-strategy-check { display: flex; }
 .replay-strategy-check input { margin: 0; accent-color: var(--accent); }
-.replay-strategy-trail { min-width: 0; margin: 0; padding: 8px; border: 1px solid var(--border-strong); border-radius: 6px; }
-.replay-strategy-trail legend { padding: 0 4px; }
+.replay-strategy-group { min-width: 0; margin: 0; padding: 8px; border: 1px solid var(--border-strong); border-radius: 6px; }
+.replay-strategy-group legend { padding: 0 4px; }
+.replay-strategy-preview { min-height: 2.8em; }
 .replay-strategy footer { display: flex; justify-content: flex-end; align-items: center; gap: 6px; }
 .replay-strategy footer small { margin-right: auto; color: var(--negative); }
+.replay-strategy footer button { color: white; background: var(--accent); border-color: var(--accent); }
+@media (max-width: 640px) {
+  .replay-strategy-columns { grid-template-columns: minmax(0, 1fr); }
+}
 .replay-ticks-error { font-size: 12px; }

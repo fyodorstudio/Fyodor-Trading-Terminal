@@ -2,9 +2,10 @@ import { useCallback, useMemo, useRef, useState } from 'react'
 import { useSimulatedLots } from '../../backtest/use-simulated-lots'
 import type { TradeRisk } from '../../backtest/trade-risk'
 import { getPipMultiplier } from '../../entry-trade/contracts/entry-trade-types'
+import type { OhlcBar } from '../contracts/OhlcBar'
 import { createAtrCalculator } from '../indicators/atr/atr-calculation'
-import { completedCandle, projectManualTick, projectManualTrade, type ManualReplayOrder } from './manual-replay-trades'
-import { defaultPaperStrategy, paperStrategyUsesAtr, paperStrategyValid, resolvePaperStrategy } from './paper-strategy'
+import { candleIndex, completedCandle, projectManualTick, projectManualTrade, type ManualReplayOrder } from './manual-replay-trades'
+import { defaultPaperStrategy, paperStrategyUsesAtr, paperStrategyValid, resolvePaperStrategy, type PaperStrategy } from './paper-strategy'
 import type { ReplayInstrument } from './replay-candle-frames'
 import type { useChartReplay } from './use-chart-replay'
 
@@ -13,7 +14,7 @@ type Mode = 'live' | 'replay'
 type Session = { scope: string } & Record<Mode, ManualReplayOrder[]>
 
 export function useManualReplayTrades(open: boolean, scope: string, replay: ReturnType<typeof useChartReplay>,
-  { symbol, generation, precision, ticksAvailable }: ReplayInstrument) {
+  source: OhlcBar[], { symbol, generation, precision, ticksAvailable }: ReplayInstrument) {
   const volume = useSimulatedLots(open && ticksAvailable && Boolean(symbol), generation, symbol)
   const [settings, setSettings] = useState(defaultPaperStrategy)
   const [session, setSession] = useState<Session>()
@@ -102,8 +103,33 @@ export function useManualReplayTrades(open: boolean, scope: string, replay: Retu
     return { ...previous, [mode]: next }
   }), [mode])
 
+  function updateStrategy(next: PaperStrategy) {
+    if (!paperStrategyValid(next)) return
+    setSettings(next)
+    setSession(current => {
+      if (current?.scope !== scope || !current[mode].length) return current
+      const atr = paperStrategyUsesAtr(next) ? createAtrCalculator().sync(source, next.atrPeriod, scope).atr : undefined
+      const pip = 1 / getPipMultiplier(symbol, precision)
+      const reprice = (order: ManualReplayOrder): ManualReplayOrder => {
+        const index = atr ? candleIndex(source, order.entry.time) : -1
+        const sample = source[index]?.time === order.entry.time ? atr?.[index - Number(order.entry.frame !== completedCandle)] : undefined
+        const entryAtr = sample && 'value' in sample && typeof sample.value === 'number' ? sample.value : 0
+        const levels = resolvePaperStrategy(next, order.side, order.entry.price, pip, entryAtr)
+        if (!levels) return order.strategyUnavailable ? order : { ...order, strategyUnavailable: true }
+        const sameLevels = levels.stop === order.stop && levels.takeProfit === order.takeProfit &&
+          JSON.stringify(levels.trail) === JSON.stringify(order.trail)
+        if (sameLevels && !order.strategyUnavailable) return order
+        // A tick fill belongs to the levels that produced it. The entry,
+        // manual exit and entry frames can still be used with the new levels.
+        return { ...order, ...levels, strategyUnavailable: undefined, observedExit: sameLevels ? order.observedExit : undefined }
+      }
+      return { ...current, [mode]: current[mode].map(reprice) }
+    })
+  }
+
   return {
-    ...volume, mode, settings, setSettings, trades, expanded: expanded[mode], toggleTrade,
+    ...volume, mode, settings, updateStrategy, trades, expanded: expanded[mode], toggleTrade,
+    strategyEntriesUnavailable: orders.some(order => order.strategyUnavailable),
     markPrice: mark?.close, markTime: mark?.time, picking, canEnter, error,
     cancelPicking, pickEntry,
     startPicking(side: TradeRisk['side']) {

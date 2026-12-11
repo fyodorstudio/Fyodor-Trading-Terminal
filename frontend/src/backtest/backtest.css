@@ -112,3 +112,5 @@
 .backtest-stop[data-trailing] { stroke: var(--accent); stroke-width: 1.5; }
 .backtest-stop-initial { stroke: var(--negative); stroke-dasharray: 4 4; }
 .backtest-stop-label { fill: var(--negative); font-size: 11px; }
+.paper-trade-target line { stroke: var(--positive); stroke-width: 1.5; stroke-dasharray: 4 4; }
+.paper-trade-target text { fill: var(--positive); font-size: 11px; }
