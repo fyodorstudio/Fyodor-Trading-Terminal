@@ -1,1 +1,1 @@
-export type BottomDockWindow = 'activity' | 'inspector' | 'profile' | 'alert' | 'entry-trade' | 'wildcards' | 'ledger' | 'heatmap' | 'replay' | 'backtest'
+export type BottomDockWindow = 'activity' | 'inspector' | 'technical' | 'profile' | 'alert' | 'entry-trade' | 'wildcards' | 'ledger' | 'heatmap' | 'replay' | 'backtest'

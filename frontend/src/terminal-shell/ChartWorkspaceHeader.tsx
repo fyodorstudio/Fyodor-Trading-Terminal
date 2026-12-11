@@ -1,6 +1,6 @@
 import { Fragment, useId, useState, type ReactNode } from 'react'
 import type { ChartFollowMode } from '../market-data/candlestick-chart/chart-tabs'
-import type { ChartTimeframe } from '../market-data/contracts/ChartTimeframe'
+import { chartTimeframes, type ChartTimeframe } from '../market-data/contracts/ChartTimeframe'
 import type { SymbolQuote } from '../market-data/contracts/SymbolQuote'
 import type { MarketWatchDock } from '../workspace-docking/left-dock/useMarketWatchDock'
 import { SessionTimeline } from '../market-data/market-watch/SessionTimeline'
@@ -20,7 +20,6 @@ const eventIconLabels: Record<EventIconMode, string> = {
 }
 const chartFollowLabels: Record<ChartFollowMode, string> = { off: 'Off', horizontal: 'Horizontal only', both: 'Both' }
 
-const timeframes: ChartTimeframe[] = ['M1', 'M5', 'M15', 'M30', 'H1', 'H4', 'D1']
 const utilityButtons = new Set<ChartHeaderButton>(['eventIcons', 'drawingToolbar', 'recentEvents', 'detail', 'ranking', 'news'])
 
 type ChartWorkspaceHeaderProps = {
@@ -386,7 +385,7 @@ export function ChartWorkspaceHeader({
 
       <div className="chart-toolbar-center">
         <div className="timeframe-selector" aria-label="Chart timeframe">
-          {timeframes.map((item) => (
+          {chartTimeframes.map((item) => (
             <button
               key={item}
               type="button"

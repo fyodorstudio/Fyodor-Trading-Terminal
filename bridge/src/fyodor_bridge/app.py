@@ -251,6 +251,7 @@ def _read_ohlc(
                 "start_pos": start_pos,
                 "count": count,
                 "before": before,
+                **({"native_before": before} if background and before is not None else {}),
             },
             priority=priority,
             supersede=not (trend_alert or background),
@@ -276,6 +277,16 @@ def _read_ohlc(
 
 CandleTimeframe = Literal["M1", "M5", "M15", "M30", "H1", "H4", "D1"]
 CandleStart = Annotated[int, Query(ge=1, le=253402214399)]
+
+
+@app.get("/api/v1/technical/candles")
+def get_technical_candles(
+    timeframe: CandleTimeframe,
+    symbol: str = Query(min_length=1, max_length=64, pattern=r"^[A-Za-z0-9._#-]+$"),
+    count: int = Query(default=800, ge=2, le=5000),
+    before: int | None = Query(default=None, ge=1, le=253402300799),
+) -> dict[str, object]:
+    return _read_ohlc(symbol, timeframe, 0, count, before, background=True)
 
 
 @app.get("/api/v1/candle-replay")

@@ -1,0 +1,53 @@
+import type { OhlcBar } from '../contracts/OhlcBar'
+import { createAtrCalculator } from '../indicators/atr/atr-calculation'
+import { createMaCalculator } from '../indicators/ma/ma-calculation'
+import type { MaLine } from '../indicators/ma/ma-preferences'
+
+const crossingWindow = 12
+const atrPeriod = 14
+const crossingsRequired = 3
+const proximityInAtr = 0.25
+
+function priceDistance(price: number, average: number) {
+  const difference = price - average
+  // A rolling sum can leave a floating-point residue on a flat series.
+  return Math.abs(difference) <= Math.abs(average) * 1e-12 ? 0 : difference
+}
+
+export function technicalHistoryCount(lines: readonly MaLine[]) {
+  // Retain a warmup for exponential averages and a full crossing window
+  // after the first MA value, even for long user-configured periods.
+  return lines.reduce((count, { length, mode }) => Math.max(count, length + crossingWindow,
+    mode === 'exponential' ? Math.min(5000, 4 * length + crossingWindow) : 0), 800)
+}
+
+export function calculateTechnicalReadings(bars: OhlcBar[], closedCount: number, lines: readonly MaLine[]) {
+  const last = bars.at(-1)
+  if (!last) return lines.map(() => null)
+  const { atr } = createAtrCalculator().sync(bars, atrPeriod, '')
+  const lastClosedAtr = atr[closedCount - 1]
+  const nearDistance = lastClosedAtr && 'value' in lastClosedAtr ? lastClosedAtr.value * proximityInAtr : 0
+
+  return lines.map(line => {
+    const { points } = createMaCalculator().sync(bars, line, '')
+    const latest = points.at(-1)
+    if (!latest || !('value' in latest)) return null
+    const distance = priceDistance(last.close, latest.value)
+    const start = closedCount - crossingWindow
+    if (nearDistance > 0 && Math.abs(distance) <= nearDistance && start >= line.length - 1) {
+      let previousSide = 0
+      let crossings = 0
+      for (let index = start; index < closedCount; index++) {
+        const point = points[index]
+        if (!('value' in point)) continue
+        const side = Math.sign(priceDistance(bars[index].close, point.value))
+        if (side === 0) continue
+        if (previousSide && previousSide !== side) crossings++
+        previousSide = side
+      }
+      if (crossings >= crossingsRequired) return { status: 'CONSOLIDATING', distance } as const
+    }
+    const status = distance > 0 ? 'ABOVE' : distance < 0 ? 'BELOW' : 'AT MA'
+    return { status, distance }
+  })
+}

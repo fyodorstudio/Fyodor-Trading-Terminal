@@ -49,6 +49,8 @@ export function TerminalStatusBar({
       <span className="status-clock">{formatAppTimestamp(now, timeDisplay, 'time')} · {timeDisplayLabel(timeDisplay)}</span>
       <span className="status-selection">{selectedSymbol} · {timeframe} · {barCount} bars</span>
       <div className="status-actions status-primary" role="group" aria-label="App features">
+        <button className={`status-action${bottomDockWindow === 'technical' ? ' active' : ''}`} type="button"
+          onClick={() => onToggleBottomDock('technical')} aria-expanded={bottomDockWindow === 'technical'}>Technical</button>
         <button className={`status-action${bottomDockWindow === 'profile' ? ' active' : ''}`} type="button"
           onClick={() => onToggleBottomDock('profile')} aria-expanded={bottomDockWindow === 'profile'}>Profile</button>
         <button className={`status-action${bottomDockWindow === 'alert' ? ' active' : ''}`} type="button"

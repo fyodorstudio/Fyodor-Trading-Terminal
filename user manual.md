@@ -278,6 +278,15 @@ The default is Simple with a length of 20 and a thickness of 1 px. Both modes us
 closing prices, and Exponential starts with the simple average of its first full
 window. Settings and visibility are saved across reloads.
 
+Open **Technical** to the left of **Profile** in the bottom dock. It shows each
+configured MA for every symbol and timeframe in its watchlist, including when the
+chart overlay is hidden. Use **Edit** to add or remove broker Market Watch symbols
+and chart timeframes. The watchlist is saved across reloads.
+
+**ABOVE** and **BELOW** show the distance in pips from the latest candle price to
+the MA. **CONSOLIDATING** means the last 12 completed candles changed sides at
+least three times and the latest price is within 0.25 ATR(14) of the MA.
+
 ## ATR, RSI and Volume
 
 ATR, RSI and Volume can be shown independently and resized with their pane dividers.

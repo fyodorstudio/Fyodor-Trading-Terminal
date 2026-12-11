@@ -61,6 +61,7 @@ import { chartEventCurrencies } from '../economic-calendar/forex/chart-event-sco
 import { LedgerProvider } from '../currency-ledger/LedgerProvider'
 import { LedgerDock } from '../currency-ledger/LedgerDock'
 import { HeatmapDock } from '../heatmap/HeatmapDock'
+import { TechnicalDock } from '../market-data/technical/TechnicalDock'
 import { ProfileDock } from '../currency-profile/ProfileDock'
 import { LedgerCandlePicker } from '../currency-ledger/LedgerCandlePicker'
 import { brokerClockProfile } from '../appearance/time-display/chart-clock'
@@ -668,6 +669,7 @@ function TerminalWorkspaceContent() {
           {bottomDockWindow === 'activity' && (
             <ActivityDock timeDisplay={timeDisplay} />
           )}
+          {bottomDockWindow === 'technical' && <TechnicalDock symbol={activeSymbol} timeframe={timeframe} quotes={marketData.brokerSymbols} lines={ma.lines} />}
           {bottomDockWindow === 'profile' && <ProfileDock brokerId={brokerId} generation={bridge.generation} connected={bridge.connected} quotes={marketData.symbols} />}
           {bottomDockWindow === 'alert' && <EventsDock brokerId={brokerId} focus={alertFocus} />}
           {bottomDockWindow === 'entry-trade' && <Mt5TradeDock symbol={activeSymbol} synthetic={quote?.synthetic === true}

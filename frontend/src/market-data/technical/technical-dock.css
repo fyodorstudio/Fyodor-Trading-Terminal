@@ -1,0 +1,44 @@
+.technical-dock {
+  height: 100%;
+  display: flex;
+  flex-direction: column;
+  color: var(--text);
+  font-size: 12px;
+}
+
+.technical-dock-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 8px 16px;
+  border-bottom: 1px solid var(--border);
+}
+
+.technical-dock-header h2 { margin: 0; color: var(--text-strong); font-size: 14px; }
+.technical-dock-body { flex: 1; min-height: 0; padding: 10px 16px; overflow: auto; }
+.technical-dock-body p { margin: 0; color: var(--text-muted); }
+.technical-editor { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 12px; }
+.technical-watchlist { min-width: 0; margin: 0; border: 1px solid var(--border); border-radius: 5px; }
+.technical-watchlist legend { color: var(--text-muted); }
+.technical-watchlist-controls { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; }
+
+.technical-dock button, .technical-dock select {
+  padding: 4px 8px;
+  border: 1px solid var(--border-strong);
+  border-radius: 4px;
+  color: var(--text-strong);
+  background: var(--surface-raised);
+  font: inherit;
+}
+
+.technical-dock button:not(:disabled) { cursor: pointer; }
+.technical-dock :is(button, select):disabled { opacity: 0.6; }
+.technical-dock button:not(:disabled):hover { border-color: var(--accent); }
+.technical-dock :is(button, select):focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+
+.technical-dock table { border-collapse: collapse; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.technical-dock th, .technical-dock td { padding: 7px 12px; border: 1px solid var(--border); text-align: left; }
+.technical-dock th { background: var(--surface-raised); color: var(--text-strong); }
+.technical-dock td[data-status="ABOVE"] { color: var(--positive); }
+.technical-dock td[data-status="BELOW"] { color: var(--negative); }
+.technical-dock td[data-status="CONSOLIDATING"] { color: var(--warning); }
