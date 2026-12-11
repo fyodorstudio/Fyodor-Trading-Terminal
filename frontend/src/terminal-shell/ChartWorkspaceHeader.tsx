@@ -63,6 +63,9 @@ type ChartWorkspaceHeaderProps = {
   rsiEnabled?: boolean
   onToggleRsi?: () => void
   onOpenRsiSettings?: () => void
+  maEnabled?: boolean
+  onToggleMa?: () => void
+  onOpenMaSettings?: () => void
   macroEnabled?: boolean
   onToggleMacro?: () => void
   onOpenMacroSettings?: () => void
@@ -148,6 +151,9 @@ export function ChartWorkspaceHeader({
   rsiEnabled = false,
   onToggleRsi,
   onOpenRsiSettings,
+  maEnabled = false,
+  onToggleMa,
+  onOpenMaSettings,
   macroEnabled = false,
   onToggleMacro,
   onOpenMacroSettings,
@@ -266,6 +272,13 @@ export function ChartWorkspaceHeader({
           <circle cx="12" cy="12" r="3" />
         </svg>
       </button>
+    </div>,
+    ma: onToggleMa && <div className="rsi-header-controls" role="group" aria-label="MA indicator">
+      <button type="button" aria-pressed={maEnabled} onClick={onToggleMa}
+        aria-label={maEnabled ? 'Hide MA' : 'Show MA'} title={maEnabled ? 'Hide MA' : 'Show MA'}>MA</button>
+      {onOpenMaSettings && <button type="button" onClick={onOpenMaSettings} aria-label="MA settings" title="MA settings" aria-haspopup="dialog">
+        <IndicatorSettingsIcon />
+      </button>}
     </div>,
     macro: onToggleMacro && supportsMacro(symbol) && <div className="rsi-header-controls" role="group" aria-label="MFDI indicator">
       <button type="button" aria-pressed={macroEnabled} onClick={onToggleMacro}

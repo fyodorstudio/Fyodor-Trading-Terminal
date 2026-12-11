@@ -269,6 +269,15 @@ markers while retaining event selections and visibility. Series edits save
 immediately. Working settings live in the browser profile; clearing browser data
 removes them.
 
+## MA
+
+Click **MA** in the chart header to show or hide its lines on the active price chart.
+Open the MA gear and click **+** to add a line. Choose **Simple** or **Exponential**
+and set **Length** and **Color** for each line, then click **Apply**. The default is
+Simple with a length of 20. Both modes use closing prices, and Exponential starts
+with the simple average of its first full window. Settings and visibility are saved
+across reloads.
+
 ## ATR, RSI and Volume
 
 ATR, RSI and Volume can be shown independently and resized with their pane dividers.

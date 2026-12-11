@@ -11,6 +11,7 @@ export const chartHeaderButtonLabels = {
   volume: 'Volume',
   rsi: 'RSI',
   macro: 'Macro Factor Data Inspector (MFDI)',
+  ma: 'MA',
   eventIcons: 'Event icons',
   drawingToolbar: 'Drawing toolbar',
   recentEvents: 'Recent events',

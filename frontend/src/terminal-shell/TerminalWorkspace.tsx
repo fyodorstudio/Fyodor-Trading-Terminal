@@ -48,6 +48,8 @@ import { readVolumeProfilePreferences, saveVolumeProfilePreferences, type Volume
 import { LineIndicatorSettingsDialog } from '../market-data/indicators/LineIndicatorSettingsDialog'
 import { defaultAtrPreferences } from '../market-data/indicators/atr/atr-preferences'
 import { defaultEfficiencyRatioPreferences } from '../market-data/indicators/efficiency-ratio/efficiency-ratio-preferences'
+import { MaSettingsDialog } from '../market-data/indicators/ma/MaSettingsDialog'
+import { createMaLine, readMaPreferences, saveMaPreferences } from '../market-data/indicators/ma/ma-preferences'
 import { MarketStructureSettingsDialog } from '../market-data/indicators/market-structure/MarketStructureSettingsDialog'
 import { readPctlPreferences, savePctlPreferences } from '../market-data/indicators/pctl/pctl-preferences'
 import { readReactionBandPreferences, saveReactionBandPreferences } from '../market-data/indicators/reaction-band/reaction-band-preferences'
@@ -120,6 +122,9 @@ function TerminalWorkspaceContent() {
   const [pctl, setPctl] = useState(readPctlPreferences)
   const pctlSwingStrength = useDeferredValue(pctl.swingStrength)
   useEffect(() => { savePctlPreferences(pctl) }, [pctl])
+  const [ma, setMa] = useState(readMaPreferences)
+  const [maSettingsOpen, setMaSettingsOpen] = useState(false)
+  useEffect(() => { saveMaPreferences(ma) }, [ma])
   const [volumeProfileEnabled, setVolumeProfileEnabled] = useState(false)
   const [volumeProfileSettingsOpen, setVolumeProfileSettingsOpen] = useState(false)
   const [volumeProfile, setVolumeProfile] = useState(readVolumeProfilePreferences)
@@ -486,6 +491,11 @@ function TerminalWorkspaceContent() {
             rsiEnabled={rsi.enabled}
             onToggleRsi={toggleRsi}
             onOpenRsiSettings={() => setRsiSettingsOpen(true)}
+            maEnabled={ma.enabled}
+            onToggleMa={() => setMa(current => ({
+              enabled: !current.enabled, lines: current.lines.length ? current.lines : [createMaLine(current.lines)],
+            }))}
+            onOpenMaSettings={() => setMaSettingsOpen(true)}
             macroEnabled={macro.enabled}
             onToggleMacro={toggleMacro}
             onOpenMacroSettings={() => setMacroSettingsOpen(true)}
@@ -546,7 +556,7 @@ function TerminalWorkspaceContent() {
                     tickDeltaDotsVisible: volume.tickDeltaDotsVisible, totalTicksDotsVisible: volume.totalTicksDotsVisible,
                   } : undefined,
                   marketStructure: chartMarketStructure, replayClosedBars: trueReplay?.closedBars ?? (replay.partial ? replay.closedBars : undefined),
-                  atr, efficiencyRatio, onChangeVolumeAxis: changeVolumeAxis, onToggleVolumeLayer: toggleVolumeLayer, rsi, macro,
+                  atr, efficiencyRatio, onChangeVolumeAxis: changeVolumeAxis, onToggleVolumeLayer: toggleVolumeLayer, rsi, ma, macro,
                   msv2Enabled,
                   reactionBand,
                   reactionHistoryGeneration: bridge.connected ? bridge.generation : undefined,
@@ -719,6 +729,8 @@ function TerminalWorkspaceContent() {
       </LineIndicatorSettingsDialog>}
       {macroSettingsOpen && supportsMacro(activeSymbol) && <MacroSettingsDialog preferences={macroPreferences} onSave={changeMacro} onClose={closeMacroSettings} />}
       {rsiSettingsOpen && <RsiSettingsDialog preferences={rsi} onSave={changeRsi} onClose={closeRsiSettings} />}
+      {maSettingsOpen && <MaSettingsDialog lines={ma.lines} onSave={lines => setMa({ enabled: lines.length > 0, lines })}
+        onClose={() => setMaSettingsOpen(false)} />}
     </div>
     </LedgerProvider>
     </DisplayClockProvider>

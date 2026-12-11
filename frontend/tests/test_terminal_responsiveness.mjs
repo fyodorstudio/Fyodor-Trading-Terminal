@@ -91,7 +91,8 @@ const timeSeries = { setData: rows => { count('futureSetData'); futureTimes = ro
   priceToCoordinate: series.priceToCoordinate, coordinateToPrice: series.coordinateToPrice,
   createPriceLine: series.createPriceLine, removePriceLine: series.removePriceLine }
 const indicatorSeries = new Set()
-const pricePane = { setStretchFactor() {}, getHeight: () => 420, getHTMLElement: () => null }
+const pricePane = { setStretchFactor() {}, getHeight: () => 420, getHTMLElement: () => null,
+  addSeries: () => ({ setData() {}, update() {}, applyOptions() {} }) }
 const panes = [pricePane]
 const addIndicatorPane = () => {
   count('rsiPaneCreates')
@@ -1929,8 +1930,10 @@ try {
   assert.equal(container.querySelector('[aria-label="Efficiency Ratio values"]'), null)
   const macroControls = indicatorControls.nextElementSibling
   assert.equal(macroControls.getAttribute('aria-label'), 'MFDI indicator', 'MFDI is available beside RSI on FX pairs')
-  assert.equal(macroControls.nextElementSibling.getAttribute('role'), 'separator')
-  assert.equal(macroControls.nextElementSibling.nextElementSibling, container.querySelector('.chart-event-toggle'))
+  const maControls = macroControls.nextElementSibling
+  assert.equal(maControls.getAttribute('aria-label'), 'MA indicator')
+  assert.equal(maControls.nextElementSibling.getAttribute('role'), 'separator')
+  assert.equal(maControls.nextElementSibling.nextElementSibling, container.querySelector('.chart-event-toggle'))
   assert.equal(container.querySelector('.chart-toolbar-center').firstElementChild.getAttribute('aria-label'), 'Chart timeframe')
   assert.equal(container.querySelector('.timeframe-selector').nextElementSibling.getAttribute('aria-label'), 'Refocus chart')
   for (const label of ['Show events', 'Show Detail']) assert.ok(container.querySelector(`[aria-label="${label}"] svg`), 'Panel buttons use matching outline SVG icons')
@@ -1953,6 +1956,29 @@ try {
   await click(container.querySelector('[aria-label="RSI settings"]'))
   assert.ok(container.querySelector('[role="dialog"][aria-modal="true"]'))
   await click([...container.querySelectorAll('.rsi-settings-dialog button')].find(button => button.textContent === 'Cancel'))
+  const maSettingsButton = container.querySelector('[aria-label="MA settings"]')
+  await click(maSettingsButton)
+  const maDialog = container.querySelector('dialog[open].ma-settings-dialog')
+  assert.equal(maDialog.querySelector('input[type="number"]').value, '20')
+  await click(maDialog.querySelector('[aria-label="Add MA line"]'))
+  const [mode, length, color, remove] = maDialog.querySelectorAll('fieldset:nth-child(2) select, fieldset:nth-child(2) input, fieldset:nth-child(2) button')
+  assert.equal(color.type, 'color')
+  assert.equal(remove.textContent, '×')
+  await React.act(async () => {
+    mode.value = 'exponential'
+    mode.dispatchEvent(new dom.Event('change', { bubbles: true }))
+    props(length).onChange({ currentTarget: { value: '50' } })
+    props(color).onChange({ currentTarget: { value: '#9050a0' } })
+  })
+  await click(maDialog.querySelector('button[type="submit"]'))
+  const { readMaPreferences } = await server.ssrLoadModule('./src/market-data/indicators/ma/ma-preferences.ts')
+  const maPreferences = readMaPreferences()
+  assert.deepEqual(maPreferences, { enabled: true, lines: [
+    { id: 0, mode: 'simple', length: 20, color: '#4079e2' },
+    { id: 1, mode: 'exponential', length: 50, color: '#9050a0' },
+  ] })
+  await click(container.querySelector('[aria-label="Hide MA"]'))
+  assert.deepEqual(readMaPreferences(), { ...maPreferences, enabled: false }, 'Hiding MA keeps both line settings')
   reset(); await tick('poll', 2500); await reply('watch')
   assertQuiet('RSI enabled, unchanged watch poll')
   reset(); await tick('poll', 2000); await reply('ohlc')
@@ -2326,6 +2352,7 @@ try {
   const originalIconMode = localStorage.getItem(iconKey)
   await click(headerSettingsButton)
   assert.equal(headerSettingsButton.getAttribute('aria-expanded'), 'true')
+  assert.ok([...headerSettings().querySelectorAll('label')].some(label => label.textContent === 'MA' && label.querySelector('input').checked))
   await click(eventIconCheckbox())
   assert.deepEqual(headerActionOrder(), defaultHeaderOrder, 'Header edits stay in the popover until applied')
   await React.act(async () => window.dispatchEvent(new dom.KeyboardEvent('keydown', { key: 'Escape' })))

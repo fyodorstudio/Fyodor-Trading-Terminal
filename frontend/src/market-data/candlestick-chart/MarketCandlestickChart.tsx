@@ -36,6 +36,8 @@ import { CandleActivityControls, type CandleActivityProps } from '../indicators/
 import { VolumeProfileOverlay, type VolumeProfileOptions } from '../indicators/volume-profile/VolumeProfileOverlay'
 import type { TickDeltaLabels, VolumeLayer, VolumePreferences } from '../indicators/volume/volume-preferences'
 import { createRsiPane } from '../indicators/rsi/rsi-pane'
+import { createMaOverlay } from '../indicators/ma/ma-overlay'
+import type { MaPreferences } from '../indicators/ma/ma-preferences'
 import { createAtrPane } from '../indicators/atr/atr-pane'
 import type { AtrPreferences } from '../indicators/atr/atr-preferences'
 import { createEfficiencyRatioPane } from '../indicators/efficiency-ratio/efficiency-ratio-pane'
@@ -113,6 +115,7 @@ type MarketCandlestickChartProps = {
   onChangeVolumeAxis?: (target: VolumePreferences['axisTarget']) => void
   onToggleVolumeLayer?: (layer: VolumeLayer) => void
   rsi?: RsiPreferences
+  ma?: MaPreferences
   marketStructure?: MarketStructurePreferences
   replayClosedBars?: OhlcBar[]
   reactionBand?: ReactionBandPreferences
@@ -188,6 +191,7 @@ function MarketCandlestickChartComponent({
   onChangeVolumeAxis,
   onToggleVolumeLayer,
   rsi,
+  ma,
   marketStructure,
   replayClosedBars,
   reactionBand,
@@ -260,6 +264,7 @@ function MarketCandlestickChartComponent({
     if (tickDeltaLabels) tickLabelsRef.current?.update(rows, bars, tickDeltaLabels, timeframeToSeconds(timeframe))
   }, [tickKey, tickDeltaLabels, bars, timeframe])
   const rsiPaneRef = useRef<ReturnType<typeof createRsiPane> | null>(null)
+  const maOverlayRef = useRef<ReturnType<typeof createMaOverlay> | null>(null)
   const atrPaneRef = useRef<ReturnType<typeof createAtrPane> | null>(null)
   const efficiencyRatioPaneRef = useRef<ReturnType<typeof createEfficiencyRatioPane> | null>(null)
   const marketStructureRef = useRef<ReturnType<typeof createMarketStructureOverlay> | null>(null)
@@ -414,6 +419,7 @@ function MarketCandlestickChartComponent({
     futureTimelineRef.current = createFutureTimeline(timeSeries, 2048)
 
     chartRef.current = chart
+    maOverlayRef.current = createMaOverlay(chart)
     seriesRef.current = priceSpace.overlaySeries
     setChartApi(chart)
     setSeriesApi(priceSpace.overlaySeries)
@@ -525,6 +531,7 @@ function MarketCandlestickChartComponent({
       dailyCloseSeriesRef.current = null
       futureTimelineRef.current = null
       chartRef.current = null
+      maOverlayRef.current = null
       requestedLogicalRangeRef.current = null
       setChartApi(null)
       setSeriesApi(null)
@@ -729,6 +736,7 @@ function MarketCandlestickChartComponent({
         volumePaneRef.current?.clearData()
         tickPaneRef.current?.clearData()
         rsiPaneRef.current?.clearData()
+        maOverlayRef.current?.clearData()
         atrPaneRef.current?.clearData()
         efficiencyRatioPaneRef.current?.clearData()
         macroPaneRef.current?.clearData()
@@ -748,6 +756,7 @@ function MarketCandlestickChartComponent({
         volumePaneRef.current?.clearData()
         tickPaneRef.current?.clearData()
         rsiPaneRef.current?.clearData()
+        maOverlayRef.current?.clearData()
         atrPaneRef.current?.clearData()
         efficiencyRatioPaneRef.current?.clearData()
         replaced = true
@@ -764,6 +773,7 @@ function MarketCandlestickChartComponent({
           series.update(hasDailyCloseHistory && bar.closeOnly ? { time: bar.time } : bar)
         }
       } else if (priceDataChanged) {
+        if (bars.length < prevBars.length || replaySeeked) maOverlayRef.current?.clearData()
         replaced = true
         series.setData(priceData())
       }
@@ -910,6 +920,11 @@ function MarketCandlestickChartComponent({
   // Apply indicator data after price data/viewport restoration. Scope changes
   // clear the old indicator above before replacing candles to avoid mixing two
   // symbol/timeframe timelines during restoration.
+  useLayoutEffect(() => {
+    if (!chartApi || chartApi !== chartRef.current) return
+    maOverlayRef.current?.sync(bars, ma, `${clock.brokerId}:${fitContentKey}`)
+  }, [chartApi, bars, ma, clock.brokerId, fitContentKey])
+
   useLayoutEffect(() => {
     const chart = chartRef.current
     if (!chart) return
