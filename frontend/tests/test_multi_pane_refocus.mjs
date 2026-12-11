@@ -32,7 +32,8 @@ const charts = []
 try {
   const { createChart, CandlestickSeries } = await import('../node_modules/lightweight-charts/dist/lightweight-charts.development.mjs')
   const { commonClosedPrices, createSharedChartTimeline, candlesOnSharedTimeline } = await server.ssrLoadModule('./src/market-data/candlestick-chart/multi-pane-refocus.ts')
-  const { captureMatchedPriceZoom, projectMatchedPriceZoom, readPriceViewport } = await server.ssrLoadModule('./src/market-data/candlestick-chart/chart-price-viewport.ts')
+  const { captureMatchedPriceZoom, projectMatchedPriceZoom, readPriceViewport, translatePriceRange } =
+    await server.ssrLoadModule('./src/market-data/candlestick-chart/chart-price-viewport.ts')
   const { captureDateWindow, projectDateWindow } = await server.ssrLoadModule('./src/market-data/candlestick-chart/chart-viewport.ts')
   const { drawingCoordinates, setChartDrawingTimeline } = await server.ssrLoadModule('./src/market-data/chart-drawings/drawing-coordinates.ts')
 
@@ -116,7 +117,16 @@ try {
     equalWithin(anchorY / chart.paneSize(0).height, expected.anchorFraction, 'Common reference height')
     equalWithin(anchorY - series.priceToCoordinate(references[i] * 1.01), expected.pixelsPerPercent, 'Identical percent zoom')
   }
-  console.log('Six native charts agree on date coordinates and percentage-per-pixel zoom.')
+  const trackedBar = source.bars.at(-1)
+  const trackedY = source.series.priceToCoordinate(trackedBar.close)
+  const priceScale = source.chart.priceScale('right')
+  const trackedRange = priceScale.getVisibleRange()
+  const nextClose = trackedBar.close + 3
+  source.series.update({ ...trackedBar, close: nextClose, high: nextClose })
+  priceScale.setVisibleRange(translatePriceRange(trackedRange, nextClose - trackedBar.close))
+  settle()
+  equalWithin(source.series.priceToCoordinate(nextClose), trackedY, 'The translated price range pins the close on the native chart')
+  console.log('Six native charts agree on date coordinates and percentage-per-pixel zoom, and price translation pins the close.')
 } finally {
   for (const { chart } of charts) chart.remove()
   await server.close()

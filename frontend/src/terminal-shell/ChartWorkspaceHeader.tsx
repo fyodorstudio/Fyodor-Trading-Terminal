@@ -397,7 +397,7 @@ export function ChartWorkspaceHeader({
         </button>}
         <div className="chart-scroll-controls">
           {onToggleScrollOnNewCandle && <button type="button" className="chart-scroll-tick-button" aria-label="Scroll chart to end of tick"
-            title="Scroll chart to end of tick · Keep new candles in the same screen position" aria-pressed={scrollOnNewCandle}
+            title="Scroll chart to end of tick · Keep the latest price in the same screen position" aria-pressed={scrollOnNewCandle}
             disabled={scrollOnNewCandleDisabled} onClick={onToggleScrollOnNewCandle}>
             <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8"
               strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">

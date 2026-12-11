@@ -7,6 +7,11 @@ export type PriceViewport = { range: Range; top: number; bottom: number; height:
 export type MatchedPriceZoom = { pixelsPerPercent: number; anchorFraction: number }
 const valid = (range: Range | null): range is Range => !!range && Number.isFinite(range.from) && Number.isFinite(range.to) && range.to > range.from
 
+export function translatePriceRange(range: Range, delta: number): Range | null {
+  const shifted = { from: range.from + delta, to: range.to + delta }
+  return valid(shifted) ? shifted : null
+}
+
 export function readPriceViewport(range: Range | null, height: number, coordinate: (price: number) => number | null): PriceViewport | undefined {
   if (!valid(range) || height <= 0) return
   const top = coordinate(range.to), bottom = coordinate(range.from)

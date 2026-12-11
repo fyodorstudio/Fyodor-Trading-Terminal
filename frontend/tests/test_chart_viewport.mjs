@@ -13,7 +13,7 @@ const keys = [...Object.keys(globals), 'fetch', '__viewportChart']
 const previous = new Map(keys.map(key => [key, Object.getOwnPropertyDescriptor(globalThis, key)]))
 for (const [key, value] of Object.entries(globals)) Object.defineProperty(globalThis, key, { configurable: true, writable: true, value })
 let id = 0, fitted = 0, autoscaled = 0, range = null, plotted = [], future = []
-let priceRange = null
+let priceRange = null, priceAutoScale = true
 let dailyCloses = [], watch = []
 let futureSets = 0, futureUpdates = 0
 const timers = new Map(), listeners = new Set(), requests = []
@@ -39,8 +39,9 @@ globalThis.__viewportChart = { addSeries: (definition, options) => definition.ty
   removeSeries(item) { if (item === dailyLine) dailyCloses = [] },
   chartElement: () => document.querySelector('.market-chart-canvas'), panes: () => [{ getHTMLElement: () => null }],
   options: () => ({ leftPriceScale: { visible: false } }), timeScale: () => scale, paneSize: () => ({ height: 400 }),
-  priceScale: () => ({ width: () => 0, getVisibleRange: () => priceRange, options: () => ({ autoScale: true }),
-    applyOptions: () => autoscaled++, setVisibleRange: next => { priceRange = next } }), applyOptions() {}, remove() {} }
+  priceScale: () => ({ width: () => 0, getVisibleRange: () => priceRange, options: () => ({ autoScale: priceAutoScale }),
+    applyOptions: ({ autoScale }) => { autoscaled++; priceAutoScale = autoScale ?? priceAutoScale },
+    setVisibleRange: next => { priceAutoScale = false; priceRange = next } }), applyOptions() {}, remove() {} }
 const server = await createServer({ root: path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..'), server: { middlewareMode: true, hmr: false },
   ssr: { noExternal: ['lightweight-charts'] }, plugins: [{ name: 'viewport-canvas', enforce: 'pre',
     resolveId(source) { if (source === 'lightweight-charts') return '\0viewport-canvas' },
@@ -197,15 +198,26 @@ try {
   let scrollingBars = make(0, 1, 2, 3, 4, 5)
   await renderCandles(scrollingBars)
   await pan({ from: 1.25, to: 4.75 })
+  priceRange = { from: 1, to: 3 }; priceAutoScale = false
+  const latestY = () => series.priceToCoordinate(scrollingBars.at(-1).close)
+  const originalY = latestY()
+  const assertPriceAnchor = (expected, label) => assert.ok(Math.abs(latestY() - expected) < 1e-8, label)
   const scroll = { scrollOnNewCandle: true }
   await renderCandles(scrollingBars, false, scroll)
   assert.deepEqual(range, { from: 1.25, to: 4.75 }, 'Enabling live scrolling does not reposition the camera')
+  assert.deepEqual(priceRange, { from: 1, to: 3 })
   scrollingBars = replaceRecentBars(scrollingBars, [{ ...scrollingBars.at(-1), close: 1.9 }])
   await renderCandles(scrollingBars, false, scroll)
-  assert.deepEqual(range, { from: 1.25, to: 4.75 }, 'A tick in the same candle does not move the camera')
+  assert.deepEqual(range, { from: 1.25, to: 4.75 }, 'A tick in the same candle preserves the horizontal position')
+  assertPriceAnchor(originalY, 'A tick in the same candle preserves the close’s screen height')
+  priceRange = { from: 1.75, to: 2.75 }
+  const updatedY = latestY()
   scrollingBars = replaceRecentBars(scrollingBars, make(6))
   await renderCandles(scrollingBars, false, scroll)
   assert.deepEqual(range, { from: 2.25, to: 5.75 }, 'A new candle shifts the camera one slot even after a manual pan')
+  assertPriceAnchor(updatedY, 'A price drop follows the latest manually positioned close')
+  assert.ok(Math.abs(priceRange.to - priceRange.from - 1) < 1e-8, 'Vertical follow preserves the chosen price zoom')
+  const beforeBatchPrices = priceRange
   scrollingBars = replaceRecentBars(scrollingBars, make(79, 80))
   await renderCandles(scrollingBars, false, scroll)
   assert.deepEqual(range, { from: 4.25, to: 7.75 }, 'A batch shifts by its candle count across a session gap')
@@ -213,28 +225,49 @@ try {
   scrollingBars = [...make(-2, -1), ...scrollingBars]
   await renderCandles(scrollingBars, false, scroll)
   assert.deepEqual(captureDateWindow(range, scrollingBars, 3600), beforePrepend, 'Prepending history alone does not scroll')
+  assert.equal(priceRange, beforeBatchPrices, 'New bars and prepends at the same price do not move the price scale')
   const beforeDisable = { ...range }
-  scrollingBars = replaceRecentBars(scrollingBars, make(81))
+  scrollingBars = replaceRecentBars(scrollingBars, [{ ...make(81)[0], close: 1.75 }])
   await renderCandles(scrollingBars)
   assert.deepEqual(range, beforeDisable, 'Turning off the toggle stops advancing the manually positioned camera')
+  assert.equal(priceRange, beforeBatchPrices, 'Turning off the toggle stops vertical follow and preserves manual scaling')
+  assert.equal(priceAutoScale, false)
+  priceAutoScale = true
+  await renderCandles(scrollingBars, false, scroll)
+  assert.equal(priceAutoScale, false, 'Follow can temporarily take over an automatic price scale')
+  await renderCandles(scrollingBars)
+  assert.equal(priceAutoScale, true, 'Disabling follow restores the automatic price scale it took over')
+  await renderCandles(scrollingBars, false, scroll)
+  priceRange = { from: 1.2, to: 2.2 }
+  await renderCandles(scrollingBars)
+  assert.equal(priceAutoScale, false, 'A manual price adjustment while following keeps its scale after disabling')
   const replayOptions = { ...scroll, replayEnd: scrollingBars.at(-1).time + 3600, replaySeekRevision: 1, replayFocusRevision: 1 }
   await renderCandles(scrollingBars, false, replayOptions)
   const beforeReplay = { ...range }
-  const replayBars = replaceRecentBars(scrollingBars, make(82))
+  const beforeReplayPrices = priceRange
+  const replayBars = replaceRecentBars(scrollingBars, [{ ...make(82)[0], close: 1.8 }])
   await renderCandles(replayBars, false, { ...replayOptions,
     replayEnd: make(82)[0].time + 3600, replaySeekRevision: 2 })
   assert.deepEqual(range, beforeReplay, 'Choosing a replay anchor does not trigger scrolling even when the anchor is later')
+  assert.deepEqual(priceRange, beforeReplayPrices, 'Seeking also preserves the price viewport')
+  const replayAnchorY = series.priceToCoordinate(1.8)
   const advancedReplay = { ...replayOptions, replayEnd: make(83)[0].time + 3600, replaySeekRevision: 2, replayAdvanceRevision: 1 }
   const advancedBars = replaceRecentBars(replayBars, make(83))
   await renderCandles(advancedBars, false, advancedReplay)
   assert.deepEqual(range, { from: beforeReplay.from + 1, to: beforeReplay.to + 1 }, 'Playback follows the revealed candle')
+  assert.ok(Math.abs(series.priceToCoordinate(1.5) - replayAnchorY) < 1e-8, 'Playback follows the revealed price vertically')
+  const tickBars = replaceRecentBars(advancedBars, [{ ...advancedBars.at(-1), close: 1.9 }])
+  await renderCandles(tickBars, false, { ...advancedReplay, replayEnd: advancedReplay.replayEnd + 1 })
+  assert.ok(Math.abs(series.priceToCoordinate(1.9) - replayAnchorY) < 1e-8, 'Intra-candle replay ticks follow vertically without a new candle')
   const steppedReplay = { ...advancedReplay, replayEnd: make(85)[0].time + 3600, replaySeekRevision: 3, replayAdvanceRevision: 2 }
   const steppedBars = replaceRecentBars(advancedBars, make(84, 85))
   await renderCandles(steppedBars, false, steppedReplay)
   const steppedRange = { from: beforeReplay.from + 3, to: beforeReplay.to + 3 }
   assert.deepEqual(range, steppedRange, 'Forward replay steps follow by their actual candle count')
+  const steppedPrices = priceRange
   await renderCandles(advancedBars, false, { ...steppedReplay, replayEnd: advancedReplay.replayEnd, replaySeekRevision: 4 })
   assert.deepEqual(range, steppedRange, 'Rewinding does not trigger the replay scroll toggle')
+  assert.deepEqual(priceRange, steppedPrices, 'Rewinding preserves the price viewport')
   await React.act(async () => root.render(null))
   await renderCandles(liveBars, true)
   assert.deepEqual(range, { from: 0, to: liveBars.length + 7 }, 'StrictMode replay with preloaded candles still fits prices, not the future endpoint')

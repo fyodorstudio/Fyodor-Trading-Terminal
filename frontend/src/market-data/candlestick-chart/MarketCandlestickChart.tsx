@@ -52,7 +52,7 @@ import { reactionHistoryStep, useReactionHistory } from '../indicators/reaction-
 import type { RsiPreferences } from '../indicators/rsi/rsi-preferences'
 import { createMacroPane } from '../indicators/macro/macro-pane'
 import { supportsMacro, type MacroIndicator, type MacroReading } from '../indicators/macro/macro-data'
-import { closedCandleInWindow, createPriceViewportMemory, projectMatchedPriceZoom, projectRelativePriceRange, readPriceViewport, type MatchedPriceZoom, type PriceViewport, type RelativePriceView } from './chart-price-viewport'
+import { closedCandleInWindow, createPriceViewportMemory, projectMatchedPriceZoom, projectRelativePriceRange, readPriceViewport, translatePriceRange, type MatchedPriceZoom, type PriceViewport, type RelativePriceView } from './chart-price-viewport'
 import { candlesOnSharedTimeline, type SharedChartTimeline } from './multi-pane-refocus'
 import type { MacroMetric } from '../indicators/macro/macro-preferences'
 import { PricePaneOverlays } from './PricePaneOverlays'
@@ -281,6 +281,7 @@ function MarketCandlestickChartComponent({
   const matchedGutterRef = useRef(0)
   const priceViewsRef = useRef<ReturnType<typeof createPriceViewportMemory> | null>(null)
   priceViewsRef.current ??= createPriceViewportMemory()
+  const followAutoscaleRange = useRef<{ from: number; to: number } | null>(null)
   const historyPagingArmedRef = useRef(false)
   const restoreViewport = useRef(viewportMemory?.saved)
   const liveFollowingRef = useRef(true)
@@ -481,6 +482,7 @@ function MarketCandlestickChartComponent({
       if (msv2RescanFrame.current) window.cancelAnimationFrame(msv2RescanFrame.current)
       msv2RescanFrame.current = 0
       const last = prevBarsRef.current.at(-1)?.time
+      followAutoscaleRange.current = null
       const key = fittedKeyRef.current
       if (viewportMemory && key && last !== undefined && lastReplaySeek.current === null) {
         const prices = chart.priceScale('right')
@@ -629,6 +631,18 @@ function MarketCandlestickChartComponent({
     })
 
     const previousRange = readLogicalRange()
+    const priceScale = chart.priceScale('right')
+    if (followAutoscaleRange.current) {
+      const lastFollowRange = followAutoscaleRange.current
+      const current = priceScale.getVisibleRange()
+      // A separate price pan, zoom, or reset takes ownership of the range.
+      if (priceScale.options().autoScale || current?.from !== lastFollowRange.from || current.to !== lastFollowRange.to)
+        followAutoscaleRange.current = null
+      else if (!scrollOnNewCandle) {
+        followAutoscaleRange.current = null
+        priceScale.applyOptions({ autoScale: true })
+      }
+    }
     const queuedMatch = matchedPriceRef.current
     if (queuedMatch) {
       if (queuedMatch.broker !== clock.brokerId || (fitContentKey !== queuedMatch.key && fitContentKey !== queuedMatch.previousKey))
@@ -637,7 +651,7 @@ function MarketCandlestickChartComponent({
     }
     const instrument = symbol ?? fitContentKey.slice(0, fitContentKey.lastIndexOf(':'))
     priceViewsRef.current?.switchScope(`${clock.brokerId}:${fitContentKey}`, `${clock.brokerId}:${instrument}`, clock.brokerId,
-      chart.priceScale('right').getVisibleRange())
+      priceScale.getVisibleRange())
     const step = timeframeToSeconds(timeframe)
     const brokerChanged = viewportBrokerRef.current !== clock.brokerId
     if (brokerChanged) {
@@ -681,6 +695,19 @@ function MarketCandlestickChartComponent({
       if (prices) scale.setVisibleRange(prices)
     }
     const isNewKey = fittedKeyRef.current !== fitContentKey
+    if (isNewKey || replayRefocused) followAutoscaleRange.current = null
+    const previousLast = prevBars.at(-1)
+    const last = bars.at(-1)
+    const canFollow = !replayRefocused && !isNewKey && !pendingWindowRef.current
+    const newCandle = canFollow && (replayEnd == null ? !replaySeeked : replayAdvanced) && previousLast && last && last.time > previousLast.time
+    const scrollForward = newCandle && scrollOnNewCandle
+    const followPrice = scrollOnNewCandle && canFollow && previousLast && last &&
+      (newCandle || (!replaySeeked && last.time === previousLast.time))
+    const priceDelta = followPrice ? last.close - previousLast.close : 0
+    const suspendAutoscale = followPrice && priceScale.options().autoScale
+    // Read before applying candle data so native autoscale cannot move the anchor first.
+    const visiblePrices = followPrice && (priceDelta !== 0 || suspendAutoscale) ? priceScale.getVisibleRange() : null
+    const followedPrices = visiblePrices && translatePriceRange(visiblePrices, priceDelta)
     const priceDataChanged = isNewKey || timelineChanged || bars !== prevBars || Boolean(dailyCloseSeriesRef.current) !== hasDailyCloseHistory
     if (isNewKey) paneResizeRef.current?.cancel()
     // Ignore programmatic range notifications during replacement/restoration.
@@ -778,12 +805,7 @@ function MarketCandlestickChartComponent({
         setLogicalRange({ from: to - span, to })
       }
       const window = dateWindowRef.current
-      const previousLast = prevBars.at(-1)
-      const last = bars.at(-1)
       const previousLastSlot = previousLast ? drawingTimeToLogical(previousLast.time, previousTimeline, step) : null
-      const newCandle = (replayEnd == null ? !replaySeeked : replayAdvanced) && !replayRefocused && !isNewKey &&
-        !pendingWindowRef.current && previousLast && last && last.time > previousLast.time
-      const scrollForward = newCandle && scrollOnNewCandle
       const followingView = newCandle && (sharedTimeline || (replayAdvanced && bars.length > prevBars.length + 1)) &&
         liveFollowingRef.current && previousRange &&
         previousLastSlot !== null && previousRange.from <= previousLastSlot && previousRange.to >= previousLastSlot
@@ -811,6 +833,10 @@ function MarketCandlestickChartComponent({
         const followingRange = { from: previousRange.from + 1, to: previousRange.to + 1 }
         dateWindowRef.current = window ? advanceDateWindow(window, prevBars, bars, step) : captureDateWindow(followingRange, bars, step)
         setLogicalRange(followingRange)
+      }
+      if (followedPrices) {
+        priceScale.setVisibleRange(followedPrices)
+        if (suspendAutoscale || followAutoscaleRange.current) followAutoscaleRange.current = followedPrices
       }
       applyMatchedPrice()
     } finally {
