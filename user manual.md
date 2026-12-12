@@ -280,8 +280,12 @@ window. Settings and visibility are saved across reloads.
 
 Open **Technical** to the left of **Profile** in the bottom dock. It shows each
 configured MA for every symbol and timeframe in its watchlist, including when the
-chart overlay is hidden. Use **Edit** to add or remove broker Market Watch symbols
-and chart timeframes. The watchlist is saved across reloads.
+chart overlay is hidden. In **Edit**, type a symbol or description to search broker
+Market Watch. Click a match to add it, or click **×** on a symbol row to remove it
+across all timeframes. Add or remove timeframes in the **Timeframes** controls.
+To add an MA, choose **EMA** or **SMA**, enter its period, and click **Add EMA** or **Add SMA**.
+Use the arrows in each MA column header to move it left or right. The watchlist
+and shared MA settings are saved across reloads.
 
 **ABOVE** and **BELOW** show the distance in pips from the latest candle price to
 the MA. **CONSOLIDATING** means the last 12 completed candles changed sides at

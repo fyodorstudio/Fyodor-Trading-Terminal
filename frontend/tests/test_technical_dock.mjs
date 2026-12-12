@@ -53,22 +53,39 @@ const select = (label, value) => React.act(async () => {
   node.value = value
   node.dispatchEvent(new dom.Event('change', { bubbles: true }))
 })
-const tableRows = () => [...host.querySelectorAll('tbody tr')].map(row => [...row.cells].map(cell => cell.textContent))
+const input = label => host.querySelector(`input[aria-label="${label}"]`)
+const type = (label, value) => React.act(async () => {
+  const element = input(label)
+  const reactProps = element[Object.getOwnPropertyNames(element).find(key => key.startsWith('__reactProps$'))]
+  reactProps.onChange({ currentTarget: { value } })
+})
+const tableRows = () => [...host.querySelectorAll('tbody tr')].map(row =>
+  [...row.cells].map(cell => cell.textContent.replace(/×$/, '')))
+const maColumns = () => [...host.querySelectorAll('thead th')].slice(2).map(cell => cell.firstChild.textContent)
 
 try {
   const { TechnicalDock } = await server.ssrLoadModule('./src/market-data/technical/TechnicalDock.tsx')
   const { BridgeConnectionContext } = await server.ssrLoadModule('./src/system-connectivity/bridge-status/bridge-status-context.ts')
   const { calculateTechnicalReadings } = await server.ssrLoadModule('./src/market-data/technical/technical-readings.ts')
   const { TerminalStatusBar } = await server.ssrLoadModule('./src/terminal-shell/TerminalStatusBar.tsx')
+  const { readMaPreferences, saveMaPreferences } = await server.ssrLoadModule('./src/market-data/indicators/ma/ma-preferences.ts')
 
   const settings = [line(0, 'exponential', 3), line(1, 'simple', 2)]
-  const quote = (symbol, precision) => ({ symbol, precision, description: symbol, bid: 1, ask: 1, dailyChange: null })
-  const render = ({ key, connected = true, lines = settings, symbol = 'AUDUSD' } = {}) => React.act(async () => root.render(
+  const quote = (symbol, precision, description) => ({ symbol, precision, description, bid: 1, ask: 1, dailyChange: null })
+  const quotes = [quote('AUDUSD', 5, 'Australian Dollar'), quote('USDJPY.a', 3, 'US Dollar / Japanese Yen')]
+  saveMaPreferences({ enabled: false, lines: settings })
+  function Dock({ symbol }) {
+    const [ma, setMa] = React.useState(readMaPreferences)
+    React.useEffect(() => { saveMaPreferences(ma) }, [ma])
+    return React.createElement(TechnicalDock, {
+      symbol, timeframe: 'M1', lines: ma.lines, quotes,
+      onChangeLines: update => setMa(current => ({ ...current, lines: update(current.lines) })),
+    })
+  }
+  const render = ({ key, connected = true, symbol = 'AUDUSD' } = {}) => React.act(async () => root.render(
     React.createElement(BridgeConnectionContext.Provider, {
       value: { connected, generation: 1, brokerId: null, brokerOffsetSeconds: 0 },
-    }, React.createElement(TechnicalDock, {
-      key, symbol, timeframe: 'M1', lines, quotes: [quote('AUDUSD', 5), quote('USDJPY.a', 3)],
-    })),
+    }, React.createElement(Dock, { key, symbol })),
   ))
 
   const docks = []
@@ -91,24 +108,46 @@ try {
   tick = false
 
   await click('Edit')
-  await select('Symbol to add', 'USDJPY.a')
-  await click('Add symbol')
+  await type('Search symbols to add', 'aud')
+  assert.equal(button('Add symbol AUDUSD'), undefined, 'Existing watchlist symbols are excluded from results')
+  await type('Search symbols to add', 'yen')
+  await click('Add symbol USDJPY.a')
+  assert.equal(input('Search symbols to add').value, '')
+  assert.equal(button('Add EMA').disabled, true)
+  await type('Moving average period', '9')
+  await click('Add EMA')
+  assert.deepEqual(maColumns(), ['EMA 3', 'SMA 2', 'EMA 9'])
+  await click('Move EMA 9 left')
+  assert.deepEqual(maColumns(), ['EMA 3', 'EMA 9', 'SMA 2'])
+  assert.deepEqual(tableRows()[0].slice(2), ['ABOVE (25)', 'ABOVE (40)', 'ABOVE (25)'])
+  await click('Move EMA 9 right')
+  assert.deepEqual(maColumns(), ['EMA 3', 'SMA 2', 'EMA 9'])
+  await click('Move SMA 2 right')
+  assert.deepEqual(maColumns(), ['EMA 3', 'EMA 9', 'SMA 2'])
   await select('Timeframe to add', 'H1')
   await click('Add timeframe')
   await click('Done')
   assert.deepEqual(tableRows(), [
-    ['AUDUSD', 'M1', 'ABOVE (25)', 'ABOVE (25)'],
-    ['AUDUSD', 'H1', 'BELOW (25)', 'BELOW (25)'],
-    ['USDJPY.a', 'M1', 'BELOW (25)', 'BELOW (25)'],
-    ['USDJPY.a', 'H1', 'BELOW (25)', 'BELOW (25)'],
+    ['AUDUSD', 'M1', 'ABOVE (25)', 'ABOVE (40)', 'ABOVE (25)'],
+    ['AUDUSD', 'H1', 'BELOW (25)', 'BELOW (40)', 'BELOW (25)'],
+    ['USDJPY.a', 'M1', 'BELOW (25)', 'BELOW (40)', 'BELOW (25)'],
+    ['USDJPY.a', 'H1', 'BELOW (25)', 'BELOW (40)', 'BELOW (25)'],
   ])
   await render({ key: 'reopened', symbol: 'USDJPY.a' })
   assert.equal(tableRows().length, 4, 'The watchlist is independent of the selected chart after reopening')
+  assert.deepEqual(maColumns(), ['EMA 3', 'EMA 9', 'SMA 2'], 'Column order survives reopening')
   await click('Edit')
+  assert.equal(button('Remove symbol AUDUSD').closest('th').textContent, 'AUDUSD×')
+  assert.equal(host.querySelectorAll('tbody [aria-label="Remove symbol AUDUSD"]').length, 1)
+  await click('Remove symbol AUDUSD')
+  await type('Search symbols to add', 'audusd')
+  await React.act(async () => input('Search symbols to add').dispatchEvent(new dom.KeyboardEvent('keydown', { key: 'Enter', bubbles: true })))
+  assert.equal(tableRows().filter(row => row[0] === 'AUDUSD').length, 2, 'Enter adds the matched symbol across the selected timeframes')
   await click('Remove symbol AUDUSD')
   await click('Remove timeframe M1')
-  assert.deepEqual(tableRows(), [['USDJPY.a', 'H1', 'BELOW (25)', 'BELOW (25)']])
+  assert.deepEqual(tableRows(), [['USDJPY.a', 'H1', 'BELOW (25)', 'BELOW (40)', 'BELOW (25)']])
   await click('Remove timeframe H1')
+  assert.ok(button('Remove symbol USDJPY.a').closest('tbody'), 'A saved symbol can be removed with no timeframes selected')
   await render({ key: 'empty-list' })
   assert.match(host.textContent, /Add a symbol and timeframe/)
   assert.equal(requests.at(-1).signal.aborted, true, 'Removing the last row stops its poll')
@@ -130,7 +169,7 @@ try {
   assert.equal(calculateTechnicalReadings(forming, forming.length - 1, lengths)[0].status, 'BELOW')
   assert.equal(calculateTechnicalReadings(forming, forming.length, lengths)[0].status, 'CONSOLIDATING')
   assert.equal(calculateTechnicalReadings(wicks, wicks.length - 1, lengths)[2], null)
-  console.log('✓ Technical dock navigation, persisted watchlist, live pip distances and completed-candle consolidation')
+  console.log('✓ Technical dock search, row removal, MA addition and column order, watchlist persistence, pip distances and consolidation')
 } finally {
   await React.act(async () => root.unmount())
   await server.close()

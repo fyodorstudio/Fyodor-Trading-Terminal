@@ -17,12 +17,12 @@
 .technical-dock-header h2 { margin: 0; color: var(--text-strong); font-size: 14px; }
 .technical-dock-body { flex: 1; min-height: 0; padding: 10px 16px; overflow: auto; }
 .technical-dock-body p { margin: 0; color: var(--text-muted); }
-.technical-editor { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 12px; }
+.technical-editor { display: flex; flex-wrap: wrap; align-items: flex-start; gap: 8px; margin-bottom: 12px; }
 .technical-watchlist { min-width: 0; margin: 0; border: 1px solid var(--border); border-radius: 5px; }
 .technical-watchlist legend { color: var(--text-muted); }
 .technical-watchlist-controls { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; }
 
-.technical-dock button, .technical-dock select {
+.technical-dock :is(button, select, input) {
   padding: 4px 8px;
   border: 1px solid var(--border-strong);
   border-radius: 4px;
@@ -34,11 +34,19 @@
 .technical-dock button:not(:disabled) { cursor: pointer; }
 .technical-dock :is(button, select):disabled { opacity: 0.6; }
 .technical-dock button:not(:disabled):hover { border-color: var(--accent); }
-.technical-dock :is(button, select):focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+.technical-dock :is(button, select, input):focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+.technical-watchlist input[type="search"] { width: 16rem; max-width: 100%; }
+.technical-watchlist input[type="number"] { width: 5.5rem; }
+.technical-symbol-results { display: grid; gap: 4px; max-width: 16rem; max-height: 9rem; overflow-y: auto; margin-top: 4px; }
+.technical-symbol-results button { display: flex; align-items: baseline; gap: 6px; text-align: left; }
+.technical-symbol-results button span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--text-muted); }
 
 .technical-dock table { border-collapse: collapse; font-variant-numeric: tabular-nums; white-space: nowrap; }
 .technical-dock th, .technical-dock td { padding: 7px 12px; border: 1px solid var(--border); text-align: left; }
 .technical-dock th { background: var(--surface-raised); color: var(--text-strong); }
+.technical-symbol-cell { display: inline-flex; align-items: center; gap: 4px; }
+.technical-column-actions { display: flex; gap: 4px; margin-top: 4px; }
+.technical-symbol-cell button, .technical-column-actions button { min-width: 22px; padding: 1px 4px; }
 .technical-dock td[data-status="ABOVE"] { color: var(--positive); }
 .technical-dock td[data-status="BELOW"] { color: var(--negative); }
 .technical-dock td[data-status="CONSOLIDATING"] { color: var(--warning); }

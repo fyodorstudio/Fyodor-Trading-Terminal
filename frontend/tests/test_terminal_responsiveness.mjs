@@ -3823,6 +3823,20 @@ try {
     assert.deepEqual(replacement.groups[0].charts.tabs, [], 'Deleting the final group creates a fresh empty group')
     assert.equal(replacement.activeGroupId, replacement.groups[0].id)
     await verifyMsv2Actions()
+
+    const beforeTechnicalEdit = readMaPreferences()
+    await click(button('Technical'))
+    await click(container.querySelector('.technical-dock-header button'))
+    await React.act(async () => props(container.querySelector('[aria-label="Moving average period"]')).onChange({
+      currentTarget: { value: '75' },
+    }))
+    await click(container.querySelector('.technical-dock button[type="submit"]'))
+    await click(container.querySelector('[aria-label="Move EMA 75 left"]'))
+    const technicalMa = readMaPreferences()
+    assert.equal(technicalMa.enabled, beforeTechnicalEdit.enabled, 'Editing Technical preserves chart MA visibility')
+    assert.deepEqual(technicalMa.lines.map(({ mode, length }) => [mode, length]), [
+      ['simple', 20], ['exponential', 75], ['exponential', 50],
+    ], 'Technical adds and reorders the shared chart MA settings')
   } finally { await React.act(async () => root.render(null)) }
   console.log('✓ Assembled Lite: shared RSI controls/pane/persistence and bounded tick work, navigation, filters/raw tables, dates, future axis, drawings, Entry Trade chart levels, Alert/Activity, viewport/corrections, zero polling/pan work and StrictMode cleanup')
 } finally {

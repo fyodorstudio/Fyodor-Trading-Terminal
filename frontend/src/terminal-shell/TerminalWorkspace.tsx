@@ -49,7 +49,7 @@ import { LineIndicatorSettingsDialog } from '../market-data/indicators/LineIndic
 import { defaultAtrPreferences } from '../market-data/indicators/atr/atr-preferences'
 import { defaultEfficiencyRatioPreferences } from '../market-data/indicators/efficiency-ratio/efficiency-ratio-preferences'
 import { MaSettingsDialog } from '../market-data/indicators/ma/MaSettingsDialog'
-import { createMaLine, readMaPreferences, saveMaPreferences } from '../market-data/indicators/ma/ma-preferences'
+import { createMaLine, readMaPreferences, saveMaPreferences, type MaLine } from '../market-data/indicators/ma/ma-preferences'
 import { MarketStructureSettingsDialog } from '../market-data/indicators/market-structure/MarketStructureSettingsDialog'
 import { readPctlPreferences, savePctlPreferences } from '../market-data/indicators/pctl/pctl-preferences'
 import { readReactionBandPreferences, saveReactionBandPreferences } from '../market-data/indicators/reaction-band/reaction-band-preferences'
@@ -126,6 +126,8 @@ function TerminalWorkspaceContent() {
   const [ma, setMa] = useState(readMaPreferences)
   const [maSettingsOpen, setMaSettingsOpen] = useState(false)
   useEffect(() => { saveMaPreferences(ma) }, [ma])
+  const changeTechnicalMaLines = useCallback((update: (lines: MaLine[]) => MaLine[]) =>
+    setMa(current => ({ ...current, lines: update(current.lines) })), [])
   const [volumeProfileEnabled, setVolumeProfileEnabled] = useState(false)
   const [volumeProfileSettingsOpen, setVolumeProfileSettingsOpen] = useState(false)
   const [volumeProfile, setVolumeProfile] = useState(readVolumeProfilePreferences)
@@ -669,7 +671,8 @@ function TerminalWorkspaceContent() {
           {bottomDockWindow === 'activity' && (
             <ActivityDock timeDisplay={timeDisplay} />
           )}
-          {bottomDockWindow === 'technical' && <TechnicalDock symbol={activeSymbol} timeframe={timeframe} quotes={marketData.brokerSymbols} lines={ma.lines} />}
+          {bottomDockWindow === 'technical' && <TechnicalDock symbol={activeSymbol} timeframe={timeframe} quotes={marketData.brokerSymbols}
+            lines={ma.lines} onChangeLines={changeTechnicalMaLines} />}
           {bottomDockWindow === 'profile' && <ProfileDock brokerId={brokerId} generation={bridge.generation} connected={bridge.connected} quotes={marketData.symbols} />}
           {bottomDockWindow === 'alert' && <EventsDock brokerId={brokerId} focus={alertFocus} />}
           {bottomDockWindow === 'entry-trade' && <Mt5TradeDock symbol={activeSymbol} synthetic={quote?.synthetic === true}
