@@ -1149,10 +1149,10 @@ function MarketCandlestickChartComponent({
   }
 
   useLayoutEffect(() => {
-    if (lastRefocusRequest.current === refocusRequest) return
-    lastRefocusRequest.current = refocusRequest
+    if (!refocusRequest || lastRefocusRequest.current === refocusRequest) return
     const chart = chartRef.current
     if (!chart || !bars.length) return
+    lastRefocusRequest.current = refocusRequest
     stopPanRef.current?.()
     const range = readLogicalRange()
     const span = range ? range.to - range.from : bars.length + 7

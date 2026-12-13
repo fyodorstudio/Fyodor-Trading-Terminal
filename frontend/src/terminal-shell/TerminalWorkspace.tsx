@@ -30,7 +30,10 @@ import { CurrencyDetailPanel } from '../currency-details/CurrencyDetailPanel'
 import { EventsDock } from '../events-alarms/EventsDock'
 import { Mt5TradeDock } from '../entry-trade/dock/Mt5TradeDock'
 import { TradeChartLevels } from '../entry-trade/chart-levels/TradeChartLevels'
+import { PositionEntryMarkers } from '../entry-trade/chart-levels/PositionEntryMarkers'
+import { positionEntryCandle } from '../entry-trade/chart-levels/position-entry-candle'
 import type { TradeChartDraft } from '../entry-trade/contracts/entry-trade-types'
+import type { Position } from '../entry-trade/dock/use-mt5-trading'
 import { WildcardsDock } from '../wildcards/WildcardsDock'
 import { NewsFlowPanel } from '../news-flow/NewsFlowPanel'
 import { NewsSoundAlerts } from '../news-flow/NewsSoundAlerts'
@@ -107,7 +110,7 @@ function TerminalWorkspaceContent() {
   const [paneFocused, setPaneFocused] = useState(true)
   const [chartViewportRefs] = useState(() => ({ 1: createRef<ChartViewport>(), 2: createRef<ChartViewport>(),
     3: createRef<ChartViewport>(), 4: createRef<ChartViewport>(), 5: createRef<ChartViewport>(), 6: createRef<ChartViewport>() }))
-  const [refocusRequests, setRefocusRequests] = useState<Partial<Record<ChartSlot, number>>>({})
+  const [refocusRequests, setRefocusRequests] = useState<Partial<Record<ChartSlot, { scope: string; revision: number }>>>({})
   const [viewportsByGroup, setViewportsByGroup] = useState<Record<number, Record<ChartSlot, ChartViewportMemory>>>({})
   const [chartPopup, setChartPopup] = useState<ChartTabPopup>(null)
   const [symbolLabelPosition, setSymbolLabelPosition] = useState(readSymbolLabelPosition)
@@ -156,6 +159,11 @@ function TerminalWorkspaceContent() {
     rankingOpen, toggleRanking, closeRanking, newsOpen, toggleNews, closeNews, openNews, detailOpen, toggleDetail, closeDetail, openDetail, viewLedgerEvent, viewMacroRelease, returnToLedger,
     priceAlerts, leftDockTab, setLeftDockTab } = useTerminalWorkspace()
   const groupId = chartGroups.activeGroupId
+  const viewportScope = `${brokerId}:${bridge.generation}:${groupId}`
+  const refocusChart = (symbol: string) => {
+    const pane = chartTabs.focused
+    setRefocusRequests(current => ({ ...current, [pane]: { scope: `${viewportScope}:${symbol}`, revision: (current[pane]?.revision ?? 0) + 1 } }))
+  }
   const chartViewports = viewportsByGroup[groupId]
   if (!chartViewports) setViewportsByGroup(current => ({ ...current, [groupId]: { 1: {}, 2: {}, 3: {}, 4: {}, 5: {}, 6: {} } }))
   const visiblePanes = chartTabs.panes.slice(0, chartTabs.layout)
@@ -198,7 +206,7 @@ function TerminalWorkspaceContent() {
   }), [priceAlerts.brokerAlerts, priceAlerts.moveAlert, priceAlerts.setDraggingAlertId, priceAlerts.deleteAlert])
   const focusedPriceLines = useMemo(() => ({ ...passivePriceLines, dragEnabled: !activeDrawingTool, selectedAlertId: priceAlerts.selectedAlertId }),
     [passivePriceLines, activeDrawingTool, priceAlerts.selectedAlertId])
-  const chartScope = `${brokerId}:${bridge.generation}:${groupId}:${chartTabs.focused}:${activeSymbol}:${timeframe}`
+  const chartScope = `${viewportScope}:${chartTabs.focused}:${activeSymbol}:${timeframe}`
   const backtestOpen = bottomDockWindow === 'backtest'
   const replayOpen = bottomDockWindow === 'replay'
   const replayInstrument = { symbol: activeSymbol, timeframe, generation: bridge.generation, precision: quote?.precision ?? 5,
@@ -376,11 +384,51 @@ function TerminalWorkspaceContent() {
     ? `${brokerId}:${activeSymbol}:${timeframe}` : null
   const wildcardIconsVisible = eventIconMode === 'wildcards' || eventIconMode === 'all'
   const [tradeDraft, setTradeDraft] = useState<TradeChartDraft | null>(null)
-  const activeTradeDraft = bottomDockWindow === 'entry-trade' && !replaying && tradeDraft?.symbol === activeSymbol ? tradeDraft : null
+  const [tradePositions, setTradePositions] = useState<readonly Position[] | null>(null)
+  const [tradeEntry, setTradeEntry] = useState<{ scope: string; position: Position; unavailable?: boolean } | null>(null)
+  const tradeChartLive = bottomDockWindow === 'entry-trade' && bridge.connected && chartReplayEnd === null && !quote?.synthetic
+  const focusedPositions = useMemo(() => tradeChartLive ? tradePositions?.filter(position => position.symbol === activeSymbol) : undefined,
+    [tradeChartLive, activeSymbol, tradePositions])
+  const activeTradeDraft = tradeChartLive && tradeDraft?.symbol === activeSymbol && chartBars.length ? tradeDraft : null
+  const tradeDragEnabled = !!activeTradeDraft && !activeDrawingTool && !wildcards.placing && !wildcards.editor
+  const { chartStatus, chartHistoryComplete, chartHistoryStalled, chartHistoryLoading, requestOlderBars } = marketData
+  const tradeStep = timeframeToSeconds(timeframe)
+  if (tradeEntry && (!tradeChartLive || tradeEntry.scope !== chartScope)) setTradeEntry(null)
+  useEffect(() => {
+    if (!tradeEntry || tradeEntry.unavailable || !tradeChartLive || tradeEntry.scope !== chartScope) return
+    const frame = window.requestAnimationFrame(() => {
+      const { position } = tradeEntry
+      const bar = positionEntryCandle(chartBars, position.time, tradeStep)
+      if (bar) {
+        const located = chartViewportRefs[chartTabs.focused].current?.focusEntry(bar.time, position.entry)
+        setTradeEntry(located ? null : { ...tradeEntry, unavailable: true })
+      } else if (chartStatus === 'unavailable' || (chartStatus === 'live' && !chartBars.length) || (chartBars.length &&
+        (position.time >= chartBars[0].time || chartHistoryComplete || chartHistoryStalled))) {
+        setTradeEntry({ ...tradeEntry, unavailable: true })
+      } else if (chartBars.length && !chartHistoryLoading) {
+        requestOlderBars()
+      }
+    })
+    return () => window.cancelAnimationFrame(frame)
+  }, [tradeEntry, tradeChartLive, chartScope, chartBars, chartTabs.focused, chartViewportRefs, tradeStep, chartStatus,
+    chartHistoryComplete, chartHistoryStalled, chartHistoryLoading, requestOlderBars])
+  const showTradeChart = (symbol: string) => {
+    selectCrosshair()
+    wildcards.setPlacing(false)
+    if (symbol === activeSymbol) return
+    refocusChart(symbol)
+    selectSymbol(symbol)
+  }
+  const showTradeEntry = (position: Position) => {
+    showTradeChart(position.symbol)
+    if (position.symbol === activeSymbol && chartHistoryStalled && position.time < chartBars[0]?.time) requestOlderBars()
+    setTradeEntry({ scope: `${viewportScope}:${chartTabs.focused}:${position.symbol}:${timeframe}`, position })
+  }
   const renderChartWithLedger = useCallback((chartApi: IChartApi, seriesApi: ISeriesApi<'Candlestick', Time>) => <>
     {renderChartOverlay(chartApi, chartReplayEnd === null ? undefined : { bars: chartBars, end: chartReplayEnd, pause: chartPause })}
-    {activeTradeDraft && <TradeChartLevels key={`${brokerId}:${activeSymbol}:${timeframe}:${activeTradeDraft.ticket ?? 'draft'}`}
-      chartApi={chartApi} seriesApi={seriesApi} draft={activeTradeDraft} dragEnabled={!activeDrawingTool} />}
+    {!!focusedPositions?.length && <PositionEntryMarkers series={seriesApi} positions={focusedPositions} bars={chartBars} step={tradeStep} />}
+    {activeTradeDraft && <TradeChartLevels key={`${brokerId}:${activeSymbol}:${timeframe}:${activeTradeDraft.entryPrice === undefined ? 'position' : 'limit'}:${activeTradeDraft.ticket ?? 'draft'}`}
+      chartApi={chartApi} seriesApi={seriesApi} draft={activeTradeDraft} dragEnabled={tradeDragEnabled} />}
     {backtestChartRun && !!backtestChartTrades?.length && backtestChartThrough !== undefined && !activeDrawingTool &&
       <BacktestChartLayer key={backtestChartRun.id} chartApi={chartApi} seriesApi={seriesApi} trades={backtestChartTrades}
         bars={backtestRiskBars} through={backtestChartThrough} replaying={backtestReplaying}
@@ -393,6 +441,7 @@ function TerminalWorkspaceContent() {
     <LedgerCandlePicker chartApi={chartApi} bars={chartBars} />
     <WildcardChartLayer chartApi={chartApi} seriesApi={seriesApi} bars={chartBars} step={timeframeToSeconds(timeframe)} visible={wildcardIconsVisible} context={`${brokerId}:${activeSymbol}:${timeframe}`} />
   </>, [renderChartOverlay, chartBars, chartReplayEnd, chartPause, timeframe, wildcardIconsVisible, brokerId, activeSymbol, activeTradeDraft, activeDrawingTool,
+    focusedPositions, tradeStep, tradeDragEnabled,
     backtestChartRun, backtestChartTrades, backtestChartThrough, backtestRiskBars, backtestReplaying, expandedBacktestEntries, toggleBacktestEntry,
     backtestOpen, manualMode, manualTrades, manualThrough, replayClosedBars, replayInstrument.precision, manualExpanded, toggleManualTrade])
   const closeRsiSettings = useCallback(() => setRsiSettingsOpen(false), [setRsiSettingsOpen])
@@ -459,7 +508,7 @@ function TerminalWorkspaceContent() {
             quote={quote}
             timeframe={timeframe}
             onSelectTimeframe={selectTimeframe}
-            onRefocus={() => setRefocusRequests(current => ({ ...current, [chartTabs.focused]: (current[chartTabs.focused] ?? 0) + 1 }))}
+            onRefocus={() => refocusChart(activeSymbol)}
             refocusDisabled={!bars.length}
             onMatchVisibleCharts={matchVisibleCharts}
             matchVisibleChartsDisabled={!paneFocused || !bars.length || visiblePanes.length < 2}
@@ -533,6 +582,7 @@ function TerminalWorkspaceContent() {
                 const paneTimeframe = tab.timeframe
                 const paneQuote = focused ? quote : marketData.symbols.find(item => item.symbol === symbol)
                 const paneBars = focused ? chartBars : feed.bars
+                const refocus = refocusRequests[id]
                 const focusedControls = focused ? {
                   replayEnd: chartReplayEnd, replaySeekRevision: trueReplay?.focus ?? replay.seekRevision,
                   replayFocusRevision: trueReplay?.focus ?? replay.focusRevision,
@@ -594,7 +644,7 @@ function TerminalWorkspaceContent() {
                     fitContentKey: `${symbol}:${paneTimeframe}`, viewportMemory: chartViewports?.[id], timeViewportRef: chartViewportRefs[id], sharedTimeline,
                     chartFollowMode: tab.chartFollowMode,
                     precision: paneQuote?.precision ?? 5, theme, appearance: chartAppearance, timeDisplay,
-                    refocusRequest: refocusRequests[id] ?? 0,
+                    refocusRequest: refocus?.scope === `${viewportScope}:${symbol}` ? refocus.revision : undefined,
                     hasDailyCloseHistory: paneQuote?.synthetic === true && paneTimeframe === 'D1' && paneBars.some(bar => bar.closeOnly),
                     drawings: focused ? drawings : passiveDrawings.get(id) ?? inactiveChartControls.drawings,
                     readOnlyDrawings: !focused,
@@ -675,8 +725,11 @@ function TerminalWorkspaceContent() {
             lines={ma.lines} onChangeLines={changeTechnicalMaLines} />}
           {bottomDockWindow === 'profile' && <ProfileDock brokerId={brokerId} generation={bridge.generation} connected={bridge.connected} quotes={marketData.symbols} />}
           {bottomDockWindow === 'alert' && <EventsDock brokerId={brokerId} focus={alertFocus} />}
-          {bottomDockWindow === 'entry-trade' && <Mt5TradeDock symbol={activeSymbol} synthetic={quote?.synthetic === true}
-            generation={bridge.connected ? bridge.generation : undefined} onChartDraft={setTradeDraft} onSelectSymbol={selectSymbol} />}
+          {bottomDockWindow === 'entry-trade' && <Mt5TradeDock key={`${viewportScope}:${chartTabs.focused}`} symbol={activeSymbol} synthetic={quote?.synthetic === true}
+            generation={bridge.connected ? bridge.generation : undefined} onChartDraft={setTradeDraft} onPositionsChange={setTradePositions}
+            onSelectSymbol={symbol => { setTradeEntry(null); showTradeChart(symbol) }} onShowEntry={showTradeEntry}
+            onCancelEntry={tradeEntry && !tradeEntry.unavailable ? () => setTradeEntry(null) : undefined}
+            entryNotice={tradeEntry ? tradeEntry.unavailable ? 'The entry candle is unavailable on this timeframe.' : 'Locating the entry candle…' : null} />}
           {bottomDockWindow === 'inspector' && <InspectorDock view={inspector} symbol={activeSymbol}
             timeDisplay={timeDisplay} onViewInAlert={viewReleaseInAlert}
             onReturnToLedger={returnToLedger}
@@ -696,6 +749,10 @@ function TerminalWorkspaceContent() {
         timeDisplay={timeDisplay}
         onToggleBottomDock={dock => {
           if (dock === 'backtest') replay.pause()
+          if (dock === 'entry-trade' && replaying) {
+            replay.returnToLive()
+            refocusChart(activeSymbol)
+          }
           toggleBottomDock(dock)
         }}
         onToggleSettings={() => setSettingsOpen((current) => !current)}

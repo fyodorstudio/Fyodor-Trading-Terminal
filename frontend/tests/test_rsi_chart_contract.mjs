@@ -403,6 +403,12 @@ try {
   assert.ok(!paintedFills.some(fill => fill.color === defaultRsiPreferences.fillColor && fill.alpha === 0.1),
     'The background visibility preference still works in empty future space')
 
+  await render({ bars: [], fitContentKey: 'EURUSD:H4', symbol: 'EURUSD', refocusRequest: 2 })
+  await render({ bars: bars.map(bar => ({ ...bar, time: bar.time + 40 * 86400 })) })
+  close(chart.timeScale().getVisibleLogicalRange().to, bars.length - 1 + 8,
+    'A refocus requested during a symbol switch waits for its own candles before returning to live')
+  assert.equal(chart.priceScale('right').options().autoScale, true)
+
   let saved = null, closed = 0
   const trigger = document.createElement('button'); document.body.append(trigger); trigger.focus()
   const onClose = () => { closed++ }

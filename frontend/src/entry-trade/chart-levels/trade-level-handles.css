@@ -1,3 +1,4 @@
 .trade-level-handles { position: absolute; inset: 0; z-index: 6; pointer-events: none; touch-action: none; overflow: hidden; }
 .trade-level-handle { stroke: transparent; stroke-width: 10px; pointer-events: stroke; cursor: ns-resize; }
+.trade-level-handle[data-crowded] { stroke: color-mix(in srgb, currentColor 28%, transparent); }
 .trade-level-handle:hover, .trade-level-handle:focus { stroke: color-mix(in srgb, var(--accent) 16%, transparent); outline: none; }

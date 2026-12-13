@@ -19,8 +19,10 @@ dom.SVGElement.prototype.setPointerCapture = id => captures.add(id)
 dom.SVGElement.prototype.hasPointerCapture = id => captures.has(id)
 dom.SVGElement.prototype.releasePointerCapture = id => captures.delete(id)
 const contexts = new WeakMap()
+const paintedText = []
 dom.HTMLCanvasElement.prototype.getContext = function () {
-  if (!contexts.has(this)) contexts.set(this, new Proxy({ canvas: this, measureText: text => ({ width: String(text).length * 7, actualBoundingBoxAscent: 10, actualBoundingBoxDescent: 3 }) },
+  if (!contexts.has(this)) contexts.set(this, new Proxy({ canvas: this, fillText: text => paintedText.push(text),
+    measureText: text => ({ width: String(text).length * 7, actualBoundingBoxAscent: 10, actualBoundingBoxDescent: 3 }) },
     { get: (target, key) => target[key] ?? (() => {}), set: (target, key, value) => { target[key] = value; return true } }))
   return contexts.get(this)
 }
@@ -38,11 +40,14 @@ async function paint() {
 const pointer = (element, type, x, y) => React.act(async () => element.dispatchEvent(new dom.PointerEvent(type, { bubbles: true, pointerId: 1, pointerType: 'mouse', button: 0, clientX: x + 37, clientY: y + 81 })))
 try {
   const { TradeChartLevels } = await server.ssrLoadModule('./src/entry-trade/chart-levels/TradeChartLevels.tsx')
+  const { PositionEntryMarkers } = await server.ssrLoadModule('./src/entry-trade/chart-levels/PositionEntryMarkers.tsx')
+  const { positionEntryCandle, positionEntryMarkers } = await server.ssrLoadModule('./src/entry-trade/chart-levels/position-entry-candle.ts')
   chart = createChart(chartHost, { width: 800, height: 400, autoSize: false,
     layout: { colorParsers: [color => /^#[\da-f]{6}$/i.test(color) ? [1, 3, 5].map(index => parseInt(color.slice(index, index + 2), 16)).concat(1) : null] },
     crosshair: { mode: 0 }, localization: { locale: 'en-US' } })
   const price = chart.addSeries(CandlestickSeries)
-  price.setData(Array.from({ length: 10 }, (_, index) => ({ time: 1791950400 + index * 60, open: 10, high: 12, low: 8, close: 11 })))
+  const bars = Array.from({ length: 10 }, (_, index) => ({ time: 1791950400 + index * 60, open: 10, high: 12, low: 8, close: 11 }))
+  price.setData(bars)
   chart.timeScale().setVisibleLogicalRange({ from: -1, to: 9 })
   await paint()
   const canvas = chart.panes()[0].getHTMLElement().querySelector('canvas:last-of-type')
@@ -57,8 +62,26 @@ try {
       draft: { ...draft, ...overrides }, dragEnabled: true })))
     await paint()
   }
+  const positions = [
+    { ticket: '43', time: bars[4].time, side: 'sell', entry: 11, digits: 2 },
+    { ticket: '42', time: bars[2].time + 59, side: 'buy', entry: 10, digits: 2 },
+    { ticket: '41', time: bars[0].time - 1, side: 'buy', entry: 7, digits: 2 },
+  ]
+  assert.deepEqual(positionEntryMarkers(positions, bars, 60).map(({ time, shape }) => [time, shape]),
+    [[bars[2].time, 'arrowUp'], [bars[4].time, 'arrowDown']])
+  assert.equal(positionEntryCandle(bars.filter((_, i) => i !== 2), positions[1].time, 60), undefined)
+  assert.equal(positionEntryCandle(bars, bars.at(-1).time + 60, 60), undefined)
+  assert.equal(positionEntryCandle([{ ...bars[0], closeOnly: true }], bars[0].time, 60), undefined)
+  const markerRange = chart.priceScale('right').getVisibleRange()
+  await React.act(async () => root.render(React.createElement(PositionEntryMarkers, { series: price, positions, bars, step: 60 })))
+  await paint()
+  assert.ok(paintedText.includes('Long 10.00') && paintedText.includes('Short 11.00'), 'Native markers paint both position labels')
+  assert.ok(!paintedText.includes('Long 7.00'), 'Missing history does not misplace an entry marker')
+  assert.deepEqual(chart.priceScale('right').getVisibleRange(), markerRange)
+  paintedText.length = 0
   const handle = label => overlayHost.querySelector(`[aria-label="Drag ${label} price"]`)
   await render()
+  assert.ok(!paintedText.includes('Long 10.00'), 'Entry markers are removed when the chart overlay closes')
   for (const [label, field, target] of [['Limit entry', 'entryPrice', 10.34], ['Take Profit', 'tpPrice', 11.56], ['Stop Loss', 'slPrice', 8.87]]) {
     const line = handle(label)
     assert.ok(line)
@@ -90,8 +113,23 @@ try {
   assert.deepEqual(pending.at(-1), ['slPrice', 8.5])
   await render({ draggable: false })
   assert.equal(handle('Limit entry'), null)
+
+  const logicalBefore = chart.timeScale().getVisibleLogicalRange()
+  await render({ entryPrice: undefined, ticket: '123', slPrice: 5, tpPrice: 16, reveal: 1 })
+  assert.ok(handle('Stop Loss') && handle('Take Profit'), 'Selecting an edit brings off-screen stops into reach')
+  assert.deepEqual(chart.timeScale().getVisibleLogicalRange(), logicalBefore, 'Revealing stops preserves the time window')
+  const fitted = chart.priceScale('right').getVisibleRange()
+  await render({ entryPrice: undefined, ticket: '123', slPrice: 5, tpPrice: 25, reveal: 1 })
+  assert.deepEqual(chart.priceScale('right').getVisibleRange(), fitted, 'Typing a stop never continually changes chart zoom')
+  assert.equal(handle('Take Profit'), null)
+  await render({ entryPrice: undefined, ticket: '123', slPrice: 5, tpPrice: 25, reveal: 2 })
+  assert.ok(handle('Take Profit'), 'Show levels brings a newly off-screen draft back')
+  await render({ entryPrice: undefined, ticket: '123', slPrice: 10, tpPrice: 10, reveal: 2 })
+  assert.notEqual(handle('Stop Loss').getAttribute('x1'), handle('Take Profit').getAttribute('x1'), 'Coincident stops have separate drag targets')
+
   await React.act(async () => root.render(null)); await paint()
   assert.equal(overlayHost.querySelector('svg'), null)
+  assert.equal(chart.priceScale('right').options().autoScale, true, 'Closing the editor restores the price scale it temporarily widened')
   console.log('Trade levels: tick-aligned drag previews reach the dock before release, with cancellation and cleanup.')
 } finally {
   await React.act(async () => root.unmount()); chart?.remove(); await server.close(); await dom.happyDOM.close()

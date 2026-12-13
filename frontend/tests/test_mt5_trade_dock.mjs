@@ -35,10 +35,14 @@ const position = { ticket: '9007199254741002', identifier: '42', symbol: 'BTCUSD
   comment: 'MT5 position', price_step: 0.01, tick_loss: 1, tick_profit: 2 }
 const quote = { bid: 1.10001, ask: 1.10011, digits: 5, price_step: 0.00001, fresh: true, buy: true, sell: true,
   volume_min: 0.01, volume_step: 0.01, volume_max: 2, limit_time: 'gtc', stop_distance: 0.0001, tick_profit: 1, tick_loss: 1 }
+const btcQuote = { ...quote, bid: position.current, ask: position.current + 0.5, digits: position.digits,
+  price_step: position.price_step, stop_distance: 1 }
 const submits = []
 let lost = false
 let checked = null
 let limits = []
+let activePositions = [position]
+let fresh = true
 const response = body => ({ ok: true, json: async () => structuredClone(body) })
 globalThis.fetch = async (url, options) => {
   assert.equal(options.headers['X-Fyodor-Trade'], '1')
@@ -63,7 +67,7 @@ globalThis.fetch = async (url, options) => {
     return response({ status: 'partial', message: 'Partial fill verified in MT5.', volume: 0.01, price: quote.bid })
   }
   const symbol = new URL(url, 'http://localhost').searchParams.get('symbol')
-  return response({ ...account, symbol, quote, positions: [position], limits })
+  return response({ ...account, symbol, quote: { ...(symbol === position.symbol ? btcQuote : quote), fresh }, positions: activePositions, limits })
 }
 
 try {
@@ -71,13 +75,21 @@ try {
   const limitRow = () => container.querySelector('[aria-label^="Edit EURUSD limit order"]').closest('tr')
   let draft = null
   let selectedSymbol = null
+  let chartPositions = null
+  let entryPosition = null
   const onChartDraft = value => { draft = value }
   const onSelectSymbol = value => { selectedSymbol = value }
+  const onPositionsChange = value => { chartPositions = value }
+  const onShowEntry = value => { entryPosition = value }
   const render = (symbol = 'EURUSD', generation = 1, synthetic = false) =>
     React.act(async () => root.render(React.createElement(Mt5TradeDock, {
-      symbol, generation: generation ?? undefined, synthetic, onChartDraft, onSelectSymbol,
+      symbol, generation: generation ?? undefined, synthetic, onChartDraft, onSelectSymbol, onPositionsChange, onShowEntry,
     })))
   await render()
+  assert.deepEqual(chartPositions, [position], 'Open positions are available to the chart before opening the editor')
+  await click(button('Show entry'))
+  assert.deepEqual(entryPosition, position)
+  assert.equal(draft, null, 'Locating the entry does not open the stop editor')
   assert.ok(container.textContent.includes(position.ticket))
   assert.ok(container.textContent.includes(position.comment))
   assert.equal(Number(container.querySelector('#mt5-ticket-tp').step), quote.price_step)
@@ -107,6 +119,14 @@ try {
   assert.equal(draft.slPrice, position.sl)
   assert.equal(draft.tpPrice, position.tp)
   assert.equal(draft.draggable, true)
+  await change('mt5-position-sl', String(btcQuote.ask + 1))
+  assert.equal(button('Update stops').disabled, true, 'A long stop above Bid cannot be submitted')
+  await change('mt5-position-sl', String(position.sl - 0.001))
+  assert.equal(button('Update stops').disabled, true, 'An off-tick stop cannot be submitted')
+  await change('mt5-position-sl', String(position.sl))
+  const firstReveal = draft.reveal
+  await click(button('Show levels'))
+  assert.ok(draft.reveal > firstReveal)
   await change('mt5-position-units', 'pips')
   const movedSl = 46008.86
   await React.act(async () => draft.onPreview({ field: 'slPrice', price: movedSl }))
@@ -123,6 +143,7 @@ try {
   assert.equal(draft.tpPrice, 0)
   await click(container.querySelector('[aria-label="Add T/P on chart"]'))
   assert.ok(draft.tpPrice > position.current)
+  assert.ok(draft.reveal > firstReveal + 1, 'Adding a stop requests that it be brought into view')
   await change('mt5-position-tp', '')
   await click(button('Update stops'))
   assert.equal(submits[1].url, '/api/v1/trading/stops')
@@ -155,6 +176,8 @@ try {
   await click(container.querySelector('input[type="checkbox"]'))
   await change('mt5-order-mode', 'buy-limit')
   assert.ok(draft.entryPrice < quote.ask)
+  await change('mt5-limit-entry', '1.099001')
+  assert.equal(button('Place Buy Limit').disabled, true, 'A working entry must match the tick grid')
   await React.act(async () => draft.onPriceChange('entryPrice', 1.099))
   assert.equal(Number(container.querySelector('#mt5-limit-entry').value), 1.099)
   await click(container.querySelector('[aria-label="Add S/L on chart"]'))
@@ -213,6 +236,27 @@ try {
   assert.equal(draft.entryPrice, 1.0986)
   await click(button('Cancel edit'))
   assert.equal(draft, null)
+
+  // An editor must not survive navigation to a different chart symbol or let
+  // a draft proceed on a stale quote or after the underlying position closes.
+  await click(button('Edit stops'))
+  await render('BTCUSD')
+  await render('EURUSD')
+  assert.equal(button('Update stops'), undefined)
+  assert.equal(draft, null)
+  fresh = false
+  await render('BTCUSD', 2)
+  await click(button('Edit stops'))
+  await change('mt5-position-sl', '46000')
+  assert.equal(button('Update stops').disabled, true)
+  assert.match(container.textContent, /Waiting for a fresh MT5 quote/)
+  activePositions = []
+  await render('BTCUSD', 3)
+  assert.equal(draft, null)
+  assert.deepEqual(chartPositions, [])
+  assert.equal(button('Update stops').disabled, true)
+  activePositions = [position]
+  fresh = true
 
   await render('USD', 1, true)
   assert.equal(button('LONG · ASK —').disabled, true)

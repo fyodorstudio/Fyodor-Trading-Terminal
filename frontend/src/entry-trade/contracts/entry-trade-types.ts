@@ -11,6 +11,7 @@ export type TradeChartDraft = {
   priceStep: number
   precision: number
   draggable: boolean
+  reveal: number
   onPriceChange: (field: TradePriceField, price: number) => void
   onPreview: (preview: TradePricePreview | null) => void
 }

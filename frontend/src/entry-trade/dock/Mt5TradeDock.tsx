@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useLayoutEffect, useState } from 'react'
 import type { TradeChartDraft } from '../contracts/entry-trade-types'
 import { OrderTicket } from './OrderTicket'
 import { PositionStopEditor } from './PositionStopEditor'
@@ -14,11 +14,14 @@ function readOneClick() {
   try { return localStorage.getItem(oneClickKey) === 'true' } catch { return false }
 }
 
-const brokerTime = (time: number) => new Date(time * 1000).toISOString().slice(0, 19).replace('T', ' ')
+const brokerTime = (time: number) => {
+  const date = new Date(time * 1000)
+  return time > 0 && Number.isFinite(date.valueOf()) ? date.toISOString().slice(0, 19).replace('T', ' ') : '—'
+}
 
-function PositionsTable({ snapshot, blocked, edit, editLimit, selectedPosition, selectedLimit }: {
+function PositionsTable({ snapshot, blocked, edit, editLimit, showEntry, selectedPosition, selectedLimit }: {
   snapshot: TradeSnapshot | null; blocked: boolean; edit: (position: Position) => void
-  editLimit: (order: LimitRow) => void; selectedPosition?: string; selectedLimit?: string
+  editLimit: (order: LimitRow) => void; showEntry?: (position: Position) => void; selectedPosition?: string; selectedLimit?: string
 }) {
   const canEditStops = !blocked && !!snapshot?.can_trade
   return <div className="mt5-positions-scroll" tabIndex={0} aria-label="Open MT5 positions and limit orders">
@@ -39,9 +42,12 @@ function PositionsTable({ snapshot, blocked, edit, editLimit, selectedPosition, 
           <td>{price(position.current, position.digits)}</td>
           <td className={position.profit >= 0 ? 'mt5-positive' : 'mt5-negative'}>{position.profit.toFixed(2)}</td>
           <td>{position.comment}</td>
-          <td><button type="button" disabled={!canEditStops} aria-label={`Edit stops for ${position.symbol} #${position.ticket}`}
+          <td className="mt5-position-actions"><button type="button" disabled={!canEditStops} aria-label={`Edit stops for ${position.symbol} #${position.ticket}`}
             aria-pressed={selectedPosition === position.ticket}
-            onClick={event => { event.stopPropagation(); edit(position) }}>Edit stops</button></td>
+            onClick={event => { event.stopPropagation(); edit(position) }}>Edit stops</button>
+            {showEntry && <button type="button" disabled={!Number.isFinite(position.time) || position.time <= 0}
+              aria-label={`Show entry for ${position.symbol} #${position.ticket}`}
+              onClick={event => { event.stopPropagation(); showEntry(position) }}>Show entry</button>}</td>
         </tr>)}
         {snapshot?.limits?.map(order => <tr key={'order-' + order.ticket}
           className={blocked ? undefined : 'mt5-editable-row'} data-selected={selectedLimit === order.ticket || undefined}
@@ -60,9 +66,10 @@ function PositionsTable({ snapshot, blocked, edit, editLimit, selectedPosition, 
   </div>
 }
 
-export function Mt5TradeDock({ symbol, generation, synthetic, onChartDraft, onSelectSymbol }: {
+export function Mt5TradeDock({ symbol, generation, synthetic, onChartDraft, onPositionsChange, onSelectSymbol, onShowEntry, entryNotice, onCancelEntry }: {
   symbol: string; generation?: number; synthetic: boolean; onChartDraft?: (draft: TradeChartDraft | null) => void
-  onSelectSymbol?: (symbol: string) => void
+  onPositionsChange?: (positions: readonly Position[] | null) => void; onSelectSymbol?: (symbol: string) => void
+  onShowEntry?: (position: Position) => void; entryNotice?: string | null; onCancelEntry?: () => void
 }) {
   const { snapshot, error, refresh } = useTradingSnapshot(symbol, generation)
   const submission = useTradeSubmission(refresh)
@@ -70,13 +77,24 @@ export function Mt5TradeDock({ symbol, generation, synthetic, onChartDraft, onSe
   const [selectedLimit, setSelectedLimit] = useState<{ account: string; order: LimitRow } | null>(null)
   const [oneClick, setOneClick] = useState(readOneClick)
   const accountKey = snapshot ? `${snapshot.server}:${snapshot.login}` : ''
+  const [previousSymbol, setPreviousSymbol] = useState(symbol)
+  if (previousSymbol !== symbol) {
+    setPreviousSymbol(symbol)
+    if (editing && editing.position.symbol !== symbol) setEditing(null)
+    if (selectedLimit && selectedLimit.order.symbol !== symbol) setSelectedLimit(null)
+  }
+  if (accountKey && editing && editing.account !== accountKey) setEditing(null)
+  if (accountKey && selectedLimit && selectedLimit.account !== accountKey) setSelectedLimit(null)
   const position = editing?.position
   const currentPosition = position && snapshot && editing.account === accountKey
-    ? snapshot.positions.find(row => row.ticket === position.ticket && row.identifier === position.identifier) : undefined
+    ? snapshot.positions.find(row => row.ticket === position.ticket && row.identifier === position.identifier && row.symbol === position.symbol) : undefined
   const limit = selectedLimit?.order.symbol === symbol && (!accountKey || selectedLimit.account === accountKey) ? selectedLimit.order : undefined
   const currentLimit = limit && snapshot?.limits?.find(order => order.ticket === limit.ticket && order.symbol === limit.symbol && order.side === limit.side)
   const closeLimit = () => setSelectedLimit(null)
   const receipt = submission.receipt
+  const positions = snapshot?.positions ?? null
+  useLayoutEffect(() => () => onPositionsChange?.(null), [onPositionsChange])
+  useLayoutEffect(() => { onPositionsChange?.(positions) }, [onPositionsChange, positions])
   const accountControls = <div className="mt5-trade-account">
       <label><input type="checkbox" checked={oneClick} disabled={!!submission.pending}
         onChange={event => {
@@ -94,17 +112,19 @@ export function Mt5TradeDock({ symbol, generation, synthetic, onChartDraft, onSe
         const result = await submission.submit(request)
         if (result?.status === 'done') setEditing(current => current === editing ? null : current)
       }} />
-      : <OrderTicket key={limit ? `${limit.ticket}:${limit.entry}:${limit.sl}:${limit.tp}` : `${symbol}:${accountKey}`} symbol={symbol} snapshot={snapshot} synthetic={synthetic}
+      : <OrderTicket key={limit ? `${selectedLimit?.account}:${limit.ticket}:${limit.entry}:${limit.sl}:${limit.tp}` : `${symbol}:${accountKey}`} symbol={symbol} snapshot={snapshot} synthetic={synthetic}
         oneClick={oneClick} blocked={!!submission.pending} onChartDraft={onChartDraft} accountControls={accountControls}
         edit={limit ? { original: limit, current: currentLimit, close: closeLimit } : undefined}
         submit={async order => {
           const result = await submission.submit(order)
           if ('order_ticket' in order && result?.status === 'done') {
-            setSelectedLimit(current => current?.order.ticket === order.order_ticket ? null : current)
+            setSelectedLimit(current => current === selectedLimit ? null : current)
           }
         }} />}
-    {(error || receipt || submission.pending) && <div className="mt5-trade-feedback">
+    {(error || receipt || submission.pending || entryNotice) && <div className="mt5-trade-feedback">
       {error && <span role="status">{error}</span>}
+      {entryNotice && <span role="status">{entryNotice}</span>}
+      {onCancelEntry && <button type="button" onClick={onCancelEntry}>Cancel entry search</button>}
       {(receipt || submission.pending) && <span role="status">
         {receipt?.message ?? 'A trade request is awaiting verification.'}
         {!!receipt?.volume && ` ${Number(receipt.volume.toPrecision(8))} lots`}
@@ -116,16 +136,16 @@ export function Mt5TradeDock({ symbol, generation, synthetic, onChartDraft, onSe
       {submission.pending && receipt?.status === 'unknown' && <button type="button" disabled={submission.busy}
         onClick={submission.acknowledge}>I verified in MT5</button>}
     </div>}
-    <PositionsTable snapshot={snapshot} blocked={!!submission.pending} selectedLimit={limit?.ticket} selectedPosition={currentPosition?.ticket}
+    <PositionsTable snapshot={snapshot} blocked={!!submission.pending} selectedLimit={limit?.ticket} selectedPosition={currentPosition?.ticket} showEntry={onShowEntry}
       edit={position => {
         closeLimit()
         setEditing({ account: accountKey, position })
-        if (position.symbol !== symbol) onSelectSymbol?.(position.symbol)
+        onSelectSymbol?.(position.symbol)
       }}
       editLimit={order => {
         setEditing(null)
         setSelectedLimit({ account: accountKey, order })
-        if (order.symbol !== symbol) onSelectSymbol?.(order.symbol)
+        onSelectSymbol?.(order.symbol)
       }} />
   </section>
 }

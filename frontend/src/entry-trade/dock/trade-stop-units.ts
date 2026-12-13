@@ -12,6 +12,11 @@ export function snapTradePrice(price: number, step: number, digits: number) {
   return Number((Math.round(price / step) * step).toFixed(digits))
 }
 
+export function isTradePriceAligned(price: number, step: number) {
+  const ticks = price / step
+  return step > 0 && Number.isFinite(ticks) && Math.abs(ticks - Math.round(ticks)) <= 0.000001
+}
+
 function distancePerUnit(unit: StopUnit, basis: StopBasis, field: StopField, sign: number) {
   if (unit === 'pips') return 1 / getPipMultiplier(basis.symbol, basis.format.digits)
   const tickValue = (field === 'sl') === (sign >= 0) ? basis.format.tick_loss : basis.format.tick_profit

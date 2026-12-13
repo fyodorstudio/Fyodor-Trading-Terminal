@@ -608,10 +608,17 @@ older entries. Existing manual News and wildcard notes migrate automatically.
 ## Entry Trade
 
 Entry Trade places MT5 market and limit orders and lists open positions and working limit
-orders. Select an open position or click **Edit stops** to show its S/L and T/P lines
-on the symbol’s chart. Drag a line or enter a level in price, pips, or account currency.
-Use **+** to add a missing line and clear a field to remove its level. Click **Update stops**
-to send the changes to MT5.
+orders. Opening it during replay returns the chart to live candles. The live chart marks
+open positions for its symbol with long and short arrows on
+their entry candles. **Show entry** centers the chart on that candle and loads older
+history when available.
+
+Select a position or click **Edit stops** to bring its S/L and T/P into view. This keeps
+the chart’s time window for the current symbol. A position on another symbol opens that
+symbol at its latest candles. Drag a line or enter a level in price, pips, or account
+currency. Use **Show levels** to bring the lines back into view after zooming or changing
+a price. **+** adds a missing stop and clearing a field removes the level from the draft.
+Click **Update stops** to send the changes to MT5.
 
 Phone notifications show each headline once, without raw Google News URLs in the
 body. Open article opens a single story; Open News Flow opens your authenticated

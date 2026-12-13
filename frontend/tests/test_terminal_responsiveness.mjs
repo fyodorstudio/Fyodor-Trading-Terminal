@@ -231,6 +231,7 @@ const health = () => ({ api_version: '1', bridge: { status: 'running', started_a
 let wildcardFixture = { schema: 1, revision: 0, items: [] }
 let holdProfileRange = false, finishProfileRange, profileLivePeak = 111000
 let replayTickStart, retryReplayTicks = false
+let mt5Positions = []
 let replayProfileChangeAt = null
 let preloadJob = null
 const preloadCommands = []
@@ -245,7 +246,7 @@ globalThis.fetch = (url, options = {}) => {
     const symbol = new URL(u, 'http://localhost').searchParams.get('symbol')
     const quote = quotes.find(row => row.symbol === symbol)
     return Promise.resolve({ ok: true, json: async () => ({ login: '123', server: 'Pepperstone-Demo', currency: 'USD', can_trade: true,
-      symbol, positions: [], limits: [], quote: quote ? { bid: quote.bid, ask: quote.ask, digits: quote.precision, price_step: 0.00001,
+      symbol, positions: mt5Positions, limits: [], quote: quote ? { bid: quote.bid, ask: quote.ask, digits: quote.precision, price_step: 0.00001,
         tick_profit: 1, tick_loss: 1,
         stop_distance: 0.0001, volume_min: 0.01, volume_max: 10, volume_step: 0.01, buy: true, sell: true, fresh: true, limit_time: 'gtc' } : null }) })
   }
@@ -2809,15 +2810,38 @@ try {
   assertChartContainment()
   assert.equal(localStorage.getItem('fyodor.chart-drawings.v1'),recentDrawings)
   // Entry Trade uses the real shell and chart callbacks.
+  const tradeLiveBar = plotted.at(-1)
+  const tradeEntryIndex = plotted.length - 5
+  const tradeEntryTime = plotted[tradeEntryIndex].time
+  mt5Positions = [{ symbol: 'EURUSD', side: 'buy', ticket: '846', identifier: '825', time: tradeEntryTime + 45,
+    entry: 1.15, current: 1.16, sl: 1.13, tp: 1.18, volume: 0.01, digits: 5, price_step: 0.00001, profit: 1, comment: '' }]
+  await click(button('Replay'))
+  await React.act(async () => props(container.querySelector('[aria-label="Replay playhead"]')).onChange({ target: { valueAsNumber: tradeEntryIndex } }))
+  assert.equal(plotted.at(-1).time, tradeEntryTime)
   await click(button('Entry Trade'))
+  await flush()
+  assert.equal(plotted.at(-1).time, tradeLiveBar.time, 'Opening live trading exits replay')
   const entryPanel = () => container.querySelector('[aria-label="Entry Trade"]')
   assert.ok(entryPanel().querySelector('#mt5-volume'), 'Entry Trade opens on the MT5 ticket')
   assert.ok(entryPanel().querySelector('.mt5-ticket-primary .mt5-trade-account'), 'Account sits on the order row')
+  assert.ok([...tradeMarkers].flat().some(marker => marker.id === '846' && marker.time === tradeEntryTime && marker.shape === 'arrowUp'))
+  const beforeStopEdit = { ...logicalRange }
+  await click(entryPanel().querySelector('[aria-label^="Edit stops for"]'))
+  await flush()
+  assert.deepEqual(logicalRange, beforeStopEdit, 'Editing a position on the current symbol preserves the time window')
+  assert.ok(container.querySelector('[aria-label="Drag Stop Loss price"]'))
+  await click(entryPanel().querySelector('[aria-label^="Show entry for"]'))
+  await flush()
+  assert.equal((logicalRange.from + logicalRange.to) / 2, tradeEntryIndex, 'Show entry centers its candle')
+  await click(button('Cancel'))
   await change(entryPanel().querySelector('#mt5-order-mode'), 'buy-limit')
   assert.ok([...tradeLines].some(line => line.options.title.startsWith('BUY LIMIT DRAFT')), 'Selecting Buy Limit draws a line on the current chart')
   assert.ok(container.querySelector('[aria-label="Drag Limit entry price"]'))
   await click(button('Alert'))
   assert.ok(![...tradeLines].some(line => line.options.title.startsWith('BUY LIMIT DRAFT')), 'Closing Entry Trade removes the draft line')
+  assert.equal(tradeMarkers.size, 0, 'Closing the dock removes the live entry markers')
+  mt5Positions = []
+  await React.act(async () => scale.setVisibleLogicalRange(recentWindow))
   const switchSymbol = async symbol => {
     await click([...container.querySelectorAll('.market-watch-row')].find(node => node.textContent.includes(symbol)))
     while (pending.get('ohlc')?.length) await reply('ohlc')

@@ -1,7 +1,7 @@
 import { useCallback, useLayoutEffect, useState, type ReactNode } from 'react'
 import { getPipMultiplier, type TradeChartDraft, type TradePriceField, type TradePricePreview } from '../contracts/entry-trade-types'
 import { StopFields } from './StopFields'
-import { cashStopsAvailable, changeStopUnit, emptyStops, snapTradePrice, stopInput, stopPrice, type StopBasis, type StopField, type StopUnit } from './trade-stop-units'
+import { cashStopsAvailable, changeStopUnit, emptyStops, isTradePriceAligned, snapTradePrice, stopInput, stopPrice, type StopBasis, type StopField, type StopUnit } from './trade-stop-units'
 import type { EntryOrder, LimitRow, TradeSnapshot, WorkingLimitEdit } from './use-mt5-trading'
 
 type OrderMode = 'market' | 'buy-limit' | 'sell-limit'
@@ -23,6 +23,7 @@ export function OrderTicket({ symbol, snapshot, synthetic, oneClick, blocked, su
   const [limitUnit, setLimitUnit] = useState<StopUnit>('price')
   const [limitInputs, setLimitInputs] = useState<Partial<Record<StopField, string>>>({})
   const [preview, setPreview] = useState<TradePricePreview | null>(null)
+  const [reveal, setReveal] = useState(1)
   const [marketStops, setMarketStops] = useState(emptyStops)
   const [volumeDraft, setVolume] = useState<string | null>(null)
   const [comment, setComment] = useState(original?.comment ?? '')
@@ -75,15 +76,15 @@ export function OrderTicket({ symbol, snapshot, synthetic, oneClick, blocked, su
       setLimitInputs(inputs => ({ ...inputs, [key]: undefined }))
     }
   }, [])
-  const draggable = !disabled
+  const draggable = !disabled && !!snapshot?.can_trade
   const chartTicket = original?.ticket
   const { sl: slPrice, tp: tpPrice } = limitLevels
   useLayoutEffect(() => () => onChartDraft?.(null), [onChartDraft])
   useLayoutEffect(() => {
     onChartDraft?.(chartEntry && limitSide && !editUnavailable ? { symbol, side: limitSide, ticket: chartTicket,
-      entryPrice: chartEntry, slPrice, tpPrice, precision: digits, priceStep, draggable,
+      entryPrice: chartEntry, slPrice, tpPrice, precision: digits, priceStep, draggable, reveal,
       onPriceChange: moveLevel, onPreview: setPreview } : null)
-  }, [onChartDraft, chartEntry, slPrice, tpPrice, moveLevel, digits, draggable, limitSide, priceStep, symbol, chartTicket, editUnavailable])
+  }, [onChartDraft, chartEntry, slPrice, tpPrice, moveLevel, digits, draggable, reveal, limitSide, priceStep, symbol, chartTicket, editUnavailable])
 
   function chooseMode(next: OrderMode) {
     setMode(next)
@@ -93,6 +94,7 @@ export function OrderTicket({ symbol, snapshot, synthetic, oneClick, blocked, su
     const distance = Math.max(1 / getPipMultiplier(symbol, digits), stopDistance + priceStep)
     const seeded = next === 'buy-limit' ? quote.ask - distance : quote.bid + distance
     setEntry(seeded > 0 ? String(snapTradePrice(seeded, priceStep, digits)) : '')
+    setReveal(value => value + 1)
   }
 
   function updateStop(field: StopField, value: string) {
@@ -110,7 +112,10 @@ export function OrderTicket({ symbol, snapshot, synthetic, oneClick, blocked, su
     const distance = Math.max(stopDistance + priceStep, priceStep * 10, 1 / getPipMultiplier(symbol, digits))
     const raise = (limitSide === 'buy') === (field === 'tp')
     const price = snapTradePrice(entryPrice + (raise ? distance : -distance), priceStep, digits)
-    if (price > 0) moveLevel(field === 'sl' ? 'slPrice' : 'tpPrice', price)
+    if (price > 0) {
+      moveLevel(field === 'sl' ? 'slPrice' : 'tpPrice', price)
+      setReveal(value => value + 1)
+    }
   }
 
   function makeLevels(side: EntryOrder['side']) {
@@ -121,16 +126,19 @@ export function OrderTicket({ symbol, snapshot, synthetic, oneClick, blocked, su
 
   function stopSideValid(side: EntryOrder['side'], sl: number, tp: number) {
     if (!Number.isFinite(sl) || !Number.isFinite(tp)) return false
-    if (!limitSide) return true
+    const reference = limitSide ? entryPrice : side === 'buy' ? quote?.bid : quote?.ask
+    if (!reference) return false
     const sign = side === 'buy' ? 1 : -1
-    const min = Math.max(priceStep, stopDistance) - priceStep / 1000
-    const invalidInput = stopFields.some(field => !Number.isFinite(stopPrice({ ...emptyStops, unit: limitUnit,
+    const validGap = (gap: number) => gap > 0 && gap + 10 ** -digits / 1000 >= stopDistance
+    const invalidInput = !!limitSide && stopFields.some(field => !Number.isFinite(stopPrice({ ...emptyStops, unit: limitUnit,
       [field]: limitInputs[field] ?? '' }, field, limitBasis)))
-    return !invalidInput && (!sl || (entryPrice - sl) * sign >= min) && (!tp || (tp - entryPrice) * sign >= min)
+    return !invalidInput && (!sl || (isTradePriceAligned(sl, priceStep) && validGap((reference - sl) * sign)))
+      && (!tp || (isTradePriceAligned(tp, priceStep) && validGap((tp - reference) * sign)))
   }
 
   const limitGap = limitSide === 'buy' ? (quote?.ask ?? 0) - entryPrice : entryPrice - (quote?.bid ?? 0)
-  const validLimit = !limitSide || (!!limitBasis && (!!original || !!quote?.limit_time) && limitGap > 0 && limitGap + priceStep / 1000 >= stopDistance)
+  const validLimit = !limitSide || (!!limitBasis && (!!original || !!quote?.limit_time) && isTradePriceAligned(entryPrice, priceStep)
+    && limitGap > 0 && limitGap + 10 ** -digits / 1000 >= stopDistance)
   const changed = !original || original.entry !== entryPrice || original.sl !== slPrice || original.tp !== tpPrice
   const submittable = (side: EntryOrder['side']) => {
     const { sl, tp } = makeLevels(side)
@@ -173,6 +181,7 @@ export function OrderTicket({ symbol, snapshot, synthetic, oneClick, blocked, su
         <button type="button" className={limitSide === 'buy' ? 'mt5-buy' : 'mt5-sell'}
           disabled={!submittable(limitSide) || !!review} onClick={() => prepare(limitSide)}>
           {original ? 'Review changes' : 'Place ' + limitLabel[limitSide]}</button>
+        {chartEntry && !editUnavailable && <button type="button" onClick={() => setReveal(value => value + 1)}>Show levels</button>}
         {edit && <button type="button" onClick={edit.close}>Cancel edit</button>}
       </> : <>
         <button type="button" className="mt5-buy" disabled={!submittable('buy') || !!review}
@@ -199,8 +208,12 @@ export function OrderTicket({ symbol, snapshot, synthetic, oneClick, blocked, su
         : snapshot && !quote ? 'This symbol is unavailable for trading.'
         : quote && !quote.fresh ? 'Waiting for a fresh MT5 quote.'
         : quote && !validVolume ? `Volume ${quote.volume_min}–${quote.volume_max} lots, step ${quote.volume_step}.`
-        : limitSide && !validLimit ? `Entry must be ${limitSide === 'buy' ? 'below Ask' : 'above Bid'} and meet the broker’s minimum distance.`
-        : limitSide && !stopSideValid(limitSide, slPrice, tpPrice) ? 'S/L and T/P must be on the correct sides of the entry and meet the broker’s minimum distance.'
+        : limitSide && !validLimit ? `Entry must match the tick size, be ${limitSide === 'buy' ? 'below Ask' : 'above Bid'}, and meet the broker’s minimum distance.`
+        : limitSide && !stopSideValid(limitSide, slPrice, tpPrice) ? 'S/L and T/P must match the tick size and meet the minimum distance on the correct sides of the entry.'
+        : !limitSide && (marketStops.sl || marketStops.tp) && !(['buy', 'sell'] as const).some(side => {
+          const { sl, tp } = makeLevels(side)
+          return stopSideValid(side, sl, tp)
+        }) ? 'S/L and T/P must match the tick size and meet the minimum distance from Bid or Ask.'
         : nettingPosition ? 'This order can change the existing net position and its S/L or T/P.'
         : stops.unit === 'cash' ? 'Cash estimates use MT5 tick values and exclude trading costs.' : null}
     </div>
@@ -213,7 +226,8 @@ export function OrderTicket({ symbol, snapshot, synthetic, oneClick, blocked, su
         {'comment' in review && review.comment && ` · “${review.comment}”`}
         {' · '}{review.server} #{review.login}
       </span>
-      <button type="button" disabled={!submittable(review.side) || snapshot?.login !== review.login || snapshot?.server !== review.server}
+      <button type="button" disabled={!submittable(review.side) || !stopSideValid(review.side, review.sl, review.tp)
+        || snapshot?.login !== review.login || snapshot?.server !== review.server}
         onClick={() => { setReview(null); submit(review) }}>{original ? 'Save limit changes' : review.limit_price ? 'Send limit order' : 'Send market order'}</button>
       <button type="button" onClick={() => setReview(null)}>Cancel</button>
     </div>}
