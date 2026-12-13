@@ -54,7 +54,7 @@
 .replay-speed-options { display: flex; flex-wrap: wrap; gap: 6px; }
 .replay-speed-options button { flex: 1 0 auto; }
 .replay-popover-note { margin: 0; color: var(--text-muted); line-height: 1.4; }
-.replay-strategy, .replay-strategy-fields, .replay-strategy-group { display: grid; align-content: start; gap: 8px; }
+.replay-strategy, .replay-strategy-group { display: grid; align-content: start; gap: 8px; }
 .replay-strategy-columns { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px 16px; }
 .replay-strategy label { display: grid; grid-template-columns: minmax(0, 1fr) minmax(110px, 136px); align-items: center; gap: 8px; min-height: 32px; }
 .replay-strategy :is(input, select) { box-sizing: border-box; min-width: 0; }
@@ -65,6 +65,8 @@
 .replay-strategy-group legend { padding: 0 4px; }
 .replay-strategy-group legend .replay-strategy-measure { display: flex; min-height: 0; }
 .replay-strategy-group legend .replay-strategy-check { min-height: 0; }
+.replay-trail-settings { gap: 12px; }
+.replay-trail-settings .replay-strategy-group { border-color: var(--border); }
 .replay-strategy footer { display: flex; justify-content: flex-end; align-items: center; gap: 6px; }
 .replay-strategy footer small { margin-right: auto; color: var(--negative); }
 .replay-strategy footer button { color: white; background: var(--accent); border-color: var(--accent); }

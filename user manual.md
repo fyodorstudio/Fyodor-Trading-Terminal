@@ -470,14 +470,17 @@ available at entry, with a shared **ATR period**. **Result** summarizes the rule
 Valid strategy edits reprice trades in the active paper session. A manual stop
 or target edit overrides its corresponding strategy level for that trade.
 
-Enable **SL+ Configuration** to use a trailing stop. For a **Step trail**, choose
-a first profit threshold in **R** or **pips**. One R
-is the distance from the entry to the original stop. At the threshold, move
-the stop to breakeven or a chosen offset from entry. Enable **Repeat after the
-first move** to set the next profit interval and how far each step tightens the
-stop. For example, a 20-pip stop can lock in 20 pips once profit reaches 40 pips
-and use an optional 100-pip target. A **Moving ATR trail** makes that first move
-at the chosen threshold, then uses the current ATR to trail the best price.
+Enable **SL+ trailing stop** to set the **First move** and what happens afterward.
+**Measure in** sets the profit trigger, first stop offset, and step amounts in
+R, pips, or USD. One R is the distance from entry to the original stop. USD
+estimates use the trade's lot size and USD tick values. At the trigger, set the
+stop to breakeven or use a signed offset from entry.
+
+With **Step trail**, enable **Keep tightening in steps** to set how much added
+profit triggers the next move and how far it tightens the stop. For example,
+start at $10 profit with the stop at breakeven, then tighten by $3 for every
+extra $5 of profit. **Moving ATR trail** uses the first-move settings, then
+keeps the stop the configured ATR distance behind the best price.
 Trail changes arm after the candle closes. Click an entry arrow to see its stop,
 target, and reached levels in the strategy's selected units.
 

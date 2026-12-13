@@ -12,7 +12,7 @@ export type PaperStrategy = {
   trail: {
     enabled: boolean
     kind: TrailKind
-    unit: 'r' | 'pips'
+    unit: 'r' | 'pips' | 'usd'
     trigger: number
     breakeven: boolean
     lock: number
@@ -31,7 +31,7 @@ export const defaultPaperStrategy: PaperStrategy = {
 }
 
 export type PaperTrail = { trigger: number; lock: number } & (
-  { kind: 'step'; repeat?: { interval: number; move: number } } |
+  { kind: 'step'; repeat?: { interval: number; move: number; lossMove?: number } } |
   { kind: 'atr'; period: number; multiplier: number; entryAtr: number }
 )
 
@@ -39,8 +39,8 @@ export function paperStrategyUsesAtr({ stop, target, trail }: PaperStrategy) {
   return stop.unit === 'atr' || (target.enabled && target.unit === 'atr') || (trail.enabled && trail.kind === 'atr')
 }
 
-export function paperStrategyUsesUsd({ stop, target }: PaperStrategy) {
-  return stop.unit === 'usd' || (target.enabled && target.unit === 'usd')
+export function paperStrategyUsesUsd({ stop, target, trail }: PaperStrategy) {
+  return stop.unit === 'usd' || (target.enabled && target.unit === 'usd') || (trail.enabled && trail.unit === 'usd')
 }
 
 const positive = (value: number) => Number.isFinite(value) && value > 0
@@ -70,14 +70,19 @@ export function resolvePaperStrategy(settings: PaperStrategy, side: TradeRisk['s
   if (!positive(risk) || !Number.isFinite(stop) || stop === price ||
     (targetDistance !== undefined && (!positive(targetDistance) || !Number.isFinite(takeProfit) || takeProfit === price))) return
 
-  const unit = rule.unit === 'r' ? Math.abs(price - stop) : pip
-  const trigger = rule.trigger * unit
-  const lock = rule.breakeven ? 0 : rule.lock * unit
+  const trailDistance = (amount: number) => rule.unit === 'usd' ? distance('usd', amount, amount >= 0)
+    : amount * (rule.unit === 'r' ? Math.abs(price - stop) : pip)
+  const trigger = trailDistance(rule.trigger)
+  const lock = rule.breakeven ? 0 : trailDistance(rule.lock)
   const trail: PaperTrail | undefined = !rule.enabled ? undefined : rule.kind === 'step'
-    ? { kind: 'step', trigger, lock, repeat: rule.repeat ? { interval: rule.interval * unit, move: rule.move * unit } : undefined }
+    ? { kind: 'step', trigger, lock, repeat: rule.repeat ? {
+      interval: trailDistance(rule.interval), move: trailDistance(rule.move),
+      ...(rule.unit === 'usd' && lock < 0 ? { lossMove: distance('usd', rule.move, false) } : {}),
+    } : undefined }
     : { kind: 'atr', trigger, lock, period: settings.atrPeriod, multiplier: rule.atrMultiple, entryAtr: atr }
   if (trail && (!positive(trail.trigger) || !Number.isFinite(trail.lock) ||
-    (trail.kind === 'step' && trail.repeat && (!positive(trail.repeat.interval) || !positive(trail.repeat.move))) ||
+    (trail.kind === 'step' && trail.repeat && (!positive(trail.repeat.interval) || !positive(trail.repeat.move) ||
+      (trail.repeat.lossMove !== undefined && !positive(trail.repeat.lossMove)))) ||
     (trail.kind === 'atr' && !positive(trail.entryAtr)))) return
   const measurement: PaperMeasurement = { stopUnit: initialStop.unit, targetUnit: target.unit, pip, atr }
   return { stop, takeProfit, trail, measurement }

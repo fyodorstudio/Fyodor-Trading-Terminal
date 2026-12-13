@@ -87,8 +87,14 @@ function advanceTrail(trade: ManualReplayTrade, trail: PaperTrail | undefined, f
   const previousStop = activeTradeStop(trade) ?? trade.stop
   let lock = trail.lock
   if (trail.kind === 'step' && trail.repeat) {
-    const steps = Math.floor(Math.max(0, best - trail.trigger + epsilon) / trail.repeat.interval)
-    lock = Math.min(trail.trigger + steps * trail.repeat.interval, lock + steps * trail.repeat.move)
+    const { interval, move, lossMove } = trail.repeat
+    const steps = Math.floor(Math.max(0, best - trail.trigger + epsilon) / interval)
+    if (lossMove !== undefined && lock < 0 && steps > 0) {
+      // Count cash steps across breakeven before converting to a price offset.
+      const fromEntry = lock / lossMove + steps
+      lock = fromEntry * (fromEntry < 0 ? lossMove : move)
+    } else lock += steps * move
+    lock = Math.min(trail.trigger + steps * interval, lock)
   } else if (trail.kind === 'atr' && previousBest + epsilon >= trail.trigger && atr !== undefined) {
     lock = Math.max(lock, best - atr * trail.multiplier)
   }

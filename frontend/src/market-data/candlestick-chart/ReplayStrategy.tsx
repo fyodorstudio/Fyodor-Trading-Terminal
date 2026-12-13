@@ -5,6 +5,7 @@ import { ReplayPopover } from './ReplayPopover'
 type Props = { settings: PaperStrategy; onChange: (settings: PaperStrategy) => void; entriesUnavailable: boolean; cashAvailable: boolean }
 const distanceUnit: Record<DistanceUnit, string> = { pips: 'pips', atr: '× ATR', usd: '$' }
 const describeDistance = ({ amount, unit }: PaperStrategy['stop']) => unit === 'usd' ? `$${amount}` : `${amount} ${distanceUnit[unit]}`
+const trailUnits: Record<PaperStrategy['trail']['unit'], string> = { r: 'R', pips: 'pips', usd: '$' }
 
 export function ReplayStrategy(props: Props) {
   return <ReplayPopover label="Strategy" width={760}>{close => <StrategyForm {...props} close={close} />}</ReplayPopover>
@@ -21,9 +22,10 @@ function NumberField({ label, value, onChange, disabled, whole = false, signed =
 function StrategyForm({ settings, onChange, entriesUnavailable, cashAvailable, close }: Props & { close: () => void }) {
   const [draft, setDraft] = useState(settings)
   const { stop, target, trail, atrPeriod } = draft
-  const unit = trail.unit === 'r' ? 'R' : 'pips'
+  const unit = trailUnits[trail.unit]
+  const amount = (value: number) => trail.unit === 'usd' ? `$${value}` : `${value} ${unit}`
   const firstMove = trail.breakeven || trail.lock === 0 ? 'breakeven' : trail.lock > 0
-    ? `lock in +${trail.lock} ${unit}` : `SL at −${Math.abs(trail.lock)} ${unit} from entry`
+    ? `lock in +${amount(trail.lock)}` : `SL at −${amount(Math.abs(trail.lock))} from entry`
   const valid = paperStrategyValid(draft)
   const trailOff = !trail.enabled
   const repeating = trail.enabled && trail.kind === 'step' && trail.repeat
@@ -58,44 +60,53 @@ function StrategyForm({ settings, onChange, entriesUnavailable, cashAvailable, c
     </div>
     {paperStrategyUsesAtr(draft) && <NumberField label="ATR period" value={atrPeriod} whole
       onChange={value => update({ ...draft, atrPeriod: value })} />}
-    <fieldset className="replay-strategy-group">
+    <fieldset className="replay-strategy-group replay-trail-settings">
       <legend><label className="replay-strategy-check"><input type="checkbox" checked={trail.enabled}
-        onChange={event => updateTrail({ enabled: event.currentTarget.checked })} />SL+ Configuration</label></legend>
-      <div className="replay-strategy-columns">
-        <div className="replay-strategy-fields">
-          <label>Mode<select value={trail.kind} disabled={trailOff} onChange={event => updateTrail({ kind: event.currentTarget.value as typeof trail.kind })}>
+        onChange={event => updateTrail({ enabled: event.currentTarget.checked })} />SL+ trailing stop</label></legend>
+      {!trailOff && <>
+        <div className="replay-strategy-columns">
+          <label>Trail method<select value={trail.kind} onChange={event => updateTrail({ kind: event.currentTarget.value as typeof trail.kind })}>
             <option value="step">Step trail</option><option value="atr">Moving ATR trail</option>
           </select></label>
-          <label>Measure profit in<select value={trail.unit} disabled={trailOff}
+          <label>Measure in<select value={trail.unit}
             onChange={event => updateTrail({ unit: event.currentTarget.value as typeof trail.unit })}>
-            <option value="r">R</option><option value="pips">Pips</option>
+            <option value="r">R (initial risk)</option><option value="pips">Pips</option>
+            <option value="usd" disabled={!cashAvailable}>Dollars (USD)</option>
           </select></label>
-          <NumberField label={`First move at profit (${unit})`} value={trail.trigger} disabled={trailOff} onChange={trigger => updateTrail({ trigger })} />
-          <label className="replay-strategy-check"><input type="checkbox" checked={trail.breakeven} disabled={trailOff}
-            onChange={event => updateTrail({ breakeven: event.currentTarget.checked })} />Move SL to breakeven first</label>
-          <NumberField label={`Move SL to (${unit} from entry)`} value={trail.lock} signed disabled={trailOff || trail.breakeven}
-            onChange={lock => updateTrail({ lock })} />
         </div>
-        <div className="replay-strategy-fields">
-          <NumberField label="Trail by ATR multiple" value={trail.atrMultiple} disabled={trailOff || trail.kind !== 'atr'}
-            onChange={atrMultiple => updateTrail({ atrMultiple })} />
-          <label className="replay-strategy-check"><input type="checkbox" checked={trail.repeat} disabled={trailOff || trail.kind !== 'step'}
-            onChange={event => updateTrail({ repeat: event.currentTarget.checked })} />Repeat after the first move</label>
-          <NumberField label={`Every additional profit (${unit})`} value={trail.interval} disabled={!repeating}
-            onChange={interval => updateTrail({ interval })} />
-          <NumberField label={`Tighten SL by (${unit})`} value={trail.move} disabled={!repeating} onChange={move => updateTrail({ move })} />
+        <div className="replay-strategy-columns">
+          <fieldset className="replay-strategy-group">
+            <legend>First move</legend>
+            <NumberField label={`When profit reaches (${unit})`} value={trail.trigger} onChange={trigger => updateTrail({ trigger })} />
+            <label className="replay-strategy-check"><input type="checkbox" checked={trail.breakeven}
+              onChange={event => updateTrail({ breakeven: event.currentTarget.checked })} />Set stop to breakeven</label>
+            <NumberField label={`Stop offset from entry (${unit})`} value={trail.lock} signed disabled={trail.breakeven}
+              onChange={lock => updateTrail({ lock })} />
+            {!trail.breakeven && <small className="replay-popover-note">Positive locks in profit. Negative places the stop on the loss side of entry.</small>}
+          </fieldset>
+          <fieldset className="replay-strategy-group">
+            <legend>After the first move</legend>
+            {trail.kind === 'step' ? <>
+              <label className="replay-strategy-check"><input type="checkbox" checked={trail.repeat}
+                onChange={event => updateTrail({ repeat: event.currentTarget.checked })} />Keep tightening in steps</label>
+              <NumberField label={`For each extra profit of (${unit})`} value={trail.interval} disabled={!repeating}
+                onChange={interval => updateTrail({ interval })} />
+              <NumberField label={`Tighten SL by (${unit})`} value={trail.move} disabled={!repeating} onChange={move => updateTrail({ move })} />
+            </> : <NumberField label="Distance behind best price (× ATR)" value={trail.atrMultiple}
+              onChange={atrMultiple => updateTrail({ atrMultiple })} />}
+          </fieldset>
         </div>
-      </div>
+      </>}
     </fieldset>
     <fieldset className="replay-strategy-group">
       <legend>Result</legend>
       {valid && <p className="replay-popover-note">SL {describeDistance(stop)} · {target.enabled ? `TP ${describeDistance(target)}` : 'TP off'}
-        {trailOff ? ' · SL+ off' : ` · At +${trail.trigger} ${unit} → ${firstMove}`}
-        {repeating && ` · Then tighten by ${trail.move} ${unit} every additional ${trail.interval} ${unit}`}
+        {trailOff ? ' · SL+ off' : ` · At +${amount(trail.trigger)} → ${firstMove}`}
+        {repeating && ` · Then tighten by ${amount(trail.move)} every additional ${amount(trail.interval)}`}
         {!trailOff && trail.kind === 'atr' && ` · Trail by ${trail.atrMultiple} × ATR`}</p>}
     </fieldset>
     <footer>
-      <small role="status">{!valid ? 'Use positive distances. The first SL offset cannot exceed its profit trigger.' :
+      <small role="status">{!valid ? 'Enter positive distances. The first stop offset must be at or below the profit trigger.' :
         !cashAvailable ? 'USD values are unavailable for this symbol.' :
         entriesUnavailable ? 'Some entries kept their previous levels because this strategy could not be priced at entry.' : ''}</small>
       <button type="button" onClick={close}>Done</button>

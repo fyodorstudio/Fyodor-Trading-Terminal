@@ -17,7 +17,7 @@ try {
   const { createAtrCalculator } = await server.ssrLoadModule('/src/market-data/indicators/atr/atr-calculation.ts')
   const { completedCandle, paperActiveStop, projectManualTick, projectManualTrade } =
     await server.ssrLoadModule('/src/market-data/candlestick-chart/manual-replay-trades.ts')
-  const { defaultPaperStrategy, resolvePaperStrategy } =
+  const { defaultPaperStrategy, paperStrategyUsesUsd, resolvePaperStrategy } =
     await server.ssrLoadModule('/src/market-data/candlestick-chart/paper-strategy.ts')
   const { findPaperLimitFill } = await server.ssrLoadModule('/src/market-data/candlestick-chart/paper-limit-orders.ts')
   const { formatPaperChartMove } = await server.ssrLoadModule('/src/market-data/candlestick-chart/paper-chart-measurements.ts')
@@ -99,6 +99,24 @@ try {
   const cashOrder = { ...paperOrder, lots: .1, usd, ...resolvePaperStrategy(mixed, 'long', 1.1, .0001, 0, .1, usd) }
   assert.equal(formatPaperChartMove(cashOrder, cashOrder.stop, 'stop'), '-$20.00')
   assert.equal(formatPaperChartMove(cashOrder, cashOrder.takeProfit, 'target'), '+100 pips')
+  const cashTrail = { ...userStrategy, trail: { ...userStrategy.trail, unit: 'usd', trigger: 20, lock: -10,
+    repeat: true, interval: 10, move: 6 } }
+  const cashTrailRates = { step: 1, profit: 20, loss: 10 }
+  assert.equal(paperStrategyUsesUsd(cashTrail), true, 'SL+ dollars require USD data even with pip stops and targets')
+  assert.equal(resolvePaperStrategy(cashTrail, 'long', 100, 1, 0, .5), undefined)
+  const trailBars = candles([[100, 100, 100, 100], [100, 102, 100, 102], [102, 103, 102, 103],
+    [103, 104, 103, 104], [104, 105, 104, 105]])
+  const longCashTrail = { ...manualOrder, ...resolvePaperStrategy(cashTrail, 'long', 100, 1, 0, .5, cashTrailRates) }
+  const shortCashTrail = { ...shortOrder, ...resolvePaperStrategy(cashTrail, 'short', 100, 1, 0, .5, cashTrailRates) }
+  const mirrorTrailBars = trailBars.map(({ time, open, high, low, close }) => ({ time, open: 200 - open, high: 200 - low,
+    low: 200 - high, close: 200 - close }))
+  assert.deepEqual(projectManualTrade(longCashTrail, trailBars).stopSteps.map(step => step.price.toFixed(2)),
+    ['98.00', '99.20', '100.20', '100.80'], 'Each step adds $6 across breakeven, even with different profit and loss tick values')
+  assert.deepEqual(projectManualTrade(shortCashTrail, mirrorTrailBars).stopSteps.map(step => step.price.toFixed(2)),
+    ['102.00', '100.80', '99.80', '99.20'])
+  assert.equal(resolvePaperStrategy({ ...cashTrail, trail: { ...cashTrail.trail, enabled: false } }, 'long', 100, 1, 0).trail, undefined)
+  assert.deepEqual(resolvePaperStrategy({ ...cashTrail, trail: { ...cashTrail.trail, kind: 'atr', breakeven: true } },
+    'long', 100, 1, 3, .5, cashTrailRates).trail, { kind: 'atr', trigger: 2, lock: 0, period: 14, multiplier: 2, entryAtr: 3 })
   const bought = { id: 7, side: 'long', terms: [{ time: 1, price: 99, levels: {} }] }
   const limitBars = candles([[100, 105, 90, 104], [104, 105, 101, 104], [104, 105, 98, 100]])
   assert.equal(findPaperLimitFill(bought, limitBars, 2), undefined, 'The order cannot fill on the placement candle')
