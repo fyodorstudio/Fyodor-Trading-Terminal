@@ -441,14 +441,14 @@ baseline. Replay POC tests use completed candles, and price-reach tests compare
 consecutive closes against the prior candle's profile. Live monitors continue
 with their saved windows.
 
-## Replay and sessions
+## Paper Trade
 
-Open **Replay** in the bottom dock. Drag the playhead to a completed candle or
+Open **Paper Trade** in the bottom dock. Drag the playhead to a completed candle or
 press **⌖** and click a completed candle to mark the start on the chart. Press
 **Play** to start from there. Set **Jump by** to change how many candles the
 arrow buttons and keyboard arrows step. A jump pauses at the destination.
 On the live chart, focus the chart and use the left and right arrows to pan by
-the same number of candles, even with the Replay dock hidden.
+the same number of candles, even with Paper Trade hidden.
 Press **Space** with the chart focused to play or pause. Choose **Special filter**
 in the event icons button to see upcoming releases in the blank area ahead of
 the playhead. Their hover cards show the schedule with Actual hidden until the
@@ -463,23 +463,40 @@ while replay runs. Use **Refocus chart** to follow the playhead again. Candle in
 MFDI, and VP follow the playhead. Opening an MFDI release pauses replay for
 inspection. Armed alerts keep monitoring the live market.
 
-**Strategy** applies valid edits immediately to paper trades in the active Live
-or Replay session, including entries already placed on the chart. It recalculates
-levels from the original entries and uses the ATR at each entry for ATR rules. In **SL**,
-choose a stop distance in pips or as a multiple of ATR at entry. In **TP**,
-choose either unit independently or leave the target off. When an ATR rule is
-selected, set the ATR period in the same panel.
+**Strategy** has independent **SL Measurement** and **TP Measurement** selectors
+for USD, pips, and ATR. **Enable TP** controls whether the strategy sets a target.
+USD uses the trade's lot size and available USD tick values. ATR uses the value
+available at entry, with a shared **ATR period**. **Result** summarizes the rules.
+Valid strategy edits reprice trades in the active paper session. A manual stop
+or target edit overrides its corresponding strategy level for that trade.
 
-For a **Step trail**, choose a first profit threshold in **R** or **pips**. One R
+Enable **SL+ Configuration** to use a trailing stop. For a **Step trail**, choose
+a first profit threshold in **R** or **pips**. One R
 is the distance from the entry to the original stop. At the threshold, move
 the stop to breakeven or a chosen offset from entry. Enable **Repeat after the
 first move** to set the next profit interval and how far each step tightens the
 stop. For example, a 20-pip stop can lock in 20 pips once profit reaches 40 pips
 and use an optional 100-pip target. A **Moving ATR trail** makes that first move
 at the chosen threshold, then uses the current ATR to trail the best price.
-Trail changes arm after the candle closes. The table shows the target and exit
-reason. Click an entry arrow to see its stop and target on the chart. **Delete**
-removes a closed trade and its chart marker from the session.
+Trail changes arm after the candle closes. Click an entry arrow to see its stop,
+target, and reached levels in the strategy's selected units.
+
+For a paper market trade, select **Long** or **Short**, then choose the entry
+candle. **Buy Limit** and **Sell Limit** create working orders. Set the price in
+the ticket or drag its line. Blank limit stops use **Strategy**, and entering
+zero removes the corresponding level. With one-click off, you review the order
+before placement. Limits can fill from the next candle when price touches the
+limit. In tick replay, they can fill as soon as a later candle's visible ticks
+reach the price. With candle data, the fill is recorded at the limit and its
+stops can trigger from the following candle.
+
+**Edit order** amends a working limit and **Cancel order** removes it from the
+working list. **Edit stops** opens a filled trade's stops for numeric or chart
+editing. Use **Show levels** to bring the draft into view, then **Update stops**
+to save. A saved stop edit applies forward from the next candle. **Show entry**
+centers the fill candle. **Close position** records a simulated exit and
+**Delete** removes a closed trade from the session. Click any trade column
+heading to choose displayed columns. Paper Trade saves its own column selection.
 
 The chart axis shows the year at its right edge. Hover a candle to see its
 abbreviated weekday, full date, and time in the display timezone. In the rightmost **Settings** popover,
@@ -605,9 +622,9 @@ opens the editor; deleting removes the entry from every view. Archived entries
 remain accessible through **Include archived**. **All dates** and Search help browse
 older entries. Existing manual News and wildcard notes migrate automatically.
 
-## Entry Trade
+## Live Trade
 
-Entry Trade places MT5 market and limit orders and lists open positions and working limit
+Live Trade places MT5 market and limit orders and lists open positions and working limit
 orders. Opening it during replay returns the chart to live candles. The live chart marks
 open positions for its symbol with long and short arrows on
 their entry candles. **Show entry** centers the chart on that candle and loads older

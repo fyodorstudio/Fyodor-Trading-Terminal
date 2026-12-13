@@ -104,7 +104,7 @@ export function Mt5TradeDock({ symbol, generation, synthetic, onChartDraft, onPo
         }} /> One-click trading</label>
       <span>{snapshot ? `${snapshot.server} #${snapshot.login}` : generation === undefined ? 'MT5 is disconnected' : 'Connecting to MT5…'}</span>
     </div>
-  return <section className="mt5-trade-dock" aria-label="Entry Trade">
+  return <section className="mt5-trade-dock" aria-label="Live Trade">
     {position ? <PositionStopEditor key={`${editing.account}:${position.ticket}:${position.identifier}:${position.side}:${position.entry}:${position.sl}:${position.tp}`}
       original={position} current={currentPosition} account={snapshot} chartSymbol={symbol} onChartDraft={onChartDraft}
       blocked={!!submission.pending} close={() => setEditing(null)} accountControls={accountControls}

@@ -1,0 +1,18 @@
+.trade-column-trigger { width: 100%; padding: 4px 6px; border: 0; background: none; color: inherit; font: inherit; text-align: left; cursor: pointer; }
+.trade-column-trigger:is(:hover, [aria-expanded="true"]) { color: var(--text-strong); text-decoration: underline; }
+.trade-columns-popover {
+  position: fixed;
+  z-index: 100;
+  display: grid;
+  gap: 5px;
+  box-sizing: border-box;
+  padding: 10px;
+  overflow: auto;
+  border: 1px solid var(--border-strong);
+  border-radius: 6px;
+  background: var(--surface-panel);
+  color: var(--text-strong);
+  box-shadow: 0 6px 18px #0004;
+  font-size: 12px;
+}
+.trade-columns-popover label { display: flex; align-items: center; gap: 6px; }

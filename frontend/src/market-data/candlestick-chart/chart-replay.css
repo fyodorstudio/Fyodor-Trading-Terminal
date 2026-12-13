@@ -23,6 +23,10 @@
 .chart-replay-endpoints { display: flex; justify-content: space-between; gap: 12px; color: var(--text-muted); font-size: 11px; }
 .replay-trade-controls { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; }
 .replay-trade-controls input { width: 8ch; }
+.replay-trade-controls .paper-order-comment { width: min(24ch, 45vw); }
+.replay-trade-controls .paper-one-click input { width: auto; }
+.paper-order-editor input[type="number"] { width: 12ch; }
+.paper-row-actions button + button { margin-left: 4px; }
 .replay-trade-controls button[data-side="long"], .replay-trades td[data-side="long"] { color: var(--positive); }
 .replay-trade-controls button[data-side="short"], .replay-trades td[data-side="short"] { color: var(--negative); }
 .replay-trade-controls button[aria-pressed="true"] { border-color: currentColor; background: var(--surface-raised); }
@@ -59,7 +63,8 @@
 .replay-strategy-check input { margin: 0; accent-color: var(--accent); }
 .replay-strategy-group { min-width: 0; margin: 0; padding: 8px; border: 1px solid var(--border-strong); border-radius: 6px; }
 .replay-strategy-group legend { padding: 0 4px; }
-.replay-strategy-preview { min-height: 2.8em; }
+.replay-strategy-group legend .replay-strategy-measure { display: flex; min-height: 0; }
+.replay-strategy-group legend .replay-strategy-check { min-height: 0; }
 .replay-strategy footer { display: flex; justify-content: flex-end; align-items: center; gap: 6px; }
 .replay-strategy footer small { margin-right: auto; color: var(--negative); }
 .replay-strategy footer button { color: white; background: var(--accent); border-color: var(--accent); }

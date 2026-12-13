@@ -1,23 +1,30 @@
 import { activeTradeStop, tradePriceMove, type TradeRisk } from '../../backtest/trade-risk'
 import type { BacktestRun } from '../../backtest/backtest-run'
 import type { OhlcBar } from '../contracts/OhlcBar'
-import type { PaperTrail } from './paper-strategy'
+import type { PaperMeasurement, PaperTrail } from './paper-strategy'
 import type { CandleFrame } from './replay-candle-frames'
 
 export type ReplayTradeMoment = { time: number; price: number; frame: number }
 export const completedCandle = Infinity
 type PaperExit = { time: number; price: number; reason: 'manual' | 'stop-loss' | 'trailing-stop' | 'take-profit' }
+export type PaperLevels = { sl?: number; tp?: number }
+export type PaperLevelEdit = { time: number; levels: PaperLevels }
 
 export type ManualReplayOrder = {
   id: number
   side: TradeRisk['side']
   entry: ReplayTradeMoment
   entryFrames?: CandleFrame[]
+  kind?: 'market' | 'limit'
+  comment?: string
   stop: number
   takeProfit?: number
   trail?: PaperTrail
   lots: number
   usd?: BacktestRun['usd']
+  measurement?: PaperMeasurement
+  levelEdits?: PaperLevelEdit[]
+  limitLevels?: PaperLevels
   manualExit?: ReplayTradeMoment & { bar?: OhlcBar }
   observedExit?: PaperExit & { frame: number }
   strategyUnavailable?: true
@@ -29,6 +36,11 @@ export type ManualReplayTrade = TradeRisk & {
   takeProfit?: number
   lots: number
   usd?: BacktestRun['usd']
+  measurement?: PaperMeasurement
+  kind?: ManualReplayOrder['kind']
+  comment?: string
+  manualStop?: number
+  manualStopTime?: number
   exit?: PaperExit
 }
 
@@ -53,10 +65,15 @@ export function candleIndex(bars: readonly OhlcBar[], time: number) {
   return left
 }
 
-type PartialBar = { bar: OhlcBar; frame: number }
+export type PaperPartialBar = { bar: OhlcBar; frame: number; frames?: CandleFrame[] }
 
-function openTrade({ id, side, entry, stop, takeProfit, lots, usd }: ManualReplayOrder): ManualReplayTrade {
-  return { id, side, entry, stop, takeProfit, lots, usd, favorableR: 0 }
+export function paperActiveStop(trade: ManualReplayTrade) {
+  return trade.manualStop === undefined ? activeTradeStop(trade) : trade.manualStop || undefined
+}
+
+function openTrade({ id, side, entry, stop, takeProfit, lots, usd, measurement, kind, comment, limitLevels }: ManualReplayOrder): ManualReplayTrade {
+  return { id, side, entry, stop, takeProfit, lots, usd, measurement, kind, comment, favorableR: 0,
+    manualStop: limitLevels?.sl === 0 ? 0 : undefined }
 }
 
 function advanceTrail(trade: ManualReplayTrade, trail: PaperTrail | undefined, favorable: number, time: number, atr: number | undefined) {
@@ -65,7 +82,7 @@ function advanceTrail(trade: ManualReplayTrade, trail: PaperTrail | undefined, f
   const previousBest = (trade.favorableR ?? 0) * risk
   const best = Math.max(previousBest, tradePriceMove(trade, favorable))
   trade.favorableR = best / risk
-  if (!trail || best + epsilon < trail.trigger) return
+  if (!trail || trade.manualStop !== undefined || best + epsilon < trail.trigger) return
 
   const previousStop = activeTradeStop(trade) ?? trade.stop
   let lock = trail.lock
@@ -81,7 +98,8 @@ function advanceTrail(trade: ManualReplayTrade, trail: PaperTrail | undefined, f
 }
 
 function applyBar(trade: ManualReplayTrade, order: ManualReplayOrder, bar: OhlcBar, frame: number, atr?: number) {
-  const { side, entry, manualExit, observedExit, takeProfit } = order
+  const { side, entry, manualExit, observedExit } = order
+  const { takeProfit } = trade
   const exit = manualExit?.time === bar.time && manualExit.frame <= frame ? manualExit : undefined
   if (observedExit?.time === bar.time && observedExit.frame <= (exit?.frame ?? frame)) {
     trade.exit = { time: observedExit.time, price: observedExit.price, reason: observedExit.reason }
@@ -90,19 +108,20 @@ function applyBar(trade: ManualReplayTrade, order: ManualReplayOrder, bar: OhlcB
   const entryCandle = bar.time === entry.time
   if (!entryCandle || entry.frame !== completedCandle) {
     const range = entryCandle && order.entryFrames
-      ? rangeAfterEntry(entry.price, order.entryFrames, entry.frame, exit?.frame ?? frame) : exit?.bar ?? bar
-    const liveStop = activeTradeStop(trade) ?? trade.stop
+      ? rangeAfterEntry(entry.price, order.entryFrames, entry.frame + Number(order.kind === 'limit'), exit?.frame ?? frame) : exit?.bar ?? bar
+    const liveStop = paperActiveStop(trade)
     const direction = side === 'long' ? 1 : -1
     const favorable = side === 'long' ? range.high : range.low
     const adverse = side === 'long' ? range.low : range.high
     const epsilon = Number.EPSILON * Math.max(Math.abs(entry.price), Math.abs(range.open)) * 8
-    const stopped = (price: number) => (price - liveStop) * direction <= epsilon
+    const stopped = (price: number) => liveStop !== undefined && (price - liveStop) * direction <= epsilon
     const targeted = (price: number) => takeProfit !== undefined && (price - takeProfit) * direction >= -epsilon
-    const stopAt = (price: number): PaperExit => ({ time: bar.time, price, reason: trade.stopSteps?.length ? 'trailing-stop' : 'stop-loss' })
+    const stopAt = (price: number): PaperExit => ({ time: bar.time, price,
+      reason: trade.manualStop === undefined && trade.stopSteps?.length ? 'trailing-stop' : 'stop-loss' })
     if (stopped(range.open)) trade.exit = stopAt(range.open)
     else if (targeted(range.open)) trade.exit = { time: bar.time, price: range.open, reason: 'take-profit' }
     // Completed OHLC cannot disambiguate which intrabar level was reached first.
-    else if (stopped(adverse)) trade.exit = stopAt(liveStop)
+    else if (liveStop !== undefined && stopped(adverse)) trade.exit = stopAt(liveStop)
     else if (takeProfit !== undefined && targeted(favorable)) trade.exit = { time: bar.time, price: takeProfit, reason: 'take-profit' }
     if (trade.exit) return
     if (!exit && frame === completedCandle) {
@@ -113,11 +132,26 @@ function applyBar(trade: ManualReplayTrade, order: ManualReplayOrder, bar: OhlcB
   if (exit) trade.exit = { time: exit.time, price: exit.price, reason: 'manual' }
 }
 
-export function projectManualTick(order: ManualReplayOrder, partial: PartialBar, closedTrade?: ManualReplayTrade) {
+function projectBar(trade: ManualReplayTrade, order: ManualReplayOrder, { bar, frame }: PaperPartialBar, atr?: number) {
+  applyBar(trade, order, bar, frame, atr)
+  if (trade.exit) return
+  // An edit takes effect after the candle it was made on. Its earlier range
+  // cannot be used to fill the new stop or target.
+  for (const edit of order.levelEdits ?? []) {
+    if (edit.time !== bar.time) continue
+    if (edit.levels.sl !== undefined) {
+      trade.manualStop = edit.levels.sl
+      trade.manualStopTime = edit.time
+    }
+    if (edit.levels.tp !== undefined) trade.takeProfit = edit.levels.tp || undefined
+  }
+}
+
+export function projectManualTick(order: ManualReplayOrder, partial: PaperPartialBar, closedTrade?: ManualReplayTrade) {
   if (closedTrade?.exit) return closedTrade
   if (!closedTrade && (partial.bar.time !== order.entry.time || order.entry.frame > partial.frame)) return
   const trade = closedTrade ? { ...closedTrade } : openTrade(order)
-  applyBar(trade, order, partial.bar, partial.frame)
+  projectBar(trade, order, partial)
   return trade
 }
 
@@ -134,7 +168,7 @@ export function projectManualTrade(order: ManualReplayOrder, closed: readonly Oh
       const range = Math.max(bar.high - bar.low, Math.abs(bar.high - previousClose), Math.abs(bar.low - previousClose))
       atr = (atr * (trail.period - 1) + range) / trail.period
     }
-    applyBar(trade, order, bar, completedCandle, atr)
+    projectBar(trade, order, { bar, frame: completedCandle }, atr)
   }
   return trade
 }

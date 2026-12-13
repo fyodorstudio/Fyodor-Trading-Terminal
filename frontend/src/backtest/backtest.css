@@ -70,24 +70,6 @@
 .backtest-results table { margin-top: 5px; width: 100%; border-collapse: collapse; font-variant-numeric: tabular-nums; }
 .backtest-results :is(th, td) { padding: 4px 6px; text-align: left; white-space: nowrap; border-bottom: 1px solid var(--border-strong); }
 .backtest-results th { padding: 0; color: var(--text-muted); }
-.backtest-column-trigger { width: 100%; padding: 4px 6px; border: 0; background: none; color: inherit; font: inherit; text-align: left; cursor: pointer; }
-.backtest-column-trigger:is(:hover, [aria-expanded="true"]) { color: var(--text-strong); text-decoration: underline; }
-.backtest-columns-popover {
-  position: fixed;
-  z-index: 100;
-  display: grid;
-  gap: 5px;
-  box-sizing: border-box;
-  padding: 10px;
-  overflow: auto;
-  border: 1px solid var(--border-strong);
-  border-radius: 6px;
-  background: var(--surface-panel);
-  color: var(--text-strong);
-  box-shadow: 0 6px 18px #0004;
-  font-size: 12px;
-}
-.backtest-columns-popover label { display: flex; align-items: center; gap: 6px; }
 .backtest-run-settings { margin-top: 4px; color: var(--text-muted); }
 .backtest-results tr[data-jump] { cursor: pointer; }
 .backtest-results tr[data-jump]:is(:hover, :focus, :focus-within) { background: var(--surface-raised); }

@@ -1,10 +1,13 @@
 import { useId } from 'react'
+import type { UTCTimestamp } from 'lightweight-charts'
 import { formatChartCrosshairTime } from '../../appearance/time-display/time-display-preference'
 import { useDisplayClock } from '../../appearance/time-display/useDisplayClock'
 import type { OhlcBar } from '../contracts/OhlcBar'
 import type { useChartReplay } from './use-chart-replay'
 import type { useManualReplayTrades } from './use-manual-replay-trades'
-import { ManualReplayTradeTable } from './ManualReplayTradeTable'
+import type { TradeChartDraft } from '../../entry-trade/contracts/entry-trade-types'
+import type { ManualReplayTrade } from './manual-replay-trades'
+import { PaperTradeControls } from './PaperTradeControls'
 import { ReplaySpeed } from './ReplaySpeed'
 import { ReplayStrategy } from './ReplayStrategy'
 import './chart-replay.css'
@@ -18,15 +21,19 @@ type Props = {
   hasEarlier: boolean
   loadEarlier: () => void
   onPickStart: () => void
-  onPickTrade: (side: 'long' | 'short') => void
+  onPickTrade: (side: 'long' | 'short', comment: string) => void
+  onChartDraft: (draft: TradeChartDraft | null) => void
+  onShowEntry: (trade: ManualReplayTrade) => boolean
+  onEditStart: () => void
 }
 
-export function ChartReplayDock({ source, replay, manual, precision, historyLoading, hasEarlier, loadEarlier, onPickStart, onPickTrade }: Props) {
+export function ChartReplayDock({ source, replay, manual, precision, historyLoading, hasEarlier, loadEarlier,
+  onPickStart, onPickTrade, onChartDraft, onShowEntry, onEditStart }: Props) {
   const clock = useDisplayClock()
   const timelineId = useId()
   const current = replay.index < 0 ? null : source[replay.index]
   const label = (bar: OhlcBar) => formatChartCrosshairTime(bar.time, clock.preference, clock.scope)
-  return <section className="chart-replay" aria-label="Chart replay" onKeyDown={event => {
+  return <section className="chart-replay" aria-label="Paper Trade" onKeyDown={event => {
     if (replay.end === null || replay.picking || manual.picking || event.defaultPrevented || event.altKey || event.ctrlKey || event.metaKey || event.shiftKey
       || (event.target as HTMLElement).closest('input, select, textarea, [contenteditable="true"]')) return
     if (event.key === ' ') {
@@ -54,7 +61,7 @@ export function ChartReplayDock({ source, replay, manual, precision, historyLoad
       <div className="replay-settings-actions">
         <button type="button" aria-expanded={!replay.timelineHidden} aria-controls={timelineId}
           onClick={() => replay.setTimelineHidden(!replay.timelineHidden)}>{replay.timelineHidden ? 'Show timeline' : 'Hide timeline'}</button>
-        <ReplayStrategy settings={manual.settings} onChange={manual.updateStrategy} entriesUnavailable={manual.strategyEntriesUnavailable} />
+        <ReplayStrategy settings={manual.settings} onChange={manual.updateStrategy} entriesUnavailable={manual.strategyEntriesUnavailable} cashAvailable={!!manual.usd} />
         <button type="button" disabled={replay.end === null} onClick={() => { manual.reset(); replay.returnToLive() }}>Return to live</button>
       </div>
       {hasEarlier && <button type="button" disabled={historyLoading} onClick={loadEarlier}>
@@ -69,18 +76,8 @@ export function ChartReplayDock({ source, replay, manual, precision, historyLoad
         onChange={event => { manual.cancelPicking(); replay.seek(event.target.valueAsNumber) }} />
       {replay.latest >= 0 && <div className="chart-replay-endpoints"><span>{label(source[0])}</span><span>{label(source[replay.latest])}</span></div>}
     </div>
-    <div className="replay-trade-controls" role="group" aria-label={manual.mode === 'live' ? 'Live paper trade' : 'Manual replay trade'}>
-      <button type="button" data-side="long" disabled={!manual.canEnter} aria-pressed={manual.picking === 'long'}
-        onClick={() => manual.picking === 'long' ? manual.cancelPicking() : onPickTrade('long')}>Long</button>
-      <button type="button" data-side="short" disabled={!manual.canEnter} aria-pressed={manual.picking === 'short'}
-        onClick={() => manual.picking === 'short' ? manual.cancelPicking() : onPickTrade('short')}>Short</button>
-      <label>Lots <input type="number" min={manual.lotQuote?.volume_min ?? Number.EPSILON} max={manual.lotQuote?.volume_max}
-        step={manual.lotQuote?.volume_step ?? 'any'} value={Number.isNaN(manual.lots) ? '' : manual.lots}
-        aria-invalid={!manual.validLots} onChange={event => manual.setLots(event.target.valueAsNumber)} /></label>
-      {manual.picking && <small role="status">{manual.error ??
-        `Click ${manual.mode === 'live' ? 'a completed candle' : 'a candle'} to enter ${manual.picking} · Esc to cancel`}</small>}
-    </div>
-    <ManualReplayTradeTable mode={manual.mode} trades={manual.trades} markPrice={manual.markPrice} exit={manual.exit}
-      deleteClosedTrade={manual.deleteClosedTrade} precision={precision} />
+    <PaperTradeControls key={manual.mode} manual={manual} precision={precision} onChartDraft={onChartDraft}
+      onShowEntry={onShowEntry} onEditStart={onEditStart} onPickTrade={onPickTrade}
+      formatTime={time => formatChartCrosshairTime(time as UTCTimestamp, clock.preference, clock.scope)} />
   </section>
 }

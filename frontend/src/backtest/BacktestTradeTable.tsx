@@ -1,5 +1,5 @@
-import { useId, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
-import { createPortal } from 'react-dom'
+import type { ReactNode } from 'react'
+import { useTradeColumns } from '../workspace-docking/bottom-dock/useTradeColumns'
 import { backtestProfitUsd, backtestUsdFormatter, realizedBacktestR, type BacktestRun } from './backtest-run'
 import type { BacktestTrade } from './market-structure-backtest'
 import { activeTradeStop } from './trade-risk'
@@ -10,77 +10,13 @@ const tradeColumns = [
   ['exitPrice', 'Exit price'], ['exitReason', 'Exit reason'], ['r', 'R'], ['profitUsd', 'P/L USD'],
 ] as const
 type Column = typeof tradeColumns[number][0]
-const storageKey = 'fyodor.backtest.hidden-columns.v1'
-
-function readHiddenColumns() {
-  try {
-    const saved = JSON.parse(window.localStorage.getItem(storageKey) ?? '[]')
-    const hidden = Array.isArray(saved) ? tradeColumns.filter(([id]) => saved.includes(id)).map(([id]) => id) : []
-    return new Set<Column>(hidden.length < tradeColumns.length ? hidden : [])
-  } catch {
-    return new Set<Column>()
-  }
-}
-
 export function BacktestTradeTable({ run, result, markPrice, formatTime, canJump, onJumpToEntry }: {
   run: BacktestRun; result: BacktestRun['result']; markPrice?: number; formatTime: (time: number) => string
   canJump: boolean; onJumpToEntry: (run: BacktestRun, entry: BacktestTrade['entry']) => void
 }) {
-  const [hidden, setHidden] = useState(readHiddenColumns)
-  const [menu, setMenu] = useState<{ column: Column; anchor: HTMLButtonElement }>()
-  const panel = useRef<HTMLDivElement>(null)
-  const heading = useRef<HTMLTableSectionElement>(null)
-  const menuId = useId()
-  const columns = tradeColumns.filter(([id]) => !hidden.has(id))
-
-  useLayoutEffect(() => {
-    if (!menu) return
-    const popup = panel.current
-    if (!popup) return
-    const rect = menu.anchor.getBoundingClientRect()
-    const width = Math.max(0, Math.min(220, window.innerWidth - 16))
-    const above = rect.top - 12
-    const below = window.innerHeight - rect.bottom - 12
-    popup.style.width = `${width}px`
-    popup.style.left = `${Math.max(8, Math.min(rect.left, window.innerWidth - width - 8))}px`
-    popup.style.maxHeight = `${Math.max(0, above, below)}px`
-    if (above >= below) popup.style.bottom = `${window.innerHeight - rect.top + 4}px`
-    else popup.style.top = `${rect.bottom + 4}px`
-    popup.querySelector<HTMLInputElement>(`[data-column="${menu.column}"] input`)?.focus()
-    const close = () => setMenu(undefined)
-    const dismiss = (event: Event) => {
-      const target = event.target
-      if (target instanceof Node && !popup.contains(target) && !heading.current?.contains(target)) close()
-    }
-    const scroll = (event: Event) => { if (!(event.target instanceof Node) || !popup.contains(event.target)) close() }
-    const escape = (event: KeyboardEvent) => {
-      if (event.key !== 'Escape') return
-      event.preventDefault()
-      event.stopPropagation()
-      close()
-      const anchor = menu.anchor.isConnected ? menu.anchor : heading.current?.querySelector('button')
-      anchor?.focus()
-    }
-    document.addEventListener('pointerdown', dismiss, true)
-    window.addEventListener('keydown', escape, true)
-    window.addEventListener('scroll', scroll, true)
-    window.addEventListener('resize', close)
-    return () => {
-      document.removeEventListener('pointerdown', dismiss, true)
-      window.removeEventListener('keydown', escape, true)
-      window.removeEventListener('scroll', scroll, true)
-      window.removeEventListener('resize', close)
-    }
-  }, [menu])
-
-  function setVisible(id: Column, visible: boolean) {
-    const next = new Set(hidden)
-    if (visible) next.delete(id)
-    else if (columns.length > 1) next.add(id)
-    setHidden(next)
-    try { window.localStorage.setItem(storageKey, JSON.stringify([...next])) }
-    catch { /* Visibility still applies while the table is open. */ }
-  }
+  const { columns, hidden, header, picker } = useTradeColumns(tradeColumns, 'fyodor.backtest.hidden-columns.v1', {
+    profitUsd: 'Gross estimate using saved broker USD tick values',
+  })
 
   const price = (value: number) => value.toFixed(run.precision)
   const exitLabels = {
@@ -93,14 +29,7 @@ export function BacktestTradeTable({ run, result, markPrice, formatTime, canJump
   }
   return <>
     <table aria-label="Backtest trades">
-      <thead ref={heading}><tr>{columns.map(([id, label]) => <th key={id} scope="col">
-        <button type="button" className="backtest-column-trigger" aria-haspopup="dialog" aria-expanded={menu?.column === id}
-          aria-controls={menuId} title={id === 'profitUsd' ? 'Gross estimate using saved broker USD tick values' : 'Show or hide trade columns'}
-          onClick={event => {
-            const anchor = event.currentTarget
-            setMenu(current => current?.column === id ? undefined : { column: id, anchor })
-          }}>{label}</button>
-      </th>)}</tr></thead>
+      {header()}
       <tbody>{result.trades.map(trade => {
         const { entry, side, exit } = trade
         const stop = activeTradeStop(trade)
@@ -136,12 +65,6 @@ export function BacktestTradeTable({ run, result, markPrice, formatTime, canJump
         </tr>
       })}</tbody>
     </table>
-    {menu && createPortal(<div key={menu.column} ref={panel} id={menuId} className="backtest-columns-popover" role="dialog" aria-label="Trade columns">
-      <strong>Trade columns</strong>
-      {tradeColumns.map(([id, label]) => <label key={id} data-column={id}>
-        <input type="checkbox" checked={!hidden.has(id)} disabled={!hidden.has(id) && columns.length === 1}
-          onChange={event => setVisible(id, event.currentTarget.checked)} />{label}
-      </label>)}
-    </div>, document.body)}
+    {picker}
   </>
 }

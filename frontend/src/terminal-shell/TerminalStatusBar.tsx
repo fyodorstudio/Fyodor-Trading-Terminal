@@ -62,12 +62,12 @@ export function TerminalStatusBar({
           Inspector
         </button>
         <button className={`status-action${bottomDockWindow === 'entry-trade' ? ' active' : ''}`} type="button"
-          onClick={() => onToggleBottomDock('entry-trade')} aria-expanded={bottomDockWindow === 'entry-trade'}>Entry Trade</button>
+          onClick={() => onToggleBottomDock('entry-trade')} aria-expanded={bottomDockWindow === 'entry-trade'}>Live Trade</button>
         <button className={`status-action${bottomDockWindow === 'activity' ? ' active' : ''}`} type="button" onClick={() => onToggleBottomDock('activity')} aria-expanded={bottomDockWindow === 'activity'}>
           Activity <span className="activity-count">{activityCount}</span>
         </button>
         <button className={`status-action${bottomDockWindow === 'replay' ? ' active' : ''}`} type="button"
-          onClick={() => onToggleBottomDock('replay')} aria-expanded={bottomDockWindow === 'replay'}>Replay</button>
+          onClick={() => onToggleBottomDock('replay')} aria-expanded={bottomDockWindow === 'replay'}>Paper Trade</button>
         <button className={`status-action${bottomDockWindow === 'backtest' ? ' active' : ''}`} type="button"
           onClick={() => onToggleBottomDock('backtest')} aria-expanded={bottomDockWindow === 'backtest'}>MS Backtest</button>
         <button className={`status-action${settingsOpen ? ' active' : ''}`} type="button" onClick={onToggleSettings} aria-expanded={settingsOpen}>

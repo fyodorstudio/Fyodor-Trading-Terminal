@@ -1,34 +1,64 @@
+import type { ReactNode } from 'react'
+import { useTradeColumns } from '../../workspace-docking/bottom-dock/useTradeColumns'
 import { backtestProfitUsd, backtestUsdFormatter } from '../../backtest/backtest-run'
-import { activeTradeStop, tradePriceMove } from '../../backtest/trade-risk'
+import { tradePriceMove } from '../../backtest/trade-risk'
+import { paperActiveStop, type ManualReplayTrade } from './manual-replay-trades'
+import type { WorkingPaperLimit } from './paper-limit-orders'
 import type { useManualReplayTrades } from './use-manual-replay-trades'
 
 const exitLabel = { manual: 'Manual exit', 'stop-loss': 'Stop loss', 'trailing-stop': 'Trailing stop', 'take-profit': 'Take profit' }
+const tradeColumns = [
+  ['side', 'Side'], ['profitUsd', 'P/L USD'], ['r', 'R'], ['lots', 'Lots'], ['entryPrice', 'Entry price'],
+  ['stop', 'Stop'], ['target', 'Target'], ['status', 'Exit / status'], ['orderType', 'Order type'],
+  ['entryFill', 'Entry fill'], ['exitFill', 'Exit fill'], ['exitPrice', 'Exit price'], ['exitReason', 'Exit reason'], ['comment', 'Comment'],
+] as const
+type Column = typeof tradeColumns[number][0]
 
-export function ManualReplayTradeTable({ mode, trades, markPrice, exit, deleteClosedTrade, precision }: Pick<
-  ReturnType<typeof useManualReplayTrades>, 'mode' | 'trades' | 'markPrice' | 'exit' | 'deleteClosedTrade'> & { precision: number }) {
-  if (!trades.length) return null
-  return <div className="replay-trades-scroll">
+export function ManualReplayTradeTable({ mode, trades, workingLimits, markPrice, exit, deleteClosedTrade, cancelLimit,
+  precision, formatTime, onEditTrade, onEditLimit, onShowEntry }: Pick<ReturnType<typeof useManualReplayTrades>,
+  'mode' | 'trades' | 'workingLimits' | 'markPrice' | 'exit' | 'deleteClosedTrade' | 'cancelLimit'> & {
+  precision: number; formatTime: (time: number) => string; onShowEntry: (trade: ManualReplayTrade) => void
+  onEditTrade: (trade: ManualReplayTrade) => void; onEditLimit: (limit: WorkingPaperLimit) => void
+}) {
+  const { columns, header, picker } = useTradeColumns(tradeColumns, 'fyodor.paper-trade.hidden-columns.v1', undefined,
+    ['orderType', 'entryFill', 'exitFill', 'exitPrice', 'exitReason', 'comment'])
+  const formatPrice = (price: number | undefined) => price && price.toFixed(precision) || '—'
+  const renderCells = (side: ManualReplayTrade['side'], cells: Record<Column, ReactNode>) =>
+    columns.map(([id]) => <td key={id} data-side={id === 'side' ? side : undefined}>{cells[id]}</td>)
+  return <>{(trades.length > 0 || workingLimits.length > 0) && <div className="replay-trades-scroll">
     <table className="replay-trades" aria-label={mode === 'live' ? 'Live paper trades' : 'Manual replay trades'}>
-      <thead><tr>{['Side', 'P/L USD', 'R', 'Lots', 'Entry', 'Stop', 'Target', 'Exit / status', 'Actions'].map(name =>
-        <th key={name} scope="col">{name}</th>)}</tr></thead>
+      {header(<th scope="col">Actions</th>)}
       <tbody>{trades.map(trade => {
         const price = trade.exit?.price ?? markPrice
         const usd = backtestProfitUsd(trade, trade, markPrice)
-        const r = price === undefined ? undefined : tradePriceMove(trade, price) / Math.abs(trade.entry.price - trade.stop)
+        const risk = Math.abs(trade.entry.price - trade.stop)
+        const r = price === undefined || !risk ? undefined : tradePriceMove(trade, price) / risk
+        const reason = trade.exit && exitLabel[trade.exit.reason]
+        const cells = {
+          side: trade.side === 'long' ? 'Long' : 'Short', profitUsd: usd === undefined ? '—' : backtestUsdFormatter.format(usd),
+          r: r?.toFixed(2) ?? '—', lots: trade.lots, entryPrice: formatPrice(trade.entry.price), stop: formatPrice(paperActiveStop(trade)),
+          target: formatPrice(trade.takeProfit), status: trade.exit ? formatPrice(trade.exit.price) + ' · ' + reason : 'Open',
+          orderType: trade.kind === 'limit' ? 'Limit' : 'Market', entryFill: formatTime(trade.entry.time),
+          exitFill: trade.exit ? formatTime(trade.exit.time) : '—', exitPrice: formatPrice(trade.exit?.price), exitReason: reason ?? '—',
+          comment: trade.comment || '—',
+        }
         return <tr key={trade.id}>
-          <td data-side={trade.side}>{trade.side === 'long' ? 'Long' : 'Short'}</td>
-          <td title={usd === undefined ? 'USD tick value unavailable' : undefined}>{usd === undefined ? '—' : backtestUsdFormatter.format(usd)}</td>
-          <td>{r?.toFixed(2) ?? '—'}</td>
-          <td>{trade.lots}</td>
-          <td>{trade.entry.price.toFixed(precision)}</td>
-          <td>{activeTradeStop(trade)?.toFixed(precision)}</td>
-          <td>{trade.takeProfit?.toFixed(precision) ?? '—'}</td>
-          <td>{trade.exit ? `${trade.exit.price.toFixed(precision)} · ${exitLabel[trade.exit.reason]}` : 'Open'}</td>
-          <td>{trade.exit
-            ? <button type="button" aria-label={`Delete closed trade ${trade.id} (${trade.side})`} onClick={() => deleteClosedTrade(trade.id)}>Delete</button>
-            : <button type="button" aria-label={`Close position ${trade.id} (${trade.side})`} onClick={() => exit(trade.id)}>Close position</button>}</td>
+          {renderCells(trade.side, cells)}
+          <td className="paper-row-actions">{trade.exit
+            ? <button type="button" aria-label={'Delete closed trade ' + trade.id + ' (' + trade.side + ')'} onClick={() => deleteClosedTrade(trade.id)}>Delete</button>
+            : <><button type="button" aria-label={'Close position ' + trade.id + ' (' + trade.side + ')'} onClick={() => exit(trade.id)}>Close position</button>
+              <button type="button" aria-label={'Edit stops for paper trade ' + trade.id} onClick={() => onEditTrade(trade)}>Edit stops</button></>}
+            <button type="button" aria-label={'Show entry for paper trade ' + trade.id} onClick={() => onShowEntry(trade)}>Show entry</button></td>
         </tr>
+      })}{workingLimits.map(limit => {
+        const cells = { side: limit.side === 'long' ? 'Buy' : 'Sell', profitUsd: '—', r: '—', lots: limit.lots,
+          entryPrice: formatPrice(limit.price), stop: limit.levels.sl === undefined ? 'Strategy' : formatPrice(limit.levels.sl),
+          target: limit.levels.tp === undefined ? 'Strategy' : formatPrice(limit.levels.tp),
+          status: 'Working', orderType: 'Limit', entryFill: '—', exitFill: '—', exitPrice: '—', exitReason: '—', comment: limit.comment || '—' }
+        return <tr key={limit.id}>{renderCells(limit.side, cells)}
+          <td className="paper-row-actions"><button type="button" onClick={() => onEditLimit(limit)}>Edit order</button>
+            <button type="button" onClick={() => cancelLimit(limit.id)}>Cancel order</button></td></tr>
       })}</tbody>
     </table>
-  </div>
+  </div>}{picker}</>
 }

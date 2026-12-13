@@ -15,10 +15,12 @@ try {
   const { visibleBacktestResult } = await server.ssrLoadModule('/src/backtest/backtest-replay-candles.ts')
   const { matchingCandleFrames } = await server.ssrLoadModule('/src/market-data/candlestick-chart/replay-candle-frames.ts')
   const { createAtrCalculator } = await server.ssrLoadModule('/src/market-data/indicators/atr/atr-calculation.ts')
-  const { completedCandle, projectManualTick, projectManualTrade } =
+  const { completedCandle, paperActiveStop, projectManualTick, projectManualTrade } =
     await server.ssrLoadModule('/src/market-data/candlestick-chart/manual-replay-trades.ts')
   const { defaultPaperStrategy, resolvePaperStrategy } =
     await server.ssrLoadModule('/src/market-data/candlestick-chart/paper-strategy.ts')
+  const { findPaperLimitFill } = await server.ssrLoadModule('/src/market-data/candlestick-chart/paper-limit-orders.ts')
+  const { formatPaperChartMove } = await server.ssrLoadModule('/src/market-data/candlestick-chart/paper-chart-measurements.ts')
   const settings = { ...defaultBacktestSettings, swingStrength: 1, atrBufferPercent: 0, zoneTolerancePercent: 0, confirmationCloses: 3 }
   const rows = [
     ...Array.from({ length: 14 }, () => [100, 105, 95, 100]),
@@ -62,7 +64,7 @@ try {
   assert.deepEqual(projectManualTick(tickOrder, { bar: manualBars[0], frame: 2 }).exit,
     { time: 1, price: 90, reason: 'stop-loss' }, 'Interval extrema catch a post-entry stop within the earlier candle range')
 
-  const userStrategy = { ...defaultPaperStrategy, stop: { unit: 'pips', amount: 20 }, target: { unit: 'pips', amount: 100 },
+  const userStrategy = { ...defaultPaperStrategy, stop: { unit: 'pips', amount: 20 }, target: { enabled: true, unit: 'pips', amount: 100 },
     trail: { ...defaultPaperStrategy.trail, unit: 'pips', trigger: 40, breakeven: false, lock: 20, repeat: false } }
   const userEntry = { time: 1, price: 1.1, frame: completedCandle }
   const paperOrder = { id: 2, side: 'long', entry: userEntry, lots: .1,
@@ -72,7 +74,7 @@ try {
   const profitBars = candles([[1.1, 1.1, 1.1, 1.1], [1.1, 1.104, 1.099, 1.103], [1.103, 1.107, 1.102, 1.104]])
   assert.equal(projectManualTrade(paperOrder, profitBars.slice(0, 2)).stopSteps[0].price.toFixed(5), '1.10200')
   assert.equal(projectManualTrade(paperOrder, profitBars).exit.reason, 'trailing-stop')
-  const noTarget = resolvePaperStrategy({ ...userStrategy, target: { unit: 'off', amount: 100 } }, 'long', userEntry.price, .0001, 0)
+  const noTarget = resolvePaperStrategy({ ...userStrategy, target: { ...userStrategy.target, enabled: false } }, 'long', userEntry.price, .0001, 0)
   assert.equal(noTarget.takeProfit, undefined)
   assert.equal(projectManualTrade({ ...paperOrder, ...noTarget }, profitBars).exit.reason, 'trailing-stop')
   const riskSide = resolvePaperStrategy({ ...userStrategy, trail: { ...userStrategy.trail, lock: -10 } }, 'long', userEntry.price, .0001, 0)
@@ -88,8 +90,29 @@ try {
     'A later stop touch in the same candle cannot override the observed tick target')
   assert.equal(projectManualTrade(recordedOrder, profitBars.slice(0, 2)).exit, undefined)
 
-  const atrStrategy = { ...defaultPaperStrategy, target: { unit: 'atr', amount: 8 }, trail: { ...defaultPaperStrategy.trail, kind: 'off' } }
-  assert.deepEqual(resolvePaperStrategy(atrStrategy, 'short', 100, .01, 3), { stop: 106, takeProfit: 76, trail: undefined })
+  const atrStrategy = { ...defaultPaperStrategy, target: { enabled: true, unit: 'atr', amount: 8 }, trail: { ...defaultPaperStrategy.trail, enabled: false } }
+  assert.deepEqual(resolvePaperStrategy(atrStrategy, 'short', 100, .01, 3), { stop: 106, takeProfit: 76, trail: undefined,
+    measurement: { stopUnit: 'atr', targetUnit: 'atr', pip: .01, atr: 3 } })
+  const usd = { step: .0001, loss: 10, profit: 12 }
+  const mixed = { ...userStrategy, stop: { unit: 'usd', amount: 20 } }
+  assert.equal(resolvePaperStrategy(mixed, 'long', 1.1, .0001, 0, .1), undefined, 'Cash needs USD tick values')
+  const cashOrder = { ...paperOrder, lots: .1, usd, ...resolvePaperStrategy(mixed, 'long', 1.1, .0001, 0, .1, usd) }
+  assert.equal(formatPaperChartMove(cashOrder, cashOrder.stop, 'stop'), '-$20.00')
+  assert.equal(formatPaperChartMove(cashOrder, cashOrder.takeProfit, 'target'), '+100 pips')
+  const bought = { id: 7, side: 'long', terms: [{ time: 1, price: 99, levels: {} }] }
+  const limitBars = candles([[100, 105, 90, 104], [104, 105, 101, 104], [104, 105, 98, 100]])
+  assert.equal(findPaperLimitFill(bought, limitBars, 2), undefined, 'The order cannot fill on the placement candle')
+  assert.deepEqual(findPaperLimitFill(bought, limitBars, 3).entry, { time: 3, price: 99, frame: completedCandle })
+  assert.equal(findPaperLimitFill({ ...bought, cancelledAt: 3 }, limitBars, 3), undefined)
+  const amended = { ...bought, terms: [...bought.terms, { time: 2, price: 103, levels: {} }] }
+  assert.equal(findPaperLimitFill(amended, limitBars, 2), undefined, 'The amended price cannot fill on its amendment candle')
+  const frames = [[0, 104, 104, 104, 1], [100, 104, 99, 99, 1]]
+  assert.equal(findPaperLimitFill(bought, limitBars, 2, { bar: limitBars[2], frame: 0, frames }), undefined)
+  assert.equal(findPaperLimitFill(bought, limitBars, 2, { bar: limitBars[2], frame: 1, frames }).entry.frame, 1)
+  const manualEdit = { ...manualOrder, levelEdits: [{ time: 2, levels: { sl: 103, tp: 0 } }] }
+  assert.equal(paperActiveStop(projectManualTrade(manualEdit, manualBars, 1)), 90)
+  assert.equal(projectManualTrade(manualEdit, manualBars, 2).exit, undefined, 'Old wicks cannot hit an edited stop')
+  assert.equal(paperActiveStop(projectManualTrade(manualEdit, manualBars, 2)), 103)
   const atrOrder = { ...manualOrder, trail: { kind: 'atr', trigger: 10, lock: 0, period: 2, multiplier: 2, entryAtr: 2 } }
   const rising = candles([[100, 100, 100, 100], [100, 110, 100, 110], [110, 120, 109, 119], [119, 122, 104, 110]])
   assert.deepEqual(projectManualTrade(atrOrder, rising).stopSteps, [{ time: 2, price: 100 }, { time: 3, price: 103 }],
