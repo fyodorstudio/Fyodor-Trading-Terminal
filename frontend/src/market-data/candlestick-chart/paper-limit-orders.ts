@@ -1,5 +1,6 @@
 import type { BacktestRun } from '../../backtest/backtest-run'
 import type { OhlcBar } from '../contracts/OhlcBar'
+import type { PaperExperiment } from './paper-experiment-two'
 import { candleIndex, completedCandle, type ManualReplayOrder, type PaperLevels, type PaperPartialBar, type ReplayTradeMoment } from './manual-replay-trades'
 import type { CandleFrame } from './replay-candle-frames'
 
@@ -10,6 +11,7 @@ export type PaperLimit = {
   lots: number
   usd?: BacktestRun['usd']
   comment: string
+  experiment?: PaperExperiment
   terms: PaperLimitTerms[]
   cancelledAt?: number
   filled?: ManualReplayOrder

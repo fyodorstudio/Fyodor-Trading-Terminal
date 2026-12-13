@@ -708,7 +708,7 @@ function TerminalWorkspaceContent() {
             <HeatmapDock symbols={marketData.symbols} broker={brokerId} generation={bridge.generation} active={bottomDockWindow === 'heatmap' || rankingOpen} dockActive={bottomDockWindow === 'heatmap'} rankingTarget={rankingTarget} onCloseRanking={closeRanking} onOpenNews={showHeatmapNews} onOpenRow={openHeatmapInstrument} connected={bridge.connected} />
           </div>}
           {bottomDockWindow === 'wildcards' && <WildcardsDock />}
-          {replayOpen && <ChartReplayDock key={chartScope} source={bars} replay={replay} manual={manual} precision={replayInstrument.precision}
+          {replayOpen && <ChartReplayDock scope={chartScope} source={bars} replay={replay} manual={manual} precision={replayInstrument.precision}
             historyLoading={marketData.chartHistoryLoading} hasEarlier={!marketData.chartHistoryComplete}
             onChartDraft={setPaperDraft} onEditStart={() => {
               replay.pause(); selectCrosshair(); wildcards.setPlacing(false); replay.cancelPicking(); manual.cancelPicking()

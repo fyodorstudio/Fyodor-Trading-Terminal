@@ -47,7 +47,7 @@
 .replay-popover button { cursor: pointer; }
 .replay-popover button:disabled { opacity: .55; cursor: default; }
 .replay-popover button:hover:not(:disabled) { background: var(--surface-hover); }
-.replay-popover button[aria-pressed="true"] { color: white; background: var(--accent); border-color: var(--accent); }
+.replay-popover button:is([aria-pressed="true"], [aria-selected="true"]) { color: white; background: var(--accent); border-color: var(--accent); }
 .replay-popover :is(button, input, select):focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 .replay-popover-sections { display: flex; gap: 4px; padding: 4px; border-radius: 6px; background: var(--surface-inset); }
 .replay-popover-sections button { flex: 1; border-color: transparent; }
@@ -70,6 +70,9 @@
 .replay-trail-row { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); align-items: end; gap: 8px 12px; }
 .replay-strategy .replay-trail-row label:not(.replay-strategy-check) { grid-template-columns: minmax(0, 1fr); gap: 4px; }
 .replay-trail-row .replay-strategy-check { min-height: 30px; }
+.paper-experiment-side { display: grid; gap: 8px; align-content: start; }
+.paper-experiment-fields { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 6px 10px; }
+.replay-strategy .paper-experiment-fields label { grid-template-columns: minmax(0, 1fr); align-content: end; gap: 4px; }
 .replay-strategy footer { display: flex; justify-content: flex-end; align-items: center; gap: 6px; }
 .replay-strategy footer small { margin-right: auto; color: var(--negative); }
 .replay-strategy footer button { color: white; background: var(--accent); border-color: var(--accent); }

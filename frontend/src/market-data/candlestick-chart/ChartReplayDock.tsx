@@ -13,6 +13,7 @@ import { ReplayStrategy } from './ReplayStrategy'
 import './chart-replay.css'
 
 type Props = {
+  scope: string
   source: OhlcBar[]
   replay: ReturnType<typeof useChartReplay>
   manual: ReturnType<typeof useManualReplayTrades>
@@ -27,7 +28,7 @@ type Props = {
   onEditStart: () => void
 }
 
-export function ChartReplayDock({ source, replay, manual, precision, historyLoading, hasEarlier, loadEarlier,
+export function ChartReplayDock({ scope, source, replay, manual, precision, historyLoading, hasEarlier, loadEarlier,
   onPickStart, onPickTrade, onChartDraft, onShowEntry, onEditStart }: Props) {
   const clock = useDisplayClock()
   const timelineId = useId()
@@ -61,7 +62,9 @@ export function ChartReplayDock({ source, replay, manual, precision, historyLoad
       <div className="replay-settings-actions">
         <button type="button" aria-expanded={!replay.timelineHidden} aria-controls={timelineId}
           onClick={() => replay.setTimelineHidden(!replay.timelineHidden)}>{replay.timelineHidden ? 'Show timeline' : 'Hide timeline'}</button>
-        <ReplayStrategy settings={manual.settings} onChange={manual.updateStrategy} entriesUnavailable={manual.strategyEntriesUnavailable} cashAvailable={!!manual.usd} />
+        <ReplayStrategy settings={manual.settings} onChange={manual.updateStrategy} active={manual.experiment} select={manual.selectExperiment}
+          second={manual.experimentTwo} changeSecond={manual.updateExperimentTwo}
+          entriesUnavailable={manual.strategyEntriesUnavailable} cashAvailable={!!manual.usd} />
         <button type="button" disabled={replay.end === null} onClick={() => { manual.reset(); replay.returnToLive() }}>Return to live</button>
       </div>
       {hasEarlier && <button type="button" disabled={historyLoading} onClick={loadEarlier}>
@@ -76,7 +79,7 @@ export function ChartReplayDock({ source, replay, manual, precision, historyLoad
         onChange={event => { manual.cancelPicking(); replay.seek(event.target.valueAsNumber) }} />
       {replay.latest >= 0 && <div className="chart-replay-endpoints"><span>{label(source[0])}</span><span>{label(source[replay.latest])}</span></div>}
     </div>
-    <PaperTradeControls key={manual.mode} manual={manual} precision={precision} onChartDraft={onChartDraft}
+    <PaperTradeControls key={`${scope}:${manual.mode}`} manual={manual} precision={precision} onChartDraft={onChartDraft}
       onShowEntry={onShowEntry} onEditStart={onEditStart} onPickTrade={onPickTrade}
       formatTime={time => formatChartCrosshairTime(time as UTCTimestamp, clock.preference, clock.scope)} />
   </section>

@@ -1,12 +1,13 @@
 import { activeTradeStop, tradePriceMove, type TradeRisk } from '../../backtest/trade-risk'
 import type { BacktestRun } from '../../backtest/backtest-run'
 import type { OhlcBar } from '../contracts/OhlcBar'
+import type { PaperExperiment, PaperMaRule } from './paper-experiment-two'
 import type { PaperMeasurement, PaperTrail } from './paper-strategy'
 import type { CandleFrame } from './replay-candle-frames'
 
 export type ReplayTradeMoment = { time: number; price: number; frame: number }
 export const completedCandle = Infinity
-type PaperExit = { time: number; price: number; reason: 'manual' | 'stop-loss' | 'trailing-stop' | 'take-profit' }
+type PaperExit = { time: number; price: number; reason: 'manual' | 'stop-loss' | 'trailing-stop' | 'take-profit' | 'ma-crossover' }
 export type PaperLevels = { sl?: number; tp?: number }
 export type PaperLevelEdit = { time: number; levels: PaperLevels }
 
@@ -17,9 +18,11 @@ export type ManualReplayOrder = {
   entryFrames?: CandleFrame[]
   kind?: 'market' | 'limit'
   comment?: string
-  stop: number
+  stop?: number
   takeProfit?: number
   trail?: PaperTrail
+  experiment?: PaperExperiment
+  crossover?: PaperMaRule
   lots: number
   usd?: BacktestRun['usd']
   measurement?: PaperMeasurement
@@ -32,8 +35,8 @@ export type ManualReplayOrder = {
 
 export type ManualReplayTrade = TradeRisk & {
   id: number
-  stop: number
   takeProfit?: number
+  favorableMove?: number
   lots: number
   usd?: BacktestRun['usd']
   measurement?: PaperMeasurement
@@ -77,11 +80,12 @@ function openTrade({ id, side, entry, stop, takeProfit, lots, usd, measurement, 
 }
 
 function advanceTrail(trade: ManualReplayTrade, trail: PaperTrail | undefined, favorable: number, time: number, atr: number | undefined) {
-  const risk = Math.abs(trade.entry.price - trade.stop)
+  const risk = trade.stop === undefined ? 0 : Math.abs(trade.entry.price - trade.stop)
   const epsilon = Number.EPSILON * Math.max(Math.abs(trade.entry.price), Math.abs(favorable)) * 8
-  const previousBest = (trade.favorableR ?? 0) * risk
+  const previousBest = trade.favorableMove ?? 0
   const best = Math.max(previousBest, tradePriceMove(trade, favorable))
-  trade.favorableR = best / risk
+  trade.favorableMove = best
+  trade.favorableR = risk ? best / risk : undefined
   if (!trail || trade.manualStop !== undefined || best + epsilon < trail.trigger) return
 
   const previousStop = activeTradeStop(trade) ?? trade.stop
@@ -100,7 +104,7 @@ function advanceTrail(trade: ManualReplayTrade, trail: PaperTrail | undefined, f
   }
   const direction = trade.side === 'long' ? 1 : -1
   const stop = trade.entry.price + direction * lock
-  if ((stop - previousStop) * direction > epsilon) (trade.stopSteps ??= []).push({ time, price: stop })
+  if (previousStop === undefined || (stop - previousStop) * direction > epsilon) (trade.stopSteps ??= []).push({ time, price: stop })
 }
 
 function applyBar(trade: ManualReplayTrade, order: ManualReplayOrder, bar: OhlcBar, frame: number, atr?: number) {
@@ -161,7 +165,8 @@ export function projectManualTick(order: ManualReplayOrder, partial: PaperPartia
   return trade
 }
 
-export function projectManualTrade(order: ManualReplayOrder, closed: readonly OhlcBar[], closedCount = closed.length) {
+export function projectManualTrade(order: ManualReplayOrder, closed: readonly OhlcBar[], closedCount = closed.length,
+  crosses?: ReadonlyMap<number, 'up' | 'down'>) {
   const first = candleIndex(closed, order.entry.time)
   if (first >= closedCount || closed[first]?.time !== order.entry.time) return
   const trade = openTrade(order)
@@ -175,6 +180,8 @@ export function projectManualTrade(order: ManualReplayOrder, closed: readonly Oh
       atr = (atr * (trail.period - 1) + range) / trail.period
     }
     projectBar(trade, order, { bar, frame: completedCandle }, atr)
+    if (!trade.exit && index > first && crosses?.get(bar.time) === (order.side === 'long' ? 'down' : 'up'))
+      trade.exit = { time: bar.time, price: bar.close, reason: 'ma-crossover' }
   }
   return trade
 }

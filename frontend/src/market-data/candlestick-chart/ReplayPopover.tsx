@@ -1,10 +1,11 @@
 import { useCallback, useEffect, useId, useRef, useState, type CSSProperties, type ReactNode } from 'react'
 import { createPortal } from 'react-dom'
 
-export function ReplayPopover({ label, buttonText = label, width = 440, children }: {
+export function ReplayPopover({ label, buttonText = label, width = 440, doneOnly = false, children }: {
   label: string
   buttonText?: string
   width?: number
+  doneOnly?: boolean
   children: (close: () => void) => ReactNode
 }) {
   const id = useId()
@@ -17,6 +18,16 @@ export function ReplayPopover({ label, buttonText = label, width = 440, children
     setPosition(undefined)
     document.getElementById(triggerId)?.focus()
   }, [triggerId])
+  const place = useCallback(() => {
+    if (!trigger.current) return
+    const box = trigger.current.getBoundingClientRect()
+    const above = box.top - 14
+    const below = window.innerHeight - box.bottom - 14
+    const panelWidth = Math.min(width, window.innerWidth - 16)
+    const left = Math.max(8, Math.min(box.left, window.innerWidth - panelWidth - 8))
+    setPosition(above >= below ? { left, width: panelWidth, bottom: window.innerHeight - box.top + 6, maxHeight: above } :
+      { left, width: panelWidth, top: box.bottom + 6, maxHeight: below })
+  }, [width])
 
   useEffect(() => {
     if (!open) return
@@ -25,30 +36,25 @@ export function ReplayPopover({ label, buttonText = label, width = 440, children
     const outside = (event: PointerEvent) => {
       if (event.target instanceof Node && !panel.current?.contains(event.target) && !trigger.current?.contains(event.target)) dismiss()
     }
-    document.addEventListener('pointerdown', outside)
-    window.addEventListener('resize', dismiss)
+    if (!doneOnly) document.addEventListener('pointerdown', outside)
+    const resize = doneOnly ? place : dismiss
+    window.addEventListener('resize', resize)
     return () => {
       document.removeEventListener('pointerdown', outside)
-      window.removeEventListener('resize', dismiss)
+      window.removeEventListener('resize', resize)
     }
-  }, [open])
+  }, [open, doneOnly, place])
 
   return <>
     <button ref={trigger} id={triggerId} type="button" aria-label={label} aria-expanded={open} aria-haspopup="dialog" aria-controls={open ? id : undefined}
-      onClick={event => {
-        if (open) { close(); return }
-        const box = event.currentTarget.getBoundingClientRect()
-        const above = box.top - 14
-        const below = window.innerHeight - box.bottom - 14
-        const panelWidth = Math.min(width, window.innerWidth - 16)
-        const left = Math.max(8, Math.min(box.left, window.innerWidth - panelWidth - 8))
-        setPosition(above >= below ? { left, width: panelWidth, bottom: window.innerHeight - box.top + 6, maxHeight: above } :
-          { left, width: panelWidth, top: box.bottom + 6, maxHeight: below })
+      onClick={() => {
+        if (!open) place()
+        else if (!doneOnly) close()
       }}>{buttonText}</button>
     {open && createPortal(<div ref={panel} id={id} className="replay-popover" role="dialog" aria-label={label} style={position}
       onKeyDown={event => {
         event.stopPropagation()
-        if (event.key === 'Escape') { event.preventDefault(); close() }
+        if (event.key === 'Escape' && !doneOnly) { event.preventDefault(); close() }
       }}>
       {children(close)}
     </div>, document.body)}

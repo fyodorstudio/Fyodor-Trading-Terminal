@@ -45,33 +45,37 @@ export function paperStrategyUsesUsd({ stop, target, trail }: PaperStrategy) {
 
 const positive = (value: number) => Number.isFinite(value) && value > 0
 
-export function paperStrategyValid(settings: PaperStrategy) {
+function validStrategy(settings: PaperStrategy, optionalStop: boolean) {
   const { atrPeriod, stop, target, trail } = settings
   const validAtr = !paperStrategyUsesAtr(settings) || (Number.isInteger(atrPeriod) && atrPeriod >= 1 && atrPeriod <= 1000)
   const validTrail = !trail.enabled || (positive(trail.trigger) && (trail.breakeven || (Number.isFinite(trail.lock) && trail.lock <= trail.trigger)) &&
     (trail.kind === 'atr' ? positive(trail.atrMultiple) : !trail.repeat || (positive(trail.interval) && positive(trail.move))))
-  return validAtr && validTrail && positive(stop.amount) && (!target.enabled || positive(target.amount))
+  return validAtr && validTrail && (positive(stop.amount) || (optionalStop && stop.amount === 0)) && (!target.enabled || positive(target.amount))
+}
+
+export function paperStrategyValid(settings: PaperStrategy) {
+  return validStrategy(settings, false)
 }
 
 /** Resolve prices and step distances once, against the entry ATR and original risk. */
 export function resolvePaperStrategy(settings: PaperStrategy, side: TradeRisk['side'], price: number, pip: number, atr: number,
-  lots = 0, usd?: BacktestRun['usd']) {
-  if (!paperStrategyValid(settings)) return
+  lots = 0, usd?: BacktestRun['usd'], optionalStop = false) {
+  if (!validStrategy(settings, optionalStop)) return
   const direction = side === 'long' ? 1 : -1
   const { stop: initialStop, target, trail: rule } = settings
   const distance = (unit: DistanceUnit, amount: number, profit: boolean) => {
     if (unit === 'usd') return usd ? amount * usd.step / (lots * (profit ? usd.profit : usd.loss)) : NaN
     return amount * (unit === 'pips' ? pip : atr)
   }
-  const risk = distance(initialStop.unit, initialStop.amount, false)
-  const stop = price - direction * risk
+  const risk = initialStop.amount === 0 ? undefined : distance(initialStop.unit, initialStop.amount, false)
+  const stop = risk === undefined ? undefined : price - direction * risk
   const targetDistance = target.enabled ? distance(target.unit, target.amount, true) : undefined
   const takeProfit = targetDistance === undefined ? undefined : price + direction * targetDistance
-  if (!positive(risk) || !Number.isFinite(stop) || stop === price ||
+  if ((risk !== undefined && (!positive(risk) || !Number.isFinite(stop) || stop === price)) ||
     (targetDistance !== undefined && (!positive(targetDistance) || !Number.isFinite(takeProfit) || takeProfit === price))) return
 
   const trailDistance = (amount: number) => rule.unit === 'usd' ? distance('usd', amount, amount >= 0)
-    : amount * (rule.unit === 'r' ? Math.abs(price - stop) : pip)
+    : amount * (rule.unit === 'r' ? Math.abs(price - (stop ?? NaN)) : pip)
   const trigger = trailDistance(rule.trigger)
   const lock = rule.breakeven ? 0 : trailDistance(rule.lock)
   const trail: PaperTrail | undefined = !rule.enabled ? undefined : rule.kind === 'step'

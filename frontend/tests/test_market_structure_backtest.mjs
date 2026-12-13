@@ -20,6 +20,8 @@ try {
   const { defaultPaperStrategy, paperStrategyUsesUsd, resolvePaperStrategy } =
     await server.ssrLoadModule('/src/market-data/candlestick-chart/paper-strategy.ts')
   const { findPaperLimitFill } = await server.ssrLoadModule('/src/market-data/candlestick-chart/paper-limit-orders.ts')
+  const { defaultPaperExperimentTwo, paperMaCrosses, resolvePaperExperimentTwo } =
+    await server.ssrLoadModule('/src/market-data/candlestick-chart/paper-experiment-two.ts')
   const { formatPaperChartMove } = await server.ssrLoadModule('/src/market-data/candlestick-chart/paper-chart-measurements.ts')
   const settings = { ...defaultBacktestSettings, swingStrength: 1, atrBufferPercent: 0, zoneTolerancePercent: 0, confirmationCloses: 3 }
   const rows = [
@@ -117,6 +119,39 @@ try {
   assert.equal(resolvePaperStrategy({ ...cashTrail, trail: { ...cashTrail.trail, enabled: false } }, 'long', 100, 1, 0).trail, undefined)
   assert.deepEqual(resolvePaperStrategy({ ...cashTrail, trail: { ...cashTrail.trail, kind: 'atr', breakeven: true } },
     'long', 100, 1, 3, .5, cashTrailRates).trail, { kind: 'atr', trigger: 2, lock: 0, period: 14, multiplier: 2, entryAtr: 3 })
+
+  const blank = resolvePaperExperimentTwo(defaultPaperExperimentTwo, 'long', 100, 1, .5)
+  assert.equal(blank.stop, undefined)
+  assert.equal(blank.takeProfit, undefined)
+  assert.equal(blank.trail, undefined)
+  const simpleTrail = { ...defaultPaperExperimentTwo, stop: { unit: 'usd', amount: 3 },
+    trail: { enabled: true, trigger: 3, lock: -1.5, interval: 2, move: .5 } }
+  const simpleBars = candles([[100, 100, 100, 100], [100, 100.3, 100, 100.3], [100.3, 100.5, 100.3, 100.5]])
+  const simpleOrder = { ...manualOrder, ...resolvePaperExperimentTwo(simpleTrail, 'long', 100, 1, .5, cashTrailRates) }
+  assert.equal(simpleOrder.stop, 99.4)
+  assert.deepEqual(projectManualTrade(simpleOrder, simpleBars).stopSteps.map(step => step.price.toFixed(2)), ['99.70', '99.80'],
+    'The first move sets a $1.50 loss and the next step adds $0.50 to the stop')
+  const noInitialStop = { ...simpleTrail, stop: { unit: 'usd', amount: 0 }, trail: { ...simpleTrail.trail, lock: 0, move: 0 } }
+  const noInitialOrder = { ...manualOrder, ...resolvePaperExperimentTwo(noInitialStop, 'long', 100, 1, .5, cashTrailRates) }
+  assert.equal(noInitialOrder.stop, undefined)
+  assert.deepEqual(projectManualTrade(noInitialOrder, simpleBars).stopSteps, [{ time: 2, price: 100 }],
+    'SL+ installs breakeven with no initial stop, and a zero repeat amount keeps it there')
+  const zeroTrigger = { ...noInitialStop, trail: { ...noInitialStop.trail, trigger: 0 } }
+  assert.equal(resolvePaperExperimentTwo(zeroTrigger, 'long', 100, 1, .5).trail, undefined)
+
+  const maBars = candles([100, 100, 100, 104, 108, 104, 96, 92, 96, 108].map(close => [close, close, close, close]))
+  const maRule = { first: { mode: 'exponential', length: 2 }, second: { mode: 'simple', length: 3 } }
+  const crosses = paperMaCrosses(maBars, maRule)
+  const maOrder = { ...manualOrder, ...blank, entry: { time: 4, price: 104, frame: completedCandle }, crossover: maRule }
+  assert.equal(projectManualTrade(maOrder, maBars, 5, crosses).exit, undefined)
+  assert.equal(projectManualTick(maOrder, { bar: maBars[5], frame: 1 }, projectManualTrade(maOrder, maBars, 5, crosses)).exit,
+    undefined, 'A forming candle cannot trigger the crossover exit')
+  assert.deepEqual(projectManualTrade(maOrder, maBars, maBars.length, crosses).exit, { time: 6, price: 104, reason: 'ma-crossover' })
+  assert.deepEqual(projectManualTrade({ ...maOrder, side: 'short' }, maBars, maBars.length, crosses).exit,
+    { time: 9, price: 96, reason: 'ma-crossover' })
+  const tpBeforeCross = maBars.map(bar => bar.time === 6 ? { ...bar, high: 110 } : bar)
+  assert.deepEqual(projectManualTrade({ ...maOrder, takeProfit: 109 }, tpBeforeCross, tpBeforeCross.length, crosses).exit,
+    { time: 6, price: 109, reason: 'take-profit' }, 'An earlier price target has priority over a cross at the close')
   const bought = { id: 7, side: 'long', terms: [{ time: 1, price: 99, levels: {} }] }
   const limitBars = candles([[100, 105, 90, 104], [104, 105, 101, 104], [104, 105, 98, 100]])
   assert.equal(findPaperLimitFill(bought, limitBars, 2), undefined, 'The order cannot fill on the placement candle')

@@ -463,11 +463,15 @@ while replay runs. Use **Refocus chart** to follow the playhead again. Candle in
 MFDI, and VP follow the playhead. Opening an MFDI release pauses replay for
 inspection. Armed alerts keep monitoring the live market.
 
-**Strategy** has independent **SL Measurement** and **TP Measurement** selectors
+Use **Done** to close the **Strategy** popover. The selected experiment applies
+to new paper trades and working orders. A trade or working order keeps the
+experiment it was created with.
+
+**Experiment #1** has independent **SL Measurement** and **TP Measurement** selectors
 for USD, pips, and ATR. **Enable TP** controls whether the strategy sets a target.
 USD uses the trade's lot size and available USD tick values. ATR uses the value
 available at entry, with a shared **ATR period**. **Result** summarizes the rules.
-Valid strategy edits reprice trades in the active paper session. A manual stop
+Valid edits reprice trades using that experiment in the active paper session. A manual stop
 or target edit overrides its corresponding strategy level for that trade.
 
 Enable **SL+ trailing stop** to set the **First move** and what happens afterward.
@@ -484,6 +488,25 @@ extra $5 of profit. **Moving ATR trail** uses the first-move settings, then
 keeps the stop the configured ATR distance behind the best price.
 Trail changes arm after the candle closes. Click an entry arrow to see its stop,
 target, and reached levels in the strategy's selected units.
+
+**Experiment #2** starts with both **Maximum Loss** and **Maximum Profit** at
+zero. Zero disables the corresponding price level. SL and SL+ share one unit
+selector for dollars or pips. TP has its own unit selector. Trades without an
+initial SL show a dash in the **R** column.
+
+Use **When profit reaches** to set the first SL+ trigger. **Move stop to** sets
+the stop relative to entry. A negative value targets a loss, zero uses
+breakeven, and a positive value targets a profit. For example, with a $3 initial
+SL, set the trigger to $3 and **Move stop to** to −$1.50 to target a $1.50 loss
+at the new stop. **Tighten SL by** adjusts that same stop by the entered amount
+each time profit increases by the repeat interval. Zero in either repeat field
+turns off subsequent steps. A zero trigger keeps SL+ inactive.
+
+Enable **Exit on MA crossover** under TP to close a long when the first average
+crosses below the second, or a short when it crosses above. It starts with EMA 75
+and SMA 200. The crossover is confirmed after the entry candle and executes at
+the confirming candle's close. Price-level exits within the candle take
+precedence. A crossover exit can run with the price target set to zero.
 
 For a paper market trade, select **Long** or **Short**, then choose the entry
 candle. **Buy Limit** and **Sell Limit** create working orders. Set the price in

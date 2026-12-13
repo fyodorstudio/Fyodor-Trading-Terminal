@@ -1,15 +1,36 @@
-import { useState } from 'react'
+import { useId, useState } from 'react'
+import { PaperExperimentTwoForm } from './PaperExperimentTwoForm'
+import type { PaperExperiment, PaperExperimentTwo } from './paper-experiment-two'
 import { paperStrategyUsesAtr, paperStrategyUsesUsd, paperStrategyValid, type DistanceUnit, type PaperStrategy } from './paper-strategy'
 import { ReplayPopover } from './ReplayPopover'
 
 type Props = { settings: PaperStrategy; onChange: (settings: PaperStrategy) => void; entriesUnavailable: boolean; cashAvailable: boolean }
+type Experiments = Props & { active: PaperExperiment; select: (experiment: PaperExperiment) => void;
+  second: PaperExperimentTwo; changeSecond: (settings: PaperExperimentTwo) => void }
 const distanceUnit: Record<DistanceUnit, string> = { pips: 'pips', atr: '× ATR', usd: '$' }
 const describeDistance = ({ amount, unit }: PaperStrategy['stop']) => unit === 'usd' ? `$${amount}` : `${amount} ${distanceUnit[unit]}`
 const trailUnits: Record<PaperStrategy['trail']['unit'], string> = { r: 'R', pips: 'pips', usd: '$' }
 type FirstStop = 'breakeven' | 'profit' | 'loss'
 
-export function ReplayStrategy(props: Props) {
-  return <ReplayPopover label="Strategy" width={760}>{close => <StrategyForm {...props} close={close} />}</ReplayPopover>
+export function ReplayStrategy({ active, select, second, changeSecond, ...props }: Experiments) {
+  const id = useId()
+  return <ReplayPopover label="Strategy" width={760} doneOnly>{close => <>
+    <div className="replay-popover-sections" role="tablist" aria-label="Strategy experiments">
+      {([1, 2] as const).map(experiment => <button key={experiment} id={`${id}-${experiment}`} type="button" role="tab"
+        aria-selected={experiment === active} aria-controls={id} tabIndex={experiment === active ? 0 : -1}
+        onClick={() => select(experiment)} onKeyDown={event => {
+          if (event.key !== 'ArrowLeft' && event.key !== 'ArrowRight') return
+          event.preventDefault()
+          const other = experiment === 1 ? 2 : 1
+          select(other)
+          document.getElementById(`${id}-${other}`)?.focus()
+        }}>Experiment #{experiment}</button>)}
+    </div>
+    <div id={id} role="tabpanel" aria-labelledby={`${id}-${active}`}>
+      {active === 1 ? <StrategyForm {...props} close={close} /> : <PaperExperimentTwoForm settings={second} onChange={changeSecond}
+        entriesUnavailable={props.entriesUnavailable} cashAvailable={props.cashAvailable} close={close} />}
+    </div>
+  </>}</ReplayPopover>
 }
 
 function NumberField({ label, value, onChange, disabled, whole = false }: {

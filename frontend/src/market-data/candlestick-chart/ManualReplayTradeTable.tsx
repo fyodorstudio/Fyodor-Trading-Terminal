@@ -6,7 +6,8 @@ import { paperActiveStop, type ManualReplayTrade } from './manual-replay-trades'
 import type { WorkingPaperLimit } from './paper-limit-orders'
 import type { useManualReplayTrades } from './use-manual-replay-trades'
 
-const exitLabel = { manual: 'Manual exit', 'stop-loss': 'Stop loss', 'trailing-stop': 'Trailing stop', 'take-profit': 'Take profit' }
+const exitLabel = { manual: 'Manual exit', 'stop-loss': 'Stop loss', 'trailing-stop': 'Trailing stop', 'take-profit': 'Take profit',
+  'ma-crossover': 'MA crossover' }
 const tradeColumns = [
   ['side', 'Side'], ['profitUsd', 'P/L USD'], ['r', 'R'], ['lots', 'Lots'], ['entryPrice', 'Entry price'],
   ['stop', 'Stop'], ['target', 'Target'], ['status', 'Exit / status'], ['orderType', 'Order type'],
@@ -31,7 +32,7 @@ export function ManualReplayTradeTable({ mode, trades, workingLimits, markPrice,
       <tbody>{trades.map(trade => {
         const price = trade.exit?.price ?? markPrice
         const usd = backtestProfitUsd(trade, trade, markPrice)
-        const risk = Math.abs(trade.entry.price - trade.stop)
+        const risk = trade.stop === undefined ? 0 : Math.abs(trade.entry.price - trade.stop)
         const r = price === undefined || !risk ? undefined : tradePriceMove(trade, price) / risk
         const reason = trade.exit && exitLabel[trade.exit.reason]
         const cells = {
