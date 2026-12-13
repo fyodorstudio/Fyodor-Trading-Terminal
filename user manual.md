@@ -471,10 +471,11 @@ Valid strategy edits reprice trades in the active paper session. A manual stop
 or target edit overrides its corresponding strategy level for that trade.
 
 Enable **SL+ trailing stop** to set the **First move** and what happens afterward.
-**Measure in** sets the profit trigger, first stop offset, and step amounts in
+**Measure in** sets the profit trigger, first stop amount, and step amounts in
 R, pips, or USD. One R is the distance from entry to the original stop. USD
-estimates use the trade's lot size and USD tick values. At the trigger, set the
-stop to breakeven or use a signed offset from entry.
+estimates use the trade's lot size and USD tick values. Under **Move stop to**,
+choose **Breakeven (entry price)**, **Lock in profit**, or **Set stop at a loss**.
+For profit or loss, enter the amount that the new stop should target.
 
 With **Step trail**, enable **Keep tightening in steps** to set how much added
 profit triggers the next move and how far it tightens the stop. For example,

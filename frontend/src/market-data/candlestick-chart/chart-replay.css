@@ -67,10 +67,13 @@
 .replay-strategy-group legend .replay-strategy-check { min-height: 0; }
 .replay-trail-settings { gap: 12px; }
 .replay-trail-settings .replay-strategy-group { border-color: var(--border); }
+.replay-trail-row { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); align-items: end; gap: 8px 12px; }
+.replay-strategy .replay-trail-row label:not(.replay-strategy-check) { grid-template-columns: minmax(0, 1fr); gap: 4px; }
+.replay-trail-row .replay-strategy-check { min-height: 30px; }
 .replay-strategy footer { display: flex; justify-content: flex-end; align-items: center; gap: 6px; }
 .replay-strategy footer small { margin-right: auto; color: var(--negative); }
 .replay-strategy footer button { color: white; background: var(--accent); border-color: var(--accent); }
 @media (max-width: 640px) {
-  .replay-strategy-columns { grid-template-columns: minmax(0, 1fr); }
+  .replay-strategy-columns, .replay-trail-row { grid-template-columns: minmax(0, 1fr); }
 }
 .replay-ticks-error { font-size: 12px; }
