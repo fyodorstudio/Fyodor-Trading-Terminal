@@ -9,15 +9,15 @@ import { candleIndex } from './manual-replay-trades'
 import { defaultPaperStrategy, paperPriceDistance, resolvePaperStrategy, type PaperTrailMilestone } from './paper-strategy'
 
 export type PaperExperiment = 1 | 2
-type Unit = 'usd' | 'pips'
+type Unit = 'usd' | 'cnt' | 'pips'
 type Average = Pick<MaLine, 'mode' | 'length'>
 export type PaperMaRule = { first: Average; second: Average; timeframe?: ChartTimeframe }
 export type PaperMaExit = { time: number; price: number; direction: 'up' | 'down'; range?: Pick<OhlcBar, 'open' | 'high' | 'low'> }
 export type PaperMaCrosses = ReadonlyMap<number, readonly PaperMaExit[]>
 
-export type PaperExperimentTwo = {
-  stop: { amount: number; unit: Unit }
-  target: { amount: number; unit: Unit }
+export type PaperExperimentTwo<Units extends Unit = Unit> = {
+  stop: { amount: number; unit: Units }
+  target: { amount: number; unit: Units }
   trail: {
     milestones: { enabled: boolean; levels: PaperTrailMilestone[] }
     repeat: { enabled: boolean; interval: number; move: number }
@@ -25,7 +25,13 @@ export type PaperExperimentTwo = {
   maExit: PaperMaRule & { enabled: boolean; fixed: boolean }
 }
 
-export const defaultPaperExperimentTwo: PaperExperimentTwo = {
+export type LiveStrategySettings = PaperExperimentTwo<'usd' | 'pips'>
+
+export function isLiveStrategySettings(settings: PaperExperimentTwo): settings is LiveStrategySettings {
+  return settings.stop.unit !== 'cnt' && settings.target.unit !== 'cnt'
+}
+
+export const defaultPaperExperimentTwo: LiveStrategySettings = {
   stop: { amount: 0, unit: 'pips' },
   target: { amount: 0, unit: 'pips' },
   trail: {
@@ -39,14 +45,15 @@ export function hasPaperMilestones({ enabled, levels }: PaperExperimentTwo['trai
   return enabled && levels.some(level => level.trigger > 0)
 }
 
-export function paperExperimentTwoUsesUsd({ stop, target, trail: { milestones } }: PaperExperimentTwo) {
-  return (stop.unit === 'usd' && (stop.amount > 0 || hasPaperMilestones(milestones))) ||
-    (target.unit === 'usd' && target.amount > 0)
+export function paperExperimentTwoUsesCash({ stop, target, trail: { milestones } }: PaperExperimentTwo) {
+  return (stop.unit !== 'pips' && (stop.amount > 0 || hasPaperMilestones(milestones))) ||
+    (target.unit !== 'pips' && target.amount > 0)
 }
 
 const nonnegative = (value: number) => Number.isFinite(value) && value >= 0
 
 export function paperExperimentTwoError({ stop, target, trail: { milestones, repeat }, maExit }: PaperExperimentTwo) {
+  if (![stop.unit, target.unit].every(unit => unit === 'usd' || unit === 'cnt' || unit === 'pips')) return 'Choose valid SL and TP units.'
   if (!nonnegative(stop.amount) || !nonnegative(target.amount)) return 'Enter a nonnegative SL and TP amount.'
   if (milestones.enabled) {
     for (const [index, { trigger, lock }] of milestones.levels.entries()) {
@@ -67,14 +74,18 @@ export function resolvePaperExperimentTwo(settings: PaperExperimentTwo, side: Tr
   lots: number, usd?: BacktestRun['usd']) {
   if (paperExperimentTwoError(settings)) return
   const { stop, target, trail: { milestones, repeat }, maExit } = settings
+  const toUsd = (unit: Unit, amount: number) => unit === 'cnt' ? amount / 100 : amount
+  const priceUnit = (unit: Unit) => unit === 'cnt' ? 'usd' : unit
   const resolved = resolvePaperStrategy({
-    ...defaultPaperStrategy, stop,
-    target: { ...target, enabled: target.amount > 0 },
+    ...defaultPaperStrategy,
+    stop: { unit: priceUnit(stop.unit), amount: toUsd(stop.unit, stop.amount) },
+    target: { unit: priceUnit(target.unit), amount: toUsd(target.unit, target.amount), enabled: target.amount > 0 },
     trail: { ...defaultPaperStrategy.trail, enabled: false },
   }, side, price, pip, 0, lots, usd, true)
   if (!resolved || (resolved.stop !== undefined && resolved.stop <= 0) ||
     (resolved.takeProfit !== undefined && resolved.takeProfit <= 0)) return
-  const distance = (amount: number, profit = amount >= 0) => paperPriceDistance(stop.unit, amount, pip, 0, lots, usd, profit)
+  const distance = (amount: number, profit = amount >= 0) =>
+    paperPriceDistance(priceUnit(stop.unit), toUsd(stop.unit, amount), pip, 0, lots, usd, profit)
   const levels = milestones.enabled ? milestones.levels.filter(level => level.trigger > 0)
     .map(({ trigger, lock }) => ({ trigger: distance(trigger), lock: lock === 0 ? 0 : distance(lock) }))
     .sort((a, b) => a.trigger - b.trigger) : []
@@ -85,6 +96,7 @@ export function resolvePaperExperimentTwo(settings: PaperExperimentTwo, side: Tr
   if (levels.some(({ trigger, lock }) => !positive(trigger) || !Number.isFinite(lock)) ||
     (steps && (!positive(steps.interval) || !positive(steps.move) || !positive(steps.lossMove)))) return
   return { ...resolved, trail: levels.length ? { kind: 'milestones' as const, milestones: levels, repeat: steps } : undefined,
+    measurement: { ...resolved.measurement, stopUnit: stop.unit, targetUnit: target.unit },
     crossover: maExit.enabled
     ? { first: maExit.first, second: maExit.second, timeframe: maExit.fixed ? maExit.timeframe : undefined } : undefined }
 }

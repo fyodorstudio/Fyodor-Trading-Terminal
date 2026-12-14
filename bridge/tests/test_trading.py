@@ -1,3 +1,5 @@
+import subprocess
+import sys
 import tempfile
 import unittest
 from copy import deepcopy
@@ -14,7 +16,7 @@ from fyodor_bridge.classic_clock import CLASSIC_SERVER
 from fyodor_bridge.trading import _broker_offset
 from fyodor_bridge.trade_receipts import TradeReceipts
 from fyodor_bridge.trade_history import closed_trade_history
-from fyodor_bridge.live_strategies import LiveStrategies
+from fyodor_bridge.live_strategies import LiveStrategies, TRAIL_PAGES_PER_PASS, TRAIL_PAGE_SECONDS
 from fyodor_bridge.trading import LimitOrder, MarketOrder, _magic, outcome, reconcile_trade, submit_trade, trade_snapshot
 
 
@@ -59,6 +61,27 @@ class TradingTest(unittest.TestCase):
         self.addCleanup(manager.db.close)
         return manager
 
+    def _restart_strategies(self, manager):
+        path = Path(manager.db.execute('PRAGMA database_list').fetchone()[2])
+        restarted = LiveStrategies(path)
+        self.addCleanup(restarted.db.close)
+        return restarted
+
+    def _quote(self, bid):
+        self.tick.bid, self.tick.ask = bid, bid + .0001
+        self.tick.time_msc = max(self.tick.time_msc + 1, int(time() * 1000) + 10)
+
+    def _arm_trail(self, manager, *, unit='pips', trigger=5, age=0):
+        position = self._broker_position(self.order, 25)
+        self.mt5.positions_get.return_value = (position,)
+        strategy = self._strategy()
+        strategy['settings']['stop'] = dict(unit=unit, amount=0)
+        strategy['settings']['target']['amount'] = 0
+        strategy['settings']['trail']['milestones'] = dict(enabled=True, levels=[dict(trigger=trigger, lock=0)])
+        with patch('fyodor_bridge.live_strategies.time', return_value=time() - age):
+            self.assertEqual(manager.submit(self.mt5, self._strategy_edit(position, strategy, 0), time())['status'], 'done')
+        return position, strategy
+
     def _broker_position(self, request, identifier, **overrides):
         row = dict(ticket=identifier, identifier=identifier, symbol='EURUSD', type=constants.POSITION_TYPE_BUY,
                    sl=request['sl'], tp=request['tp'], magic=_magic(request), time=int(time()),
@@ -69,6 +92,179 @@ class TradingTest(unittest.TestCase):
         return dict(request_id=str(uuid4()), login='123', server='Demo', symbol=position.symbol, ticket=str(position.ticket),
                     identifier=str(position.identifier), sl=position.sl, tp=position.tp, previous_sl=position.sl,
                     previous_tp=position.tp, strategy=strategy, strategy_revision=revision)
+
+    def test_sl_plus_recovers_missing_ticks_and_waits_for_a_valid_stop_after_restart(self):
+        manager = self._strategies()
+        position, _ = self._arm_trail(manager, age=90)
+        self._quote(1.10023)
+        self.mt5.copy_ticks_range.return_value = np.array([(self.tick.time_msc - 45_000, 1.1008, 1.1009)],
+                                                         dtype=[('time_msc', 'i8'), ('bid', 'f8'), ('ask', 'f8')])
+        restarted = self._restart_strategies(manager)
+        restarted.tick(self.mt5)
+        self.assertIn('Waiting for a quote', restarted.snapshot(self.mt5, 'EURUSD')['positions'][0]['strategy_status'])
+        self.mt5.order_send.assert_not_called()
+
+        restarted = self._restart_strategies(restarted)
+        self._quote(1.1005)
+        restarted.tick(self.mt5)
+        request = self.mt5.order_send.call_args.args[0]
+        self.assertEqual(request['sl'], position.price_open, 'Persisted catch-up peaks still qualify below the trigger.')
+
+    def test_sl_plus_checkpoints_bounded_history_across_strategy_passes(self):
+        manager = self._strategies()
+        position, _ = self._arm_trail(manager, age=3 * 3600)
+        self._quote(1.1005)
+        high_time = self.tick.time_msc - 30 * 60 * 1000
+        ticks = np.array([(high_time, 1.1008, 1.1009)], dtype=[('time_msc', 'i8'), ('bid', 'f8'), ('ask', 'f8')])
+        self.mt5.copy_ticks_range.return_value = ticks
+        before = manager._get(('Demo', '123'), 'position', '25')['trail_since']
+        manager.tick(self.mt5)
+        self.assertEqual(self.mt5.copy_ticks_range.call_count, TRAIL_PAGES_PER_PASS)
+        self.assertEqual(manager._get(('Demo', '123'), 'position', '25')['trail_cursor'],
+                         before + TRAIL_PAGES_PER_PASS * TRAIL_PAGE_SECONDS * 1000)
+        self.mt5.order_send.assert_not_called()
+        restarted = self._restart_strategies(manager)
+        restarted.tick(self.mt5)
+        self.assertEqual(self.mt5.order_send.call_args.args[0]['sl'], position.price_open)
+
+    def test_uncertain_sl_plus_update_retries_the_same_tighter_price_after_restart(self):
+        manager = self._strategies()
+        position, _ = self._arm_trail(manager)
+        self._quote(1.1008)
+        self.mt5.order_send.return_value.retcode = constants.TRADE_RETCODE_TIMEOUT
+        manager.tick(self.mt5)
+        first = self.mt5.order_send.call_args.args[0]
+        restarted = self._restart_strategies(manager)
+        self._quote(1.1012)
+        restarted.tick(self.mt5)
+        self.mt5.order_send.assert_called_once()
+        with patch('fyodor_bridge.live_strategies.time', return_value=time() + 21):
+            restarted.tick(self.mt5)
+        self.assertEqual(self.mt5.order_send.call_count, 2)
+        self.assertEqual(self.mt5.order_send.call_args.args[0]['sl'], first['sl'])
+        position.sl = first['sl']
+        restarted.tick(self.mt5)
+        self.assertEqual(self.mt5.order_send.call_count, 2, 'MT5 confirmation cancels further retries.')
+
+    def test_cash_milestones_reset_their_peak_after_a_fill_changes_position_size(self):
+        manager = self._strategies()
+        position, _ = self._arm_trail(manager, unit='usd', trigger=3)
+        position.volume = .01
+        self._quote(1.1021)
+        position.time_update_msc = self.tick.time_msc
+        manager.tick(self.mt5)
+        position.volume = .02
+        self._quote(1.1012)
+        position.time_update_msc = self.tick.time_msc
+        self.mt5.copy_ticks_range.return_value = np.array([(self.tick.time_msc - 1, 1.1021, 1.1022)],
+                                                         dtype=[('time_msc', 'i8'), ('bid', 'f8'), ('ask', 'f8')])
+        manager.tick(self.mt5)
+        self.mt5.order_send.assert_not_called()
+        self._quote(1.1018)
+        manager.tick(self.mt5)
+        self.assertEqual(self.mt5.order_send.call_args.args[0]['sl'], position.price_open)
+
+    def test_ma_exit_after_reconnect_requires_the_latest_cross_to_still_support_exit(self):
+        manager = self._strategies()
+        position, strategy = self._arm_trail(manager, age=9000)
+        strategy['settings']['maExit'].update(enabled=True, fixed=True, timeframe='M15')
+        with patch('fyodor_bridge.live_strategies.time', return_value=time() - 9000):
+            self.assertEqual(manager.submit(self.mt5, self._strategy_edit(position, strategy, 1), time())['status'], 'done')
+        last = self.tick.time_msc // 1000 // 900 * 900
+        prices = [100, 100, 100, 104, 108, 104, 96, 92, 96, 108]
+        rates = [dict(time=last - (len(prices) - i) * 900, close=price) for i, price in enumerate(prices)]
+        self.mt5.copy_rates_from_pos.side_effect = lambda symbol, frame, start, count: rates[-count:]
+        restarted = self._restart_strategies(manager)
+        restarted.tick(self.mt5)
+        self.mt5.order_send.assert_not_called()
+
+    def test_unconfirmed_strategy_edit_cannot_manage_exit_until_its_stops_are_verified(self):
+        manager = self._strategies()
+        position = self._broker_position(self.order, 25)
+        self.mt5.positions_get.return_value = (position,)
+        strategy = self._strategy()
+        strategy['settings']['maExit'].update(enabled=True, fixed=True, timeframe='M15')
+        self.mt5.order_send.return_value.retcode = constants.TRADE_RETCODE_TIMEOUT
+        last = self.tick.time_msc // 1000
+        with patch('fyodor_bridge.live_strategies.time', return_value=last - 900):
+            self.assertEqual(manager.submit(self.mt5, self._strategy_edit(position, strategy, 0), time())['status'], 'unknown')
+        requested = self.mt5.order_send.call_args.args[0]
+        rates = [dict(time=last - (6 - i) * 900, close=value) for i, value in enumerate([100, 100, 100, 104, 108, 104])]
+        self.mt5.copy_rates_from_pos.side_effect = lambda symbol, frame, start, count: rates[-count:]
+        manager.tick(self.mt5)
+        self.mt5.order_send.assert_called_once()
+        position.sl, position.tp = requested['sl'], requested['tp']
+        manager.tick(self.mt5)
+        self.assertEqual(self.mt5.order_send.call_count, 2)
+        self.assertEqual(self.mt5.order_send.call_args.args[0]['action'], constants.TRADE_ACTION_DEAL)
+
+    def test_switching_zero_amount_units_preserves_existing_manual_stops(self):
+        manager = self._strategies()
+        position, strategy = self._arm_trail(manager)
+        strategy['settings']['stop']['unit'] = 'usd'
+        self.assertEqual(manager.submit(self.mt5, self._strategy_edit(position, strategy, 1), time())['status'], 'done')
+        self.assertEqual((position.sl, position.tp), (1.099, 1.102))
+        self.mt5.order_send.assert_not_called()
+
+    def test_old_limit_fill_keeps_its_strategy_during_classic_clock_warmup(self):
+        manager = self._strategies()
+        self.account.server = CLASSIC_SERVER
+        scope = (CLASSIC_SERVER, '123')
+        now = time()
+        offset = _broker_offset(CLASSIC_SERVER, now)
+        position = self._broker_position(self.order, 25, time=int(now + offset))
+        self.mt5.positions_get.return_value = (position,)
+        manager._put(scope, 'entry', str(position.magic), dict(strategy=self._strategy(), symbol=position.symbol, side='buy',
+                                                              since=now - 8 * 86400, order='25'))
+        with patch('fyodor_bridge.trading.classic_live_offset', None):
+            manager.tick(self.mt5)
+        self.assertIsNotNone(manager._get(scope, 'entry', str(position.magic)))
+        with patch('fyodor_bridge.trading.classic_live_offset', offset):
+            manager.tick(self.mt5)
+        self.assertIsNotNone(manager._get(scope, 'position', '25'))
+
+    def test_two_adapters_cannot_mutate_the_same_account_during_one_strategy_pass(self):
+        manager = self._strategies()
+        position, strategy = self._arm_trail(manager)
+        other = self._restart_strategies(manager)
+        changed = deepcopy(strategy)
+        changed['settings']['trail']['milestones']['enabled'] = False
+        self._quote(1.1005)
+
+        def interleave(*_):
+            request = self._strategy_edit(position, changed, 1)
+            self.assertEqual(other.submit(self.mt5, request, time())['status'], 'rejected')
+            return self.mt5.copy_ticks_range.return_value
+
+        self.mt5.copy_ticks_range.side_effect = interleave
+        manager.tick(self.mt5)
+        self.assertEqual(other.submit(self.mt5, self._strategy_edit(position, changed, 1), time())['status'], 'done')
+        self.assertFalse(manager.snapshot(self.mt5, 'EURUSD')['positions'][0]['strategy']['settings']['trail']['milestones']['enabled'])
+        self.mt5.order_send.assert_not_called()
+
+    def test_process_exit_releases_the_account_reservation_without_losing_strategy(self):
+        manager = self._strategies()
+        self._arm_trail(manager)
+        path = manager.db.execute('PRAGMA database_list').fetchone()[2]
+        helper = '''import sys
+from pathlib import Path
+from fyodor_bridge.live_strategies import LiveStrategies
+manager = LiveStrategies(Path(sys.argv[1]))
+with manager._account_write(('Demo', '123')) as held:
+    print(held, flush=True)
+    sys.stdin.read()
+'''
+        child = subprocess.Popen([sys.executable, '-c', helper, path], stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True)
+        try:
+            self.assertEqual(child.stdout.readline().strip(), 'True')
+            with manager._account_write(('Demo', '123')) as acquired:
+                self.assertFalse(acquired)
+        finally:
+            child.kill()
+            child.communicate(timeout=5)
+        with manager._account_write(('Demo', '123')) as acquired:
+            self.assertTrue(acquired)
+        self.assertIsNotNone(manager._get(('Demo', '123'), 'position', '25'))
 
     def test_manual_close_targets_one_hedged_ticket_and_verifies_actual_partial_fill(self):
         manager = self._strategies()
@@ -170,13 +366,13 @@ class TradingTest(unittest.TestCase):
         self.mt5.order_send.side_effect = apply_stop
         self.assertEqual(manager.submit(self.mt5, self._strategy_edit(position, strategy, 0), time())['status'], 'done')
         self.assertEqual((position.sl, position.tp), (1.0987, 1.1032))
-        self.tick.bid, self.tick.ask = 1.1003, 1.1004
+        self._quote(1.1003)
         manager.tick(self.mt5)
         self.assertEqual(position.sl, 1.0987, 'A gain of 20 CNT does not satisfy a $3 milestone')
-        self.tick.bid, self.tick.ask = 1.1017, 1.1018
+        self._quote(1.1017)
         manager.tick(self.mt5)
         self.assertEqual(position.sl, 1.1002)
-        self.tick.bid, self.tick.ask = 1.1027, 1.1028
+        self._quote(1.1027)
         manager.tick(self.mt5)
         self.assertEqual(position.sl, 1.1007, 'The first repeat locks in $1 at $5 profit')
 
@@ -230,7 +426,7 @@ class TradingTest(unittest.TestCase):
             return self.mt5.order_send.return_value
 
         self.mt5.order_send.side_effect = apply_stop
-        self.tick.bid, self.tick.ask = 1.1007, 1.1008
+        self._quote(1.1007)
         manager.tick(self.mt5)
         self.assertEqual((a.sl, b.sl), (1.1002, 1.1002))
         manager.tick(self.mt5)
@@ -238,8 +434,7 @@ class TradingTest(unittest.TestCase):
         before.pop('strategy_revision')
         before.pop('strategy')
         self.assertEqual(manager.submit(self.mt5, before, time())['status'], 'done')
-        self.tick.bid, self.tick.ask = 1.1014, 1.1015
-        self.tick.time_msc = int(time() * 1000) + 5
+        self._quote(1.1014)
         self.mt5.copy_ticks_range.return_value = np.array([(self.tick.time_msc - 1, 1.1017, 1.1018)],
                                                        dtype=[('time_msc', 'i8'), ('bid', 'f8'), ('ask', 'f8')])
         manager.tick(self.mt5)

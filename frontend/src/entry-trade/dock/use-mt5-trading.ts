@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import type { ChartTimeframe } from '../../market-data/contracts/ChartTimeframe'
-import type { PaperExperimentTwo } from '../../market-data/candlestick-chart/paper-experiment-two'
+import type { LiveStrategySettings } from '../../market-data/candlestick-chart/paper-experiment-two'
 import { BridgeRequestError, bridgeRequest } from '../../system-connectivity/bridge-status/bridge-client'
 
 type Account = { login: string; server: string }
@@ -17,11 +17,11 @@ export type Position = LimitRow & PriceFormat & {
   identifier: string; profit: number
   strategy?: LiveStrategy; strategy_revision?: number; strategy_status?: string | null
 }
-export type LiveStrategy = { settings: PaperExperimentTwo; chartTimeframe: ChartTimeframe; slPaused: boolean }
+export type LiveStrategy = { settings: LiveStrategySettings; chartTimeframe: ChartTimeframe; slPaused: boolean }
 export type TradeSnapshot = Account & {
   currency: string; netting: boolean; can_trade: boolean; trade_block?: string | null; symbol: string
   quote: PriceFormat & { bid: number; ask: number; price_step: number; fresh: boolean; volume_min: number; volume_max: number; volume_step: number;
-    buy: boolean; sell: boolean; limit_time?: 'gtc' | 'day' | null; stop_distance?: number } | null
+    buy: boolean; sell: boolean; limit_time?: 'gtc' | 'day' | null; stop_distance?: number; freeze_distance?: number } | null
   positions: Position[]
   limits?: LimitRow[] | null
   strategy_exit?: { symbol: string; ticket: string; frame: ChartTimeframe; signalTime: number; time: number; price: number; volume: number } | null

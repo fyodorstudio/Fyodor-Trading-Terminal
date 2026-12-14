@@ -1,6 +1,6 @@
 import { useCallback, useLayoutEffect, useState, type ReactNode } from 'react'
 import { useDisplayClock } from '../../appearance/time-display/useDisplayClock'
-import { defaultPaperExperimentTwo, paperExperimentTwoError, type PaperExperimentTwo } from '../../market-data/candlestick-chart/paper-experiment-two'
+import { defaultPaperExperimentTwo, isLiveStrategySettings, paperExperimentTwoError, type PaperExperimentTwo } from '../../market-data/candlestick-chart/paper-experiment-two'
 import type { ChartTimeframe } from '../../market-data/contracts/ChartTimeframe'
 import { useTradeColumns } from '../../workspace-docking/bottom-dock/useTradeColumns'
 import type { TradeChartDraft, TradePricePreview } from '../contracts/entry-trade-types'
@@ -30,7 +30,7 @@ function readOneClick() {
 function readLiveStrategyDefaults() {
   try {
     const saved = JSON.parse(localStorage.getItem(strategyKey) ?? 'null') as PaperExperimentTwo | null
-    if (saved && !paperExperimentTwoError(saved)) return saved
+    if (saved && isLiveStrategySettings(saved) && !paperExperimentTwoError(saved)) return saved
   } catch { /* Restore blank strategy settings. */ }
   return defaultPaperExperimentTwo
 }
@@ -79,7 +79,7 @@ function PositionsTable({ snapshot, blocked, edit, editLimit, showEntry, selecte
         <button type="button" className="mt5-close-position" disabled={!canEditStops} aria-label={`Close position ${position.symbol} #${position.ticket}`}
           title="Close position" onClick={event => { event.stopPropagation(); closeTrade(position) }}>×</button>
       </div> : '—',
-      strategy: position ? strategyEditor(position) : '—',
+      strategy: position ? <>{strategyEditor(position)}{position.strategy_status && <small className="mt5-strategy-status">{position.strategy_status}</small>}</> : '—',
     }
     return columns.map(([id]) => id === 'symbol' ? <th scope="row" key={id}>{values[id]}</th>
       : <td key={id} onClick={id === 'strategy' ? event => event.stopPropagation() : undefined}>{values[id]}</td>)

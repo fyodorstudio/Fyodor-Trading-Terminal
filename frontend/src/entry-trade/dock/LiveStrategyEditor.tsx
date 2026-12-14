@@ -1,12 +1,12 @@
 import { useState } from 'react'
 import type { ChartTimeframe } from '../../market-data/contracts/ChartTimeframe'
 import { PaperExperimentTwoForm } from '../../market-data/candlestick-chart/PaperExperimentTwoForm'
-import type { PaperExperimentTwo } from '../../market-data/candlestick-chart/paper-experiment-two'
+import { isLiveStrategySettings, type LiveStrategySettings } from '../../market-data/candlestick-chart/paper-experiment-two'
 import { ReplayPopover } from '../../market-data/candlestick-chart/ReplayPopover'
 import type { LiveStrategy } from './use-mt5-trading'
 import '../../market-data/candlestick-chart/chart-replay.css'
 
-function normalizeSettings(settings: PaperExperimentTwo): PaperExperimentTwo {
+function normalizeSettings(settings: LiveStrategySettings): LiveStrategySettings {
   const { milestones, repeat } = settings.trail
   const amount = (value: number) => Number.isFinite(value) ? value : 0
   const period = (length: number, fallback: number) => Number.isInteger(length) && length >= 1 && length <= 4998 ? length : fallback
@@ -22,7 +22,7 @@ function normalizeSettings(settings: PaperExperimentTwo): PaperExperimentTwo {
   } }
 }
 
-type Props = { label: string; buttonText?: string; position?: boolean; cashAvailable: boolean; settings: PaperExperimentTwo; timeframe: ChartTimeframe;
+type Props = { label: string; buttonText?: string; position?: boolean; cashAvailable: boolean; settings: LiveStrategySettings; timeframe: ChartTimeframe;
   paused?: boolean; centAccount?: boolean; status?: string | null; save: (strategy: LiveStrategy) => Promise<string | undefined> }
 
 function StrategyForm({ position, cashAvailable, settings, timeframe, paused, centAccount, status, save, close }: Props & { close: () => void }) {
@@ -34,7 +34,9 @@ function StrategyForm({ position, cashAvailable, settings, timeframe, paused, ce
     {status && <small className="replay-popover-note" role="status">{status}</small>}
     {paused && <label><input type="checkbox" checked={resume} onChange={event => setResume(event.currentTarget.checked)} /> Resume SL+ when saved</label>}
     <PaperExperimentTwoForm settings={settings} cashAvailable={cashAvailable} entriesUnavailable={false} close={close} chartTimeframe={timeframe}
-      save={async next => apply({ settings: normalizeSettings(next), chartTimeframe: timeframe, slPaused: !!paused && !resume })} />
+      save={async next => isLiveStrategySettings(next)
+        ? apply({ settings: normalizeSettings(next), chartTimeframe: timeframe, slPaused: !!paused && !resume })
+        : 'Choose dollars or pips for Live Trade.'} />
   </>
 }
 

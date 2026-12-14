@@ -104,9 +104,9 @@ def _rates(info, symbol, volume, unit, units_per_usd):
         pip = _pip(symbol, info.digits)
         return pip, pip
     gain, loss = info.trade_tick_value_profit, info.trade_tick_value_loss
-    if not units_per_usd or not all(isfinite(value) and value > 0 for value in (gain, loss, volume)):
-        raise ValueError('Cash values are unavailable for this position.')
     step = info.trade_tick_size or info.point
+    if not units_per_usd or not all(value is not None and isfinite(value) and value > 0 for value in (gain, loss, volume, step)):
+        raise ValueError('Cash values are unavailable for this position.')
     return step * units_per_usd / (gain * volume), step * units_per_usd / (loss * volume)
 
 

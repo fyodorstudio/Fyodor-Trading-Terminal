@@ -8,7 +8,7 @@ import type { ChartTimeframe } from '../contracts/ChartTimeframe'
 import type { OhlcBar } from '../contracts/OhlcBar'
 import { createAtrCalculator } from '../indicators/atr/atr-calculation'
 import { candleIndex, completedCandle, projectManualTick, projectManualTrade, type ManualReplayOrder, type PaperLevels } from './manual-replay-trades'
-import { alignPaperMaCrosses, defaultPaperExperimentTwo, paperExperimentTwoError, paperExperimentTwoUsesUsd, paperMaCrosses,
+import { alignPaperMaCrosses, defaultPaperExperimentTwo, paperExperimentTwoError, paperExperimentTwoUsesCash, paperMaCrosses,
   resolvePaperExperimentTwo, type PaperExperiment, type PaperExperimentTwo, type PaperMaCrosses, type PaperMaRule } from './paper-experiment-two'
 import { findPaperLimitFill, limitTermsAt, type PaperLimit, type WorkingPaperLimit } from './paper-limit-orders'
 import { defaultPaperStrategy, paperStrategyUsesAtr, paperStrategyUsesUsd, paperStrategyValid, resolvePaperStrategy, type PaperStrategy } from './paper-strategy'
@@ -40,7 +40,7 @@ export function useManualReplayTrades(open: boolean, scope: string, replay: Retu
   source: OhlcBar[], { symbol, timeframe, generation, precision, ticksAvailable }: ReplayInstrument & { timeframe: ChartTimeframe }) {
   const volume = useSimulatedLots(open && ticksAvailable && Boolean(symbol), generation, symbol)
   const [settings, setSettings] = useState(defaultPaperStrategy)
-  const [experimentTwo, setExperimentTwo] = useState(defaultPaperExperimentTwo)
+  const [experimentTwo, setExperimentTwo] = useState<PaperExperimentTwo>(defaultPaperExperimentTwo)
   const [experiment, setExperiment] = useState<PaperExperiment>(1)
   const [session, setSession] = useState<Session>()
   const [picker, setPicker] = useState<{ scope: string; mode: Mode; side: TradeRisk['side']; comment: string }>()
@@ -180,7 +180,7 @@ export function useManualReplayTrades(open: boolean, scope: string, replay: Retu
     }
   }
   const validSettings = experiment === 2 ? !paperExperimentTwoError(experimentTwo) : paperStrategyValid(settings)
-  const needsUsd = experiment === 2 ? paperExperimentTwoUsesUsd(experimentTwo) : paperStrategyUsesUsd(settings)
+  const needsUsd = experiment === 2 ? paperExperimentTwoUsesCash(experimentTwo) : paperStrategyUsesUsd(settings)
   const canEnter = open && closedCount > 0 && validLots && !metadataLoading && validSettings && (!needsUsd || !!usd)
 
   const cancelPicking = useCallback(() => {

@@ -3,13 +3,14 @@ import { useTradeColumns } from '../../workspace-docking/bottom-dock/useTradeCol
 import { backtestProfitUsd, backtestUsdFormatter } from '../../backtest/backtest-run'
 import { tradePriceMove } from '../../backtest/trade-risk'
 import { paperActiveStop, type ManualReplayTrade } from './manual-replay-trades'
+import { formatPaperCents } from './paper-chart-measurements'
 import type { WorkingPaperLimit } from './paper-limit-orders'
 import type { useManualReplayTrades } from './use-manual-replay-trades'
 
 const exitLabel = { manual: 'Manual exit', 'stop-loss': 'Stop loss', 'trailing-stop': 'Trailing stop', 'take-profit': 'Take profit',
   'ma-crossover': 'MA crossover' }
 const tradeColumns = [
-  ['side', 'Side'], ['profitUsd', 'P/L USD'], ['r', 'R'], ['lots', 'Lots'], ['entryPrice', 'Entry price'],
+  ['side', 'Side'], ['profitUsd', 'P/L USD'], ['profitCnt', 'P/L CNT'], ['r', 'R'], ['lots', 'Lots'], ['entryPrice', 'Entry price'],
   ['stop', 'Stop'], ['target', 'Target'], ['status', 'Exit / status'], ['orderType', 'Order type'],
   ['entryFill', 'Entry fill'], ['exitFill', 'Exit fill'], ['exitPrice', 'Exit price'], ['exitReason', 'Exit reason'], ['comment', 'Comment'],
 ] as const
@@ -22,7 +23,7 @@ export function ManualReplayTradeTable({ mode, trades, workingLimits, markPrice,
   onEditTrade: (trade: ManualReplayTrade) => void; onEditLimit: (limit: WorkingPaperLimit) => void
 }) {
   const { columns, header, picker } = useTradeColumns(tradeColumns, 'fyodor.paper-trade.hidden-columns.v1', undefined,
-    ['orderType', 'entryFill', 'exitFill', 'exitPrice', 'exitReason', 'comment'])
+    ['profitCnt', 'orderType', 'entryFill', 'exitFill', 'exitPrice', 'exitReason', 'comment'])
   const formatPrice = (price: number | undefined) => price && price.toFixed(precision) || '—'
   const renderCells = (side: ManualReplayTrade['side'], cells: Record<Column, ReactNode>) =>
     columns.map(([id]) => <td key={id} data-side={id === 'side' ? side : undefined}>{cells[id]}</td>)
@@ -37,6 +38,7 @@ export function ManualReplayTradeTable({ mode, trades, workingLimits, markPrice,
         const reason = trade.exit && exitLabel[trade.exit.reason]
         const cells = {
           side: trade.side === 'long' ? 'Long' : 'Short', profitUsd: usd === undefined ? '—' : backtestUsdFormatter.format(usd),
+          profitCnt: usd === undefined ? '—' : formatPaperCents(usd),
           r: r?.toFixed(2) ?? '—', lots: trade.lots, entryPrice: formatPrice(trade.entry.price), stop: formatPrice(paperActiveStop(trade)),
           target: formatPrice(trade.takeProfit), status: trade.exit ? formatPrice(trade.exit.price) + ' · ' + reason : 'Open',
           orderType: trade.kind === 'limit' ? 'Limit' : 'Market', entryFill: formatTime(trade.entry.time),
@@ -52,7 +54,7 @@ export function ManualReplayTradeTable({ mode, trades, workingLimits, markPrice,
             <button type="button" aria-label={'Show entry for paper trade ' + trade.id} onClick={() => onShowEntry(trade)}>Show entry</button></td>
         </tr>
       })}{workingLimits.map(limit => {
-        const cells = { side: limit.side === 'long' ? 'Buy' : 'Sell', profitUsd: '—', r: '—', lots: limit.lots,
+        const cells = { side: limit.side === 'long' ? 'Buy' : 'Sell', profitUsd: '—', profitCnt: '—', r: '—', lots: limit.lots,
           entryPrice: formatPrice(limit.price), stop: limit.levels.sl === undefined ? 'Strategy' : formatPrice(limit.levels.sl),
           target: limit.levels.tp === undefined ? 'Strategy' : formatPrice(limit.levels.tp),
           status: 'Working', orderType: 'Limit', entryFill: '—', exitFill: '—', exitPrice: '—', exitReason: '—', comment: limit.comment || '—' }

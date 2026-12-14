@@ -72,6 +72,7 @@
 .mt5-level-cell { display: flex; align-items: center; gap: 6px; }
 .mt5-level-cell small { display: block; color: var(--text-muted); }
 .mt5-level-cell .mt5-close-position { color: var(--mt5-sell); }
+.mt5-strategy-status { display: block; max-width: 30ch; white-space: normal; color: var(--text-muted); }
 .mt5-closed-trades { min-height: 80px; }
 .mt5-editable-row { cursor: pointer; }
 .mt5-editable-row:hover, .mt5-positions tr[data-selected] { background: var(--surface-hover); }

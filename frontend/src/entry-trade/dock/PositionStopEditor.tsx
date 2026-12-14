@@ -34,12 +34,14 @@ export function PositionStopEditor({ original, current, account, chartSymbol, bl
   const parseStop = (field: StopField, value: string) => stopPrice({ ...emptyStops, unit, [field]: value }, field, basis)
   const reference = side === 'buy' ? quote?.bid : quote?.ask
   const distance = quote?.stop_distance ?? 0
+  const freezeDistance = quote?.freeze_distance ?? 0
   const stopValid = (field: StopField, price: number) => {
     if (!Number.isFinite(parseStop(field, inputs[field] ?? ''))) return false
     if (!price || price === original[field]) return true
     const direction = (side === 'buy') === (field === 'tp') ? 1 : -1
     const gap = (price - (reference ?? 0)) * direction
-    return isTradePriceAligned(price, priceStep) && gap > 0 && gap + 10 ** -digits / 1000 >= distance
+    const tolerance = 10 ** -digits / 1000
+    return isTradePriceAligned(price, priceStep) && gap > 0 && gap + tolerance >= distance && (!freezeDistance || gap - tolerance > freezeDistance)
   }
   const valid = stopValid('sl', sl) && stopValid('tp', tp)
 
@@ -59,9 +61,9 @@ export function PositionStopEditor({ original, current, account, chartSymbol, bl
   const fresh = quote?.fresh && canDrag
   const addStop = useCallback((field: StopField) => {
     if (!fresh || !reference) return
-    const price = seedTradeStop(field, side, reference, symbol, priceStep, digits, distance)
+    const price = seedTradeStop(field, side, reference, symbol, priceStep, digits, Math.max(distance, freezeDistance))
     if (price > 0) moveLevel(chartFields[field], price)
-  }, [fresh, reference, side, symbol, priceStep, digits, distance, moveLevel])
+  }, [fresh, reference, side, symbol, priceStep, digits, distance, freezeDistance, moveLevel])
   if (seed && seeded !== seed && fresh && reference) {
     setSeeded(seed)
     if (seed.field === 'sl' ? !sl : !tp) addStop(seed.field)

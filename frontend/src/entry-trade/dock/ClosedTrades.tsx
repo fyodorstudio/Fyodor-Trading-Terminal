@@ -55,6 +55,10 @@ export function ClosedTrades({ login, server, currency, terminalId, refreshKey }
       </tbody>
     </table>
     <div className="mt5-trade-feedback">
+      {!loading && !state.error && <button type="button" onClick={() => {
+        setOlder(undefined)
+        setRetry(value => value + 1)
+      }}>Refresh closed trades</button>}
       {loading ? <span role="status">Loading closed trades…</span> : state.error ? <>
         <span role="status">{state.error}</span><button type="button" onClick={() => setRetry(value => value + 1)}>Retry</button>
       </> : !!state.next && <button type="button" onClick={() => setOlder({ before: state.next!, refreshKey })}>Load older trades</button>}

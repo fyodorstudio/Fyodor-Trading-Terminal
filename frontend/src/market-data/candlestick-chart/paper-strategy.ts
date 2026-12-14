@@ -2,7 +2,7 @@ import type { TradeRisk } from '../../backtest/trade-risk'
 import type { BacktestRun } from '../../backtest/backtest-run'
 
 export type DistanceUnit = 'usd' | 'pips' | 'atr'
-export type PaperMeasurement = { stopUnit: DistanceUnit; targetUnit: DistanceUnit; pip: number; atr: number }
+export type PaperMeasurement = { stopUnit: DistanceUnit | 'cnt'; targetUnit: DistanceUnit | 'cnt'; pip: number; atr: number }
 type TrailKind = 'step' | 'atr'
 
 export type PaperStrategy = {

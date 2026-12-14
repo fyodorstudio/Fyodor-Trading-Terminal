@@ -153,6 +153,18 @@ try {
   }
   assert.deepEqual(projectMilestones(milestoneTrail), ['100.00', '100.45', '100.80', '101.00', '101.20'],
     'Dollar milestones follow trigger order, and repeating starts one interval after the highest milestone')
+  const centTrail = { ...milestoneTrail, stop: { unit: 'cnt', amount: 300 }, target: { unit: 'cnt', amount: 2500 }, trail: {
+    milestones: { enabled: true, levels: [{ trigger: 500, lock: 0 }, { trigger: 1000, lock: 450 }, { trigger: 1500, lock: 800 }] },
+    repeat: { enabled: true, interval: 500, move: 200 },
+  } }
+  const centOrder = { ...manualOrder, lots: .5, usd: cashTrailRates,
+    ...resolvePaperExperimentTwo(centTrail, 'long', 100, 1, .5, cashTrailRates) }
+  assert.equal(centOrder.stop, simpleOrder.stop)
+  assert.equal(centOrder.takeProfit, 102.5)
+  assert.deepEqual(projectMilestones(centTrail, milestoneBars.slice(0, -1)), projectMilestones(milestoneTrail, milestoneBars.slice(0, -1)))
+  assert.equal(formatPaperChartMove(centOrder, centOrder.stop, 'stop'), '-300 CNT')
+  assert.equal(formatPaperChartMove(centOrder, 100.45, 'rung'), '+450 CNT')
+  assert.equal(formatPaperChartMove(centOrder, centOrder.takeProfit, 'target'), '+2,500 CNT')
   assert.deepEqual(projectMilestones(milestoneTrail, [milestoneBars[0], { ...milestoneBars[4], open: 100 }]), ['101.00'],
     'A candle can reach multiple milestones and the first repeat step')
   const repeatOff = { ...milestoneTrail, trail: { ...milestoneTrail.trail, repeat: { ...milestoneTrail.trail.repeat, enabled: false } } }

@@ -493,8 +493,11 @@ target, and reached levels in the strategy's selected units.
 
 **Experiment #2** starts with both **Maximum Loss** and **Maximum Profit** at
 zero. Zero disables the corresponding price level. SL and SL+ share one unit
-selector for dollars or pips. TP has its own unit selector. Trades without an
-initial SL show a dash in the **R** column.
+selector for dollars, CNT, or pips. TP has its own unit selector. For example,
+enter 300 CNT for a $3 stop. Switching between dollars and CNT converts the
+existing amounts, including milestone targets and repeat steps. Enable **P/L
+CNT** in the table’s column picker to see the result in cents. Trades without
+an initial SL show a dash in the **R** column.
 
 Enable **Milestones** and use **+ Add milestone** to set as many SL+ moves as
 you need. Each **When profit reaches** amount triggers a **Move stop to**
@@ -710,7 +713,15 @@ The bridge verifies a cross on a completed candle and requests a close at the
 live market. Live Trade shows the last MA exit using the actual MT5 fill price
 and time. SL+ and MA exits run as long as the bridge and MT5 are connected and
 Algo Trading is enabled. The broker keeps its last accepted SL and TP if the
-bridge goes offline.
+bridge goes offline. After reconnecting, Fyodor reads available quote history
+from its last saved SL+ observation. A recovered milestone can tighten the
+broker stop when the current quote allows it. An uncertain SL+ update is
+checked against the broker before Fyodor retries the same price. If a position’s
+entry changes, or its size changes while using dollar milestones, SL+ starts
+measuring from the updated position and keeps the current broker stop.
+A recovered MA exit requires the latest confirmed crossover to still point in
+the exit direction. The position row shows when a stop or exit is waiting for
+broker verification.
 
 Phone notifications show each headline once, without raw Google News URLs in the
 body. Open article opens a single story; Open News Flow opens your authenticated

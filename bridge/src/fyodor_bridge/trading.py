@@ -191,6 +191,7 @@ def trade_snapshot(mt5, symbol):
     if tick and all(isfinite(value) for value in (tick.bid, tick.ask)):
         quote = {**_format_info(info), "bid": tick.bid, "ask": tick.ask, "fresh": _fresh_tick(tick, account.server),
                  "limit_time": _limit_time(info), "stop_distance": info.trade_stops_level * info.point,
+                 "freeze_distance": info.trade_freeze_level * info.point,
                  "volume_min": info.volume_min, "volume_max": info.volume_max, "volume_step": info.volume_step,
                  "buy": info.trade_mode in (1, 4), "sell": info.trade_mode in (2, 4)}
     formats = {symbol: _format_info(info)} if info else {}
@@ -428,6 +429,8 @@ def submit_trade(mt5, request, created_at, before_send=None):
         latest = _position(mt5, request)
         if latest is None or (latest.sl, latest.tp) != (position.sl, position.tp):
             return rejected("The MT5 position changed before submission. Reopen the editor to review it.")
+        if 'stop_basis' in request and [latest.price_open, latest.volume, latest.type] != request['stop_basis']:
+            return rejected('The MT5 fill changed before SL+ could update the stop.')
     if closing:
         latest = _position(mt5, request)
         if latest is None or latest.type != position.type or latest.volume != position.volume:

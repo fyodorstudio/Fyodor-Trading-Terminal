@@ -1,6 +1,6 @@
 import { useState } from 'react'
 import { chartTimeframes, type ChartTimeframe } from '../contracts/ChartTimeframe'
-import { hasPaperMilestones, paperExperimentTwoError, paperExperimentTwoUsesUsd, type PaperExperimentTwo, type PaperMaRule } from './paper-experiment-two'
+import { hasPaperMilestones, paperExperimentTwoError, paperExperimentTwoUsesCash, type PaperExperimentTwo, type PaperMaRule } from './paper-experiment-two'
 import type { PaperTrailMilestone } from './paper-strategy'
 
 function Amount({ label, value, change, signed = false, disabled }: {
@@ -34,17 +34,19 @@ export function PaperExperimentTwoForm({ settings, onChange, save, entriesUnavai
   const { milestones, repeat } = trail
   const error = paperExperimentTwoError(draft) || (save && maExit.enabled && Math.max(maExit.first.length, maExit.second.length) > 4998
     ? 'Live MA periods must be 4,998 or smaller.' : '')
-  const missingCash = !cashAvailable && paperExperimentTwoUsesUsd(draft)
+  const missingCash = !cashAvailable && paperExperimentTwoUsesCash(draft)
   const hasMilestones = hasPaperMilestones(milestones)
   const repeatEnabled = hasMilestones && repeat.enabled
-  const slUnit = stop.unit === 'usd' ? '$' : 'pips'
-  const tpUnit = target.unit === 'usd' ? '$' : 'pips'
-  const cashAndPips = <><option value="usd" disabled={!cashAvailable}>$</option><option value="pips">Pips</option></>
+  const unitLabels = { usd: '$', cnt: 'CNT', pips: 'pips' } as const
+  const slUnit = unitLabels[stop.unit]
+  const tpUnit = unitLabels[target.unit]
+  const cashAndPips = <><option value="usd" disabled={!cashAvailable}>$</option>
+    {!save && <option value="cnt" disabled={!cashAvailable}>CNT</option>}<option value="pips">Pips</option></>
 
   function update(next: PaperExperimentTwo) {
     setDraft(next)
     setSaveError(undefined)
-    if (!paperExperimentTwoError(next) && (cashAvailable || !paperExperimentTwoUsesUsd(next))) onChange?.(next)
+    if (!paperExperimentTwoError(next) && (cashAvailable || !paperExperimentTwoUsesCash(next))) onChange?.(next)
   }
   async function apply() {
     if (!save || saving || error || missingCash) return
@@ -62,6 +64,20 @@ export function PaperExperimentTwoForm({ settings, onChange, save, entriesUnavai
   const changeRepeat = (next: Partial<typeof repeat>) => changeTrail({ repeat: { ...repeat, ...next } })
   const changeMa = (next: Partial<PaperExperimentTwo['maExit']>) => update({ ...draft, maExit: { ...maExit, ...next } })
 
+  function cashUnitFactor(from: typeof stop.unit, to: typeof stop.unit) {
+    if (from === 'usd' && to === 'cnt') return 100
+    if (from === 'cnt' && to === 'usd') return 1 / 100
+    return 1
+  }
+
+  function changeStopUnit(unit: typeof stop.unit) {
+    const factor = cashUnitFactor(stop.unit, unit)
+    update({ ...draft, stop: { unit, amount: stop.amount * factor }, trail: {
+      milestones: { ...milestones, levels: milestones.levels.map(({ trigger, lock }) => ({ trigger: trigger * factor, lock: lock * factor })) },
+      repeat: { ...repeat, interval: repeat.interval * factor, move: repeat.move * factor },
+    } })
+  }
+
   function changeMilestone(index: number, next: Partial<PaperTrailMilestone>) {
     changeMilestones({ levels: milestones.levels.map((level, row) => row === index ? { ...level, ...next } : level) })
   }
@@ -73,9 +89,8 @@ export function PaperExperimentTwoForm({ settings, onChange, save, entriesUnavai
           <legend>SL (Maximum Loss)</legend>
           <div className="paper-experiment-fields">
             <Amount label="Maximum loss" value={stop.amount} change={amount => update({ ...draft, stop: { ...stop, amount } })} />
-            <label>SL and SL+ units<select value={stop.unit} onChange={event => update({ ...draft,
-              stop: { ...stop, unit: event.currentTarget.value as typeof stop.unit },
-            })}>{cashAndPips}</select></label>
+            <label>SL and SL+ units<select value={stop.unit}
+              onChange={event => changeStopUnit(event.currentTarget.value as typeof stop.unit)}>{cashAndPips}</select></label>
           </div>
           <small className="replay-popover-note">0 disables the initial stop.</small>
         </fieldset>
@@ -115,9 +130,10 @@ export function PaperExperimentTwoForm({ settings, onChange, save, entriesUnavai
         <legend>TP (Maximum Profit)</legend>
         <div className="paper-experiment-fields">
           <Amount label={`Maximum profit (${tpUnit})`} value={target.amount} change={amount => update({ ...draft, target: { ...target, amount } })} />
-          <label>TP units<select value={target.unit} onChange={event => update({ ...draft,
-            target: { ...target, unit: event.currentTarget.value as typeof target.unit },
-          })}>{cashAndPips}</select></label>
+          <label>TP units<select value={target.unit} onChange={event => {
+            const unit = event.currentTarget.value as typeof target.unit
+            update({ ...draft, target: { unit, amount: target.amount * cashUnitFactor(target.unit, unit) } })
+          }}>{cashAndPips}</select></label>
         </div>
         <small className="replay-popover-note">0 disables the price target.</small>
         <label className="replay-strategy-check"><input type="checkbox" checked={maExit.enabled}
