@@ -38,6 +38,21 @@ try {
   const atEntry = projectManualTrade(manualOrder, manualBars.slice(0, 1))
   assert.equal(atEntry.exit, undefined, 'The entry candle’s earlier wick cannot stop a close fill')
   assert.equal(atEntry.stopSteps, undefined)
+  const { nextNewYorkRolloverCutoff } = await server.ssrLoadModule('/src/market-data/market-watch/forex-sessions.ts')
+  assert.equal(nextNewYorkRolloverCutoff(Date.parse('2026-01-12T20:59:59Z')), Date.parse('2026-01-12T21:00:00Z'))
+  assert.equal(nextNewYorkRolloverCutoff(Date.parse('2026-07-10T20:00:00Z')), Date.parse('2026-07-13T20:00:00Z'))
+  const cutoffBar = { ...manualBars[1], low: 80, close: 104 }
+  const beforeRollover = projectManualTrade(manualOrder, [manualBars[0], cutoffBar], 1, undefined, 2)
+  assert.equal(beforeRollover.exit, undefined)
+  assert.deepEqual(projectManualTrade(manualOrder, [manualBars[0], cutoffBar], 2, undefined, 2).exit,
+    { time: 2, chartTime: 2, price: 101, reason: 'rollover' }, 'The fill at candle open precedes later price touches')
+  const rolloverFrames = [[100, 102, 99, 101, 1], [600, 103, 99, 102, 1], [900, 104, 80, 104, 1]]
+  const partialAtCutoff = { bar: { ...cutoffBar, low: 99 }, frames: rolloverFrames }
+  assert.equal(projectManualTick(manualOrder, { ...partialAtCutoff, frame: 1 }, beforeRollover, undefined, 2.5).exit, undefined)
+  const rolloverFill = projectManualTick(manualOrder, { ...partialAtCutoff, frame: 2 }, beforeRollover, undefined, 2.5).exit
+  assert.deepEqual(rolloverFill, { time: 2.6, chartTime: 2, price: 102, reason: 'rollover' })
+  assert.deepEqual(projectManualTrade({ ...manualOrder, observedExit: { ...rolloverFill, frame: 2, at: 2.6 } },
+    [manualBars[0], cutoffBar], 2, undefined, 2.5).exit, rolloverFill, 'The recorded tick fill survives candle completion')
   const beforeGap = projectManualTrade(manualOrder, manualBars.slice(0, 3))
   assert.deepEqual(beforeGap.stopSteps, [{ time: 2, price: 100 }, { time: 3, price: 110 }])
   assert.equal(beforeGap.exit, undefined)

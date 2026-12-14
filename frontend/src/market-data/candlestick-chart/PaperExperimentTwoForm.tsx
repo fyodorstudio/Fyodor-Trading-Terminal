@@ -153,6 +153,15 @@ export function PaperExperimentTwoForm({ settings, onChange, save, entriesUnavai
             : maExit.fixed ? `Paper exit uses the ${maExit.timeframe ?? chartTimeframe} crossover candle’s closing price and time.`
               : `Uses the chart timeframe (${chartTimeframe}) for the crossover and exit.`}</small>
         </>}
+        <fieldset className="replay-strategy-group">
+          <legend>Special rules</legend>
+          <label className="replay-strategy-check">
+            <input type="checkbox" checked={draft.closeBeforeRollover === true}
+              onChange={event => update({ ...draft, closeBeforeRollover: event.currentTarget.checked })} />
+            Force close one hour before New York rollover
+          </label>
+          <small className="replay-popover-note">3:00 AM Jakarta during New York daylight time, 4:00 AM during standard time.</small>
+        </fieldset>
       </fieldset>
     </fieldset>
     <footer>

@@ -522,6 +522,14 @@ appears when that candle is revealed. Price-level exits that occur before the
 crossover take precedence. A crossover exit can run with the price target
 set to zero.
 
+**Special rules** defaults to **Force close one hour before New York rollover**.
+The cutoff is 4:00 PM New York on trading weekdays, or 3:00 AM Jakarta during
+New York daylight time and 4:00 AM during standard time, on the following day.
+Paper Trade applies the setting to Experiment #2 trades in the active session.
+Open trades carried through the cutoff exit at the first available replay tick or quote. When
+replay has candle data only, the simulated fill uses the next available candle
+open at or after the cutoff.
+
 For a paper market trade, select **Long** or **Short**, then choose the entry
 candle. **Buy Limit** and **Sell Limit** create working orders. Set the price in
 the ticket or drag its line. Blank limit stops use **Strategy**, and entering
@@ -543,9 +551,8 @@ The chart axis shows the year at its right edge. Hover a candle to see its
 abbreviated weekday, full date, and time in the display timezone. In the rightmost **Settings** popover,
 **Session cursor** adds a dashed line for the hovered candle to the header's
 Jakarta session timeline. The solid line marks the current time. **Session
-breaks** adds regional opens and closes on intraday charts. Upcoming breaks
-appear dashed in the future space. During Replay, the replay position marks
-the boundary between elapsed and upcoming breaks.
+breaks** adds regional opens and closes on intraday charts. Solid lines mark
+opens and dashed lines mark closes. Both use the selected color for their session.
 
 ## Currency profiles
 
@@ -722,6 +729,13 @@ measuring from the updated position and keeps the current broker stop.
 A recovered MA exit requires the latest confirmed crossover to still point in
 the exit direction. The position row shows when a stop or exit is waiting for
 broker verification.
+
+The rollover rule is checked by default for new Live Trade strategies. To use
+it on an existing position, enable it in that position’s **Strategy** and
+save before the cutoff. The connected bridge needs a fresh MT5 quote and Algo
+Trading to submit the close. It retries during the hour before rollover and
+verifies submitted orders against MT5. Live Trade and Closed Trades show the
+verified exit as **Scheduled close**. Working limit orders stay active.
 
 Phone notifications show each headline once, without raw Google News URLs in the
 body. Open article opens a single story; Open News Flow opens your authenticated

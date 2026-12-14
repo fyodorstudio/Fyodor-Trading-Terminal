@@ -8,7 +8,7 @@ import type { WorkingPaperLimit } from './paper-limit-orders'
 import type { useManualReplayTrades } from './use-manual-replay-trades'
 
 const exitLabel = { manual: 'Manual exit', 'stop-loss': 'Stop loss', 'trailing-stop': 'Trailing stop', 'take-profit': 'Take profit',
-  'ma-crossover': 'MA crossover' }
+  'ma-crossover': 'MA crossover', rollover: 'Scheduled close' }
 const tradeColumns = [
   ['side', 'Side'], ['profitUsd', 'P/L USD'], ['profitCnt', 'P/L CNT'], ['r', 'R'], ['lots', 'Lots'], ['entryPrice', 'Entry price'],
   ['stop', 'Stop'], ['target', 'Target'], ['status', 'Exit / status'], ['orderType', 'Order type'],

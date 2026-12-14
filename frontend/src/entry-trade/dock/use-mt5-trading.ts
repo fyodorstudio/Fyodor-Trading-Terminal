@@ -24,7 +24,7 @@ export type TradeSnapshot = Account & {
     buy: boolean; sell: boolean; limit_time?: 'gtc' | 'day' | null; stop_distance?: number; freeze_distance?: number } | null
   positions: Position[]
   limits?: LimitRow[] | null
-  strategy_exit?: { symbol: string; ticket: string; frame: ChartTimeframe; signalTime: number; time: number; price: number; volume: number } | null
+  strategy_exit?: { symbol: string; ticket: string; frame?: ChartTimeframe; reason?: 'rollover'; signalTime: number; time: number; price: number; volume: number } | null
 }
 type TradeRequest = Account & { request_id: string; symbol: string; sl: number; tp: number }
 export type EntryOrder = TradeRequest & { side: 'buy' | 'sell'; volume: number; comment: string; limit_price?: number; strategy?: LiveStrategy }

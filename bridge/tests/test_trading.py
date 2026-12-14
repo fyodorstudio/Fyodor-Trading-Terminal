@@ -3,6 +3,7 @@ import sys
 import tempfile
 import unittest
 from copy import deepcopy
+from datetime import datetime
 from pathlib import Path
 from time import time
 from types import SimpleNamespace
@@ -17,6 +18,7 @@ from fyodor_bridge.trading import _broker_offset
 from fyodor_bridge.trade_receipts import TradeReceipts
 from fyodor_bridge.trade_history import closed_trade_history
 from fyodor_bridge.live_strategies import LiveStrategies, TRAIL_PAGES_PER_PASS, TRAIL_PAGE_SECONDS
+from fyodor_bridge.live_strategy_rules import active_rollover_cutoff
 from fyodor_bridge.trading import LimitOrder, MarketOrder, _magic, outcome, reconcile_trade, submit_trade, trade_snapshot
 
 
@@ -476,6 +478,58 @@ with manager._account_write(('Demo', '123')) as held:
         restarted.tick(self.mt5)
         record = restarted.snapshot(self.mt5, 'GBPUSD')['strategy_exit']
         self.assertEqual((record['frame'], record['signalTime'], record['time'], record['price']), ('M15', close_time, close_time + 3, 1.10004))
+
+    def test_rollover_cutoff_tracks_new_york_daylight_time_and_weekdays(self):
+        def epoch(value):
+            return datetime.fromisoformat(value).timestamp()
+
+        for iso in ('2026-01-12T21:00:00+00:00', '2026-07-13T20:00:00+00:00'):
+            cutoff = epoch(iso)
+            self.assertIsNone(active_rollover_cutoff(cutoff - 1))
+            self.assertEqual(active_rollover_cutoff(cutoff), cutoff)
+            self.assertEqual(active_rollover_cutoff(cutoff + 3599), cutoff)
+            self.assertIsNone(active_rollover_cutoff(cutoff + 3600))
+        self.assertIsNone(active_rollover_cutoff(epoch('2026-07-12T20:15:00+00:00')))
+
+    def test_scheduled_close_waits_for_a_post_cutoff_quote_and_reconciles_after_restart(self):
+        manager = self._strategies()
+        cutoff = datetime.fromisoformat('2026-07-13T20:00:00+00:00').timestamp()
+        early = self._broker_position(self.order, 25, time=cutoff - 100)
+        late = self._broker_position(self.order, 26, time=cutoff)
+        legacy = self._broker_position(self.order, 27, time=cutoff - 100)
+        self.mt5.positions_get.return_value = (early, late, legacy)
+        strategy = self._strategy()
+        strategy['settings']['stop']['amount'] = strategy['settings']['target']['amount'] = 0
+        now = cutoff - 60
+        with patch('fyodor_bridge.live_strategies.time', side_effect=lambda: now), \
+             patch('fyodor_bridge.trading.time', side_effect=lambda: now):
+            self.assertEqual(manager.submit(self.mt5, self._strategy_edit(legacy, strategy, 0), now)['status'], 'done')
+            active = deepcopy(strategy)
+            active['settings']['closeBeforeRollover'] = True
+            for position in (early, late):
+                self.assertEqual(manager.submit(self.mt5, self._strategy_edit(position, active, 0), now)['status'], 'done')
+
+            now = cutoff + 1
+            self.tick.time_msc = int((cutoff - 1) * 1000)
+            manager.tick(self.mt5)
+            self.mt5.order_send.assert_not_called()
+            self.tick.time_msc = int(now * 1000)
+            self.mt5.order_send.return_value.retcode = constants.TRADE_RETCODE_TIMEOUT
+            self.mt5.history_deals_get.return_value = ()
+            manager.tick(self.mt5)
+            self.mt5.order_send.assert_called_once()
+            request = self.mt5.order_send.call_args.args[0]
+            self.assertEqual((request['position'], request['comment']), (25, 'Fyodor scheduled close'))
+
+            restarted = self._restart_strategies(manager)
+            restarted.tick(self.mt5)
+            self.mt5.order_send.assert_called_once()
+            self.mt5.positions_get.return_value = (late, legacy)
+            self.mt5.history_deals_get.return_value = (SimpleNamespace(ticket=92, magic=request['magic'],
+                entry=constants.DEAL_ENTRY_OUT, time_msc=int((now + 1) * 1000), volume=.02, price=1.10004),)
+            restarted.tick(self.mt5)
+            record = restarted.snapshot(self.mt5, 'EURUSD')['strategy_exit']
+            self.assertEqual((record['reason'], record['signalTime'], record['price']), ('rollover', cutoff, 1.10004))
 
     def test_market_execution_uses_broker_fill_policy_and_comment(self):
         result = submit_trade(self.mt5, self.order, time())

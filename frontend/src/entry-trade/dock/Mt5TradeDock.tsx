@@ -30,7 +30,8 @@ function readOneClick() {
 function readLiveStrategyDefaults() {
   try {
     const saved = JSON.parse(localStorage.getItem(strategyKey) ?? 'null') as PaperExperimentTwo | null
-    if (saved && isLiveStrategySettings(saved) && !paperExperimentTwoError(saved)) return saved
+    if (saved && isLiveStrategySettings(saved) && !paperExperimentTwoError(saved))
+      return { ...saved, closeBeforeRollover: saved.closeBeforeRollover !== false }
   } catch { /* Restore blank strategy settings. */ }
   return defaultPaperExperimentTwo
 }
@@ -210,7 +211,8 @@ export function Mt5TradeDock({ symbol, timeframe = 'M1', generation, synthetic, 
       {error && <span role="status">{error}</span>}
       {entryNotice && <span role="status">{entryNotice}</span>}
       {onCancelEntry && <button type="button" onClick={onCancelEntry}>Cancel entry search</button>}
-      {strategyExit && <span role="status">{strategyExit.symbol} #{strategyExit.ticket} · {strategyExit.frame} MA exit · MT5 fill {strategyExit.price} @ {clock.chart(strategyExit.time * 1000, 'date-time-seconds')}</span>}
+      {strategyExit && <span role="status">{strategyExit.symbol} #{strategyExit.ticket} · {strategyExit.reason === 'rollover'
+        ? 'Scheduled close' : `${strategyExit.frame} MA exit`} · MT5 fill {strategyExit.price} @ {clock.chart(strategyExit.time * 1000, 'date-time-seconds')}</span>}
       {(receipt || submission.pending) && <span role="status">
         {receipt?.message ?? 'A trade request is awaiting verification.'}
         {!!receipt?.volume && ` ${Number(receipt.volume.toPrecision(8))} lots`}

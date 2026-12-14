@@ -11,7 +11,8 @@ from uuid import uuid4
 import numpy as np
 
 from .candle_activity import read_ticks
-from .live_strategy_rules import FRAME_SECONDS, account_units_per_usd, fixed_level, ma_crosses, milestone_stop, uses_usd
+from .live_strategy_rules import (FRAME_SECONDS, account_units_per_usd, active_rollover_cutoff, fixed_level, ma_crosses,
+                                  milestone_stop, uses_usd)
 from .market_data import TIMEFRAME_NAMES
 from .trading import (_account, _broker_offset, _clock_ready, _fresh_tick, _magic, _matches, _position, _trade_block,
                       outcome, reconcile_close, reconcile_trade, submit_trade, trade_snapshot)
@@ -135,11 +136,10 @@ class LiveStrategies:
     def history(self, mt5, login, server, before):
         scope = server, login
 
-        def frame_for(deal):
-            record = self._get(scope, 'ma_exit', str(deal.magic)) or self._get(scope, 'exit', str(deal.ticket))
-            return record['frame'] if record else None
+        def strategy_for(deal):
+            return self._get(scope, 'ma_exit', str(deal.magic)) or self._get(scope, 'exit', str(deal.ticket)) or {}
 
-        return closed_trade_history(mt5, login, server, before, frame_for)
+        return closed_trade_history(mt5, login, server, before, strategy_for)
 
     def submit(self, mt5, request, created_at):
         scope = request['server'], request['login']
@@ -243,6 +243,13 @@ class LiveStrategies:
                           since=broker_now, trail_since=int(broker_now * 1000), sl=sl, baseline=sl, best=0,
                           ticket=str(position.ticket), edit_id=request['request_id'])
         next_state['trail_basis'] = self._trail_basis(position, next_state)
+        if new.get('closeBeforeRollover'):
+            if old.get('closeBeforeRollover'):
+                for field in ('rollover_since', 'rollover_retry_at'):
+                    if field in state:
+                        next_state[field] = state[field]
+            else:
+                next_state['rollover_since'] = now
         if state:
             if new['maExit'] == old['maExit'] and strategy['chartTimeframe'] == state['strategy']['chartTimeframe']:
                 next_state['since'] = state['since']
@@ -332,6 +339,10 @@ class LiveStrategies:
         tick_windows = {}
         units_per_usd = account_units_per_usd(account.currency)
         blocked = _trade_block(terminal, account)
+        now = time()
+        cutoff = (active_rollover_cutoff(now) if not blocked and _clock_ready(scope[0]) and
+                  any(s['strategy']['settings'].get('closeBeforeRollover') for s in states.values()) else None)
+        broker_cutoff = cutoff + _broker_offset(scope[0], cutoff) if cutoff is not None else None
         for key, state in states.items():
             position = positions.get(key)
             if key in closes and position is not None:
@@ -367,14 +378,21 @@ class LiveStrategies:
             if blocked:
                 continue
             strategy = state['strategy']
-            if not strategy['settings']['maExit']['enabled'] and (strategy['slPaused'] or
+            rollover_due = (broker_cutoff is not None and strategy['settings'].get('closeBeforeRollover') and
+                            position.time < broker_cutoff and state.get('rollover_since', 0) < cutoff)
+            if not rollover_due and not strategy['settings']['maExit']['enabled'] and (strategy['slPaused'] or
                     not strategy['settings']['trail']['milestones']['enabled']):
                 continue
             if position.symbol not in quotes:
                 quotes[position.symbol] = mt5.symbol_info_tick(position.symbol)
             quote = quotes[position.symbol]
             if _fresh_tick(quote, account.server):
-                self._manage(mt5, scope, key, state, position, quote, tick_windows, units_per_usd)
+                if rollover_due:
+                    if (quote.time_msc >= broker_cutoff * 1000 and now >= state.get('rollover_retry_at', 0) and
+                            active_rollover_cutoff(time()) == cutoff):
+                        self._close(mt5, scope, key, state, position, None, broker_cutoff, rollover_cutoff=cutoff)
+                else:
+                    self._manage(mt5, scope, key, state, position, quote, tick_windows, units_per_usd)
             elif not pending and 'auto_sl' not in state:
                 self._status(scope, key, state, 'Strategy is waiting for a fresh MT5 quote.')
 
@@ -533,49 +551,61 @@ class LiveStrategies:
         if result['status'] == 'rejected':
             self._put(scope, 'position', key, dict(state, sl_retry_at=time() + 10, status=result['message']))
 
-    def _close(self, mt5, scope, key, state, position, frame, signal):
+    def _close(self, mt5, scope, key, state, position, frame, signal, *, rollover_cutoff=None):
         magic = uuid4().int & ((1 << 63) - 1) or 1
         managed = dict(state, signal=signal)
-        attempt = dict(magic=magic, frame=frame, volume=position.volume)
+        details = dict(reason='rollover') if frame is None else dict(frame=frame)
+        attempt = dict(magic=magic, volume=position.volume, **details)
+        label = 'scheduled close' if frame is None else 'MA exit'
+        retry_key = 'rollover_retry_at' if frame is None else 'ma_retry_at'
         request = dict(login=scope[1], server=scope[0], symbol=position.symbol, ticket=str(position.ticket), identifier=key,
-                       close_magic=magic, position_type=position.type, volume=position.volume, sl=0, tp=0)
+                       close_magic=magic, close_reason=details.get('reason'),
+                       position_type=position.type, volume=position.volume, sl=0, tp=0)
 
         def remember(*_):
-            pending = dict(managed, close_attempt=attempt, status='Verifying the MA exit in MT5.')
+            if rollover_cutoff is not None and active_rollover_cutoff(time()) != rollover_cutoff:
+                return 'The scheduled close window ended before MT5 could submit the request.'
+            pending = dict(managed, close_attempt=attempt, status=f'Verifying the {label} in MT5.')
             with self.db:
                 self.db.executemany('INSERT OR REPLACE INTO live_strategy VALUES (?, ?, ?, ?, ?)', [
                     (*scope, 'position', key, json.dumps(pending)),
-                    (*scope, 'ma_exit', str(magic), json.dumps(dict(frame=frame))),
+                    (*scope, 'ma_exit', str(magic), json.dumps(details)),
                 ])
 
         result = submit_trade(mt5, request, time(), remember)
         if result['status'] == 'rejected':
             self._remove(scope, 'ma_exit', str(magic))
-            self._put(scope, 'position', key, dict(managed, ma_retry_at=time() + 10, status=result['message']))
+            self._put(scope, 'position', key, dict(managed, status=result['message'], **{retry_key: time() + 10}))
         else:
             attempt['result'] = result['status']
             if result.get('order'):
                 attempt['order'] = result['order']
-            status = 'MT5 has not confirmed the MA exit. Verify the position in MT5.' if result['status'] == 'unknown' else 'Verifying the MA exit in MT5.'
+            status = (f'MT5 has not confirmed the {label}. Verify the position in MT5.' if result['status'] == 'unknown'
+                      else f'Verifying the {label} in MT5.')
             self._put(scope, 'position', key, dict(managed, close_attempt=attempt, status=status))
 
     def _settle_close(self, mt5, scope, key, state, position):
         attempt = state['close_attempt']
+        rollover = attempt.get('reason') == 'rollover'
+        retry_key = 'rollover_retry_at' if rollover else 'ma_retry_at'
         deals = mt5.history_deals_get(position=int(key))
         fills = [deal for deal in (deals or ()) if deal.magic == attempt['magic'] and deal.entry == mt5.DEAL_ENTRY_OUT]
         volume = sum(deal.volume for deal in fills)
         if volume <= 0:
             if deals is not None and position is not None and self._close_order_finished(mt5, key, attempt):
                 state.pop('close_attempt')
-                state.update(ma_retry_at=time() + 10, status='MT5 ended the MA exit without a fill. Waiting to recheck the crossover.')
+                status = ('MT5 ended the scheduled close without a fill.' if rollover
+                          else 'MT5 ended the MA exit without a fill. Waiting to recheck the crossover.')
+                state.update(status=status, **{retry_key: time() + 10})
                 self._put(scope, 'position', key, state)
             return state
         previous = state.get('exit_fills', dict(volume=0, value=0))
         total = dict(volume=previous['volume'] + volume, value=previous['value'] + sum(deal.price * deal.volume for deal in fills))
         last = max(fills, key=lambda deal: deal.time_msc)
         if position is None:
-            record = dict(symbol=state['symbol'], ticket=state['ticket'], frame=attempt['frame'], signalTime=state['signal'],
-                          time=last.time_msc / 1000, price=total['value'] / total['volume'], volume=total['volume'])
+            details = dict(reason='rollover') if rollover else dict(frame=attempt['frame'])
+            record = dict(symbol=state['symbol'], ticket=state['ticket'], signalTime=state['signal'],
+                          time=last.time_msc / 1000, price=total['value'] / total['volume'], volume=total['volume'], **details)
             self._put(scope, 'exit', str(last.ticket), record)
             latest = self._get(scope, 'exit', 'latest')
             if latest is None or record['time'] >= latest['time']:
@@ -584,7 +614,7 @@ class LiveStrategies:
             return None
         if position.volume <= attempt['volume'] - volume + 1e-9 and (attempt.get('result') == 'partial' or self._close_order_finished(mt5, key, attempt)):
             state.pop('close_attempt')
-            state.update(exit_fills=total, ma_retry_at=0)
+            state.update(exit_fills=total, **{retry_key: 0})
             self._put(scope, 'position', key, state)
         return state
 

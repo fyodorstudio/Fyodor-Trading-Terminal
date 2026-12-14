@@ -38,18 +38,18 @@ try {
   const { inspectorMarkerCoordinate } = await server.ssrLoadModule('./src/inspector/marker-position.ts')
   const { formatChartTick, formatChartCrosshairTime } = await server.ssrLoadModule('./src/appearance/time-display/time-display-preference.ts')
   const brokerTime = hour => Date.UTC(2026, 11, 1, hour) / 1000
-  const sessionScale = { getVisibleRange: () => ({ from: brokerTime(6), to: brokerTime(23) }), logicalToCoordinate: index => index * 10 }
+  const sessionScale = { getVisibleRange: () => ({ from: brokerTime(0), to: brokerTime(23) }), logicalToCoordinate: index => index * 10 }
   let sessionHorizon = brokerTime(14)
   const sessionClock = { brokerId: null, brokerOffsetSeconds: 0 }
   let sessionPrimitive
   const guide = createSessionBreaks({ timeScale: () => sessionScale }, {
     attachPrimitive: primitive => { sessionPrimitive = primitive }, detachPrimitive: () => { sessionPrimitive = null },
   }, () => sessionHorizon)
-  const guides = [], grabGuides = (replayEnd, sessions, colors) => {
+  const guides = [], grabGuides = (sessions, colors) => {
     guides.length = 0
     let dash = [], lines = []
-    guide.update([candle(brokerTime(6)), candle(brokerTime(7))], 'H1', sessionClock, replayEnd, sessions, colors)
-    sessionPrimitive.paneViews()[0].renderer().draw({ useMediaCoordinateSpace: draw => draw({ mediaSize: { width: 180, height: 80 }, context: {
+    guide.update([candle(brokerTime(0)), candle(brokerTime(1))], 'H1', sessionClock, sessions, colors)
+    sessionPrimitive.paneViews()[0].renderer().draw({ useMediaCoordinateSpace: draw => draw({ mediaSize: { width: 240, height: 80 }, context: {
       save() {}, restore() {}, setLineDash(value) { dash = value }, beginPath() { lines = [] },
       moveTo(x) { lines.push(x) }, lineTo() {}, stroke() { guides.push({ color: this.strokeStyle, dash, lines }) },
     } }) })
@@ -57,21 +57,23 @@ try {
   const now = Date.now
   try {
     Date.now = () => brokerTime(10) * 1000
-    grabGuides(null)
-    assert.ok(guides.some(group => group.color === '#b45309' && !group.dash.length && group.lines.includes(20.5)), 'London open already elapsed in live time')
-    assert.deepEqual(guides.find(group => group.color === '#059669'), { color: '#059669', dash: [4, 4], lines: [70.5] }, 'New York open appears in future whitespace')
-    grabGuides(brokerTime(8))
-    assert.ok(guides.some(group => group.dash.length && group.lines.includes(20.5)), 'A boundary after the replay candle uses the upcoming style')
+    grabGuides()
+    assert.deepEqual(guides.filter(group => group.color === '#059669'), [{ color: '#059669', dash: [], lines: [130.5] }],
+      'Upcoming New York open is solid and the close is beyond the chart horizon')
+    sessionHorizon = brokerTime(23)
+    grabGuides()
+    for (const [color, open, close] of [['#0284c7', 20, 5], ['#9333ea', 0, 9], ['#b45309', 8, 17], ['#059669', 13, 22]]) {
+      assert.deepEqual(guides.filter(group => group.color === color), [
+        { color, dash: [], lines: [open * 10 + .5] }, { color, dash: [4, 4], lines: [close * 10 + .5] },
+      ], 'Each open is solid and each close is dashed, including London at midnight Jakarta')
+    }
     const newYork = ['New York']
     const customColors = { 'New York': '#aabbcc' }
-    grabGuides(null, newYork, customColors)
-    assert.deepEqual(guides, [{ color: '#aabbcc', dash: [4, 4], lines: [70.5] }], 'Only New York remains in the same visible range and adopts its custom color')
-    sessionHorizon = brokerTime(23)
     Date.now = () => brokerTime(20) * 1000
-    grabGuides(null, newYork, customColors)
-    assert.deepEqual(guides, [{ color: '#aabbcc', dash: [], lines: [70.5] }, { color: '#aabbcc', dash: [4, 4], lines: [160.5] }],
+    grabGuides(newYork, customColors)
+    assert.deepEqual(guides, [{ color: '#aabbcc', dash: [], lines: [130.5] }, { color: '#aabbcc', dash: [4, 4], lines: [220.5] }],
       'Both New York boundaries use the custom color')
-    grabGuides(null, [])
+    grabGuides([])
     assert.deepEqual(guides, [], 'An empty selection draws no boundaries')
   } finally { Date.now = now; guide.destroy() }
   assert.equal(sessionPrimitive, null)

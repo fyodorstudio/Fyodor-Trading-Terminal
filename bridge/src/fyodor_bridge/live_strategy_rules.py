@@ -1,13 +1,28 @@
 from __future__ import annotations
 
+from datetime import datetime
 from decimal import Decimal, ROUND_HALF_UP
+from functools import cache
 from math import isfinite
 from typing import Literal
+from zoneinfo import ZoneInfo
 
 from pydantic import BaseModel, ConfigDict, Field, FiniteFloat, model_validator
 
 Frame = Literal['M1', 'M5', 'M15', 'M30', 'H1', 'H4', 'D1']
 FRAME_SECONDS = dict(M1=60, M5=300, M15=900, M30=1800, H1=3600, H4=14400, D1=86400)
+
+
+@cache
+def _new_york_clock():
+    return ZoneInfo('America/New_York')
+
+
+def active_rollover_cutoff(now):
+    local = datetime.fromtimestamp(now, _new_york_clock())
+    if local.weekday() < 5 and local.hour == 16:
+        return local.replace(minute=0, second=0, microsecond=0).timestamp()
+    return None
 
 
 class Rule(BaseModel):
@@ -70,6 +85,7 @@ class StrategySettings(Rule):
     target: Distance
     trail: Trail
     maExit: MaExit
+    closeBeforeRollover: bool = False
 
 
 class LiveStrategy(Rule):

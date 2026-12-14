@@ -23,6 +23,7 @@ export type PaperExperimentTwo<Units extends Unit = Unit> = {
     repeat: { enabled: boolean; interval: number; move: number }
   }
   maExit: PaperMaRule & { enabled: boolean; fixed: boolean }
+  closeBeforeRollover?: boolean
 }
 
 export type LiveStrategySettings = PaperExperimentTwo<'usd' | 'pips'>
@@ -39,6 +40,7 @@ export const defaultPaperExperimentTwo: LiveStrategySettings = {
     repeat: { enabled: false, interval: 0, move: 0 },
   },
   maExit: { enabled: false, fixed: false, first: { mode: 'exponential', length: 75 }, second: { mode: 'simple', length: 200 } },
+  closeBeforeRollover: true,
 }
 
 export function hasPaperMilestones({ enabled, levels }: PaperExperimentTwo['trail']['milestones']) {
@@ -73,7 +75,7 @@ export function paperExperimentTwoError({ stop, target, trail: { milestones, rep
 export function resolvePaperExperimentTwo(settings: PaperExperimentTwo, side: TradeRisk['side'], price: number, pip: number,
   lots: number, usd?: BacktestRun['usd']) {
   if (paperExperimentTwoError(settings)) return
-  const { stop, target, trail: { milestones, repeat }, maExit } = settings
+  const { stop, target, trail: { milestones, repeat }, maExit, closeBeforeRollover } = settings
   const toUsd = (unit: Unit, amount: number) => unit === 'cnt' ? amount / 100 : amount
   const priceUnit = (unit: Unit) => unit === 'cnt' ? 'usd' : unit
   const resolved = resolvePaperStrategy({
@@ -96,6 +98,7 @@ export function resolvePaperExperimentTwo(settings: PaperExperimentTwo, side: Tr
   if (levels.some(({ trigger, lock }) => !positive(trigger) || !Number.isFinite(lock)) ||
     (steps && (!positive(steps.interval) || !positive(steps.move) || !positive(steps.lossMove)))) return
   return { ...resolved, trail: levels.length ? { kind: 'milestones' as const, milestones: levels, repeat: steps } : undefined,
+    closeBeforeRollover,
     measurement: { ...resolved.measurement, stopUnit: stop.unit, targetUnit: target.unit },
     crossover: maExit.enabled
     ? { first: maExit.first, second: maExit.second, timeframe: maExit.fixed ? maExit.timeframe : undefined } : undefined }

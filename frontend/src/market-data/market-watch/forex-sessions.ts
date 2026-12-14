@@ -1,4 +1,6 @@
 const hour = 3_600_000
+const newYorkZone = 'America/New_York'
+const newYorkClose = 17
 export const forexSessionDay = 24 * hour
 export function forexSessionDayStart(at: number) {
   return Math.floor((at + 7 * hour) / forexSessionDay) * forexSessionDay - 7 * hour
@@ -7,7 +9,7 @@ const sessions = [
   { name: 'Sydney', zone: 'Australia/Sydney', open: 7, close: 16, color: '#0284c7' },
   { name: 'Tokyo', zone: 'Asia/Tokyo', open: 9, close: 18, color: '#9333ea' },
   { name: 'London', zone: 'Europe/London', open: 8, close: 17, color: '#b45309' },
-  { name: 'New York', zone: 'America/New_York', open: 8, close: 17, color: '#059669' },
+  { name: 'New York', zone: newYorkZone, open: 8, close: newYorkClose, color: '#059669' },
 ] as const
 export type ForexSessionName = typeof sessions[number]['name']
 export const forexSessionNames: readonly ForexSessionName[] = sessions.map(session => session.name)
@@ -29,6 +31,19 @@ function localToUtc(wall: number, zone: string) {
   for (let i = 0; i < 3; i++) utc += wall - localParts(utc, zone)
   return utc
 }
+
+export function nextNewYorkRolloverCutoff(after: number) {
+  const local = localParts(after, newYorkZone)
+  const date = new Date(local)
+  let day = Date.UTC(date.getUTCFullYear(), date.getUTCMonth(), date.getUTCDate())
+  for (;; day += forexSessionDay) {
+    const weekday = new Date(day).getUTCDay()
+    if (weekday === 0 || weekday === 6) continue
+    const cutoff = localToUtc(day + (newYorkClose - 1) * hour, newYorkZone)
+    if (cutoff > after) return cutoff
+  }
+}
+
 const clock = new Intl.DateTimeFormat('en-US', { timeZone: 'Asia/Jakarta', hour: 'numeric', minute: '2-digit', hour12: true })
 
 export function forexSessions(now: number) {

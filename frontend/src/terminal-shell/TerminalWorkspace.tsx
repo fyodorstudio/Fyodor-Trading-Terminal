@@ -213,7 +213,7 @@ function TerminalWorkspaceContent() {
   const replayInstrument = { symbol: activeSymbol, timeframe, generation: bridge.generation, precision: quote?.precision ?? 5,
     ticksAvailable: bridge.connected && !quote?.synthetic, detailed: reactionBand.enabled }
   const replay = useChartReplay(replayOpen, chartScope, bars, timeframeToSeconds(timeframe), brokerOffsetSeconds, backtestOpen, replayInstrument)
-  const manual = useManualReplayTrades(replayOpen, chartScope, replay, bars, replayInstrument)
+  const manual = useManualReplayTrades(replayOpen, chartScope, replay, bars, replayInstrument, { brokerId, brokerOffsetSeconds }, quote)
   const backtest = useBacktest(backtestOpen, chartScope, bars, replay.latest, {
     connected: bridge.connected, generation: bridge.generation, symbol: activeSymbol, synthetic: quote?.synthetic,
     marketStructure, changeMarketStructure,

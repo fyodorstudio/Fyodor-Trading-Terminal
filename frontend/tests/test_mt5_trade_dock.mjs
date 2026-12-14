@@ -303,6 +303,7 @@ try {
   const dockStrategy = () => container.querySelector('button[aria-label="Strategy"]')
   await click(dockStrategy())
   assert.equal(popover().querySelector('[role="tab"]'), null, 'Live Strategy opens directly to Experiment #2 controls')
+  assert.equal(field('Force close one hour before New York rollover').checked, true)
   await editNumber('Maximum loss', 20)
   await click(field('Exit on MA crossover'))
   await click(field('Fixed timeframe'))
@@ -318,14 +319,17 @@ try {
   const firstPreset = submits.at(-1).payload
   assert.equal(firstPreset.sl, 1.09811)
   assert.equal(firstPreset.strategy.settings.maExit.timeframe, 'M15')
+  assert.equal(firstPreset.strategy.settings.closeBeforeRollover, true)
   await click(dockStrategy())
   await editNumber('Maximum loss', 30)
+  await click(field('Force close one hour before New York rollover'))
   await saveStrategy()
   await render('EURUSD', 4, false, 'H4')
   await click(button('LONG · ASK 1.10011'))
   await click(button('Send market order'))
   assert.equal(firstPreset.strategy.settings.stop.amount, 20)
   assert.equal(submits.at(-1).payload.strategy.settings.stop.amount, 30)
+  assert.equal(submits.at(-1).payload.strategy.settings.closeBeforeRollover, false)
   assert.equal(submits.at(-1).payload.strategy.settings.maExit.timeframe, 'M15', 'Changing the chart leaves the fixed MA timeframe intact')
 
   activePositions = [{ ...position, strategy: firstPreset.strategy, strategy_revision: 1 }]
@@ -336,6 +340,7 @@ try {
   assert.equal(selectedSymbol, null, 'A position strategy opens without switching the chart')
   assert.equal(field('Maximum loss').value, '20')
   assert.equal(field('MA timeframe').value, 'M15')
+  assert.equal(field('Force close one hour before New York rollover').checked, true)
   await editNumber('Maximum loss', 40)
   await saveStrategy()
   const positionEdit = submits.at(-1)

@@ -1,4 +1,5 @@
 import { useCallback, useMemo, useRef, useState } from 'react'
+import { chartClockToUtc, utcToChartClock, type ChartClockScope } from '../../appearance/time-display/chart-clock'
 import { useSimulatedLots } from '../../backtest/use-simulated-lots'
 import type { TradeRisk } from '../../backtest/trade-risk'
 import { getPipMultiplier } from '../../entry-trade/contracts/entry-trade-types'
@@ -6,8 +7,10 @@ import { isTradePriceAligned } from '../../entry-trade/dock/trade-stop-units'
 import { timeframeToSeconds } from '../chart-drawings/position-drawing-geometry'
 import type { ChartTimeframe } from '../contracts/ChartTimeframe'
 import type { OhlcBar } from '../contracts/OhlcBar'
+import type { SymbolQuote } from '../contracts/SymbolQuote'
 import { createAtrCalculator } from '../indicators/atr/atr-calculation'
-import { candleIndex, completedCandle, projectManualTick, projectManualTrade, type ManualReplayOrder, type PaperLevels } from './manual-replay-trades'
+import { nextNewYorkRolloverCutoff } from '../market-watch/forex-sessions'
+import { candleIndex, completedCandle, projectManualTick, projectManualTrade, type ManualReplayOrder, type PaperLevels, type PaperPartialBar } from './manual-replay-trades'
 import { alignPaperMaCrosses, defaultPaperExperimentTwo, paperExperimentTwoError, paperExperimentTwoUsesCash, paperMaCrosses,
   resolvePaperExperimentTwo, type PaperExperiment, type PaperExperimentTwo, type PaperMaCrosses, type PaperMaRule } from './paper-experiment-two'
 import { findPaperLimitFill, limitTermsAt, type PaperLimit, type WorkingPaperLimit } from './paper-limit-orders'
@@ -23,7 +26,7 @@ type Mode = 'live' | 'replay'
 type Book = { orders: ManualReplayOrder[]; limits: PaperLimit[] }
 const emptyBook: Book = { orders: noOrders, limits: noLimits }
 type Session = { scope: string } & Record<Mode, Book>
-type StrategyLevels = NonNullable<ReturnType<typeof resolvePaperStrategy>> & { crossover?: PaperMaRule }
+type StrategyLevels = NonNullable<ReturnType<typeof resolvePaperStrategy>> & { crossover?: PaperMaRule; closeBeforeRollover?: boolean }
 const maWarmup = ({ first, second }: PaperMaRule) => {
   const period = Math.max(first.length, second.length)
   return Math.max(period + 1, Math.min(5000, period * 3))
@@ -37,7 +40,8 @@ export function validPaperLevels(side: TradeRisk['side'], reference: number, lev
 }
 
 export function useManualReplayTrades(open: boolean, scope: string, replay: ReturnType<typeof useChartReplay>,
-  source: OhlcBar[], { symbol, timeframe, generation, precision, ticksAvailable }: ReplayInstrument & { timeframe: ChartTimeframe }) {
+  source: OhlcBar[], { symbol, timeframe, generation, precision, ticksAvailable }: ReplayInstrument & { timeframe: ChartTimeframe },
+  { brokerId, brokerOffsetSeconds }: ChartClockScope, quote: SymbolQuote | null) {
   const volume = useSimulatedLots(open && ticksAvailable && Boolean(symbol), generation, symbol)
   const [settings, setSettings] = useState(defaultPaperStrategy)
   const [experimentTwo, setExperimentTwo] = useState<PaperExperimentTwo>(defaultPaperExperimentTwo)
@@ -60,7 +64,14 @@ export function useManualReplayTrades(open: boolean, scope: string, replay: Retu
   const closedCount = mode === 'replay' ? closedBars.length : replay.latest + 1
   const mark = bars.at(-1)
   const livePartial = mode === 'live' && closedCount < bars.length ? mark : undefined
-  const partial = useMemo(() => replayPartial ?? (livePartial ? { bar: livePartial, frame: 0 } : undefined), [replayPartial, livePartial])
+  const chartStep = timeframeToSeconds(timeframe)
+  const partial = useMemo<PaperPartialBar | undefined>(() => {
+    if (replayPartial || !livePartial) return replayPartial
+    const at = quote?.tickChartTime
+    const tick = quote?.symbol === symbol && at !== undefined && at >= livePartial.time && at < livePartial.time + chartStep &&
+      Number.isFinite(quote.ask) && quote.ask >= quote.bid && quote.bid > 0 ? { time: at, bid: quote.bid, ask: quote.ask } : undefined
+    return { bar: livePartial, frame: 0, quote: tick }
+  }, [replayPartial, livePartial, quote, symbol, chartStep])
   const pip = 1 / getPipMultiplier(symbol, precision)
   const priceStep = volume.lotQuote?.price_step ?? 10 ** -precision
   const { lots, validLots, metadataLoading, usd } = volume
@@ -86,7 +97,6 @@ export function useManualReplayTrades(open: boolean, scope: string, replay: Retu
     return [order]
   }), [book.limits, closedBars, closedCount, partial, atrSeries, source, settings, experimentTwo, pip])
   const orders = useMemo(() => limitFills.length ? [...book.orders, ...limitFills] : book.orders, [book.orders, limitFills])
-  const chartStep = timeframeToSeconds(timeframe)
   const lastClosed = closedBars[closedCount - 1]?.time
   const visibleTime = partial?.bar.time ?? lastClosed
   const observedThrough = replay.end ?? (livePartial ? Math.min(replay.observedTime, livePartial.time + chartStep) :
@@ -126,13 +136,23 @@ export function useManualReplayTrades(open: boolean, scope: string, replay: Retu
       return crosses
     })
   }, [orders, closedBars, bars, timeframe, observedThrough, maHistory])
-  const closedTrades = useMemo(() => orders.map((order, index) => projectManualTrade(order, closedBars, closedCount, maCrosses[index])),
-    [orders, closedBars, closedCount, maCrosses])
+  const rollovers = useMemo(() => orders.map(({ entry, entryFrames, kind, closeBeforeRollover }) => {
+    if (!closeBeforeRollover) return undefined
+    const entryFrame = entryFrames?.[entry.frame - Number(kind !== 'limit')]
+    const elapsed = entryFrame ? entryFrame[0] / 1000 : chartStep
+    const clock = { brokerId, brokerOffsetSeconds }
+    const utc = chartClockToUtc((entry.time + elapsed) * 1000, clock)
+    if (utc === null) return undefined
+    const cutoff = utcToChartClock(nextNewYorkRolloverCutoff(utc), clock)
+    return cutoff === null ? undefined : cutoff / 1000
+  }), [orders, chartStep, brokerId, brokerOffsetSeconds])
+  const closedTrades = useMemo(() => orders.map((order, index) => projectManualTrade(order, closedBars, closedCount, maCrosses[index], rollovers[index])),
+    [orders, closedBars, closedCount, maCrosses, rollovers])
   const trades = useMemo(() => orders.flatMap((order, index) => {
     if (!closedTrades[index] && (!partial || order.entry.frame > partial.frame)) return []
-    const trade = partial ? projectManualTick(order, partial, closedTrades[index], maCrosses[index]) : closedTrades[index]
+    const trade = partial ? projectManualTick(order, partial, closedTrades[index], maCrosses[index], rollovers[index]) : closedTrades[index]
     return trade ? [trade] : []
-  }), [orders, closedTrades, partial, maCrosses])
+  }), [orders, closedTrades, partial, maCrosses, rollovers])
   const workingLimits = useMemo(() => book.limits.flatMap(limit => {
     const terms = mark && limitTermsAt(limit, mark.time)
     if (!terms || trades.some(trade => trade.id === limit.id)) return []
@@ -163,14 +183,15 @@ export function useManualReplayTrades(open: boolean, scope: string, replay: Retu
   // Keep an observed tick fill when the candle later becomes OHLC. A later
   // touch of the other level must not reverse an already observed outcome.
   if (partial && session?.scope === scope) {
-    const fills = trades.filter(trade => trade.exit?.time === partial.bar.time && trade.exit.reason !== 'manual' && trade.exit.reason !== 'ma-crossover')
+    const fills = trades.filter(({ exit }) => exit && (exit.chartTime ?? exit.time) === partial.bar.time &&
+      exit.reason !== 'manual' && exit.reason !== 'ma-crossover')
     if (fills.length) {
       const frame = partial.frame
       function recordFill(order: ManualReplayOrder) {
         const exit = fills.find(trade => trade.id === order.id)?.exit
         const known = order.observedExit
         if (!exit || (known && (known.time < exit.time || (known.time === exit.time && known.frame <= frame)))) return order
-        return { ...order, observedExit: { ...exit, frame, at: observedThrough } }
+        return { ...order, observedExit: { ...exit, frame, at: exit.reason === 'rollover' ? exit.time : observedThrough } }
       }
       const next = orders.map(recordFill)
       if (next.some((order, index) => order !== orders[index])) changeBook(current => ({
@@ -249,12 +270,13 @@ export function useManualReplayTrades(open: boolean, scope: string, replay: Retu
         if (!levels) return order.strategyUnavailable ? order : { ...order, strategyUnavailable: true }
         const sameLevels = levels.stop === order.stop && levels.takeProfit === order.takeProfit &&
           JSON.stringify(levels.trail) === JSON.stringify(order.trail)
-        if (sameLevels && !order.strategyUnavailable && JSON.stringify(levels.measurement) === JSON.stringify(order.measurement)
+        const sameRollover = levels.closeBeforeRollover === order.closeBeforeRollover
+        if (sameLevels && sameRollover && !order.strategyUnavailable && JSON.stringify(levels.measurement) === JSON.stringify(order.measurement)
           && JSON.stringify(levels.crossover) === JSON.stringify(order.crossover)) return order
         // A tick fill belongs to the levels that produced it. The entry,
         // manual exit and entry frames can still be used with the new levels.
         return { ...order, ...levels, crossover: levels.crossover, strategyUnavailable: undefined,
-          observedExit: sameLevels ? order.observedExit : undefined }
+          observedExit: (order.observedExit?.reason === 'rollover' ? sameRollover : sameLevels) ? order.observedExit : undefined }
       }
       return { orders: current.orders.map(reprice), limits: current.limits.map(limit => limit.filled ? {
         ...limit, filled: reprice(limit.filled),

@@ -21,7 +21,7 @@ def _exit_reason(mt5, deal):
     return next((label for code, label in labels if deal.reason == getattr(mt5, f'DEAL_REASON_{code}', None)), 'Unknown')
 
 
-def _closed_lifecycles(mt5, deals, first, before, frame_for):
+def _closed_lifecycles(mt5, deals, first, before, strategy_for):
     opening, balance = None, 0.0
     entered, exited, entry_value, exit_value, realized = 0.0, 0.0, 0.0, 0.0, 0.0
     exit_fills = []
@@ -41,7 +41,9 @@ def _closed_lifecycles(mt5, deals, first, before, frame_for):
                 realized += result + charges * volume / deal.volume
                 exited += volume
                 exit_value += deal.price * volume
-                exit_fills.append(dict(magic=str(deal.magic), reason=_exit_reason(mt5, deal), frame=frame_for(deal)))
+                strategy = strategy_for(deal)
+                reason = 'Scheduled close' if strategy.get('reason') == 'rollover' else _exit_reason(mt5, deal)
+                exit_fills.append(dict(magic=str(deal.magic), reason=reason, frame=strategy.get('frame')))
                 if isclose(balance, 0, abs_tol=1e-9):
                     timestamp = _deal_time(deal) / 1000
                     if first <= timestamp < before:
@@ -61,7 +63,7 @@ def _closed_lifecycles(mt5, deals, first, before, frame_for):
             realized += charges * remainder / deal.volume
 
 
-def closed_trade_history(mt5, login, server, before=None, frame_for=None):
+def closed_trade_history(mt5, login, server, before=None, strategy_for=None):
     _, account = _account(mt5)
     identity = {'login': login, 'server': server}
     if not _matches(account, identity):
@@ -85,7 +87,7 @@ def closed_trade_history(mt5, login, server, before=None, frame_for=None):
         history = mt5.history_deals_get(position=identifier)
         if history is None:
             raise RuntimeError('MT5 position history is unavailable.')
-        for row in _closed_lifecycles(mt5, history, first, end, frame_for or (lambda _: None)):
+        for row in _closed_lifecycles(mt5, history, first, end, strategy_for or (lambda _: {})):
             symbol = row['symbol']
             if symbol not in digits:
                 digits[symbol] = getattr(mt5.symbol_info(symbol), 'digits', 8)
