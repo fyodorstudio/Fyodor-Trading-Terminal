@@ -125,19 +125,57 @@ try {
   assert.equal(blank.takeProfit, undefined)
   assert.equal(blank.trail, undefined)
   const simpleTrail = { ...defaultPaperExperimentTwo, stop: { unit: 'usd', amount: 3 },
-    trail: { enabled: true, trigger: 3, lock: -1.5, interval: 2, move: .5 } }
+    trail: { milestones: { enabled: true, levels: [{ trigger: 3, lock: -1.5 }] }, repeat: { enabled: true, interval: 2, move: .5 } } }
   const simpleBars = candles([[100, 100, 100, 100], [100, 100.3, 100, 100.3], [100.3, 100.5, 100.3, 100.5]])
   const simpleOrder = { ...manualOrder, ...resolvePaperExperimentTwo(simpleTrail, 'long', 100, 1, .5, cashTrailRates) }
   assert.equal(simpleOrder.stop, 99.4)
   assert.deepEqual(projectManualTrade(simpleOrder, simpleBars).stopSteps.map(step => step.price.toFixed(2)), ['99.70', '99.80'],
     'The first move sets a $1.50 loss and the next step adds $0.50 to the stop')
-  const noInitialStop = { ...simpleTrail, stop: { unit: 'usd', amount: 0 }, trail: { ...simpleTrail.trail, lock: 0, move: 0 } }
+  const noInitialStop = { ...simpleTrail, stop: { unit: 'usd', amount: 0 }, trail: {
+    milestones: { enabled: true, levels: [{ trigger: 3, lock: 0 }] }, repeat: { ...simpleTrail.trail.repeat, move: 0 },
+  } }
   const noInitialOrder = { ...manualOrder, ...resolvePaperExperimentTwo(noInitialStop, 'long', 100, 1, .5, cashTrailRates) }
   assert.equal(noInitialOrder.stop, undefined)
   assert.deepEqual(projectManualTrade(noInitialOrder, simpleBars).stopSteps, [{ time: 2, price: 100 }],
     'SL+ installs breakeven with no initial stop, and a zero repeat amount keeps it there')
-  const zeroTrigger = { ...noInitialStop, trail: { ...noInitialStop.trail, trigger: 0 } }
+  const zeroTrigger = { ...noInitialStop, trail: { ...noInitialStop.trail, milestones: { enabled: true, levels: [{ trigger: 0, lock: 0 }] } } }
   assert.equal(resolvePaperExperimentTwo(zeroTrigger, 'long', 100, 1, .5).trail, undefined)
+
+  const milestoneTrail = { ...simpleTrail, trail: {
+    milestones: { enabled: true, levels: [{ trigger: 15, lock: 8 }, { trigger: 5, lock: 0 }, { trigger: 10, lock: 4.5 }] },
+    repeat: { enabled: true, interval: 5, move: 2 },
+  } }
+  const milestoneBars = candles([[100, 100, 100, 100], [100, 100.5, 100, 100.5], [100.5, 101, 100.5, 101],
+    [101, 101.5, 101, 101.5], [101.5, 102, 101.5, 102], [102, 102.5, 102, 102.5]])
+  const projectMilestones = (strategy, bars = milestoneBars) => {
+    const order = { ...manualOrder, ...resolvePaperExperimentTwo(strategy, 'long', 100, 1, .5, cashTrailRates) }
+    return projectManualTrade(order, bars).stopSteps?.map(step => step.price.toFixed(2))
+  }
+  assert.deepEqual(projectMilestones(milestoneTrail), ['100.00', '100.45', '100.80', '101.00', '101.20'],
+    'Dollar milestones follow trigger order, and repeating starts one interval after the highest milestone')
+  assert.deepEqual(projectMilestones(milestoneTrail, [milestoneBars[0], { ...milestoneBars[4], open: 100 }]), ['101.00'],
+    'A candle can reach multiple milestones and the first repeat step')
+  const repeatOff = { ...milestoneTrail, trail: { ...milestoneTrail.trail, repeat: { ...milestoneTrail.trail.repeat, enabled: false } } }
+  assert.deepEqual(projectMilestones(repeatOff), ['100.00', '100.45', '100.80'], 'The repeat toggle preserves milestone moves')
+  const milestonesOff = { ...milestoneTrail, trail: {
+    ...milestoneTrail.trail, milestones: { ...milestoneTrail.trail.milestones, enabled: false },
+  } }
+  assert.deepEqual(projectMilestones(milestonesOff, milestoneBars.slice(0, 4)), ['99.80', '100.10', '100.30'],
+    'The repeating trail can start at the initial stop and cross breakeven without milestones')
+  const repeatWithoutStop = { ...milestonesOff, stop: { unit: 'usd', amount: 0 } }
+  assert.equal(projectMilestones(repeatWithoutStop, milestoneBars.slice(0, 1)), undefined)
+  assert.deepEqual(projectMilestones(repeatWithoutStop, milestoneBars.slice(0, 3)), ['100.20', '100.40'],
+    'Without an initial stop, the first repeat installs a stop measured from breakeven')
+  const looseMilestone = { ...milestoneTrail, trail: { ...milestoneTrail.trail, milestones: {
+    enabled: true, levels: [{ trigger: 5, lock: 0 }, { trigger: 10, lock: 4.5 }, { trigger: 15, lock: 2 }],
+  } } }
+  assert.deepEqual(projectMilestones(looseMilestone), ['100.00', '100.45', '100.65', '100.85'],
+    'A looser milestone leaves the stronger stop in place and the repeat builds from it')
+  const pipShort = { ...shortOrder, ...resolvePaperExperimentTwo({ ...milestoneTrail, stop: { unit: 'pips', amount: 0 } }, 'short', 100, .1, .5) }
+  const fallingMilestoneBars = milestoneBars.map(({ time, open, high, low, close }) => ({ time, open: 200 - open, high: 200 - low,
+    low: 200 - high, close: 200 - close }))
+  assert.deepEqual(projectManualTrade(pipShort, fallingMilestoneBars).stopSteps.map(step => step.price.toFixed(2)),
+    ['100.00', '99.55', '99.20', '99.00', '98.80'], 'Pip milestones tighten a short stop in the opposite price direction')
 
   const maBars = candles([100, 100, 100, 104, 108, 104, 96, 92, 96, 108].map(close => [close, close, close, close]))
     .map(bar => ({ ...bar, time: bar.time * 60 }))

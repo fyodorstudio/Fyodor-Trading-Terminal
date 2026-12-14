@@ -73,6 +73,8 @@
 .paper-experiment-side { display: grid; gap: 8px; align-content: start; }
 .paper-experiment-fields { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 6px 10px; }
 .replay-strategy .paper-experiment-fields label { grid-template-columns: minmax(0, 1fr); align-content: end; gap: 4px; }
+.paper-milestone-row { grid-template-columns: repeat(2, minmax(0, 1fr)) auto; align-items: end; }
+.paper-add-milestone { justify-self: start; }
 .replay-strategy footer { display: flex; justify-content: flex-end; align-items: center; gap: 6px; }
 .replay-strategy footer small { margin-right: auto; color: var(--negative); }
 .replay-strategy footer button { color: white; background: var(--accent); border-color: var(--accent); }

@@ -494,13 +494,19 @@ zero. Zero disables the corresponding price level. SL and SL+ share one unit
 selector for dollars or pips. TP has its own unit selector. Trades without an
 initial SL show a dash in the **R** column.
 
-Use **When profit reaches** to set the first SL+ trigger. **Move stop to** sets
-the stop relative to entry. A negative value targets a loss, zero uses
-breakeven, and a positive value targets a profit. For example, with a $3 initial
-SL, set the trigger to $3 and **Move stop to** to −$1.50 to target a $1.50 loss
-at the new stop. **Tighten SL by** adjusts that same stop by the entered amount
-each time profit increases by the repeat interval. Zero in either repeat field
-turns off subsequent steps. A zero trigger keeps SL+ inactive.
+Enable **Milestones** and use **+ Add milestone** to set as many SL+ moves as
+you need. Each **When profit reaches** amount triggers a **Move stop to**
+target measured from entry. A negative target sets a stop at a loss, zero uses
+breakeven, and a positive target locks in profit. For example, set moves at $5,
+$10, and $15 profit with targets of $0, $4.50, and $8. A zero trigger skips that
+row. A move only takes effect if it tightens the stop.
+
+Enable **Repeating trail** to use **For each extra profit of** and **Tighten
+SL by**. With active milestones, the first repeat waits for one full interval
+past the highest trigger. With milestones off or all triggers at zero, the first
+repeat waits for one interval of profit and tightens from the initial stop, or
+from breakeven if there is no initial stop. Zero in either repeat field pauses
+the trail. Each checkbox preserves its settings when turned off.
 
 Enable **Exit on MA crossover** under TP to close a long when the first average
 crosses below the second, or a short when it crosses above. It starts with EMA 75

@@ -2,7 +2,7 @@ import { activeTradeStop, tradePriceMove, type TradeRisk } from '../../backtest/
 import type { BacktestRun } from '../../backtest/backtest-run'
 import type { OhlcBar } from '../contracts/OhlcBar'
 import type { PaperExperiment, PaperMaCrosses, PaperMaExit, PaperMaRule } from './paper-experiment-two'
-import type { PaperMeasurement, PaperTrail } from './paper-strategy'
+import type { PaperMeasurement, PaperTrail, PaperTrailRepeat } from './paper-strategy'
 import type { CandleFrame } from './replay-candle-frames'
 
 export type ReplayTradeMoment = { time: number; price: number; frame: number }
@@ -80,6 +80,29 @@ function openTrade({ id, side, entry, stop, takeProfit, lots, usd, measurement, 
     manualStop: limitLevels?.sl === 0 ? 0 : undefined }
 }
 
+function repeatedStopLock({ interval, move, lossMove }: PaperTrailRepeat, trigger: number, lock: number, best: number, epsilon: number) {
+  const steps = Math.floor(Math.max(0, best - trigger + epsilon) / interval)
+  if (lossMove !== undefined && lock < 0 && steps > 0) {
+    // Count cash steps across breakeven before converting to a price offset.
+    const fromEntry = lock / lossMove + steps
+    lock = fromEntry * (fromEntry < 0 ? lossMove : move)
+  } else lock += steps * move
+  return Math.min(trigger + steps * interval, lock)
+}
+
+function milestoneStopLock(trail: Extract<PaperTrail, { kind: 'milestones' }>, initialLock: number | undefined,
+  best: number, epsilon: number) {
+  let lock = initialLock
+  for (const level of trail.milestones) {
+    if (level.trigger > best + epsilon) break
+    lock = Math.max(lock ?? -Infinity, level.lock)
+  }
+  const anchor = trail.milestones.at(-1)?.trigger ?? 0
+  if (trail.repeat && best - anchor + epsilon >= trail.repeat.interval)
+    return repeatedStopLock(trail.repeat, anchor, lock ?? 0, best, epsilon)
+  return lock
+}
+
 function advanceTrail(trade: ManualReplayTrade, trail: PaperTrail | undefined, favorable: number, time: number, atr: number | undefined) {
   const risk = trade.stop === undefined ? 0 : Math.abs(trade.entry.price - trade.stop)
   const epsilon = Number.EPSILON * Math.max(Math.abs(trade.entry.price), Math.abs(favorable)) * 8
@@ -87,25 +110,24 @@ function advanceTrail(trade: ManualReplayTrade, trail: PaperTrail | undefined, f
   const best = Math.max(previousBest, tradePriceMove(trade, favorable))
   trade.favorableMove = best
   trade.favorableR = risk ? best / risk : undefined
-  if (!trail || trade.manualStop !== undefined || best + epsilon < trail.trigger) return
+  if (!trail || trade.manualStop !== undefined) return
 
   const previousStop = activeTradeStop(trade) ?? trade.stop
-  let lock = trail.lock
-  if (trail.kind === 'step' && trail.repeat) {
-    const { interval, move, lossMove } = trail.repeat
-    const steps = Math.floor(Math.max(0, best - trail.trigger + epsilon) / interval)
-    if (lossMove !== undefined && lock < 0 && steps > 0) {
-      // Count cash steps across breakeven before converting to a price offset.
-      const fromEntry = lock / lossMove + steps
-      lock = fromEntry * (fromEntry < 0 ? lossMove : move)
-    } else lock += steps * move
-    lock = Math.min(trail.trigger + steps * interval, lock)
-  } else if (trail.kind === 'atr' && previousBest + epsilon >= trail.trigger && atr !== undefined) {
-    lock = Math.max(lock, best - atr * trail.multiplier)
+  let lock: number | undefined
+  if (trail.kind === 'milestones') {
+    lock = milestoneStopLock(trail, trade.stop === undefined ? undefined : tradePriceMove(trade, trade.stop), best, epsilon)
+  } else {
+    if (best + epsilon < trail.trigger) return
+    lock = trail.lock
+    if (trail.kind === 'step' && trail.repeat) lock = repeatedStopLock(trail.repeat, trail.trigger, lock, best, epsilon)
+    else if (trail.kind === 'atr' && previousBest + epsilon >= trail.trigger && atr !== undefined)
+      lock = Math.max(lock, best - atr * trail.multiplier)
   }
+  if (lock === undefined) return
   const direction = trade.side === 'long' ? 1 : -1
   const stop = trade.entry.price + direction * lock
-  if (previousStop === undefined || (stop - previousStop) * direction > epsilon) (trade.stopSteps ??= []).push({ time, price: stop })
+  if (Number.isFinite(stop) && (previousStop === undefined || (stop - previousStop) * direction > epsilon))
+    (trade.stopSteps ??= []).push({ time, price: stop })
 }
 
 function applyBar(trade: ManualReplayTrade, order: ManualReplayOrder, bar: OhlcBar, frame: number, atr?: number, maExit?: PaperMaExit) {

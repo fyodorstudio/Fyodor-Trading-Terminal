@@ -30,10 +30,12 @@ export const defaultPaperStrategy: PaperStrategy = {
   trail: { enabled: true, kind: 'step', unit: 'r', trigger: 1, breakeven: true, lock: 1, repeat: true, interval: 1, move: 1, atrMultiple: 2 },
 }
 
-export type PaperTrail = { trigger: number; lock: number } & (
-  { kind: 'step'; repeat?: { interval: number; move: number; lossMove?: number } } |
-  { kind: 'atr'; period: number; multiplier: number; entryAtr: number }
-)
+export type PaperTrailRepeat = { interval: number; move: number; lossMove?: number }
+export type PaperTrailMilestone = { trigger: number; lock: number }
+export type PaperTrail =
+  | (PaperTrailMilestone & { kind: 'step'; repeat?: PaperTrailRepeat })
+  | (PaperTrailMilestone & { kind: 'atr'; period: number; multiplier: number; entryAtr: number })
+  | { kind: 'milestones'; milestones: PaperTrailMilestone[]; repeat?: PaperTrailRepeat }
 
 export function paperStrategyUsesAtr({ stop, target, trail }: PaperStrategy) {
   return stop.unit === 'atr' || (target.enabled && target.unit === 'atr') || (trail.enabled && trail.kind === 'atr')
@@ -57,16 +59,21 @@ export function paperStrategyValid(settings: PaperStrategy) {
   return validStrategy(settings, false)
 }
 
+export function paperPriceDistance(unit: DistanceUnit, amount: number, pip: number, atr: number, lots: number,
+  usd: BacktestRun['usd'], profit: boolean) {
+  if (unit === 'usd') return usd ? amount * usd.step / (lots * (profit ? usd.profit : usd.loss)) : NaN
+  return amount * (unit === 'pips' ? pip : atr)
+}
+
 /** Resolve prices and step distances once, against the entry ATR and original risk. */
 export function resolvePaperStrategy(settings: PaperStrategy, side: TradeRisk['side'], price: number, pip: number, atr: number,
-  lots = 0, usd?: BacktestRun['usd'], optionalStop = false) {
+  lots = 0, usd?: BacktestRun['usd'], optionalStop = false): {
+    stop: number | undefined; takeProfit: number | undefined; trail: PaperTrail | undefined; measurement: PaperMeasurement
+  } | undefined {
   if (!validStrategy(settings, optionalStop)) return
   const direction = side === 'long' ? 1 : -1
   const { stop: initialStop, target, trail: rule } = settings
-  const distance = (unit: DistanceUnit, amount: number, profit: boolean) => {
-    if (unit === 'usd') return usd ? amount * usd.step / (lots * (profit ? usd.profit : usd.loss)) : NaN
-    return amount * (unit === 'pips' ? pip : atr)
-  }
+  const distance = (unit: DistanceUnit, amount: number, profit: boolean) => paperPriceDistance(unit, amount, pip, atr, lots, usd, profit)
   const risk = initialStop.amount === 0 ? undefined : distance(initialStop.unit, initialStop.amount, false)
   const stop = risk === undefined ? undefined : price - direction * risk
   const targetDistance = target.enabled ? distance(target.unit, target.amount, true) : undefined
