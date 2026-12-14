@@ -1,26 +1,31 @@
-import { useCallback, useLayoutEffect, useState, type ReactNode } from 'react'
-import { getPipMultiplier, type TradeChartDraft, type TradePriceField, type TradePricePreview } from '../contracts/entry-trade-types'
+import { useCallback, useLayoutEffect, useMemo, useState, type ReactNode } from 'react'
+import type { TradeChartDraft, TradePriceField, TradePricePreview } from '../contracts/entry-trade-types'
 import { StopFields } from './StopFields'
-import { cashStopsAvailable, emptyStops, isTradePriceAligned, snapTradePrice, stopInput, stopPrice, type StopBasis, type StopField, type StopUnit } from './trade-stop-units'
+import { cashStopsAvailable, emptyStops, isTradePriceAligned, seedTradeStop, stopInput, stopPrice, tradeCash, type StopBasis, type StopField, type StopUnit } from './trade-stop-units'
 import type { Position, PositionStops, TradeSnapshot } from './use-mt5-trading'
 
 const chartFields = { sl: 'slPrice', tp: 'tpPrice' } as const
 
-export function PositionStopEditor({ original, current, account, chartSymbol, blocked, close, submit, accountControls, onChartDraft }: {
+export function PositionStopEditor({ original, current, account, chartSymbol, blocked, close, submit, accountControls, onChartDraft, seed }: {
   original: Position; current: Position | undefined; account: TradeSnapshot | null; chartSymbol: string; blocked: boolean
   close: () => void; submit: (request: PositionStops) => void; accountControls: ReactNode
   onChartDraft?: (draft: TradeChartDraft | null) => void
+  seed?: { field: StopField }
 }) {
   const [unit, setUnit] = useState<StopUnit>('price')
   const [{ sl, tp }, setLevels] = useState({ sl: original.sl, tp: original.tp })
   const [inputs, setInputs] = useState<Partial<Record<StopField, string>>>({})
   const [preview, setPreview] = useState<TradePricePreview | null>(null)
-  const [reveal, setReveal] = useState(1)
+  const [reveal, setReveal] = useState(0)
+  const [seeded, setSeeded] = useState<typeof seed>()
   const { symbol, side, entry, ticket } = original
   const format = current ?? original
   const quote = account?.symbol === symbol ? account.quote : null
   const priceStep = format.price_step ?? 0
-  const digits = format.digits
+  const { digits, tick_profit, tick_loss, volume } = format
+  const currency = account?.currency
+  const cash = useMemo(() => tradeCash(currency, entry, volume, { digits, price_step: priceStep, tick_profit, tick_loss }),
+    [currency, entry, volume, digits, priceStep, tick_profit, tick_loss])
   const basis: StopBasis = { entry, volume: format.volume, symbol, side, format, allowSigned: true }
   const changed = current && (current.sl !== original.sl || current.tp !== original.tp || current.entry !== entry || current.side !== side)
   const disabled = blocked || !account?.can_trade || !current || !!changed
@@ -48,18 +53,18 @@ export function PositionStopEditor({ original, current, account, chartSymbol, bl
   useLayoutEffect(() => () => onChartDraft?.(null), [onChartDraft])
   useLayoutEffect(() => {
     onChartDraft?.(showLevels ? { symbol, side, ticket, slPrice: sl, tpPrice: tp, priceStep, precision: digits,
-      draggable: canDrag, reveal, onPriceChange: moveLevel, onPreview: setPreview } : null)
-  }, [onChartDraft, showLevels, symbol, side, ticket, sl, tp, priceStep, digits, canDrag, reveal, moveLevel])
+      cash, draggable: canDrag, reveal, onPriceChange: moveLevel, onPreview: setPreview } : null)
+  }, [onChartDraft, showLevels, symbol, side, ticket, sl, tp, priceStep, digits, canDrag, reveal, moveLevel, cash])
 
-  function addStop(field: StopField) {
-    if (!current || !priceStep || current.current <= 0) return
-    const offset = Math.max(distance + priceStep, priceStep * 10, 1 / getPipMultiplier(symbol, digits))
-    const raise = (side === 'buy') === (field === 'tp')
-    const price = snapTradePrice((reference || current.current) + (raise ? offset : -offset), priceStep, digits)
-    if (price > 0) {
-      moveLevel(chartFields[field], price)
-      setReveal(value => value + 1)
-    }
+  const fresh = quote?.fresh && canDrag
+  const addStop = useCallback((field: StopField) => {
+    if (!fresh || !reference) return
+    const price = seedTradeStop(field, side, reference, symbol, priceStep, digits, distance)
+    if (price > 0) moveLevel(chartFields[field], price)
+  }, [fresh, reference, side, symbol, priceStep, digits, distance, moveLevel])
+  if (seed && seeded !== seed && fresh && reference) {
+    setSeeded(seed)
+    if (seed.field === 'sl' ? !sl : !tp) addStop(seed.field)
   }
 
   const display = (field: StopField, price: number) => preview?.field === chartFields[field]
@@ -69,7 +74,7 @@ export function PositionStopEditor({ original, current, account, chartSymbol, bl
     <strong>{symbol} #{ticket}</strong>
     <StopFields id="mt5-position" draft={{ unit, sl: display('sl', sl), tp: display('tp', tp) }} currency={account?.currency}
       cashAvailable={cashStopsAvailable(format)} step={priceStep} signedDistances disabled={disabled}
-      addOnChart={canDrag && current.current > 0 ? addStop : undefined} update={(field, value) => {
+      addOnChart={fresh ? addStop : undefined} update={(field, value) => {
         setInputs(values => ({ ...values, [field]: value }))
         const price = parseStop(field, value)
         if (Number.isFinite(price)) setLevels(levels => ({ ...levels, [field]: price }))

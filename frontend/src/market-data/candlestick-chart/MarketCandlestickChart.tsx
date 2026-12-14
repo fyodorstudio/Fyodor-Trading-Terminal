@@ -79,7 +79,7 @@ export type ChartView = {
 type MatchedPrice = { price: NonNullable<ChartView['price']>; from: number; key: string; previousKey: string; broker: string | null }
 export type ChartViewport = {
   readView: () => ChartView | null
-  focusEntry: (time: number, price: number) => boolean
+  focusEntry: (time: number, price: number, defaultZoom?: boolean) => boolean
   matchView: (view: ChartView, targetTimeframe: ChartTimeframe) => void
   readRightGutter: () => number
   applyMultiPaneView: (dates: ChartDateWindow, gutter: number, zoom?: MatchedPriceZoom, reference?: number) => void
@@ -1183,15 +1183,17 @@ function MarketCandlestickChartComponent({
         ? readPriceViewport(range, chart.paneSize(0).height, price => series.priceToCoordinate(price)) : undefined
       return { dates, closedThrough, priceViewport, price: anchor && range ? { range, reference: anchor.close, closedAt: anchor.time + step } : undefined }
     },
-    focusEntry(time, price) {
+    focusEntry(time, price, defaultZoom = false) {
       const chart = chartRef.current
       const timeline = prevTimelineRef.current
       const step = previousStepRef.current
       if (!chart || !prevBarsRef.current.some(bar => bar.time === time && !bar.closeOnly)) return false
       const slot = drawingTimeToLogical(time, timeline, step)
       if (slot === null) return false
-      const previous = readLogicalRange()
-      const half = previous ? Math.max(1, (previous.to - previous.from) / 2) : 30
+      const width = chart.timeScale().width?.() || containerRef.current?.clientWidth || 0
+      const previous = defaultZoom ? null : readLogicalRange()
+      const half = previous ? Math.max(1, (previous.to - previous.from) / 2)
+        : defaultZoom && width > 0 ? Math.max(12, width / prevBarSpacingRef.current) / 2 : 30
       const range = { from: slot - half, to: slot + half }
       stopPanRef.current?.()
       matchedPriceRef.current = null
@@ -1200,15 +1202,19 @@ function MarketCandlestickChartComponent({
       pendingWindowRef.current = false
       dateWindowRef.current = captureDateWindow(range, timeline, step)
       setMissingViewportHistory(false)
-      const priceScale = chart.priceScale('right')
-      if (!priceScale.options().autoScale) {
-        const prices = priceScale.getVisibleRange()
-        if (prices) {
-          const halfPrice = (prices.to - prices.from) / 2
-          priceScale.setVisibleRange({ from: price - halfPrice, to: price + halfPrice })
+      applyingDataRef.current = true
+      try {
+        const scale = chart.priceScale('right')
+        if (defaultZoom) scale.applyOptions({ autoScale: true })
+        else if (!scale.options().autoScale) {
+          const prices = scale.getVisibleRange()
+          if (prices) {
+            const span = (prices.to - prices.from) / 2
+            scale.setVisibleRange({ from: price - span, to: price + span })
+          }
         }
-      }
-      setLogicalRange(range)
+        setLogicalRange(range)
+      } finally { applyingDataRef.current = false }
       return true
     },
     matchView({ dates, price }, targetTimeframe) {

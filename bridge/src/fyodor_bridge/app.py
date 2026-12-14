@@ -25,7 +25,7 @@ from .mt5_terminals import Mt5Terminals
 from .runtime_activity import ActivityLedger, HeartbeatRegistry, utc_milliseconds
 from .settings import load_settings
 from .trade_receipts import TradeReceipts
-from .trading import LimitOrder, MarketOrder, PositionStops, PositionStrategyEdit, WorkingLimitEdit, outcome
+from .trading import LimitOrder, MarketOrder, PositionClose, PositionStops, PositionStrategyEdit, WorkingLimitEdit, outcome
 from .volume_profile import MAX_PROFILE_PAGE_SECONDS
 from .volume_profile_history import DAY, ProfileHistory, VolumeProfileCache, fill_profile_slices, slice_profile, window_days
 from .volume_profile_preload import PRELOAD_SYMBOL_GROUPS, PRELOAD_SYMBOLS, VolumeProfilePreload
@@ -142,13 +142,32 @@ def require_trade_request(request: Request):
 def get_trading(request: Request, symbol: str = Query(default="", max_length=64)):
     require_trade_request(request)
     try:
-        return active_worker().submit("trade-snapshot", "trade-snapshot", {"symbol": symbol}, priority=4, supersede=False)
+        data = active_worker().submit("trade-snapshot", "trade-snapshot", {"symbol": symbol}, priority=4, supersede=False)
+        return trade_receipts.label_trades(data, data['positions'] + (data.get('limits') or []))
     except Exception as error:
         raise bridge_error(error) from error
 
 
 @app.post("/api/v1/trading/orders")
 def send_order(request: Request, payload: LimitOrder | MarketOrder):
+    require_trade_request(request)
+    return execute_trade(payload)
+
+
+@app.get('/api/v1/trading/history')
+def get_trade_history(request: Request, login: str = Query(pattern=r'^\d{1,20}$'),
+                      server: str = Query(min_length=1, max_length=128), before: int | None = Query(default=None, ge=1, le=253402300799)):
+    require_trade_request(request)
+    try:
+        data = active_worker().submit(source_category('trade-history'), 'trade-history',
+                                     dict(login=login, server=server, before=before), priority=6)
+        return trade_receipts.label_trades(data, data['rows'])
+    except Exception as error:
+        raise bridge_error(error) from error
+
+
+@app.post('/api/v1/trading/close')
+def close_position(request: Request, payload: PositionClose):
     require_trade_request(request)
     return execute_trade(payload)
 
@@ -171,7 +190,7 @@ def update_position_strategy(request: Request, payload: PositionStrategyEdit):
     return execute_trade(payload)
 
 
-def execute_trade(payload: LimitOrder | MarketOrder | PositionStops | WorkingLimitEdit | PositionStrategyEdit):
+def execute_trade(payload: LimitOrder | MarketOrder | PositionClose | PositionStops | WorkingLimitEdit | PositionStrategyEdit):
     data = payload.model_dump(mode="json", exclude_none=True)
     request_id = data["request_id"]
     try:

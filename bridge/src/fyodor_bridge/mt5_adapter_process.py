@@ -11,6 +11,7 @@ from .classic_clock import CLASSIC_SERVER, ClassicClock
 from .currency_indices import SERVER, SYMBOLS, CurrencyIndexHistory
 from .market_data import read_market_watch, read_ohlc
 from .live_strategies import LiveStrategies
+from .trade_history import closed_trade_history
 from .trading import reconcile_trade, submit_trade, trade_snapshot
 from .volume_profile import VolumeProfileReader, volume_profile_days
 
@@ -138,6 +139,9 @@ def run_mt5_adapter(
                     result = volume_profile_days(mt5, **arguments)
                 elif operation == "trade-snapshot":
                     result = (strategies.snapshot if strategies else trade_snapshot)(mt5, **arguments)
+                elif operation == 'trade-history':
+                    refresh_clock()
+                    result = (strategies.history if strategies else closed_trade_history)(mt5, **arguments)
                 elif operation == "trade-submit":
                     refresh_clock()
                     result = (strategies.submit if strategies else submit_trade)(mt5, **arguments)

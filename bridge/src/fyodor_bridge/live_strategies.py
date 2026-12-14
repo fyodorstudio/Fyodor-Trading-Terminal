@@ -8,10 +8,11 @@ from time import time
 from uuid import uuid4
 
 from .candle_activity import read_ticks
-from .live_strategy_rules import FRAME_SECONDS, fixed_level, ma_crosses, milestone_stop, uses_usd
+from .live_strategy_rules import FRAME_SECONDS, account_units_per_usd, fixed_level, ma_crosses, milestone_stop, uses_usd
 from .market_data import TIMEFRAME_NAMES
 from .trading import (_account, _broker_offset, _clock_ready, _fresh_tick, _magic, _matches, _position, _trade_block,
-                      outcome, reconcile_trade, submit_trade, trade_snapshot)
+                      outcome, reconcile_close, reconcile_trade, submit_trade, trade_snapshot)
+from .trade_history import closed_trade_history
 
 TRAIL_QUOTE_LOOKBACK = 10
 
@@ -89,8 +90,19 @@ class LiveStrategies:
         data['strategy_exit'] = self._get(scope, 'exit', 'latest')
         return data
 
+    def history(self, mt5, login, server, before):
+        scope = server, login
+
+        def frame_for(deal):
+            record = self._get(scope, 'ma_exit', str(deal.magic)) or self._get(scope, 'exit', str(deal.ticket))
+            return record['frame'] if record else None
+
+        return closed_trade_history(mt5, login, server, before, frame_for)
+
     def submit(self, mt5, request, created_at):
         scope = request['server'], request['login']
+        if 'close_side' in request:
+            return self._manual_close(mt5, scope, request, created_at)
         if 'strategy_revision' in request:
             return self._edit(mt5, scope, request, created_at)
         if 'ticket' in request:
@@ -111,7 +123,33 @@ class LiveStrategies:
             self._put(scope, 'entry', key, dict(pending, order=result['order']))
         return result
 
+    def _manual_close(self, mt5, scope, request, created_at):
+        key = request['identifier']
+        reserved = False
+        def remember(*_):
+            nonlocal reserved
+            with self.db:
+                row = self.db.execute('''INSERT OR IGNORE INTO live_strategy
+                    SELECT ?, ?, 'manual_close', ?, ? WHERE NOT EXISTS (
+                        SELECT 1 FROM live_strategy WHERE server=? AND login=? AND kind='position' AND id=?
+                        AND json_type(data, '$.close_attempt') IS NOT NULL)''',
+                    (*scope, key, json.dumps({'request': request}), *scope, key))
+                reserved = bool(row.rowcount)
+            if not reserved:
+                return 'A close request for this position is still awaiting verification in MT5.'
+
+        result = submit_trade(mt5, request, created_at, remember)
+        if not reserved:
+            return result
+        if result['status'] in ('rejected', 'partial'):
+            self._remove(scope, 'manual_close', key)
+        elif result.get('order'):
+            self._put(scope, 'manual_close', key, {'request': request, 'order': result['order']})
+        return result
+
     def _manual_stops(self, mt5, scope, request, created_at):
+        if self._get(scope, 'manual_close', request['identifier']):
+            return outcome('rejected', 'A close request for this position is still awaiting verification in MT5.')
         _, account = _account(mt5)
         position = _position(mt5, request) if _matches(account, request) else None
         state = self._attach(mt5, scope, position) if position is not None else None
@@ -138,13 +176,14 @@ class LiveStrategies:
         state = self._attach(mt5, scope, position)
         if (state['revision'] if state else 0) != request['strategy_revision']:
             return outcome('rejected', 'This position’s strategy changed. Reopen Strategy to review it.')
-        if state and (state.get('close_attempt') or state.get('pending_stops')):
+        if (state and (state.get('close_attempt') or state.get('pending_stops'))) or self._get(scope, 'manual_close', request['identifier']):
             return outcome('rejected', 'A previous strategy request for this position is still awaiting verification.')
         strategy = request['strategy']
         old = state['strategy']['settings'] if state else {}
         new = strategy['settings']
-        if uses_usd(new) and account.currency != 'USD':
-            return outcome('rejected', 'Dollar strategy settings require a USD account.')
+        units_per_usd = account_units_per_usd(account.currency)
+        if uses_usd(new) and not units_per_usd:
+            return outcome('rejected', 'Dollar strategy settings require a USD or CNT account.')
         side = self._side(mt5, position)
         direction = 1 if side == 'buy' else -1
         info = mt5.symbol_info(position.symbol)
@@ -153,9 +192,9 @@ class LiveStrategies:
         try:
             sl, tp = position.sl, position.tp
             if new['stop'] != old.get('stop') and ('stop' in old or new['stop']['amount']):
-                sl = fixed_level(info, position, direction, new['stop'], profit=False)
+                sl = fixed_level(info, position, direction, new['stop'], profit=False, units_per_usd=units_per_usd)
             if new['target'] != old.get('target') and ('target' in old or new['target']['amount']):
-                tp = fixed_level(info, position, direction, new['target'], profit=True)
+                tp = fixed_level(info, position, direction, new['target'], profit=True, units_per_usd=units_per_usd)
         except (ValueError, ArithmeticError) as error:
             return outcome('rejected', str(error))
         now = time()
@@ -214,12 +253,16 @@ class LiveStrategies:
         scope = self._scope(account)
         entries = self._rows(scope, 'entry')
         states = self._rows(scope, 'position')
-        if not entries and not states:
+        closes = self._rows(scope, 'manual_close')
+        if not entries and not states and not closes:
             return
         rows = mt5.positions_get()
         if rows is None:
             return
         positions = {str(position.identifier): position for position in rows}
+        for key, pending in closes.items():
+            if key not in positions or reconcile_close(mt5, pending['request'], pending.get('order')):
+                self._remove(scope, 'manual_close', key)
         for key, position in positions.items():
             if key not in states and (state := self._attach(mt5, scope, position)):
                 states[key] = state
@@ -233,9 +276,12 @@ class LiveStrategies:
                         self._remove(scope, 'entry', magic)
         quotes = {}
         tick_windows = {}
+        units_per_usd = account_units_per_usd(account.currency)
         blocked = _trade_block(terminal, account)
         for key, state in states.items():
             position = positions.get(key)
+            if key in closes and position is not None:
+                continue
             if state.get('close_attempt'):
                 state = self._settle_close(mt5, scope, key, state, position)
                 if state is None or state.get('close_attempt'):
@@ -266,7 +312,7 @@ class LiveStrategies:
                 quotes[position.symbol] = mt5.symbol_info_tick(position.symbol)
             quote = quotes[position.symbol]
             if _fresh_tick(quote, account.server):
-                self._manage(mt5, scope, key, state, position, quote, tick_windows)
+                self._manage(mt5, scope, key, state, position, quote, tick_windows, units_per_usd)
 
     def _confirmed_cross(self, mt5, scope, position, rule, frame, since, through, direction):
         native_frame = getattr(mt5, TIMEFRAME_NAMES[frame])
@@ -291,7 +337,7 @@ class LiveStrategies:
             self.ma_cache[cache_key] = cached
         return next((stamp for stamp, sign in cached[1] if since < stamp <= through and sign == -direction), None)
 
-    def _manage(self, mt5, scope, key, state, position, quote, tick_windows):
+    def _manage(self, mt5, scope, key, state, position, quote, tick_windows, units_per_usd):
         strategy = state['strategy']
         settings = strategy['settings']
         direction = 1 if state['side'] == 'buy' else -1
@@ -329,7 +375,7 @@ class LiveStrategies:
         if info is None:
             return
         try:
-            stop = milestone_stop(info, position, settings, direction, state['best'], state['baseline'])
+            stop = milestone_stop(info, position, settings, direction, state['best'], state['baseline'], units_per_usd)
         except (ValueError, ArithmeticError):
             return
         if stop is None or (position.sl and (stop - position.sl) * direction <= 0):
@@ -353,11 +399,27 @@ class LiveStrategies:
         request = dict(login=scope[1], server=scope[0], symbol=position.symbol, ticket=str(position.ticket), identifier=key,
                        close_magic=magic, position_type=position.type, volume=position.volume, sl=0, tp=0)
 
+        contended = False
         def remember(*_):
-            self._put(scope, 'position', key, dict(managed, close_attempt=attempt, status='Verifying the MA exit in MT5.'))
+            nonlocal contended
+            pending = dict(managed, close_attempt=attempt, status='Verifying the MA exit in MT5.')
+            with self.db:
+                row = self.db.execute('''UPDATE live_strategy SET data=?
+                    WHERE server=? AND login=? AND kind='position' AND id=? AND json_type(data, '$.close_attempt') IS NULL
+                    AND NOT EXISTS (SELECT 1 FROM live_strategy WHERE server=? AND login=? AND kind='manual_close' AND id=?)''',
+                    (json.dumps(pending), *scope, key, *scope, key))
+                contended = not row.rowcount
+                if not contended:
+                    self.db.execute('INSERT OR REPLACE INTO live_strategy VALUES (?, ?, ?, ?, ?)',
+                                    (*scope, 'ma_exit', str(magic), json.dumps(dict(frame=frame))))
+            if contended:
+                return 'A close request for this position is still awaiting verification in MT5.'
 
         result = submit_trade(mt5, request, time(), remember)
+        if contended:
+            return
         if result['status'] == 'rejected':
+            self._remove(scope, 'ma_exit', str(magic))
             self._put(scope, 'position', key, dict(managed, retry=time() + 10, status=result['message']))
         else:
             attempt['result'] = result['status']

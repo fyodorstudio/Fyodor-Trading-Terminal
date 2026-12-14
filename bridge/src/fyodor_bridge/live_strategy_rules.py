@@ -86,6 +86,10 @@ def uses_usd(settings):
             (target['unit'] == 'usd' and target['amount'] > 0))
 
 
+def account_units_per_usd(currency):
+    return {'USD': 1, 'CNT': 100}.get(currency.upper())
+
+
 def _pip(symbol, digits):
     name = symbol.upper()
     if 'XAU' in name:
@@ -95,15 +99,15 @@ def _pip(symbol, digits):
     return .01 if digits in (2, 3) else .0001
 
 
-def _rates(info, symbol, volume, unit):
+def _rates(info, symbol, volume, unit, units_per_usd):
     if unit == 'pips':
         pip = _pip(symbol, info.digits)
         return pip, pip
     gain, loss = info.trade_tick_value_profit, info.trade_tick_value_loss
-    if not all(isfinite(value) and value > 0 for value in (gain, loss, volume)):
+    if not units_per_usd or not all(isfinite(value) and value > 0 for value in (gain, loss, volume)):
         raise ValueError('Cash values are unavailable for this position.')
     step = info.trade_tick_size or info.point
-    return step / (gain * volume), step / (loss * volume)
+    return step * units_per_usd / (gain * volume), step * units_per_usd / (loss * volume)
 
 
 def _snap(info, price):
@@ -113,24 +117,24 @@ def _snap(info, price):
     return round(float((Decimal(str(price)) / step).quantize(Decimal(1), rounding=ROUND_HALF_UP) * step), info.digits)
 
 
-def fixed_level(info, position, direction, distance, *, profit):
+def fixed_level(info, position, direction, distance, *, profit, units_per_usd):
     if not distance['amount']:
         return 0
-    gain, loss = _rates(info, position.symbol, position.volume, distance['unit'])
+    gain, loss = _rates(info, position.symbol, position.volume, distance['unit'], units_per_usd)
     price = _snap(info, position.price_open + direction * distance['amount'] * (gain if profit else -loss))
     if (price - position.price_open) * direction * (1 if profit else -1) <= 0:
         raise ValueError('The strategy level rounds to the entry price.')
     return price
 
 
-def milestone_stop(info, position, settings, direction, best, baseline):
+def milestone_stop(info, position, settings, direction, best, baseline, units_per_usd):
     trail = settings['trail']
     if not trail['milestones']['enabled']:
         return None
     levels = sorted((level for level in trail['milestones']['levels'] if level['trigger'] > 0), key=lambda level: level['trigger'])
     if not levels:
         return None
-    gain, loss = _rates(info, position.symbol, position.volume, settings['stop']['unit'])
+    gain, loss = _rates(info, position.symbol, position.volume, settings['stop']['unit'], units_per_usd)
     best /= gain
     epsilon = max(abs(position.price_open), abs(position.price_open + direction * best * gain)) * 2e-15 / gain
     lock = None

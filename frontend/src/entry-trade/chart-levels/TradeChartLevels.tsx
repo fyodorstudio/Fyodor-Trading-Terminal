@@ -3,6 +3,7 @@ import { LineStyle, type IChartApi, type IPriceLine, type IRange, type ISeriesAp
 import { useDrawingCrosshair } from '../../market-data/chart-drawings/useDrawingCrosshair'
 import { useDrawingViewport } from '../../market-data/chart-drawings/useDrawingViewport'
 import type { TradeChartDraft, TradePriceField, TradePricePreview } from '../contracts/entry-trade-types'
+import { stopCashLabel } from '../dock/trade-stop-units'
 import './trade-level-handles.css'
 
 const fields = [
@@ -16,7 +17,7 @@ const sameRange = (left: IRange<number>, right: IRange<number> | null) => left.f
 export function TradeChartLevels({ chartApi, seriesApi, draft, dragEnabled }: {
   chartApi: IChartApi; seriesApi: ISeriesApi<'Candlestick', Time>; draft: TradeChartDraft; dragEnabled: boolean
 }) {
-  const { entryPrice = 0, slPrice, tpPrice, side, ticket, priceStep, precision, draggable, onPriceChange, onPreview, reveal } = draft
+  const { entryPrice = 0, slPrice, tpPrice, side, ticket, priceStep, precision, draggable, onPriceChange, onPreview, reveal, cash } = draft
   const lines = useRef<Partial<Record<TradePriceField, IPriceLine>>>({})
   const revealed = useRef<number | undefined>(undefined)
   const fit = useRef<{ applied: IRange<number>; previous: IRange<number>; auto: boolean } | null>(null)
@@ -31,8 +32,9 @@ export function TradeChartLevels({ chartApi, seriesApi, draft, dragEnabled }: {
   const title = useCallback((field: TradePriceField, value: number) => {
     const name = field === 'entryPrice' ? `${side.toUpperCase()} LIMIT ${ticket ? '#' + ticket : 'DRAFT'}`
       : field === 'slPrice' ? 'SL' : 'TP'
-    return `${name}: ${value.toFixed(precision)}`
-  }, [side, ticket, precision])
+    const estimate = field === 'entryPrice' ? undefined : stopCashLabel(value, side, priceStep, cash)
+    return `${name}: ${value.toFixed(precision)}${estimate ? ` · ${estimate}` : ''}`
+  }, [side, ticket, precision, priceStep, cash])
   const setLevel = useCallback((field: TradePriceField, price: number) =>
     lines.current[field]?.applyOptions({ price, title: title(field, price) }), [title])
 

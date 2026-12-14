@@ -1,4 +1,4 @@
-import { getPipMultiplier } from '../contracts/entry-trade-types'
+import { getPipMultiplier, type TradeCash } from '../contracts/entry-trade-types'
 import type { PriceFormat } from './use-mt5-trading'
 
 export type StopUnit = 'price' | 'pips' | 'cash'
@@ -53,4 +53,37 @@ export function changeStopUnit(draft: StopsDraft, unit: StopUnit, basis?: StopBa
 
 export function cashStopsAvailable(format?: PriceFormat | null) {
   return !!format?.price_step && !!format.tick_profit && format.tick_profit > 0 && !!format.tick_loss && format.tick_loss > 0
+}
+
+export function accountUnitsPerUsd(currency?: string) {
+  const code = currency?.toUpperCase()
+  return code === 'USD' ? 1 : code === 'CNT' ? 100 : undefined
+}
+
+export function tradeCash(currency: string | undefined, entry: number, volume: number, format: PriceFormat): TradeCash | undefined {
+  const { tick_profit: profit, tick_loss: loss } = format
+  if (!currency || !profit || !loss || !cashStopsAvailable(format) || entry <= 0 || volume <= 0) return
+  return { currency, entry, volume, profit, loss }
+}
+
+export function stopCashLabel(price: number, side: 'buy' | 'sell', step: number, cash?: TradeCash) {
+  if (!cash || !Number.isFinite(price) || price <= 0 || step <= 0) return
+  const move = (price - cash.entry) * (side === 'buy' ? 1 : -1)
+  const amount = move / step * cash.volume * (move < 0 ? cash.loss : cash.profit)
+  if (!Number.isFinite(amount)) return
+  try {
+    const format = (value: number, currency: string) => new Intl.NumberFormat('en', { style: 'currency', currency,
+      signDisplay: 'exceptZero', minimumFractionDigits: 2, maximumFractionDigits: 2 })
+      .format(Math.abs(value) < .005 ? 0 : value).replace('-', '−')
+    const units = accountUnitsPerUsd(cash.currency)
+    return units === 100 ? `${format(amount / units, 'USD')} (${format(amount, 'CNT')})` : format(amount, cash.currency)
+  } catch { return undefined }
+}
+
+export function seedTradeStop(field: StopField, side: 'buy' | 'sell', reference: number, symbol: string,
+  step: number, digits: number, distance: number) {
+  if (!Number.isFinite(reference) || reference <= 0 || step <= 0) return 0
+  const offset = Math.max(distance + step, step * 10, 1 / getPipMultiplier(symbol, digits))
+  const direction = (side === 'buy') === (field === 'tp') ? 1 : -1
+  return Math.max(0, snapTradePrice(reference + direction * offset, step, digits))
 }

@@ -3007,11 +3007,13 @@ try {
   assertChartContainment()
   assert.equal(localStorage.getItem('fyodor.chart-drawings.v1'),recentDrawings)
   // Live Trade uses the real shell and chart callbacks.
+  const beforeLiveTradePriceScale = { range: { ...priceRange }, shift: priceShift }
   const tradeLiveBar = plotted.at(-1)
   const tradeEntryIndex = plotted.length - 5
   const tradeEntryTime = plotted[tradeEntryIndex].time
   mt5Positions = [{ symbol: 'EURUSD', side: 'buy', ticket: '846', identifier: '825', time: tradeEntryTime + 45,
-    entry: 1.15, current: 1.16, sl: 1.13, tp: 1.18, volume: 0.01, digits: 5, price_step: 0.00001, profit: 1, comment: '' }]
+    entry: 1.15, current: 1.16, sl: 1.13, tp: 0, volume: 0.01, digits: 5, price_step: 0.00001,
+    tick_profit: 1, tick_loss: 1, profit: 1, comment: '' }]
   await click(button('Paper Trade'))
   await React.act(async () => props(container.querySelector('[aria-label="Replay playhead"]')).onChange({ target: { valueAsNumber: tradeEntryIndex } }))
   assert.equal(plotted.at(-1).time, tradeEntryTime)
@@ -3026,10 +3028,21 @@ try {
   await click(entryPanel().querySelector('[aria-label^="Edit stops for"]'))
   await flush()
   assert.deepEqual(logicalRange, beforeStopEdit, 'Editing a position on the current symbol preserves the time window')
+  await click(button('Show levels'))
+  await flush()
   assert.ok(container.querySelector('[aria-label="Drag Stop Loss price"]'))
+  const priceBeforeAdd = { ...priceScale.getVisibleRange() }
+  await click(entryPanel().querySelector('[aria-label^="Add T/P for"]'))
+  await flush()
+  assert.deepEqual(logicalRange, beforeStopEdit, 'Adding a draft TP preserves the time zoom')
+  assert.deepEqual(priceScale.getVisibleRange(), priceBeforeAdd, 'Adding a draft TP preserves the price zoom')
+  assert.ok([...tradeLines].some(line => line.options.title.startsWith('TP:')))
+  await React.act(async () => scale.setVisibleLogicalRange({ from: tradeEntryIndex - 1, to: tradeEntryIndex + 2 }))
   await click(entryPanel().querySelector('[aria-label^="Show entry for"]'))
   await flush()
   assert.equal((logicalRange.from + logicalRange.to) / 2, tradeEntryIndex, 'Show entry centers its candle')
+  assert.ok(logicalRange.to - logicalRange.from >= 12, 'Show entry restores the default candle density after a tight zoom')
+  assert.equal(priceScale.options().autoScale, true, 'Show entry scales prices to the entry window')
   await click(button('Cancel'))
   await change(entryPanel().querySelector('#mt5-order-mode'), 'buy-limit')
   assert.ok([...tradeLines].some(line => line.options.title.startsWith('BUY LIMIT DRAFT')), 'Selecting Buy Limit draws a line on the current chart')
@@ -3038,7 +3051,12 @@ try {
   assert.ok(![...tradeLines].some(line => line.options.title.startsWith('BUY LIMIT DRAFT')), 'Closing Live Trade removes the draft line')
   assert.equal(tradeMarkers.size, 0, 'Closing the dock removes the live entry markers')
   mt5Positions = []
-  await React.act(async () => scale.setVisibleLogicalRange(recentWindow))
+  await React.act(async () => {
+    priceRange = beforeLiveTradePriceScale.range
+    priceShift = beforeLiveTradePriceScale.shift
+    container.querySelector('.market-chart-canvas').dispatchEvent(new dom.Event('wheel', { bubbles: true }))
+    scale.setVisibleLogicalRange(recentWindow)
+  })
   const switchSymbol = async symbol => {
     await click([...container.querySelectorAll('.market-watch-row')].find(node => node.textContent.includes(symbol)))
     while (pending.get('ohlc')?.length) await reply('ohlc')

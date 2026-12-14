@@ -32,7 +32,7 @@ const login = '12345'
 const account = { login, server: 'Broker-Demo', currency: 'USD', netting: false, can_trade: true }
 const position = { ticket: '9007199254741002', identifier: '42', symbol: 'BTCUSD', time: 1796500000,
   side: 'buy', volume: 0.01, entry: 45908.86, current: 46200, sl: 45353.31, tp: 46464.41, digits: 2, profit: 5.82,
-  comment: 'MT5 position', price_step: 0.01, tick_loss: 1, tick_profit: 2 }
+  comment: 'MT5 position', price_step: 0.01, tick_loss: 1, tick_profit: 2, opened_from: 'mobile' }
 const quote = { bid: 1.10001, ask: 1.10011, digits: 5, price_step: 0.00001, fresh: true, buy: true, sell: true,
   volume_min: 0.01, volume_step: 0.01, volume_max: 2, limit_time: 'gtc', stop_distance: 0.0001, tick_profit: 1, tick_loss: 1 }
 const btcQuote = { ...quote, bid: position.current, ask: position.current + 0.5, digits: position.digits,
@@ -42,6 +42,10 @@ let lost = false
 let checked = null
 let limits = []
 let activePositions = [position]
+let brokerCurrency = 'USD'
+let brokerTickFactor = 1
+let historyReads = 0
+let closed = []
 let fresh = true
 const response = body => ({ ok: true, json: async () => structuredClone(body) })
 globalThis.fetch = async (url, options) => {
@@ -50,6 +54,12 @@ globalThis.fetch = async (url, options) => {
     const payload = JSON.parse(options.body)
     submits.push({ url, payload })
     if (lost) throw new Error('Connection lost')
+    if (url.endsWith('/close')) {
+      closed = activePositions.filter(row => row.identifier === payload.identifier).map(row => ({ ...row, exit_deal: '987',
+        close_time: row.time + 60, exit: row.current, exit_reason: 'Manual · Fyodor' }))
+      activePositions = activePositions.filter(row => row.identifier !== payload.identifier)
+      return response({ status: 'done', message: 'Position closed.', deal: '987' })
+    }
     if (url.endsWith('/strategy')) {
       activePositions = activePositions.map(row => row.identifier === payload.identifier ? { ...row, strategy: payload.strategy,
         strategy_revision: payload.strategy_revision + 1 } : row)
@@ -71,8 +81,14 @@ globalThis.fetch = async (url, options) => {
     checked = url.split('/').at(-1)
     return response({ status: 'partial', message: 'Partial fill verified in MT5.', volume: 0.01, price: quote.bid })
   }
+  if (url.startsWith('/api/v1/trading/history?')) {
+    historyReads++
+    return response({ ...account, rows: closed, next_before: null })
+  }
   const symbol = new URL(url, 'http://localhost').searchParams.get('symbol')
-  return response({ ...account, symbol, quote: { ...(symbol === position.symbol ? btcQuote : quote), fresh }, positions: activePositions, limits })
+  const selectedQuote = symbol === position.symbol ? btcQuote : quote
+  return response({ ...account, currency: brokerCurrency, symbol, quote: { ...selectedQuote, fresh,
+    tick_profit: selectedQuote.tick_profit * brokerTickFactor, tick_loss: selectedQuote.tick_loss * brokerTickFactor }, positions: activePositions, limits })
 }
 
 try {
@@ -96,6 +112,9 @@ try {
   assert.deepEqual(entryPosition, position)
   assert.equal(draft, null, 'Locating the entry does not open the stop editor')
   assert.ok(container.textContent.includes(position.ticket))
+  assert.match(container.textContent, /MT5 Mobile/)
+  assert.match(container.textContent, /−\$555\.55/)
+  assert.equal(container.querySelector('[aria-label^="Strategy for"]').textContent, 'Configure')
   assert.ok(container.textContent.includes(position.comment))
   assert.equal(Number(container.querySelector('#mt5-ticket-tp').step), quote.price_step)
   assert.equal(container.querySelector('input[type="checkbox"]').checked, false)
@@ -139,6 +158,7 @@ try {
   await React.act(async () => draft.onPreview({ field: 'slPrice', price: movedSl }))
   assert.equal(Number(container.querySelector('#mt5-position-sl').value), -100, 'Trailing a stop past entry updates signed pips during the drag')
   assert.equal(draft.slPrice, position.sl)
+  assert.match(container.querySelector('.mt5-positions tbody').textContent, /\+\$200\.00.*Draft/)
   assert.equal(button('Update stops').disabled, true)
   await React.act(async () => draft.onPreview(null))
   assert.equal(Number(container.querySelector('#mt5-position-sl').value), 555.55)
@@ -148,9 +168,10 @@ try {
   assert.equal(Number(container.querySelector('#mt5-position-sl').value), -200)
   await change('mt5-position-tp', '')
   assert.equal(draft.tpPrice, 0)
-  await click(container.querySelector('[aria-label="Add T/P on chart"]'))
+  const beforeAdd = draft.reveal
+  await click(container.querySelector(`[aria-label="Add T/P for BTCUSD #${position.ticket}"]`))
   assert.ok(draft.tpPrice > position.current)
-  assert.ok(draft.reveal > firstReveal + 1, 'Adding a stop requests that it be brought into view')
+  assert.equal(draft.reveal, beforeAdd, 'Adding a stop leaves the viewport alone')
   await change('mt5-position-tp', '')
   await click(button('Update stops'))
   assert.equal(submits[1].url, '/api/v1/trading/stops')
@@ -329,6 +350,42 @@ try {
   await click(document.querySelector('[data-column="strategy"] input'))
   assert.equal(rowStrategy(), null)
   assert.match(localStorage.getItem('fyodor.live-trade.hidden-columns.v1'), /strategy/)
+  assert.equal(historyReads, 0, 'Closed history loads only when expanded')
+  const closePosition = () => container.querySelector(`[aria-label="Close position BTCUSD #${position.ticket}"]`)
+  const beforeClose = submits.length
+  await click(closePosition())
+  assert.ok(container.querySelector('[aria-label="Confirm position close"]'))
+  assert.equal(submits.length, beforeClose, 'The row close waits for confirmation')
+  await click(button('Close position'))
+  const manual = submits.at(-1)
+  assert.equal(manual.url, '/api/v1/trading/close')
+  assert.equal(manual.payload.ticket, position.ticket)
+  assert.equal(manual.payload.close_side, 'buy')
+  assert.equal(closePosition(), null, 'The open row disappears after MT5 confirms the update')
+  await click(button('Show closed trades'))
+  const history = container.querySelector('[aria-label="Closed MT5 trades"]')
+  assert.match(history.textContent, /MT5 Mobile/)
+  assert.match(history.textContent, /Manual · Fyodor/)
+  assert.match(history.textContent, /46200.00/)
+
+  await click(button('Hide closed trades'))
+  brokerCurrency = 'CNT'
+  brokerTickFactor = 100
+  await render('EURUSD', 6)
+  await click(dockStrategy())
+  assert.match(popover().textContent, /Each \$1 in the strategy is 100 CNT/)
+  const slUnits = field('SL and SL+ units')
+  assert.equal(slUnits.querySelector('[value="usd"]').disabled, false)
+  await React.act(async () => {
+    slUnits.value = 'usd'
+    slUnits.dispatchEvent(new dom.Event('change', { bubbles: true }))
+  })
+  await editNumber('Maximum loss', 3)
+  await saveStrategy()
+  await click(button('LONG · ASK 1.10011'))
+  await click(button('Send market order'))
+  assert.equal(submits.at(-1).payload.sl, 1.09711, 'A $3 strategy stop uses 300 CNT on this account')
+  assert.deepEqual(submits.at(-1).payload.strategy.settings.stop, { amount: 3, unit: 'usd' }, 'The saved preset stays in dollars')
   console.log('MT5 dock: market and limit orders, stop units, chart draft, receipt recovery and unavailable symbols passed.')
 } finally {
   await React.act(async () => root.unmount())

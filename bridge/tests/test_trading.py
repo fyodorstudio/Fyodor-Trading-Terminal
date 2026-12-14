@@ -13,6 +13,7 @@ import numpy as np
 from fyodor_bridge.classic_clock import CLASSIC_SERVER
 from fyodor_bridge.trading import _broker_offset
 from fyodor_bridge.trade_receipts import TradeReceipts
+from fyodor_bridge.trade_history import closed_trade_history
 from fyodor_bridge.live_strategies import LiveStrategies
 from fyodor_bridge.trading import LimitOrder, MarketOrder, _magic, outcome, reconcile_trade, submit_trade, trade_snapshot
 
@@ -68,6 +69,116 @@ class TradingTest(unittest.TestCase):
         return dict(request_id=str(uuid4()), login='123', server='Demo', symbol=position.symbol, ticket=str(position.ticket),
                     identifier=str(position.identifier), sl=position.sl, tp=position.tp, previous_sl=position.sl,
                     previous_tp=position.tp, strategy=strategy, strategy_revision=revision)
+
+    def test_manual_close_targets_one_hedged_ticket_and_verifies_actual_partial_fill(self):
+        manager = self._strategies()
+        target = self._broker_position(self.order, 25)
+        other = self._broker_position(self.order, 35)
+        self.mt5.positions_get.return_value = (other, target)
+        request = dict(login='123', server='Demo', symbol='EURUSD', ticket='25', identifier='25',
+                       request_id=str(uuid4()), close_side='buy', volume=.02)
+        self.mt5.order_send.return_value.retcode = constants.TRADE_RETCODE_TIMEOUT
+        self.assertEqual(manager.submit(self.mt5, request, time())['status'], 'unknown')
+        command = self.mt5.order_send.call_args.args[0]
+        self.assertEqual((command['position'], command['type'], command['volume'], command['magic']),
+                         (25, constants.ORDER_TYPE_SELL, .02, _magic(request)))
+        self.assertEqual(manager.submit(self.mt5, dict(request, request_id=str(uuid4())), time())['status'], 'rejected')
+        self.mt5.order_send.assert_called_once()
+        deal = SimpleNamespace(ticket=91, order=51, time_msc=self.tick.time_msc, symbol='EURUSD', magic=command['magic'],
+                               entry=constants.DEAL_ENTRY_OUT, type=constants.DEAL_TYPE_SELL, volume=.01, price=1.101)
+        self.mt5.history_deals_get.return_value = (deal,)
+        self.mt5.history_orders_get.return_value = (SimpleNamespace(magic=command['magic'], state=constants.ORDER_STATE_CANCELED),)
+        receipt = manager.reconcile(self.mt5, request, time())
+        self.assertEqual((receipt['status'], receipt['deal'], receipt['volume'], receipt['price']), ('partial', '91', .01, 1.101))
+        target.volume = .01
+        manager.tick(self.mt5)
+        self.assertEqual(manager.submit(self.mt5, dict(request, request_id=str(uuid4())), time())['status'], 'rejected',
+                         'Changing position size invalidates a stale close review')
+        self.mt5.order_send.assert_called_once()
+
+    def test_closed_history_combines_fills_and_keeps_mobile_source_after_fyodor_exit(self):
+        close_request = dict(login='123', server='Demo', symbol='EURUSD', ticket='81', identifier='81',
+                             request_id=str(uuid4()), close_side='buy', volume=.01)
+        now = int(time())
+
+        def deal(ticket, identifier, time_offset, entry, kind, reason, volume, price, **details):
+            values = dict(ticket=ticket, order=identifier if entry == constants.DEAL_ENTRY_IN else 100 + ticket,
+                          position_id=identifier, time=now + time_offset, type=kind, entry=entry,
+                          symbol='EURUSD', reason=reason, volume=volume, price=price, magic=0, commission=0, profit=0)
+            return SimpleNamespace(**dict(values, **details))
+
+        mobile = deal(1, 81, -35 * 86400, constants.DEAL_ENTRY_IN, constants.DEAL_TYPE_BUY, constants.DEAL_REASON_MOBILE,
+                      .02, 1.1000, commission=-.02)
+        first = deal(2, 81, -30, constants.DEAL_ENTRY_OUT, constants.DEAL_TYPE_SELL, constants.DEAL_REASON_TP, .01, 1.102, profit=2.)
+        final = deal(3, 81, -15, constants.DEAL_ENTRY_OUT, constants.DEAL_TYPE_SELL, constants.DEAL_REASON_EXPERT,
+                     .01, 1.103, magic=_magic(close_request), profit=3.)
+        still_open = deal(4, 82, -45, constants.DEAL_ENTRY_IN, constants.DEAL_TYPE_BUY, constants.DEAL_REASON_WEB, .02, 1.1000)
+        partial = deal(5, 82, -15, constants.DEAL_ENTRY_OUT, constants.DEAL_TYPE_SELL, constants.DEAL_REASON_WEB, .01, 1.104)
+        all_deals = {81: (mobile, first, final), 82: (still_open, partial)}
+        self.mt5.history_deals_get.side_effect = lambda *args, **kwargs: all_deals[kwargs['position']] if kwargs else (first, final, still_open, partial)
+        with tempfile.TemporaryDirectory() as directory:
+            receipts = TradeReceipts(Path(directory) / 'receipts.sqlite3')
+            receipts.claim(close_request)
+            receipts.finish(close_request['request_id'], outcome('done', 'Closed.'))
+            data = closed_trade_history(self.mt5, '123', 'Demo')
+            receipts.label_trades(data, data['rows'])
+        self.assertEqual(len(data['rows']), 1)
+        row = data['rows'][0]
+        self.assertEqual((row['ticket'], row['opened_from'], row['exit_reason'], row['close_time']),
+                         ('81', 'mobile', 'Take profit / Manual · Fyodor', now - 15))
+        self.assertAlmostEqual(row['exit'], 1.1025)
+        self.assertAlmostEqual(row['profit'], 4.98)
+
+    def test_origin_uses_opening_receipt_and_external_position_requires_row_configuration(self):
+        manager = self._strategies()
+        external = self._broker_position(self.order, 33, reason=constants.POSITION_REASON_MOBILE, magic=0)
+        fyodor = self._broker_position(self.order, 25, reason=constants.POSITION_REASON_EXPERT)
+        self.mt5.positions_get.return_value = (external, fyodor)
+        with tempfile.TemporaryDirectory() as directory:
+            receipts = TradeReceipts(Path(directory) / 'receipts.sqlite3')
+            receipts.claim(self.order)
+            receipts.finish(self.order['request_id'], outcome('done', 'Filled.', order='25'))
+            snapshot = manager.snapshot(self.mt5, 'EURUSD')
+            receipts.label_trades(snapshot, snapshot['positions'])
+            self.assertEqual([row['opened_from'] for row in snapshot['positions']], ['mobile', 'fyodor'])
+            self.assertNotIn('strategy', snapshot['positions'][0])
+            strategy = self._strategy()
+            strategy['settings']['stop']['amount'] = strategy['settings']['target']['amount'] = 0
+            self.assertEqual(manager.submit(self.mt5, self._strategy_edit(external, strategy, 0), time())['status'], 'done')
+            self.mt5.order_send.assert_not_called()
+            after = manager.snapshot(self.mt5, 'EURUSD')
+            receipts.label_trades(after, after['positions'])
+            self.assertEqual(after['positions'][0]['opened_from'], 'mobile')
+            self.assertEqual(after['positions'][0]['strategy'], strategy)
+
+    def test_cent_strategy_uses_dollars_for_fixed_levels_milestones_and_repeat(self):
+        manager = self._strategies()
+        self.account.currency = 'CNT'
+        self.info.trade_tick_value_profit = self.info.trade_tick_value_loss = 100
+        strategy = self._strategy()
+        strategy['settings']['stop'] = dict(unit='usd', amount=3)
+        strategy['settings']['target'] = dict(unit='usd', amount=6)
+        strategy['settings']['trail'] = dict(milestones=dict(enabled=True, levels=[dict(trigger=3, lock=0)]),
+                                            repeat=dict(enabled=True, interval=2, move=1))
+        position = self._broker_position(self.order, 25)
+        self.mt5.positions_get.return_value = (position,)
+
+        def apply_stop(request):
+            position.sl, position.tp = request['sl'], request['tp']
+            return self.mt5.order_send.return_value
+
+        self.mt5.order_send.side_effect = apply_stop
+        self.assertEqual(manager.submit(self.mt5, self._strategy_edit(position, strategy, 0), time())['status'], 'done')
+        self.assertEqual((position.sl, position.tp), (1.0987, 1.1032))
+        self.tick.bid, self.tick.ask = 1.1003, 1.1004
+        manager.tick(self.mt5)
+        self.assertEqual(position.sl, 1.0987, 'A gain of 20 CNT does not satisfy a $3 milestone')
+        self.tick.bid, self.tick.ask = 1.1017, 1.1018
+        manager.tick(self.mt5)
+        self.assertEqual(position.sl, 1.1002)
+        self.tick.bid, self.tick.ask = 1.1027, 1.1028
+        manager.tick(self.mt5)
+        self.assertEqual(position.sl, 1.1007, 'The first repeat locks in $1 at $5 profit')
 
     def test_live_strategy_snapshots_bind_hedged_market_and_delayed_limit_independently(self):
         manager = self._strategies()

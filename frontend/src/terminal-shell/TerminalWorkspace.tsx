@@ -403,7 +403,7 @@ function TerminalWorkspaceContent() {
       const { position } = tradeEntry
       const bar = positionEntryCandle(chartBars, position.time, tradeStep)
       if (bar) {
-        const located = chartViewportRefs[chartTabs.focused].current?.focusEntry(bar.time, position.entry)
+        const located = chartViewportRefs[chartTabs.focused].current?.focusEntry(bar.time, position.entry, true)
         setTradeEntry(located ? null : { ...tradeEntry, unavailable: true })
       } else if (chartStatus === 'unavailable' || (chartStatus === 'live' && !chartBars.length) || (chartBars.length &&
         (position.time >= chartBars[0].time || chartHistoryComplete || chartHistoryStalled))) {
@@ -415,15 +415,15 @@ function TerminalWorkspaceContent() {
     return () => window.cancelAnimationFrame(frame)
   }, [tradeEntry, tradeChartLive, chartScope, chartBars, chartTabs.focused, chartViewportRefs, tradeStep, chartStatus,
     chartHistoryComplete, chartHistoryStalled, chartHistoryLoading, requestOlderBars])
-  const showTradeChart = (symbol: string) => {
+  const showTradeChart = (symbol: string, refocus = true) => {
     selectCrosshair()
     wildcards.setPlacing(false)
     if (symbol === activeSymbol) return
-    refocusChart(symbol)
+    if (refocus) refocusChart(symbol)
     selectSymbol(symbol)
   }
   const showTradeEntry = (position: Position) => {
-    showTradeChart(position.symbol)
+    showTradeChart(position.symbol, false)
     if (position.symbol === activeSymbol && chartHistoryStalled && position.time < chartBars[0]?.time) requestOlderBars()
     setTradeEntry({ scope: `${viewportScope}:${chartTabs.focused}:${position.symbol}:${timeframe}`, position })
   }

@@ -1,9 +1,10 @@
-import { useCallback, useLayoutEffect, useState, type ReactNode } from 'react'
+import { useCallback, useLayoutEffect, useMemo, useState, type ReactNode } from 'react'
 import { paperExperimentTwoUsesUsd, type PaperExperimentTwo } from '../../market-data/candlestick-chart/paper-experiment-two'
 import type { ChartTimeframe } from '../../market-data/contracts/ChartTimeframe'
 import { getPipMultiplier, type TradeChartDraft, type TradePriceField, type TradePricePreview } from '../contracts/entry-trade-types'
 import { StopFields } from './StopFields'
-import { cashStopsAvailable, changeStopUnit, emptyStops, isTradePriceAligned, snapTradePrice, stopInput, stopPrice, type StopBasis, type StopField, type StopUnit } from './trade-stop-units'
+import { accountUnitsPerUsd, cashStopsAvailable, changeStopUnit, emptyStops, isTradePriceAligned, seedTradeStop, snapTradePrice, stopInput, stopPrice,
+  tradeCash, type StopBasis, type StopField, type StopUnit } from './trade-stop-units'
 import type { EntryOrder, LimitRow, TradeSnapshot, WorkingLimitEdit } from './use-mt5-trading'
 
 type OrderMode = 'market' | 'buy-limit' | 'sell-limit'
@@ -16,7 +17,7 @@ export function OrderTicket({ symbol, snapshot, synthetic, oneClick, blocked, su
   strategy, timeframe }: {
   symbol: string; snapshot: TradeSnapshot | null; synthetic: boolean; oneClick: boolean; blocked: boolean
   submit: (order: TicketRequest) => void; onChartDraft?: (draft: TradeChartDraft | null) => void; accountControls: ReactNode
-  edit?: { original: LimitRow; current: LimitRow | undefined; close: () => void }
+  edit?: { original: LimitRow; current: LimitRow | undefined; close: () => void; seed?: { field: StopField } }
   strategy: PaperExperimentTwo; timeframe: ChartTimeframe
 }) {
   const original = edit?.original
@@ -28,7 +29,8 @@ export function OrderTicket({ symbol, snapshot, synthetic, oneClick, blocked, su
   const [limitInputs, setLimitInputs] = useState<Partial<Record<StopField, string>>>({})
   const [limitOverrides, setLimitOverrides] = useState<Partial<Record<StopField, true>>>({})
   const [preview, setPreview] = useState<TradePricePreview | null>(null)
-  const [reveal, setReveal] = useState(1)
+  const [reveal, setReveal] = useState(0)
+  const [seeded, setSeeded] = useState<{ field: StopField }>()
   const [marketStops, setMarketStops] = useState(emptyStops)
   const [volumeDraft, setVolume] = useState<string | null>(null)
   const [comment, setComment] = useState(original?.comment ?? '')
@@ -56,14 +58,19 @@ export function OrderTicket({ symbol, snapshot, synthetic, oneClick, blocked, su
   const disabled = !quote || blocked || !!review || editUnavailable
   const nettingPosition = snapshot?.netting && snapshot.positions.find(position => position.symbol === symbol)
   const useStrategy = !original && !(snapshot?.netting && (nettingPosition || limitSide))
-  const missingStrategyUsd = useStrategy && paperExperimentTwoUsesUsd(strategy) && (snapshot?.currency !== 'USD' || !cashStopsAvailable(quote))
+  const unitsPerUsd = accountUnitsPerUsd(snapshot?.currency)
+  const missingStrategyUsd = useStrategy && paperExperimentTwoUsesUsd(strategy) && (!unitsPerUsd || !cashStopsAvailable(quote))
   const chartEntry = limitSide && quote && Number.isFinite(entryPrice) && entryPrice > 0 ? entryPrice : null
+  const currency = snapshot?.currency, tick_profit = quote?.tick_profit, tick_loss = quote?.tick_loss
+  const cash = useMemo(() => tradeCash(currency, chartEntry ?? 0, volume, { digits, price_step: priceStep, tick_profit, tick_loss }),
+    [currency, chartEntry, volume, digits, priceStep, tick_profit, tick_loss])
 
   const basisAt = (price: number, side: EntryOrder['side']): StopBasis | undefined =>
     quote && price > 0 ? { entry: price, volume, symbol, side, format: quote } : undefined
   function strategyLevel(field: StopField, basis: StopBasis | undefined) {
     const { amount, unit } = field === 'sl' ? strategy.stop : strategy.target
-    return useStrategy && amount > 0 ? stopPrice({ ...emptyStops, [field]: String(amount), unit: unit === 'usd' ? 'cash' : unit }, field, basis) : 0
+    const value = unit === 'usd' ? amount * (unitsPerUsd ?? NaN) : amount
+    return useStrategy && amount > 0 ? stopPrice({ ...emptyStops, [field]: String(value), unit: unit === 'usd' ? 'cash' : unit }, field, basis) : 0
   }
   const limitBasis = limitSide && chartEntry ? basisAt(chartEntry, limitSide) : undefined
   const limitStop = (field: StopField) => original || limitOverrides[field] ? limitLevels[field] : strategyLevel(field, limitBasis)
@@ -95,9 +102,9 @@ export function OrderTicket({ symbol, snapshot, synthetic, oneClick, blocked, su
   useLayoutEffect(() => () => onChartDraft?.(null), [onChartDraft])
   useLayoutEffect(() => {
     onChartDraft?.(chartEntry && limitSide && !editUnavailable ? { symbol, side: limitSide, ticket: chartTicket,
-      entryPrice: chartEntry, slPrice, tpPrice, precision: digits, priceStep, draggable, reveal,
+      entryPrice: chartEntry, slPrice, tpPrice, precision: digits, priceStep, cash, draggable, reveal,
       onPriceChange: moveLevel, onPreview: setPreview } : null)
-  }, [onChartDraft, chartEntry, slPrice, tpPrice, moveLevel, digits, draggable, reveal, limitSide, priceStep, symbol, chartTicket, editUnavailable])
+  }, [onChartDraft, chartEntry, slPrice, tpPrice, moveLevel, digits, draggable, reveal, limitSide, priceStep, symbol, chartTicket, editUnavailable, cash])
 
   function chooseMode(next: OrderMode) {
     setMode(next)
@@ -110,7 +117,6 @@ export function OrderTicket({ symbol, snapshot, synthetic, oneClick, blocked, su
     const distance = Math.max(1 / getPipMultiplier(symbol, digits), stopDistance + priceStep)
     const seeded = next === 'buy-limit' ? quote.ask - distance : quote.bid + distance
     setEntry(seeded > 0 ? String(snapTradePrice(seeded, priceStep, digits)) : '')
-    setReveal(value => value + 1)
   }
 
   function updateStop(field: StopField, value: string) {
@@ -124,15 +130,15 @@ export function OrderTicket({ symbol, snapshot, synthetic, oneClick, blocked, su
     if (Number.isFinite(price)) setLimitLevels(levels => ({ ...levels, [field]: price }))
   }
 
-  function addStop(field: StopField) {
-    if (!limitBasis || !priceStep) return
-    const distance = Math.max(stopDistance + priceStep, priceStep * 10, 1 / getPipMultiplier(symbol, digits))
-    const raise = (limitSide === 'buy') === (field === 'tp')
-    const price = snapTradePrice(entryPrice + (raise ? distance : -distance), priceStep, digits)
-    if (price > 0) {
-      moveLevel(field === 'sl' ? 'slPrice' : 'tpPrice', price)
-      setReveal(value => value + 1)
-    }
+  const addStop = useCallback((field: StopField) => {
+    if (!limitSide || !chartEntry) return
+    const price = seedTradeStop(field, limitSide, chartEntry, symbol, priceStep, digits, stopDistance)
+    if (price > 0) moveLevel(field === 'sl' ? 'slPrice' : 'tpPrice', price)
+  }, [limitSide, chartEntry, symbol, priceStep, digits, stopDistance, moveLevel])
+  const seed = edit?.seed
+  if (seed && seeded !== seed && ready && chartEntry) {
+    setSeeded(seed)
+    if (seed.field === 'sl' ? !slPrice : !tpPrice) addStop(seed.field)
   }
 
   function makeLevels(side: EntryOrder['side']) {
@@ -227,7 +233,7 @@ export function OrderTicket({ symbol, snapshot, synthetic, oneClick, blocked, su
         : snapshot && !quote ? 'This symbol is unavailable for trading.'
         : quote && !quote.fresh ? 'Waiting for a fresh MT5 quote.'
         : quote && !validVolume ? `Volume ${quote.volume_min}–${quote.volume_max} lots, step ${quote.volume_step}.`
-        : missingStrategyUsd ? 'The strategy needs a USD account with live tick values.'
+        : missingStrategyUsd ? 'Dollar settings need a USD or CNT account with live tick values.'
         : limitSide && !validLimit ? `Entry must match the tick size, be ${limitSide === 'buy' ? 'below Ask' : 'above Bid'}, and meet the broker’s minimum distance.`
         : limitSide && !stopSideValid(limitSide, slPrice, tpPrice) ? 'S/L and T/P must match the tick size and meet the minimum distance on the correct sides of the entry.'
         : !limitSide && (marketStops.sl || marketStops.tp || (useStrategy && (strategy.stop.amount || strategy.target.amount))) && !(['buy', 'sell'] as const).some(side => {

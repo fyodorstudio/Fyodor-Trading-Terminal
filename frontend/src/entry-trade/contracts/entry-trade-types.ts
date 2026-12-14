@@ -1,5 +1,6 @@
 export type TradePriceField = 'entryPrice' | 'slPrice' | 'tpPrice'
 export type TradePricePreview = { field: TradePriceField; price: number }
+export type TradeCash = { currency: string; volume: number; entry: number; profit: number; loss: number }
 
 export type TradeChartDraft = {
   symbol: string
@@ -10,6 +11,7 @@ export type TradeChartDraft = {
   tpPrice: number
   priceStep: number
   precision: number
+  cash?: TradeCash
   draggable: boolean
   reveal: number
   onPriceChange: (field: TradePriceField, price: number) => void
