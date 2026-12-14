@@ -244,6 +244,10 @@ def get_health() -> dict[str, object]:
     available = terminals.snapshots()
     terminal_id = request_terminal.get()
     selected = next((item for item in available if item["id"] == terminal_id), None)
+    mt5 = selected or mt5_worker.snapshot()
+    calendar_source = mt5["account_server"] if selected else None
+    if terminal_id is None:
+        calendar_source = mt5["account_server"] or SERVER
     return {
         "api_version": API_VERSION,
         "bridge": {
@@ -253,10 +257,11 @@ def get_health() -> dict[str, object]:
             "now": now,
             "uptime_ms": now - started_at,
         },
-        "mt5": selected or mt5_worker.snapshot(),
+        "mt5": mt5,
         "mt5_terminal_id": terminal_id,
         "mt5_terminals": available,
-        "calendar": calendar_store.health(),
+        "calendar": calendar_store.health(calendar_source, allow_unscoped=calendar_source == SERVER),
+        "calendar_publishers": calendar_store.publishers(),
         "operations": source_heartbeat().snapshot(),
     }
 
@@ -715,8 +720,13 @@ def get_currency_activity(timeframe: CandleTimeframe, start: CandleStart) -> dic
 
 
 @app.get("/api/v1/calendar")
-def get_calendar() -> dict[str, object]:
-    return calendar_store.events()
+def get_calendar(source_id: str | None = None, instance_id: str | None = None) -> dict[str, object]:
+    if source_id is not None or instance_id is not None:
+        return calendar_store.events(source_id, instance_id)
+    source_id = active_worker().snapshot()["account_server"]
+    if source_id is None and request_terminal.get() is None:
+        source_id = SERVER
+    return calendar_store.events(source_id, allow_unscoped=source_id == SERVER)
 
 
 @app.post("/api/v1/calendar/ingest")

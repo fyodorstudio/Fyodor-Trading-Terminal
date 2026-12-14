@@ -36,6 +36,7 @@ class CalendarIngestPayload(BaseModel):
     protocol_version: Literal[1]
     kind: Literal["heartbeat", "snapshot", "delta"]
     instance_id: str = Field(min_length=1, max_length=120)
+    source_id: str | None = Field(default=None, min_length=1, max_length=120)
     sent_at_local_seconds: int = Field(ge=0)
     server_time_seconds: int = Field(ge=0)
     gmt_time_seconds: int = Field(ge=0)

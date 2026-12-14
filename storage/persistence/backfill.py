@@ -7,6 +7,9 @@ from ..currencies import publisher_currencies
 from .support import canonical, DAY, HISTORY_START, missing_intervals
 
 
+LEASE_SECONDS = 120
+
+
 class StoreBackfill:
 
     def next_job(self, context: PublisherContext):
@@ -15,13 +18,18 @@ class StoreBackfill:
         admitted = publisher_currencies(context.publisher_version)
         placeholders = ','.join('?' for _ in admitted)
         with self.lock, self.db:
+            active = self.db.execute("""SELECT * FROM jobs WHERE source_id=? AND state='leased' AND touched_at>?
+                ORDER BY touched_at DESC LIMIT 1""", (context.source_id, now - LEASE_SECONDS)).fetchone()
+            if active:
+                if active["instance_id"] != context.instance_id or active["currency"] not in admitted:
+                    return {"available": False, "retry_after_seconds": 30}
+                self.db.execute("UPDATE jobs SET touched_at=? WHERE id=?", (now, active["id"]))
+                return self._job_response(active)
+
             job = self.db.execute(f"""SELECT * FROM jobs WHERE source_id=? AND state!='complete'
                 AND retry_at<=? AND currency IN ({placeholders})
                 ORDER BY CASE WHEN state='leased' THEN 0 ELSE 1 END,rowid LIMIT 1""",
                                   (context.source_id, now, *admitted)).fetchone()
-            if job and job["state"] == "leased" and job["instance_id"] == context.instance_id and now - job["touched_at"] < 120:
-                self.db.execute("UPDATE jobs SET touched_at=? WHERE id=?", (now, job["id"]))
-                return self._job_response(job)
             if job is None:
                 target_end = ((context.server_time_seconds // DAY) + 1 + 60) * DAY
                 candidates = []

@@ -8,9 +8,10 @@ from unittest.mock import patch
 from uuid import uuid4
 
 from fyodor_bridge import app as bridge
+from fyodor_bridge.calendar_ingestion import CalendarStore
 from fyodor_bridge.classic_clock import CLASSIC_SERVER, ClassicClock
 from fyodor_bridge.market_data import read_market_watch
-from fyodor_bridge.runtime_activity import HeartbeatRegistry
+from fyodor_bridge.runtime_activity import ActivityLedger, HeartbeatRegistry
 from fyodor_bridge.trade_receipts import TradeReceipts
 
 
@@ -58,6 +59,59 @@ async def request(path, terminal, payload=None, tab='tab-a'):
 
 
 class TerminalRoutingTest(IsolatedAsyncioTestCase):
+    async def test_calendar_snapshots_survive_interleaved_publishers(self):
+        server = 1_800_000_000
+        publisher = dict(protocol_version=1, instance_id='same-id', sent_at_local_seconds=server,
+                         server_time_seconds=server, gmt_time_seconds=server - 7200, server_utc_offset_seconds=7200)
+        event = dict(value_id='1', event_id='7', server_time_seconds=server, period_seconds=server,
+                     revision=0, currency='USD', country_code='US', country_name='United States', name='Test release',
+                     event_code='test', importance='high', unit=0, multiplier=0, digits=1, time_mode=0, impact='none')
+        pepperstone = FakeWorker('Pepperstone-Demo', 10, 1, 'EURUSD')
+        classic = FakeWorker(CLASSIC_SERVER, 20, 2, 'EURUSDc')
+        with (patch.object(bridge, 'calendar_store', CalendarStore(ActivityLedger())),
+              patch.object(bridge.terminals, 'workers', {'pepperstone': pepperstone, 'classic': classic}),
+              patch.object(bridge.terminals, 'operations', {'pepperstone': HeartbeatRegistry(), 'classic': HeartbeatRegistry()}),
+              patch.object(bridge.terminals, 'last_accounts', {})):
+            legacy = {**publisher, 'instance_id': 'legacy-id', 'kind': 'snapshot', 'snapshot_id': 'legacy',
+                      'events': [event]}
+            self.assertEqual((await request('/calendar/ingest', 'pepperstone', legacy))[0], 200)
+            self.assertEqual((await request('/calendar', 'pepperstone'))[1]['source']['instance_id'], 'legacy-id')
+            self.assertEqual((await request('/calendar', 'classic'))[1]['events'], [])
+            self.assertEqual(len((await request('/calendar?instance_id=legacy-id', 'pepperstone'))[1]['events']), 1)
+            self.assertEqual((await request('/calendar?source_id=EGlobalTrade-Classic&instance_id=legacy-id', 'classic'))[1]['events'], [])
+
+            first = {**publisher, 'source_id': 'Pepperstone-Demo', 'kind': 'snapshot', 'snapshot_id': 'one',
+                     'chunk_count': 2, 'events': [event]}
+            status, response = await request('/calendar/ingest', 'pepperstone', first)
+            self.assertEqual(status, 200)
+            self.assertFalse(response['committed'])
+            self.assertEqual((await request('/calendar/ingest', 'pepperstone', {**first, 'chunk_index': 2}))[0], 409)
+            self.assertEqual((await request('/calendar/ingest', 'pepperstone', {**first, 'events': []}))[0], 409)
+
+            other = {**publisher, 'source_id': CLASSIC_SERVER, 'kind': 'snapshot', 'snapshot_id': 'one',
+                     'events': [{**event, 'value_id': '3'}]}
+            self.assertTrue((await request('/calendar/ingest', 'classic', other))[1]['committed'])
+            restarted = {**publisher, 'source_id': 'Pepperstone-Demo', 'kind': 'heartbeat', 'instance_id': 'restart'}
+            self.assertTrue((await request('/calendar/ingest', 'pepperstone', restarted))[1]['snapshot_required'])
+            second = {**first, 'chunk_index': 1, 'events': [{**event, 'value_id': '2'}]}
+            self.assertTrue((await request('/calendar/ingest', 'pepperstone', second))[1]['committed'])
+            _, health = await request('/health', 'pepperstone')
+            self.assertEqual(health['calendar']['event_count'], 2)
+            self.assertEqual(len(health['calendar_publishers']), 4)
+            _, snapshot = await request('/calendar?source_id=Pepperstone-Demo&instance_id=same-id', 'classic')
+            self.assertEqual([row['value_id'] for row in snapshot['events']], ['1', '2'])
+            partial = {**first, 'snapshot_id': 'later', 'window_from_server_seconds': server + 1, 'events': []}
+            self.assertFalse((await request('/calendar/ingest', 'pepperstone', partial))[1]['committed'])
+            _, snapshot = await request('/calendar', 'pepperstone')
+            self.assertEqual([row['value_id'] for row in snapshot['events']], ['1', '2'])
+            _, snapshot = await request('/calendar', 'classic')
+            self.assertEqual([row['value_id'] for row in snapshot['events']], ['3'])
+            classic.status.update(connected=False, account_server=None)
+            classic.terminal_path = 'D:/Classic/terminal64.exe'
+            self.assertEqual((await request('/calendar', 'classic'))[1]['events'], [])
+            _, health = await request('/health', 'classic')
+            self.assertIsNone(health['calendar']['instance_id'])
+
     async def test_concurrent_tabs_and_order_receipts_use_their_own_terminal(self):
         pepperstone = FakeWorker('Pepperstone-Demo', 10, 1, 'EURUSD')
         classic = FakeWorker(CLASSIC_SERVER, 20, 2, 'EURUSDc')

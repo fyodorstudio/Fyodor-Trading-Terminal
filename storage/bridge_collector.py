@@ -2,6 +2,8 @@ from __future__ import annotations
 
 import json
 import threading
+from collections import Counter
+from urllib.parse import urlencode
 from urllib.request import urlopen
 
 from .contracts import CalendarEvent
@@ -29,27 +31,47 @@ class BridgeCollector:
             sources = self.store.publisher_sources()
             if not sources:
                 return
-            health = self.fetch("/health")["calendar"]
-            if health.get("last_snapshot_at") is None:
-                return
-            for source in sources:
-                if source["instance_id"] != health["instance_id"]:
-                    continue
-                revision = (health["instance_id"], health["last_update_at"], health["event_count"])
-                if self.revisions.get(source["id"]) == revision:
-                    continue
-                snapshot = self.fetch("/calendar")
-                if snapshot["source"]["instance_id"] != health["instance_id"] or snapshot["source"].get("last_snapshot_at") is None:
-                    continue
-                events = [CalendarEvent.model_validate({key: value for key, value in row.items() if key in CalendarEvent.model_fields}).model_dump()
-                          for row in snapshot["events"] if row["currency"] in CURRENCIES]
-                if self.store.collect(source["id"], events, health["instance_id"], snapshot["source"]["last_update_at"] / 1000,
-                                      snapshot["source"].get("server_utc_offset_seconds"),
-                                      snapshot_at=snapshot["source"]["last_snapshot_at"] / 1000):
-                    self.revisions[source["id"]] = (snapshot["source"]["instance_id"], snapshot["source"]["last_update_at"], snapshot["source"]["event_count"])
+            status = self.fetch("/health")
+            publishers = status.get("calendar_publishers")
+            by_identity = {(item.get("source_id"), item["instance_id"]): item
+                           for item in (publishers if publishers is not None else [status["calendar"]])}
+            legacy_owners = Counter(source["instance_id"] for source in sources)
             self.error = None
+            for source in sources:
+                source_id, instance_id = source["id"], source["instance_id"]
+                health = by_identity.get((source_id, instance_id))
+                if health is None and legacy_owners[instance_id] == 1:
+                    health = by_identity.get((None, instance_id))
+                if health and health.get("last_snapshot_at") is not None:
+                    try:
+                        self._collect(source_id, health, publishers is not None)
+                    except Exception as error:
+                        self.error = f"{source_id}: {error}"
         except Exception as error:
             self.error = str(error)
+
+    def _collect(self, source_id, health, scoped):
+        if self.revisions.get(source_id) == self._revision(health):
+            return
+        instance_id = health["instance_id"]
+        params = {"instance_id": instance_id}
+        if health.get("source_id") is not None:
+            params["source_id"] = source_id
+        snapshot = self.fetch("/calendar?" + urlencode(params) if scoped else "/calendar")
+        actual = snapshot["source"]
+        if (actual["instance_id"] != instance_id or actual.get("source_id") != health.get("source_id")
+                or actual.get("last_snapshot_at") is None):
+            return
+        events = [CalendarEvent.model_validate({key: value for key, value in row.items() if key in CalendarEvent.model_fields}).model_dump()
+                  for row in snapshot["events"] if row["currency"] in CURRENCIES]
+        if self.store.collect(source_id, events, instance_id, actual["last_update_at"] / 1000,
+                              actual.get("server_utc_offset_seconds"), snapshot_at=actual["last_snapshot_at"] / 1000):
+            self.revisions[source_id] = self._revision(actual)
+
+    @staticmethod
+    def _revision(health):
+        return (health.get("source_id"), health["instance_id"], health["last_snapshot_at"],
+                health["last_update_at"], health.get("change_id"), health["event_count"])
 
     def start(self):
         def run():

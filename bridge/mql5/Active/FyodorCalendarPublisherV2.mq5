@@ -81,6 +81,7 @@ string EnvelopePrefix(const string kind,const string change_id,const datetime se
           "\"protocol_version\":1,"
           "\"kind\":"+JsonString(kind)+","
           "\"instance_id\":"+JsonString(g_instance_id)+","
+          "\"source_id\":"+JsonString(AccountInfoString(ACCOUNT_SERVER))+","
           "\"sent_at_local_seconds\":"+IntegerToString((long)TimeLocal())+","
           "\"server_time_seconds\":"+IntegerToString((long)server_now)+","
           "\"gmt_time_seconds\":"+IntegerToString((long)TimeGMT())+","
@@ -142,25 +143,21 @@ bool PostJson(const string json)
    int copied=StringToCharArray(json,request,0,WHOLE_ARRAY,CP_UTF8);
    if(copied>0) ArrayResize(request,copied-1);
    string headers="Content-Type: application/json\r\nX-Fyodor-Calendar-Protocol: 1\r\n";
-   ResetLastError();
    uint request_started=GetTickCount();
+   ResetLastError();
    int status=WebRequest("POST",BridgeUrl,headers,RequestTimeoutMilliseconds,request,response,response_headers);
+   int error=GetLastError();
    g_last_request_duration_ms=GetTickCount()-request_started;
-   string response_body=CharArrayToString(response,0,-1,CP_UTF8);
-   if(status==200)
+   int response_bytes=ArraySize(response);
+   string response_body=response_bytes>0 ? CharArrayToString(response,0,response_bytes,CP_UTF8) : "";
+   if(status==200 && response_bytes>0)
      {
       if(StringFind(response_body,"\"snapshot_required\":true")>=0)
          g_snapshot_ready=false;
       return true;
      }
-   if(status==-1)
-     {
-      PrintFormat("Fyodor calendar: bridge request failed: %d. Confirm WebRequest URL permission for http://127.0.0.1:8001",GetLastError());
-     }
-   else
-     {
-      PrintFormat("Fyodor calendar: bridge returned HTTP %d: %s",status,response_body);
-     }
+   PrintFormat("Fyodor calendar: bridge WebRequest result %d, MQL error %d, %d bytes in %u ms: %s",
+               status,error,response_bytes,g_last_request_duration_ms,response_body);
    return false;
   }
 

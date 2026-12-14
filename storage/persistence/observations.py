@@ -103,9 +103,13 @@ class StoreObservations:
 
     def register(self, context: PublisherContext):
         with self.lock, self.db:
-            self._source(context.source_id, context.server_time_seconds)
-            self.db.execute("UPDATE sources SET instance_id=?,offset_seconds=?,publisher_seen_at=? WHERE id=?",
-                            (context.instance_id, context.server_utc_offset_seconds, self.clock(), context.source_id))
+            now = self.clock()
+            self.db.execute("INSERT OR IGNORE INTO sources(id, server_now) VALUES (?,?)",
+                            (context.source_id, context.server_time_seconds))
+            self.db.execute("""UPDATE sources SET instance_id=?,offset_seconds=?,publisher_seen_at=?,server_now=max(server_now,?)
+                WHERE id=? AND (instance_id IS NULL OR instance_id=? OR publisher_seen_at IS NULL OR publisher_seen_at<=?)""",
+                (context.instance_id, context.server_utc_offset_seconds, now, context.server_time_seconds,
+                 context.source_id, context.instance_id, now - 30))
 
     def collect(self, source_id, events, instance_id, observed_at=None, capture_offset_seconds=None, snapshot_at=None):
         with self.lock, self.db:

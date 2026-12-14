@@ -120,7 +120,15 @@ class StorageTests(unittest.TestCase):
         self.store.receive(chunk(second, [event(currency=second["currency"], server_time_seconds=second["from_server_seconds"])], count=2, total=2))
         self.store.close()
         self.store = CalendarStore(self.path, lambda: self.time)
-        resumed = self.store.next_job(context(instance_id="publisher-2"))
+        rival = context(instance_id="publisher-2")
+        self.assertEqual(self.store.next_job(rival), {"available": False, "retry_after_seconds": 30})
+        self.assertEqual(self.store.publisher_sources()[0]["instance_id"], "publisher-1")
+        self.assertEqual(self.store.db.execute("SELECT count(*) FROM chunks WHERE job_id=?", (second["job_id"],)).fetchone()[0], 1)
+        self.assertEqual(self.store.next_job(context()), second)
+        self.time += 119
+        self.assertFalse(self.store.next_job(rival)["available"])
+        self.time += 1
+        resumed = self.store.next_job(rival)
         self.assertEqual(resumed["job_id"], second["job_id"])
         self.assertNotEqual(resumed["lease_token"], second["lease_token"])
         with self.assertRaisesRegex(ValueError, "superseded"):
@@ -364,6 +372,30 @@ class StorageTests(unittest.TestCase):
         collector.poll()
         self.assertIsNotNone(collector.error)
         self.assertEqual(len(self.query()["events"]), 1)
+
+    def test_collector_fetches_registered_publishers_independently(self):
+        self.store.register(context())
+        self.store.register(context(source_id='Another-Broker'))
+        health = {"instance_id": "publisher-1", "last_snapshot_at": self.time * 1000,
+                  "last_update_at": self.time * 1000, "event_count": 1}
+        primary = {**health, "source_id": "Broker-Demo"}
+        secondary = {**health, "source_id": "Another-Broker"}
+        responses = {
+            "/health": {"calendar": secondary, "calendar_publishers": [secondary, primary]},
+            "/calendar?instance_id=publisher-1&source_id=Broker-Demo": {"source": primary, "events": [event(actual=1)]},
+            "/calendar?instance_id=publisher-1&source_id=Another-Broker": {"source": primary, "events": [event(actual=2)]},
+        }
+        collector = BridgeCollector(self.store, fetch=responses.__getitem__)
+        collector.poll()
+        self.assertIsNone(collector.error)
+        self.assertEqual(self.query()["events"][0]["actual"], 1)
+        self.assertFalse(self.store.query("Another-Broker", HISTORY_START, NOW)["events"])
+        responses["/calendar?instance_id=publisher-1&source_id=Another-Broker"]["source"] = secondary
+        primary["last_update_at"] += 1000
+        responses["/calendar?instance_id=publisher-1&source_id=Broker-Demo"]["events"] = [{}]
+        collector.poll()
+        self.assertIn("Broker-Demo", collector.error)
+        self.assertEqual(self.store.query("Another-Broker", HISTORY_START, NOW)["events"][0]["actual"], 2)
 
 
 class ImportTests(unittest.TestCase):

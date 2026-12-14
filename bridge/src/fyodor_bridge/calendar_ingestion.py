@@ -15,19 +15,18 @@ DEFAULT_DAYS_AHEAD = 60
 class SnapshotStage:
     chunk_count: int
     chunks: dict[int, list[dict[str, Any]]]
-    instance_id: str
-    server_utc_offset_seconds: int
     window_from_server_seconds: int
     window_to_server_seconds: int
 
 
-class CalendarStore:
-    def __init__(self, activity: ActivityLedger) -> None:
+class PublisherCalendar:
+    def __init__(self, activity: ActivityLedger, source_id: str | None = None, instance_id: str | None = None) -> None:
         self._activity = activity
         self._lock = RLock()
         self._events: dict[str, dict[str, Any]] = {}
         self._stages: dict[str, SnapshotStage] = {}
-        self._instance_id: str | None = None
+        self._source_id = source_id
+        self._instance_id = instance_id
         self._last_heartbeat_at: int | None = None
         self._last_snapshot_at: int | None = None
         self._last_update_at: int | None = None
@@ -41,33 +40,24 @@ class CalendarStore:
 
     def ingest(self, payload: dict[str, Any]) -> dict[str, object]:
         kind = payload["kind"]
-        instance_id = payload["instance_id"]
         now = utc_milliseconds()
 
         with self._lock:
-            if self._instance_id != instance_id:
-                previous = self._instance_id
-                self._instance_id = instance_id
-                self._events.clear()
-                self._stages.clear()
-                self._last_snapshot_at = None
-                self._last_update_at = None
-                if previous is not None:
-                    self._activity.append("Calendar", "Publisher generation changed", instance_id, "warning")
-
+            window_from, window_to = self._payload_window(payload)
+            committed = True
+            if kind == "snapshot":
+                committed = self._ingest_snapshot_chunk(payload, now, window_from, window_to)
             self._last_heartbeat_at = now
             self._server_time_seconds = int(payload["server_time_seconds"])
             self._server_utc_offset_seconds = int(payload["server_utc_offset_seconds"])
-            window_from, window_to = self._payload_window(payload)
-            self._window_from_server_seconds = window_from
-            self._window_to_server_seconds = window_to
+            if committed:
+                self._window_from_server_seconds = window_from
+                self._window_to_server_seconds = window_to
             self._change_id = payload.get("change_id")
             self._publisher_request_duration_ms = int(payload.get("previous_request_duration_ms", 0))
             self._clock_trust = "observed"
 
-            if kind == "snapshot":
-                committed = self._ingest_snapshot_chunk(payload, now)
-            elif kind == "delta":
+            if kind == "delta":
                 for event in payload.get("events", []):
                     if self._inside_window(event, window_from, window_to):
                         self._events[event["value_id"]] = event
@@ -75,10 +65,8 @@ class CalendarStore:
                         self._events.pop(event["value_id"], None)
                 self._prune_outside_window(window_from, window_to)
                 self._last_update_at = now
-                committed = True
-            else:
+            elif kind == "heartbeat":
                 self._prune_outside_window(window_from, window_to)
-                committed = True
 
             return {
                 "accepted": True,
@@ -88,23 +76,20 @@ class CalendarStore:
                 "received_at": now,
             }
 
-    def _ingest_snapshot_chunk(self, payload: dict[str, Any], now: int) -> bool:
+    def _ingest_snapshot_chunk(self, payload: dict[str, Any], now: int, window_from: int, window_to: int) -> bool:
         snapshot_id = payload["snapshot_id"]
         chunk_index = int(payload["chunk_index"])
         chunk_count = int(payload["chunk_count"])
+        if not snapshot_id or not 0 <= chunk_index < chunk_count:
+            raise ValueError("Invalid snapshot ID or chunk index")
         stage = self._stages.get(snapshot_id)
         if stage is None:
-            stage = SnapshotStage(
-                chunk_count=chunk_count,
-                chunks={},
-                instance_id=payload["instance_id"],
-                server_utc_offset_seconds=int(payload["server_utc_offset_seconds"]),
-                window_from_server_seconds=self._window_from_server_seconds or 0,
-                window_to_server_seconds=self._window_to_server_seconds or 0,
-            )
+            stage = SnapshotStage(chunk_count, {}, window_from, window_to)
             self._stages = {snapshot_id: stage}
-        if stage.chunk_count != chunk_count:
-            raise ValueError("Snapshot chunk count changed during transfer")
+        if (stage.chunk_count, stage.window_from_server_seconds, stage.window_to_server_seconds) != (chunk_count, window_from, window_to):
+            raise ValueError("Snapshot metadata changed during transfer")
+        if chunk_index in stage.chunks and stage.chunks[chunk_index] != payload["events"]:
+            raise ValueError("Snapshot retry changed an already accepted chunk")
         stage.chunks[chunk_index] = payload.get("events", [])
         if len(stage.chunks) != chunk_count:
             return False
@@ -169,6 +154,7 @@ class CalendarStore:
             return {
                 "status": status,
                 "instance_id": self._instance_id,
+                "source_id": self._source_id,
                 "last_heartbeat_at": self._last_heartbeat_at,
                 "last_snapshot_at": self._last_snapshot_at,
                 "last_update_at": self._last_update_at,
@@ -207,3 +193,59 @@ class CalendarStore:
                 "source": self.health(),
                 "observed_at": utc_milliseconds(),
             }
+
+
+class CalendarStore:
+    def __init__(self, activity: ActivityLedger) -> None:
+        self._activity = activity
+        self._lock = RLock()
+        self._publishers: dict[tuple[str | None, str], PublisherCalendar] = {}
+        self._empty = PublisherCalendar(activity)
+
+    def ingest(self, payload: dict[str, Any]) -> dict[str, object]:
+        key = (payload.get("source_id"), payload["instance_id"])
+        with self._lock:
+            publisher = self._publishers.get(key)
+            if publisher is None:
+                publisher = PublisherCalendar(self._activity, *key)
+                result = publisher.ingest(payload)
+                cutoff = utc_milliseconds() - 3600_000
+                self._publishers = {identity: item for identity, item in self._publishers.items()
+                                    if item.health()["last_heartbeat_at"] >= cutoff}
+                self._publishers[key] = publisher
+                return result
+        return publisher.ingest(payload)
+
+    def publishers(self) -> list[dict[str, object]]:
+        with self._lock:
+            return [publisher.health() for publisher in self._publishers.values()]
+
+    def _select(self, source_id: str | None, instance_id: str | None, allow_unscoped: bool) -> PublisherCalendar:
+        if instance_id is not None:
+            if source_id is not None:
+                return self._publishers.get((source_id, instance_id), self._empty)
+            matching = [item for (_, identity), item in self._publishers.items() if identity == instance_id]
+            return matching[0] if len(matching) == 1 else self._empty
+        if source_id is None:
+            return self._empty
+        matching = [item for (source, _), item in self._publishers.items() if source == source_id]
+        if not matching and allow_unscoped:
+            legacy = [item for (source, _), item in self._publishers.items() if source is None]
+            active = [item for item in legacy if item.health()["status"] in ("live", "awaiting-snapshot")]
+            candidates = active or legacy
+            matching = candidates if len(candidates) == 1 else []
+
+        def rank(publisher: PublisherCalendar):
+            health = publisher.health()
+            return health["status"] == "live", health["last_heartbeat_at"]
+
+        return max(matching, key=rank, default=self._empty)
+
+    def health(self, source_id: str | None = None, *, allow_unscoped: bool = False) -> dict[str, object]:
+        with self._lock:
+            return self._select(source_id, None, allow_unscoped).health()
+
+    def events(self, source_id: str | None = None, instance_id: str | None = None, *, allow_unscoped: bool = False) -> dict[str, object]:
+        with self._lock:
+            publisher = self._select(source_id, instance_id, allow_unscoped)
+        return publisher.events()

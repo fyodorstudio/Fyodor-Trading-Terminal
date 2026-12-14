@@ -1,5 +1,4 @@
-// Storage transport is separate from the frozen bridge protocol. One history
-// query OR one chunk runs per timer tick, after live work. Companion to v2.0.4.
+// One storage history query or chunk runs per timer tick, after live work.
 MqlCalendarEvent g_event_cache[];
 MqlCalendarCountry g_country_cache[];
 MqlCalendarValue g_backfill_values[];
@@ -12,7 +11,7 @@ bool g_backfill_loaded=false;
 int g_backfill_chunk=0;
 int g_backfill_error=0;
 datetime g_backfill_retry_at=0;
-datetime g_last_job_poll=0;
+datetime g_next_job_poll=0;
 datetime g_last_storage_register=0;
 int g_storage_status=0;
 
@@ -65,13 +64,17 @@ bool StorageRequest(const string path,const string payload,string &body)
    string response_headers;
    int copied=StringToCharArray(payload,request,0,WHOLE_ARRAY,CP_UTF8);
    if(copied>0) ArrayResize(request,copied-1);
+   uint request_started=GetTickCount();
    ResetLastError();
    g_storage_status=WebRequest("POST",StorageUrl+path,"Content-Type: application/json\r\n",
                               RequestTimeoutMilliseconds,request,response,response_headers);
-   body=CharArrayToString(response,0,-1,CP_UTF8);
-   if(g_storage_status==200) return true;
-   PrintFormat("Fyodor storage: %s HTTP %d, MQL error %d: %s",
-               path,g_storage_status,GetLastError(),body);
+   int error=GetLastError();
+   uint duration=GetTickCount()-request_started;
+   int response_bytes=ArraySize(response);
+   body=response_bytes>0 ? CharArrayToString(response,0,response_bytes,CP_UTF8) : "";
+   if(g_storage_status==200 && response_bytes>0) return true;
+   PrintFormat("Fyodor storage: %s WebRequest result %d, MQL error %d, %d bytes in %u ms: %s",
+               path,g_storage_status,error,response_bytes,duration,body);
    return false;
   }
 
@@ -155,13 +158,19 @@ void BackfillStep()
    if(!EnableAutomaticBackfill) return;
    if(g_backfill_job=="")
      {
-      if(now-g_last_job_poll<BackfillPollSeconds) return;
-      g_last_job_poll=now;
+      if(now<g_next_job_poll) return;
+      g_next_job_poll=now+BackfillPollSeconds;
       if(!StorageRequest("/jobs/next",PublisherContextJson(),body))
         { g_backfill_retry_at=now+RetrySeconds; return; }
       bool available=false;
       if(!JsonBoolean(body,"available",available)) return;
-      if(!available) return;
+      if(!available)
+        {
+         long retry_seconds;
+         if(JsonInteger(body,"retry_after_seconds",retry_seconds) && retry_seconds>0)
+            g_next_job_poll=TimeLocal()+(int)MathMax(BackfillPollSeconds,MathMin(300,retry_seconds));
+         return;
+        }
       string job,token,currency;
       long from_seconds,to_seconds;
       if(!JsonText(body,"job_id",job) || !JsonText(body,"lease_token",token) ||
