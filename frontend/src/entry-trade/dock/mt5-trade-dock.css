@@ -65,6 +65,7 @@
 .mt5-positions { width: 100%; border-spacing: 0; white-space: nowrap; }
 .mt5-positions th, .mt5-positions td { padding: 3px 8px; border-bottom: 1px solid var(--border); text-align: left; }
 .mt5-positions thead th { position: sticky; top: 0; background: var(--surface-raised); }
+.mt5-positions .trade-column-trigger { border: 0; background: transparent; min-height: 0; padding: 0; }
 .mt5-positions .mt5-positive { color: var(--mt5-buy); }
 .mt5-positions .mt5-negative { color: var(--mt5-sell); }
 .mt5-position-actions button + button { margin-left: 4px; }

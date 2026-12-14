@@ -56,9 +56,11 @@ class _QueuedCall:
 
 
 class Mt5Worker:
-    def __init__(self, settings: BridgeSettings, activity: ActivityLedger) -> None:
+    def __init__(self, settings: BridgeSettings, activity: ActivityLedger, *, strategy_path: str | None = None) -> None:
         self._settings = settings
         self._activity = activity
+        self._strategy_path = strategy_path
+        self._next_strategy_tick = 0.0
         self._status = Mt5Status()
         self._status_lock = threading.RLock()
         self._queue: queue.PriorityQueue[_QueuedCall] = queue.PriorityQueue()
@@ -139,6 +141,12 @@ class Mt5Worker:
             except Exception as error:
                 self._stop_adapter()
                 self._set_error(f"MT5 supervisor failed: {error}", "supervisor-error")
+            if self._strategy_path and self._status.connected and monotonic() >= self._next_strategy_tick:
+                self._next_strategy_tick = monotonic() + 2
+                try:
+                    self._request_adapter('trade-strategy-tick', {})
+                except Exception as error:
+                    self._record_operation_error(error)
             try:
                 queued = self._queue.get(timeout=0.2)
             except queue.Empty:
@@ -227,7 +235,7 @@ class Mt5Worker:
         responses = self._mp_context.Queue()
         process = self._mp_context.Process(
             target=run_mt5_adapter,
-            args=(commands, responses, terminal_path, int(self._settings.mt5_call_timeout_seconds * 1000)),
+            args=(commands, responses, terminal_path, int(self._settings.mt5_call_timeout_seconds * 1000), self._strategy_path),
             name="fyodor-mt5-adapter",
             daemon=True,
         )

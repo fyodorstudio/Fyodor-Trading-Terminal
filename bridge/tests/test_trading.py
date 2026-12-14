@@ -1,5 +1,6 @@
 import tempfile
 import unittest
+from copy import deepcopy
 from pathlib import Path
 from time import time
 from types import SimpleNamespace
@@ -7,8 +8,10 @@ from unittest.mock import MagicMock
 from uuid import uuid4
 
 import MetaTrader5 as constants
+import numpy as np
 
 from fyodor_bridge.trade_receipts import TradeReceipts
+from fyodor_bridge.live_strategies import LiveStrategies
 from fyodor_bridge.trading import LimitOrder, MarketOrder, _magic, outcome, reconcile_trade, submit_trade, trade_snapshot
 
 
@@ -30,6 +33,8 @@ class TradingTest(unittest.TestCase):
         self.mt5.symbol_select.return_value = True
         self.tick = SimpleNamespace(time_msc=int(time() * 1000), bid=1.1, ask=1.1002)
         self.mt5.symbol_info_tick.return_value = self.tick
+        self.mt5.copy_ticks_range.return_value = np.empty(0, dtype=[('time_msc', 'i8'), ('bid', 'f8'), ('ask', 'f8')])
+        self.mt5.last_error.return_value = (0, '')
         self.mt5.positions_get.return_value = ()
         self.mt5.orders_get.return_value = ()
         self.mt5.order_check.return_value = SimpleNamespace(retcode=0)
@@ -37,6 +42,132 @@ class TradingTest(unittest.TestCase):
                                                            volume=0.02, price=1.1002, comment="Test broker result")
         self.order = MarketOrder(request_id=uuid4(), login="123", server="Demo", symbol="EURUSD",
                                  side="buy", volume=0.02, sl=1.099, tp=1.102, comment="test").model_dump(mode="json")
+
+    def _strategy(self):
+        return dict(chartTimeframe='H1', slPaused=False, settings=dict(stop=dict(amount=12, unit='pips'),
+            target=dict(amount=30, unit='pips'), trail=dict(milestones=dict(enabled=False, levels=[]),
+            repeat=dict(enabled=False, interval=0, move=0)), maExit=dict(enabled=False, fixed=False,
+            first=dict(mode='exponential', length=2), second=dict(mode='simple', length=3))))
+
+    def _strategies(self):
+        directory = tempfile.TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        manager = LiveStrategies(Path(directory.name) / 'strategies.sqlite3')
+        self.addCleanup(manager.db.close)
+        return manager
+
+    def _broker_position(self, request, identifier, **overrides):
+        row = dict(ticket=identifier, identifier=identifier, symbol='EURUSD', type=constants.POSITION_TYPE_BUY,
+                   sl=request['sl'], tp=request['tp'], magic=_magic(request), time=int(time()),
+                   price_open=1.1002, price_current=1.101, volume=.02, profit=1., comment='strategy fixture')
+        return SimpleNamespace(**dict(row, **overrides))
+
+    def _strategy_edit(self, position, strategy, revision):
+        return dict(request_id=str(uuid4()), login='123', server='Demo', symbol=position.symbol, ticket=str(position.ticket),
+                    identifier=str(position.identifier), sl=position.sl, tp=position.tp, previous_sl=position.sl,
+                    previous_tp=position.tp, strategy=strategy, strategy_revision=revision)
+
+    def test_live_strategy_snapshots_bind_hedged_market_and_delayed_limit_independently(self):
+        manager = self._strategies()
+        first = dict(self.order, strategy=self._strategy())
+        self.assertEqual(manager.submit(self.mt5, first, time())['status'], 'done')
+        a = self._broker_position(first, 25)
+        self.mt5.positions_get.return_value = (a,)
+        manager.tick(self.mt5)
+
+        newer = deepcopy(first['strategy'])
+        newer['settings']['stop']['amount'] = 18
+        limit = dict(self.order, request_id=str(uuid4()), strategy=newer, limit_price=1.0985, sl=1.0967, tp=1.1015)
+        self.mt5.order_send.return_value.order = 35
+        self.mt5.order_send.return_value.retcode = constants.TRADE_RETCODE_PLACED
+        self.assertEqual(manager.submit(self.mt5, limit, time())['status'], 'done')
+        self.mt5.orders_get.return_value = (SimpleNamespace(magic=_magic(limit)),)
+        manager.tick(self.mt5)
+        self.mt5.orders_get.return_value = ()
+        b = self._broker_position(limit, 35, price_open=1.0985)
+        self.mt5.positions_get.return_value = (a, b)
+        manager.tick(self.mt5)
+
+        rows = manager.snapshot(self.mt5, 'GBPUSD')['positions']
+        self.assertEqual([row['strategy']['settings']['stop']['amount'] for row in rows], [12, 18])
+        updated = deepcopy(rows[0]['strategy'])
+        updated['settings']['target']['amount'] = 50
+        self.mt5.order_send.return_value.retcode = constants.TRADE_RETCODE_DONE
+        self.assertEqual(manager.submit(self.mt5, self._strategy_edit(a, updated, 1), time())['status'], 'done')
+        self.assertEqual(self.mt5.order_send.call_args.args[0]['position'], 25)
+        self.assertEqual(self.mt5.order_send.call_args.args[0]['tp'], 1.1052)
+        rows = manager.snapshot(self.mt5, 'EURUSD')['positions']
+        self.assertEqual([row['strategy']['settings']['target']['amount'] for row in rows], [50, 30])
+        self.assertEqual(manager.submit(self.mt5, self._strategy_edit(a, updated, 1), time())['status'], 'rejected')
+
+    def test_live_stop_milestones_repeat_then_manual_sl_pauses_only_its_position(self):
+        manager = self._strategies()
+        strategy = self._strategy()
+        strategy['settings']['trail'] = dict(milestones=dict(enabled=True, levels=[dict(trigger=10, lock=4.5), dict(trigger=5, lock=0)]),
+                                            repeat=dict(enabled=True, interval=5, move=2))
+        a = self._broker_position(self.order, 25)
+        b = self._broker_position(self.order, 35)
+        self.mt5.positions_get.return_value = (a, b)
+        for position in (a, b):
+            self.assertEqual(manager.submit(self.mt5, self._strategy_edit(position, strategy, 0), time())['status'], 'done')
+
+        def apply_stop(request):
+            position = a if request['position'] == a.ticket else b
+            position.sl, position.tp = request['sl'], request['tp']
+            return self.mt5.order_send.return_value
+
+        self.mt5.order_send.side_effect = apply_stop
+        self.tick.bid, self.tick.ask = 1.1007, 1.1008
+        manager.tick(self.mt5)
+        self.assertEqual((a.sl, b.sl), (1.1002, 1.1002))
+        manager.tick(self.mt5)
+        before = dict(self._strategy_edit(a, strategy, 1), sl=1.1003)
+        before.pop('strategy_revision')
+        before.pop('strategy')
+        self.assertEqual(manager.submit(self.mt5, before, time())['status'], 'done')
+        self.tick.bid, self.tick.ask = 1.1014, 1.1015
+        self.tick.time_msc = int(time() * 1000) + 5
+        self.mt5.copy_ticks_range.return_value = np.array([(self.tick.time_msc - 1, 1.1017, 1.1018)],
+                                                       dtype=[('time_msc', 'i8'), ('bid', 'f8'), ('ask', 'f8')])
+        manager.tick(self.mt5)
+        self.assertEqual((a.sl, b.sl), (1.1003, 1.10085))
+        self.assertEqual([row['strategy']['slPaused'] for row in manager.snapshot(self.mt5, 'USDJPY')['positions']], [True, False])
+
+    def test_fixed_live_ma_exit_uses_closed_selected_frame_and_broker_fill_after_restart(self):
+        manager = self._strategies()
+        strategy = self._strategy()
+        strategy['settings']['maExit'].update(enabled=True, fixed=True, timeframe='M15')
+        opened = dict(self.order, strategy=strategy)
+        self.assertEqual(manager.submit(self.mt5, opened, time() - 4)['status'], 'done')
+        close_time = self.tick.time_msc // 1000
+        a = self._broker_position(opened, 25, time=close_time - 3)
+        self.mt5.positions_get.return_value = (a,)
+        manager.tick(self.mt5)
+        rates = [dict(time=close_time - (6 - index) * 900, close=price)
+                 for index, price in enumerate([100, 100, 100, 104, 108, 104])]
+
+        def candles(symbol, frame, start, count):
+            self.assertEqual((symbol, frame, start), ('EURUSD', constants.TIMEFRAME_M15, 1))
+            return rates[-count:]
+
+        self.mt5.copy_rates_from_pos.side_effect = candles
+        self.mt5.order_send.return_value.retcode = constants.TRADE_RETCODE_TIMEOUT
+        self.mt5.history_deals_get.return_value = ()
+        manager.tick(self.mt5)
+        request = self.mt5.order_send.call_args.args[0]
+        self.assertEqual((request['position'], request['type'], request['volume']), (25, constants.ORDER_TYPE_SELL, .02))
+        path = Path(manager.db.execute('PRAGMA database_list').fetchone()[2])
+        restarted = LiveStrategies(path)
+        self.addCleanup(restarted.db.close)
+        count = self.mt5.order_send.call_count
+        restarted.tick(self.mt5)
+        self.assertEqual(self.mt5.order_send.call_count, count, 'An uncertain close cannot send twice after restart')
+        self.mt5.positions_get.return_value = ()
+        self.mt5.history_deals_get.return_value = (SimpleNamespace(ticket=92, magic=request['magic'], entry=constants.DEAL_ENTRY_OUT,
+            time_msc=(close_time + 3) * 1000, volume=.02, price=1.10004),)
+        restarted.tick(self.mt5)
+        record = restarted.snapshot(self.mt5, 'GBPUSD')['strategy_exit']
+        self.assertEqual((record['frame'], record['signalTime'], record['time'], record['price']), ('M15', close_time, close_time + 3, 1.10004))
 
     def test_market_execution_uses_broker_fill_policy_and_comment(self):
         result = submit_trade(self.mt5, self.order, time())

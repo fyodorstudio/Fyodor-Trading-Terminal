@@ -1,0 +1,188 @@
+from __future__ import annotations
+
+from decimal import Decimal, ROUND_HALF_UP
+from math import isfinite
+from typing import Literal
+
+from pydantic import BaseModel, ConfigDict, Field, FiniteFloat, model_validator
+
+Frame = Literal['M1', 'M5', 'M15', 'M30', 'H1', 'H4', 'D1']
+FRAME_SECONDS = dict(M1=60, M5=300, M15=900, M30=1800, H1=3600, H4=14400, D1=86400)
+
+
+class Rule(BaseModel):
+    model_config = ConfigDict(extra='forbid')
+
+
+class Distance(Rule):
+    amount: FiniteFloat = Field(ge=0)
+    unit: Literal['usd', 'pips']
+
+
+class Milestone(Rule):
+    trigger: FiniteFloat = Field(ge=0)
+    lock: FiniteFloat
+
+    @model_validator(mode='after')
+    def check_lock(self):
+        if self.trigger and self.lock > self.trigger:
+            raise ValueError('A milestone stop must be at or below its trigger.')
+        return self
+
+
+class Milestones(Rule):
+    enabled: bool
+    levels: list[Milestone]
+
+
+class Repeat(Rule):
+    enabled: bool
+    interval: FiniteFloat = Field(ge=0)
+    move: FiniteFloat = Field(ge=0)
+
+
+class Trail(Rule):
+    milestones: Milestones
+    repeat: Repeat
+
+
+class Average(Rule):
+    mode: Literal['simple', 'exponential']
+    length: int = Field(ge=1, le=4998)
+
+
+class MaExit(Rule):
+    enabled: bool
+    fixed: bool
+    timeframe: Frame | None = None
+    first: Average
+    second: Average
+
+    @model_validator(mode='after')
+    def check_frame(self):
+        if self.enabled and self.fixed and self.timeframe is None:
+            raise ValueError('Choose a fixed MA timeframe.')
+        return self
+
+
+class StrategySettings(Rule):
+    stop: Distance
+    target: Distance
+    trail: Trail
+    maExit: MaExit
+
+
+class LiveStrategy(Rule):
+    settings: StrategySettings
+    chartTimeframe: Frame
+    slPaused: bool = False
+
+
+def uses_usd(settings):
+    stop, target = settings['stop'], settings['target']
+    milestones = settings['trail']['milestones']
+    return ((stop['unit'] == 'usd' and (stop['amount'] > 0 or
+             (milestones['enabled'] and any(level['trigger'] > 0 for level in milestones['levels'])))) or
+            (target['unit'] == 'usd' and target['amount'] > 0))
+
+
+def _pip(symbol, digits):
+    name = symbol.upper()
+    if 'XAU' in name:
+        return .1
+    if 'BTC' in name:
+        return 1
+    return .01 if digits in (2, 3) else .0001
+
+
+def _rates(info, symbol, volume, unit):
+    if unit == 'pips':
+        pip = _pip(symbol, info.digits)
+        return pip, pip
+    gain, loss = info.trade_tick_value_profit, info.trade_tick_value_loss
+    if not all(isfinite(value) and value > 0 for value in (gain, loss, volume)):
+        raise ValueError('Cash values are unavailable for this position.')
+    step = info.trade_tick_size or info.point
+    return step / (gain * volume), step / (loss * volume)
+
+
+def _snap(info, price):
+    if not isfinite(price) or price <= 0:
+        raise ValueError('The strategy level is outside the symbol price range.')
+    step = Decimal(str(info.trade_tick_size or info.point))
+    return round(float((Decimal(str(price)) / step).quantize(Decimal(1), rounding=ROUND_HALF_UP) * step), info.digits)
+
+
+def fixed_level(info, position, direction, distance, *, profit):
+    if not distance['amount']:
+        return 0
+    gain, loss = _rates(info, position.symbol, position.volume, distance['unit'])
+    price = _snap(info, position.price_open + direction * distance['amount'] * (gain if profit else -loss))
+    if (price - position.price_open) * direction * (1 if profit else -1) <= 0:
+        raise ValueError('The strategy level rounds to the entry price.')
+    return price
+
+
+def milestone_stop(info, position, settings, direction, best, baseline):
+    trail = settings['trail']
+    if not trail['milestones']['enabled']:
+        return None
+    levels = sorted((level for level in trail['milestones']['levels'] if level['trigger'] > 0), key=lambda level: level['trigger'])
+    if not levels:
+        return None
+    gain, loss = _rates(info, position.symbol, position.volume, settings['stop']['unit'])
+    best /= gain
+    epsilon = max(abs(position.price_open), abs(position.price_open + direction * best * gain)) * 2e-15 / gain
+    lock = None
+    if baseline:
+        offset = (baseline - position.price_open) * direction
+        lock = offset / (gain if offset >= 0 else loss)
+    for level in levels:
+        if level['trigger'] > best + epsilon:
+            break
+        lock = level['lock'] if lock is None else max(lock, level['lock'])
+    if lock is None or best + epsilon < levels[0]['trigger']:
+        return None
+    repeat = trail['repeat']
+    anchor = levels[-1]['trigger']
+    if repeat['enabled'] and repeat['interval'] > 0 and repeat['move'] > 0 and best - anchor + epsilon >= repeat['interval']:
+        steps = int((best - anchor + epsilon) / repeat['interval'])
+        lock = min(anchor + steps * repeat['interval'], lock + steps * repeat['move'])
+    return _snap(info, position.price_open + direction * lock * (gain if lock >= 0 else loss))
+
+
+def _average(closes, mode, length):
+    if length == 1:
+        yield from closes
+        return
+    total = sum(closes[:length])
+    value = total / length
+    yield value
+    for index in range(length, len(closes)):
+        if mode == 'exponential':
+            value += 2 / (length + 1) * (closes[index] - value)
+        else:
+            total += closes[index] - closes[index - length]
+            value = total / length
+        yield value
+
+
+def ma_crosses(rates, first, second, step):
+    lengths = first['length'], second['length']
+    start = max(lengths) - 1
+    if len(rates) <= start:
+        return []
+    closes = [float(row['close']) for row in rates]
+    averages = [_average(closes, rule['mode'], rule['length']) for rule in (first, second)]
+    for average, length in zip(averages, lengths):
+        for _ in range(start + 1 - length):
+            next(average)
+    previous = 0
+    crosses = []
+    for index, (a, b) in enumerate(zip(*averages), start):
+        sign = (a > b) - (a < b)
+        if sign:
+            if previous and previous != sign:
+                crosses.append((int(rates[index]['time']) + step, sign))
+            previous = sign
+    return crosses

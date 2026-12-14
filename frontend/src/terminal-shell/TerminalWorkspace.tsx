@@ -734,7 +734,7 @@ function TerminalWorkspaceContent() {
             lines={ma.lines} onChangeLines={changeTechnicalMaLines} />}
           {bottomDockWindow === 'profile' && <ProfileDock brokerId={brokerId} generation={bridge.generation} connected={bridge.connected} quotes={marketData.symbols} />}
           {bottomDockWindow === 'alert' && <EventsDock brokerId={brokerId} focus={alertFocus} />}
-          {bottomDockWindow === 'entry-trade' && <Mt5TradeDock key={`${viewportScope}:${chartTabs.focused}`} symbol={activeSymbol} synthetic={quote?.synthetic === true}
+          {bottomDockWindow === 'entry-trade' && <Mt5TradeDock key={`${viewportScope}:${chartTabs.focused}`} symbol={activeSymbol} timeframe={timeframe} synthetic={quote?.synthetic === true}
             generation={bridge.connected ? bridge.generation : undefined} onChartDraft={setTradeDraft} onPositionsChange={setTradePositions}
             onSelectSymbol={symbol => { setTradeEntry(null); showTradeChart(symbol) }} onShowEntry={showTradeEntry}
             onCancelEntry={tradeEntry && !tradeEntry.unavailable ? () => setTradeEntry(null) : undefined}

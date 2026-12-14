@@ -22,14 +22,18 @@ function Average({ label, value, change }: {
   </div>
 }
 
-export function PaperExperimentTwoForm({ settings, onChange, entriesUnavailable, cashAvailable, close, chartTimeframe }: {
-  settings: PaperExperimentTwo; onChange: (settings: PaperExperimentTwo) => void
+export function PaperExperimentTwoForm({ settings, onChange, save, entriesUnavailable, cashAvailable, close, chartTimeframe }: {
+  settings: PaperExperimentTwo; onChange?: (settings: PaperExperimentTwo) => void
+  save?: (settings: PaperExperimentTwo) => Promise<string | undefined>
   entriesUnavailable: boolean; cashAvailable: boolean; close: () => void; chartTimeframe: ChartTimeframe
 }) {
   const [draft, setDraft] = useState(settings)
+  const [saving, setSaving] = useState(false)
+  const [saveError, setSaveError] = useState<string>()
   const { stop, target, trail, maExit } = draft
   const { milestones, repeat } = trail
-  const error = paperExperimentTwoError(draft)
+  const error = paperExperimentTwoError(draft) || (save && maExit.enabled && Math.max(maExit.first.length, maExit.second.length) > 4998
+    ? 'Live MA periods must be 4,998 or smaller.' : '')
   const missingCash = !cashAvailable && paperExperimentTwoUsesUsd(draft)
   const hasMilestones = hasPaperMilestones(milestones)
   const repeatEnabled = hasMilestones && repeat.enabled
@@ -39,7 +43,19 @@ export function PaperExperimentTwoForm({ settings, onChange, entriesUnavailable,
 
   function update(next: PaperExperimentTwo) {
     setDraft(next)
-    if (!paperExperimentTwoError(next) && (cashAvailable || !paperExperimentTwoUsesUsd(next))) onChange(next)
+    setSaveError(undefined)
+    if (!paperExperimentTwoError(next) && (cashAvailable || !paperExperimentTwoUsesUsd(next))) onChange?.(next)
+  }
+  async function apply() {
+    if (!save || saving || error || missingCash) return
+    setSaving(true)
+    try {
+      const message = await save(draft)
+      if (message) setSaveError(message)
+      else close()
+    } finally {
+      setSaving(false)
+    }
   }
   const changeTrail = (next: Partial<PaperExperimentTwo['trail']>) => update({ ...draft, trail: { ...trail, ...next } })
   const changeMilestones = (next: Partial<typeof milestones>) => changeTrail({ milestones: { ...milestones, ...next } })
@@ -51,7 +67,7 @@ export function PaperExperimentTwoForm({ settings, onChange, entriesUnavailable,
   }
 
   return <form className="replay-strategy" onSubmit={event => event.preventDefault()}>
-    <div className="replay-strategy-columns">
+    <fieldset disabled={saving} className="replay-strategy-columns paper-experiment-form-fields">
       <div className="paper-experiment-side">
         <fieldset className="replay-strategy-group">
           <legend>SL (Maximum Loss)</legend>
@@ -116,16 +132,21 @@ export function PaperExperimentTwoForm({ settings, onChange, entriesUnavailable,
           <Average label="First average" value={maExit.first} change={first => changeMa({ first })} />
           <Average label="Second average" value={maExit.second} change={second => changeMa({ second })} />
           <small className="replay-popover-note">Close a long when the first average crosses below the second. Close a short when it crosses above.</small>
-          <small className="replay-popover-note">{maExit.fixed ? `Paper exit uses the ${maExit.timeframe ?? chartTimeframe} crossover candle’s closing price and time.`
-            : `Uses the chart timeframe (${chartTimeframe}) for the crossover and exit.`}</small>
+          <small className="replay-popover-note">{save
+            ? `Watches closed ${maExit.fixed ? maExit.timeframe ?? chartTimeframe : chartTimeframe} candles. MT5 records the live fill.`
+            : maExit.fixed ? `Paper exit uses the ${maExit.timeframe ?? chartTimeframe} crossover candle’s closing price and time.`
+              : `Uses the chart timeframe (${chartTimeframe}) for the crossover and exit.`}</small>
         </>}
       </fieldset>
-    </div>
+    </fieldset>
     <footer>
-      <small role="status">{error || (missingCash ? 'USD values are unavailable for this symbol.' :
+      <small role="status">{saveError || error || (missingCash ? 'USD values are unavailable for this symbol.' :
         entriesUnavailable ? 'Some entries kept their previous levels because this strategy could not be priced at entry.' :
           !cashAvailable ? 'USD values are unavailable for this symbol.' : '')}</small>
-      <button type="button" onClick={close}>Done</button>
+      {save ? <>
+        <button type="button" onClick={close} disabled={saving}>Cancel</button>
+        <button type="button" onClick={() => void apply()} disabled={saving || !!error || missingCash}>{saving ? 'Saving…' : 'Save strategy'}</button>
+      </> : <button type="button" onClick={close}>Done</button>}
     </footer>
   </form>
 }

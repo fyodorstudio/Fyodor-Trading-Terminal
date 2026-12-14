@@ -50,6 +50,11 @@ globalThis.fetch = async (url, options) => {
     const payload = JSON.parse(options.body)
     submits.push({ url, payload })
     if (lost) throw new Error('Connection lost')
+    if (url.endsWith('/strategy')) {
+      activePositions = activePositions.map(row => row.identifier === payload.identifier ? { ...row, strategy: payload.strategy,
+        strategy_revision: payload.strategy_revision + 1 } : row)
+      return response({ status: 'done', message: 'Position strategy saved.' })
+    }
     if (url.endsWith('/stops')) return response({ status: 'done', message: 'Position levels updated.' })
     if (url.endsWith('/limits/modify')) {
       limits = limits.map(order => order.ticket === payload.order_ticket
@@ -81,9 +86,9 @@ try {
   const onSelectSymbol = value => { selectedSymbol = value }
   const onPositionsChange = value => { chartPositions = value }
   const onShowEntry = value => { entryPosition = value }
-  const render = (symbol = 'EURUSD', generation = 1, synthetic = false) =>
+  const render = (symbol = 'EURUSD', generation = 1, synthetic = false, timeframe = 'M1') =>
     React.act(async () => root.render(React.createElement(Mt5TradeDock, {
-      symbol, generation: generation ?? undefined, synthetic, onChartDraft, onSelectSymbol, onPositionsChange, onShowEntry,
+      symbol, timeframe, generation: generation ?? undefined, synthetic, onChartDraft, onSelectSymbol, onPositionsChange, onShowEntry,
     })))
   await render()
   assert.deepEqual(chartPositions, [position], 'Open positions are available to the chart before opening the editor')
@@ -105,7 +110,9 @@ try {
   assert.ok(container.querySelector('[aria-label="Confirm market order"]').textContent.includes(login))
   await click(button('Send market order'))
   assert.equal(submits.length, 1)
-  assert.deepEqual({ ...submits[0].payload, request_id: undefined }, {
+  const { strategy: initialStrategy, ...initialOrder } = submits[0].payload
+  assert.equal(initialStrategy.slPaused, true, 'A manual ticket stop takes priority over SL+')
+  assert.deepEqual({ ...initialOrder, request_id: undefined }, {
     request_id: undefined, symbol: 'EURUSD', login, server: account.server, side: 'buy', volume: 0.02, sl: 1.099, tp: 0, comment: 'order comment',
   })
   assert.ok(container.textContent.includes('Deal #98'))
@@ -262,6 +269,66 @@ try {
   assert.equal(button('LONG · ASK —').disabled, true)
   await render('EURUSD', null)
   assert.equal(button('LONG · ASK —').disabled, true)
+
+  await render('EURUSD', 4, false, 'H1')
+  const popover = () => document.querySelector('.replay-popover')
+  const field = label => [...popover().querySelectorAll('label')].find(node => node.textContent.trim().startsWith(label)).querySelector('input, select')
+  const editNumber = (label, value) => React.act(async () => {
+    const input = field(label)
+    const props = input[Object.getOwnPropertyNames(input).find(key => key.startsWith('__reactProps$'))]
+    props.onChange({ currentTarget: { valueAsNumber: value } })
+  })
+  const saveStrategy = () => click([...popover().querySelectorAll('button')].find(node => node.textContent === 'Save strategy'))
+  const dockStrategy = () => container.querySelector('button[aria-label="Strategy"]')
+  await click(dockStrategy())
+  assert.equal(popover().querySelector('[role="tab"]'), null, 'Live Strategy opens directly to Experiment #2 controls')
+  await editNumber('Maximum loss', 20)
+  await click(field('Exit on MA crossover'))
+  await click(field('Fixed timeframe'))
+  const maFrame = field('MA timeframe')
+  await React.act(async () => {
+    maFrame.value = 'M15'
+    maFrame.dispatchEvent(new dom.Event('change', { bubbles: true }))
+  })
+  await saveStrategy()
+  await change('mt5-ticket-sl', '')
+  await click(button('LONG · ASK 1.10011'))
+  await click(button('Send market order'))
+  const firstPreset = submits.at(-1).payload
+  assert.equal(firstPreset.sl, 1.09811)
+  assert.equal(firstPreset.strategy.settings.maExit.timeframe, 'M15')
+  await click(dockStrategy())
+  await editNumber('Maximum loss', 30)
+  await saveStrategy()
+  await render('EURUSD', 4, false, 'H4')
+  await click(button('LONG · ASK 1.10011'))
+  await click(button('Send market order'))
+  assert.equal(firstPreset.strategy.settings.stop.amount, 20)
+  assert.equal(submits.at(-1).payload.strategy.settings.stop.amount, 30)
+  assert.equal(submits.at(-1).payload.strategy.settings.maExit.timeframe, 'M15', 'Changing the chart leaves the fixed MA timeframe intact')
+
+  activePositions = [{ ...position, strategy: firstPreset.strategy, strategy_revision: 1 }]
+  await render('EURUSD', 5, false, 'H4')
+  const rowStrategy = () => container.querySelector(`[aria-label="Strategy for ${position.symbol} #${position.ticket}"]`)
+  selectedSymbol = null
+  await click(rowStrategy())
+  assert.equal(selectedSymbol, null, 'A position strategy opens without switching the chart')
+  assert.equal(field('Maximum loss').value, '20')
+  assert.equal(field('MA timeframe').value, 'M15')
+  await editNumber('Maximum loss', 40)
+  await saveStrategy()
+  const positionEdit = submits.at(-1)
+  assert.equal(positionEdit.url, '/api/v1/trading/strategy')
+  assert.equal(positionEdit.payload.identifier, position.identifier)
+  assert.equal(positionEdit.payload.strategy_revision, 1)
+  assert.equal(positionEdit.payload.strategy.settings.stop.amount, 40)
+  await click(dockStrategy())
+  assert.equal(field('Maximum loss').value, '30', 'Saving a row strategy leaves the defaults intact')
+  await click([...popover().querySelectorAll('button')].find(node => node.textContent === 'Cancel'))
+  await click(container.querySelector('.trade-column-trigger'))
+  await click(document.querySelector('[data-column="strategy"] input'))
+  assert.equal(rowStrategy(), null)
+  assert.match(localStorage.getItem('fyodor.live-trade.hidden-columns.v1'), /strategy/)
   console.log('MT5 dock: market and limit orders, stop units, chart draft, receipt recovery and unavailable symbols passed.')
 } finally {
   await React.act(async () => root.unmount())

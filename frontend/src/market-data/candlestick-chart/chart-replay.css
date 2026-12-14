@@ -56,6 +56,7 @@
 .replay-popover-note { margin: 0; color: var(--text-muted); line-height: 1.4; }
 .replay-strategy, .replay-strategy-group { display: grid; align-content: start; gap: 8px; }
 .replay-strategy-columns { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px 16px; }
+.paper-experiment-form-fields { min-width: 0; border: 0; padding: 0; margin: 0; }
 .replay-strategy label { display: grid; grid-template-columns: minmax(0, 1fr) minmax(110px, 136px); align-items: center; gap: 8px; min-height: 32px; }
 .replay-strategy :is(input, select) { box-sizing: border-box; min-width: 0; }
 .replay-strategy label:has(:disabled) { opacity: .5; }

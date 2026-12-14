@@ -1,11 +1,13 @@
 from __future__ import annotations
 
+from pathlib import Path
 from queue import Empty
 from typing import Any
 
 from .candle_activity import CandleTickReader, read_candle_replay, read_currency_activity, read_reaction_quotes
 from .currency_indices import SERVER, SYMBOLS, CurrencyIndexHistory
 from .market_data import read_market_watch, read_ohlc
+from .live_strategies import LiveStrategies
 from .trading import reconcile_trade, submit_trade, trade_snapshot
 from .volume_profile import VolumeProfileReader, volume_profile_days
 
@@ -23,6 +25,7 @@ def run_mt5_adapter(
     response_queue: Any,
     terminal_path: str,
     initialize_timeout_ms: int,
+    strategy_path: str | None = None,
 ) -> None:
     try:
         import MetaTrader5 as mt5
@@ -51,6 +54,7 @@ def run_mt5_adapter(
         index_history = CurrencyIndexHistory()
         tick_reader = CandleTickReader()
         profile_reader = VolumeProfileReader(index_history)
+        strategies = LiveStrategies(Path(strategy_path)) if strategy_path else None
         response_queue.put(
             {
                 "kind": "ready",
@@ -100,11 +104,13 @@ def run_mt5_adapter(
                 elif operation == "volume-profile-days":
                     result = volume_profile_days(mt5, **arguments)
                 elif operation == "trade-snapshot":
-                    result = trade_snapshot(mt5, **arguments)
+                    result = (strategies.snapshot if strategies else trade_snapshot)(mt5, **arguments)
                 elif operation == "trade-submit":
-                    result = submit_trade(mt5, **arguments)
+                    result = (strategies.submit if strategies else submit_trade)(mt5, **arguments)
                 elif operation == "trade-reconcile":
-                    result = reconcile_trade(mt5, **arguments)
+                    result = (strategies.reconcile if strategies else reconcile_trade)(mt5, **arguments)
+                elif operation == 'trade-strategy-tick' and strategies:
+                    result = strategies.tick(mt5)
                 else:
                     raise RuntimeError(f"Unsupported MT5 adapter operation: {operation}")
             except Exception as error:

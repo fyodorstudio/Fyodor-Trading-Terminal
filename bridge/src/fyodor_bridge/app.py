@@ -21,7 +21,7 @@ from .mt5_worker import Mt5UnavailableError, Mt5Worker, SupersededRequest
 from .runtime_activity import ActivityLedger, HeartbeatRegistry, utc_milliseconds
 from .settings import load_settings
 from .trade_receipts import TradeReceipts
-from .trading import LimitOrder, MarketOrder, PositionStops, WorkingLimitEdit, outcome
+from .trading import LimitOrder, MarketOrder, PositionStops, PositionStrategyEdit, WorkingLimitEdit, outcome
 from .volume_profile import MAX_PROFILE_PAGE_SECONDS
 from .volume_profile_history import DAY, ProfileHistory, VolumeProfileCache, fill_profile_slices, slice_profile, window_days
 from .volume_profile_preload import PRELOAD_SYMBOL_GROUPS, PRELOAD_SYMBOLS, VolumeProfilePreload
@@ -32,8 +32,8 @@ settings = load_settings()
 activity = ActivityLedger()
 heartbeat = HeartbeatRegistry()
 calendar_store = CalendarStore(activity)
-mt5_worker = Mt5Worker(settings, activity)
 profile_data = Path(__file__).resolve().parents[3] / "storage" / "data"
+mt5_worker = Mt5Worker(settings, activity, strategy_path=str(profile_data / 'mt5-live-strategy.sqlite3'))
 volume_profile_cache = VolumeProfileCache(profile_data / "volume-profile.sqlite3")
 trade_receipts = TradeReceipts(profile_data / "mt5-trade-receipts.sqlite3")
 started_at = utc_milliseconds()
@@ -111,8 +111,14 @@ def modify_limit(request: Request, payload: WorkingLimitEdit):
     return execute_trade(payload)
 
 
-def execute_trade(payload: LimitOrder | MarketOrder | PositionStops | WorkingLimitEdit):
-    data = payload.model_dump(mode="json")
+@app.post("/api/v1/trading/strategy")
+def update_position_strategy(request: Request, payload: PositionStrategyEdit):
+    require_trade_request(request)
+    return execute_trade(payload)
+
+
+def execute_trade(payload: LimitOrder | MarketOrder | PositionStops | WorkingLimitEdit | PositionStrategyEdit):
+    data = payload.model_dump(mode="json", exclude_none=True)
     request_id = data["request_id"]
     try:
         created, existing = trade_receipts.claim(data)

@@ -673,6 +673,30 @@ currency. Use **Show levels** to bring the lines back into view after zooming or
 a price. **+** adds a missing stop and clearing a field removes the level from the draft.
 Click **Update stops** to send the changes to MT5.
 
+Click a table heading to choose which Live Trade columns are visible. The dock’s
+**Strategy** button sets the defaults for new live orders. A market order or a
+pending limit on a hedging account takes a copy when sent. Editing the defaults
+later leaves each existing position and working order with its saved settings.
+Use **Strategy** in a position’s row to edit that position. A netting account
+has one strategy per broker position. Strategy defaults are available for new
+market positions on netting accounts. Working limits there use the manual ticket.
+
+Live Strategy uses Paper Trade’s Experiment #2 controls. SL and TP on a market
+ticket use the entry quote to estimate starting levels. MT5 can fill at a
+different price. SL+ measures from the actual entry and uses observed Bid for
+longs or Ask for shorts. Dollar settings require a USD account with MT5 tick
+values. A confirmed manual SL edit pauses SL+ for that position. To restart it,
+open that position’s **Strategy**, select **Resume SL+ when saved**, and save.
+A manual TP edit changes the fixed target and leaves the MA exit available.
+
+With **Fixed timeframe** enabled, both averages use the selected timeframe.
+With the checkbox off, the order saves the chart timeframe in use when sent.
+The bridge verifies a cross on a completed candle and requests a close at the
+live market. Live Trade shows the last MA exit using the actual MT5 fill price
+and time. SL+ and MA exits run as long as the bridge and MT5 are connected and
+Algo Trading is enabled. The broker keeps its last accepted SL and TP if the
+bridge goes offline.
+
 Phone notifications show each headline once, without raw Google News URLs in the
 body. Open article opens a single story; Open News Flow opens your authenticated
 phone reader. Batches show a count and up to eight compact previews, with the rest
