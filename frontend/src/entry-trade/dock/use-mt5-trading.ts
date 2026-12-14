@@ -37,11 +37,11 @@ const tradeHeaders = { 'X-Fyodor-Trade': '1' }
 const pendingKey = 'fyodor.mt5.pending-trade.v1'
 const isFinal = (receipt: Receipt) => ['done', 'partial', 'rejected'].includes(receipt.status)
 
-export function readTradingSnapshot(symbol: string, signal: AbortSignal) {
-  return bridgeRequest<TradeSnapshot>('/trading?symbol=' + encodeURIComponent(symbol), signal, 'GET', { headers: tradeHeaders })
+export function readTradingSnapshot(symbol: string, signal: AbortSignal, terminalId?: string | null) {
+  return bridgeRequest<TradeSnapshot>('/trading?symbol=' + encodeURIComponent(symbol), signal, 'GET', { headers: tradeHeaders, terminalId })
 }
 
-export function useTradingSnapshot(symbol: string, generation: number | undefined) {
+export function useTradingSnapshot(symbol: string, generation: number | undefined, terminalId?: string | null) {
   const [state, setState] = useState<{ symbol: string; generation: number; snapshot: TradeSnapshot | null; error: string | null }>()
   const [revision, setRevision] = useState(0)
   useEffect(() => {
@@ -52,7 +52,7 @@ export function useTradingSnapshot(symbol: string, generation: number | undefine
     const poll = async () => {
       controller = new AbortController()
       try {
-        const snapshot = await readTradingSnapshot(symbol, controller.signal)
+        const snapshot = await readTradingSnapshot(symbol, controller.signal, terminalId)
         if (!closed) setState({ symbol, generation, snapshot, error: null })
       } catch (error) {
         if (!closed) setState({ symbol, generation, snapshot: null, error: String(error instanceof Error ? error.message : error) })
@@ -66,20 +66,21 @@ export function useTradingSnapshot(symbol: string, generation: number | undefine
       controller.abort()
       window.clearTimeout(timer)
     }
-  }, [symbol, generation, revision])
+  }, [symbol, generation, revision, terminalId])
   const scoped = generation === state?.generation && symbol === state?.symbol ? state : undefined
   return { snapshot: scoped?.snapshot ?? null, error: scoped?.error ?? null, refresh: () => setRevision(value => value + 1) }
 }
 
-function readPending() {
+function readPending(key: string) {
   try {
-    const id = localStorage.getItem(pendingKey)
+    const id = localStorage.getItem(key)
     return id && /^[0-9a-f-]{36}$/i.test(id) ? id : null
   } catch { return null }
 }
 
-export function useTradeSubmission(refresh: () => void) {
-  const [pending, setPending] = useState(readPending)
+export function useTradeSubmission(refresh: () => void, terminalId?: string | null, accountScope?: string) {
+  const key = accountScope ? `${pendingKey}:${accountScope}` : pendingKey
+  const [pending, setPending] = useState(() => readPending(key) ?? readPending(pendingKey))
   const active = useRef(pending)
   const [receipt, setReceipt] = useState<Receipt | null>(null)
   const [busy, setBusy] = useState(false)
@@ -92,7 +93,8 @@ export function useTradeSubmission(refresh: () => void) {
 
   function clearPending() {
     try {
-      if (readPending() === active.current) localStorage.removeItem(pendingKey)
+      if (readPending(key) === active.current) localStorage.removeItem(key)
+      if (readPending(pendingKey) === active.current) localStorage.removeItem(pendingKey)
     } catch { /* The result can still be checked after reopening. */ }
     active.current = null
     if (mounted.current) setPending(null)
@@ -106,7 +108,7 @@ export function useTradeSubmission(refresh: () => void) {
 
   async function submit(request: EntryOrder | PositionStops | PositionStrategyEdit | WorkingLimitEdit) {
     if (active.current) return
-    const existing = readPending()
+    const existing = readPending(key) ?? readPending(pendingKey)
     if (existing) {
       active.current = existing
       setPending(existing)
@@ -114,7 +116,7 @@ export function useTradeSubmission(refresh: () => void) {
       return
     }
     try {
-      localStorage.setItem(pendingKey, request.request_id)
+      localStorage.setItem(key, request.request_id)
     } catch {
       setReceipt({ status: 'rejected', message: 'Fyodor could not save the request ID. Trading requires local storage to recover a lost response.' })
       return
@@ -127,7 +129,7 @@ export function useTradeSubmission(refresh: () => void) {
       const path = 'strategy_revision' in request ? '/trading/strategy' : 'order_ticket' in request ? '/trading/limits/modify'
         : 'ticket' in request ? '/trading/stops' : '/trading/orders'
       const result = await bridgeRequest<Receipt>(path, AbortSignal.timeout(45_000), 'POST', {
-        headers: { ...tradeHeaders, 'Content-Type': 'application/json' }, body: JSON.stringify(request),
+        headers: { ...tradeHeaders, 'Content-Type': 'application/json' }, body: JSON.stringify(request), terminalId,
       })
       accept(result)
       return result
@@ -149,7 +151,7 @@ export function useTradeSubmission(refresh: () => void) {
     checking.current = true
     setBusy(true)
     try {
-      accept(await bridgeRequest<Receipt>('/trading/receipts/' + id, AbortSignal.timeout(45_000), 'GET', { headers: tradeHeaders }))
+      accept(await bridgeRequest<Receipt>('/trading/receipts/' + id, AbortSignal.timeout(45_000), 'GET', { headers: tradeHeaders, terminalId }))
     } catch (error) {
       if (mounted.current) setReceipt({ status: 'unknown', message: error instanceof BridgeRequestError && error.status === 404
         ? 'No bridge receipt found. Verify the account in MT5 before continuing.'

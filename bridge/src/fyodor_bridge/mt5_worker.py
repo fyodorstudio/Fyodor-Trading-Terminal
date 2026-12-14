@@ -6,7 +6,7 @@ import threading
 from concurrent.futures import Future, TimeoutError as FutureTimeoutError
 from dataclasses import asdict, dataclass, field
 from time import monotonic
-from typing import Any
+from typing import Any, Callable
 
 from .mt5_adapter_process import run_mt5_adapter
 from .mt5_process import MultipleTerminalProcessesError, find_terminal_process
@@ -41,6 +41,7 @@ class Mt5Status:
     package_version: str | None = None
     account_login: int | None = None
     account_server: str | None = None
+    clock_offset_seconds: int | None = None
 
 
 @dataclass(order=True)
@@ -49,6 +50,7 @@ class _QueuedCall:
     order: int
     category: str = field(compare=False)
     generation: int | None = field(compare=False)
+    connection_generation: int = field(compare=False)
     operation: str = field(compare=False)
     arguments: dict[str, object] = field(compare=False)
     future: Future[Any] = field(compare=False)
@@ -56,8 +58,11 @@ class _QueuedCall:
 
 
 class Mt5Worker:
-    def __init__(self, settings: BridgeSettings, activity: ActivityLedger, *, strategy_path: str | None = None) -> None:
+    def __init__(self, settings: BridgeSettings, activity: ActivityLedger, *, strategy_path: str | None = None,
+                 next_generation: Callable[[], int] | None = None) -> None:
         self._settings = settings
+        self.terminal_path = settings.mt5_terminal_path
+        self._next_generation = next_generation
         self._activity = activity
         self._strategy_path = strategy_path
         self._next_strategy_tick = 0.0
@@ -110,17 +115,20 @@ class Mt5Worker:
         supersede: bool = True,
     ) -> Any:
         future: Future[Any] = Future()
+        with self._status_lock:
+            connection_generation = self._status.generation
         with self._generation_lock:
             generation = None
-            if supersede:
-                generation = self._latest_generation.get(category, 0) + 1
-                self._latest_generation[category] = generation
             self._order += 1
+            if supersede:
+                generation = self._order
+                self._latest_generation[category] = generation
             queued = _QueuedCall(
                 priority,
                 self._order,
                 category,
                 generation,
+                connection_generation,
                 operation,
                 arguments or {},
                 future,
@@ -152,16 +160,20 @@ class Mt5Worker:
             except queue.Empty:
                 continue
 
-            if queued.future.cancelled():
-                continue
             with self._generation_lock:
                 latest = self._latest_generation.get(queued.category)
+                if queued.generation is not None and queued.generation == latest:
+                    self._latest_generation.pop(queued.category)
+            if queued.future.cancelled():
+                continue
             if queued.generation is not None and latest != queued.generation:
                 queued.future.set_exception(SupersededRequest("A newer request replaced this one"))
                 continue
 
             try:
                 self._ensure_connected()
+                if self._status.generation != queued.connection_generation:
+                    raise Mt5UnavailableError("The MT5 connection changed before the request ran. Retry on the selected account.")
                 result = self._request_adapter(queued.operation, queued.arguments, queued.adapter_timeout)
             except Exception as error:
                 mapped_error = self._record_operation_error(error)
@@ -216,6 +228,12 @@ class Mt5Worker:
             self._status.terminal_path = terminal.executable
 
         if self._adapter_terminal_pid == terminal.pid and self._adapter_is_alive():
+            try:
+                connection = self._request_adapter("connection-status", {})
+                with self._status_lock:
+                    self._status.clock_offset_seconds = connection["clock_offset_seconds"]
+            except Mt5AdapterFailure as error:
+                self._record_operation_error(error)
             return
 
         self._stop_adapter()
@@ -265,13 +283,14 @@ class Mt5Worker:
         with self._status_lock:
             self._status.connected = True
             self._status.state = "connected"
-            self._status.generation += 1
+            self._status.generation = self._next_generation() if self._next_generation else self._status.generation + 1
             generation = self._status.generation
             self._status.last_success_at = utc_milliseconds()
             self._status.last_error = None
             self._status.package_version = ready.get("package_version")
             self._status.account_login = ready.get("account_login")
             self._status.account_server = ready.get("account_server")
+            self._status.clock_offset_seconds = ready.get("clock_offset_seconds")
         self._retry_not_before = 0.0
         self._activity.append(
             "MT5",
@@ -295,6 +314,8 @@ class Mt5Worker:
         response = self._wait_for_response(timeout or self._settings.mt5_call_timeout_seconds)
         if response.get("kind") != "result" or int(response.get("request_id", -1)) != request_id:
             raise Mt5UnavailableError("MT5 adapter returned an invalid response")
+        if response.get("reconnect"):
+            raise Mt5AdapterFailure(str(response.get("error")))
         if not response.get("ok"):
             raise RuntimeError(str(response.get("error") or "MT5 operation failed"))
         with self._status_lock:
@@ -333,6 +354,7 @@ class Mt5Worker:
         with self._status_lock:
             self._status.adapter_process_id = None
             self._status.connected = False
+            self._status.clock_offset_seconds = None
 
         if process is not None:
             if process.is_alive() and commands is not None:

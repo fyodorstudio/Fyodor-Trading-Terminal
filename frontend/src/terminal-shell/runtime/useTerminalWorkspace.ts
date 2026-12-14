@@ -82,7 +82,7 @@ export function useTerminalWorkspace() {
   const bridge = useBridgeConnection()
   const mt5Connected = bridge.connected
   const marketData = useMt5MarketData(mt5Connected, bridge.generation, selectedSymbol, timeframe, bridge.brokerId, bridge.brokerOffsetSeconds,
-    chartTabs, !marketWatch.collapsed && leftDockTab === 'market-watch')
+    chartTabs, !marketWatch.collapsed && leftDockTab === 'market-watch', bridge.terminalId)
   const activeSymbol = marketData.activeSymbol
   const bars = marketData.bars
   const brokerId = bridge.brokerId
@@ -404,13 +404,13 @@ export function useTerminalWorkspace() {
     : mt5Connected && marketData.marketWatchStatus === 'live'
       ? 'live'
       : 'waiting'
-  const sourceLabel = !bridge.reachable
+  const sourceLabel = bridge.terminalLabel === 'Pepperstone-Demo' ? 'Pepperstone' : bridge.terminalLabel ?? (!bridge.reachable
     ? 'Bridge unreachable'
     : mt5Connected
-      ? 'MT5 broker source'
+      ? brokerId ?? 'MT5 connected'
       : bridge.processRunning
         ? 'MT5 disconnected'
-        : 'Waiting for MT5'
+        : 'Waiting for MT5')
   return { ...marketStructureState, atrState, efficiencyRatioState, ...volumeState, ...rsiState, ...macroState, timeframe, chartTabs, chartGroups, selectedTab,
     matchVisibleTimeframes, cycleChartFollowMode, setSoundOnVpChange,
     focusChart, addChart, closeChart, selectChartLayout, addChartGroup, selectChartGroup, deleteChartGroup, renameChartGroup, moveChartGroup, changeChartLabelSuffix,

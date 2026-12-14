@@ -21,17 +21,21 @@ type MarketWatchPanelProps = {
   searchRequest?: { query: string; revision: number } | null
 }
 
-export const MarketWatchPanel = memo(function MarketWatchPanel({ visible = true, searchRequest, ...props }: MarketWatchPanelProps) {
+export const MarketWatchPanel = memo(function MarketWatchPanel(props: MarketWatchPanelProps) {
+  return <BrokerMarketWatch key={props.brokerId} {...props} />
+})
+
+function BrokerMarketWatch({ visible = true, searchRequest, ...props }: MarketWatchPanelProps) {
   const [query, setQuery] = useState('')
   const [date, setDate] = useState<string | null>(null)
-  const [preferences, setPreferences] = useState(readMarketWatchPreferences)
+  const [preferences, setPreferences] = useState(() => readMarketWatchPreferences(props.brokerId))
   const [appliedSearchRequest, setAppliedSearchRequest] = useState<MarketWatchPanelProps['searchRequest']>()
   if (searchRequest && searchRequest !== appliedSearchRequest) {
     setAppliedSearchRequest(searchRequest)
     setQuery(searchRequest.query)
     setPreferences(current => current.category === 'all' ? current : { ...current, category: 'all' })
   }
-  useEffect(() => saveMarketWatchPreferences(preferences), [preferences])
+  useEffect(() => saveMarketWatchPreferences(preferences, props.brokerId), [preferences, props.brokerId])
   const favourites = useMemo(() => new Set(preferences.favourites), [preferences.favourites])
   const toggleFavourite = useCallback((symbol: string) => {
     setPreferences(current => toggleMarketFavourite(current, symbol))
@@ -51,7 +55,7 @@ export const MarketWatchPanel = memo(function MarketWatchPanel({ visible = true,
     selectedCategory={preferences.category} onCategoryChange={setSelectedCategory}
     favourites={favourites} onToggleFavourite={toggleFavourite} sections={preferences.sections} onOrganizeFavourites={organizeFavourites}
     sort={preferences.sort} onSortChange={setSort} /> : null
-})
+}
 
 function MarketWatchContents({ symbols: liveSymbols, selectedSymbol, status, error, onSelect, brokerId, generation = 0, query, onQueryChange, date, onDateChange,
   selectedCategory, onCategoryChange, favourites, onToggleFavourite, sections, onOrganizeFavourites, sort, onSortChange }: MarketWatchPanelProps & {
@@ -62,7 +66,8 @@ function MarketWatchContents({ symbols: liveSymbols, selectedSymbol, status, err
   sections: FavouriteSection[]; onOrganizeFavourites: (action: FavouriteSectionAction) => void
   sort: MarketSort; onSortChange: (sort: MarketSort) => void
 }) {
-  const { quotes: symbols, message: historyMessage, retry } = useMarketWatchHistory(liveSymbols, date, brokerId, generation, selectedSymbol)
+  const dailyAvailable = brokerId === 'Pepperstone-Demo'
+  const { quotes: symbols, message: historyMessage, retry } = useMarketWatchHistory(liveSymbols, dailyAvailable ? date : null, brokerId, generation, selectedSymbol)
   const [sortOpen, setSortOpen] = useState(false)
   const [sortPass, setSortPass] = useState(0)
   const rankKey = `${brokerId}:${generation}:${date}:${selectedCategory}:${query}:${sort}:${sortPass}`
@@ -142,7 +147,7 @@ function MarketWatchContents({ symbols: liveSymbols, selectedSymbol, status, err
         </select>
       </div>
 
-      <MarketWatchDate date={date} onChange={onDateChange} />
+      {dailyAvailable && <MarketWatchDate date={date} onChange={onDateChange} />}
       <div className="market-watch-columns">
         <div className="market-watch-sort" onBlur={event => {
           if (!event.currentTarget.contains(event.relatedTarget)) setSortOpen(false)
@@ -158,7 +163,7 @@ function MarketWatchContents({ symbols: liveSymbols, selectedSymbol, status, err
               }}>{label}</button>)}
           </div>}
         </div>
-        <span title="Maximum move from the broker day’s open to its high or low; the larger move determines the sign"
+        <span title={dailyAvailable ? 'Maximum move from the broker day’s open to its high or low; the larger move determines the sign' : 'Daily change is unavailable for this broker'}
           aria-label={`Daily percent change${sort === 'saved' ? '' : `, ${sort === 'highest' ? 'highest first' : sort === 'lowest' ? 'lowest first' : 'biggest absolute move first'}`}`}>
           Daily % {sort === 'highest' ? '↓' : sort === 'lowest' ? '↑' : sort === 'biggest' ? '↕' : ''}</span>
       </div>

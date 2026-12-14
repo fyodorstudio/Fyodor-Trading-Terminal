@@ -25,6 +25,7 @@ const utilityButtons = new Set<ChartHeaderButton>(['eventIcons', 'drawingToolbar
 type ChartWorkspaceHeaderProps = {
   marketWatch?: MarketWatchDock
   symbol: string
+  brokerId?: string | null
   quote: SymbolQuote | null
   timeframe: ChartTimeframe
   sessionCursorTime?: number | null
@@ -113,6 +114,7 @@ function IndicatorSettingsIcon() {
 export function ChartWorkspaceHeader({
   marketWatch,
   symbol,
+  brokerId,
   quote,
   timeframe,
   sessionCursorTime,
@@ -358,7 +360,7 @@ export function ChartWorkspaceHeader({
         <div className="market-heading">
           <div className="market-title-row">
             <h1>{symbol || 'No chart selected'}</h1>
-            {isNdfSymbol(symbol) && <span className="market-instrument-badge" title="Non-deliverable forward">NDF</span>}
+            {isNdfSymbol(symbol, brokerId) && <span className="market-instrument-badge" title="Non-deliverable forward">NDF</span>}
             {quote?.dailyChange != null && (
               <span className={quote.dailyChange >= 0 ? 'positive' : 'negative'}>
                 {quote.dailyChange >= 0 ? '+' : ''}{quote.dailyChange.toFixed(2)}%

@@ -94,7 +94,7 @@ export function InspectorPanel({ view, symbol, source, error, timeDisplay, onVie
         status={status(release)} sharedPeriod={sharedPeriod} calendarDetail={calendarDetail} coverageDetail={coverageDetail} />}
       {canInspect && release && onViewInAlert && <button type="button" className="inspector-alert-link"
         disabled={!view.brokerId?.startsWith('Pepperstone-') || !alertDateForRelease(release)}
-        title={!view.brokerId?.startsWith('Pepperstone-') ? 'Alert displays the Pepperstone calendar' : !alertDateForRelease(release) ? 'No publication date available' : 'Open this release in Alert'}
+        title={!view.brokerId?.startsWith('Pepperstone-') ? 'Calendar alerts are unavailable for this broker' : !alertDateForRelease(release) ? 'No publication date available' : 'Open this release in Alert'}
         onClick={() => onViewInAlert(release)}>View in Alert</button>}
       {view.focusedValueId && onReturnToLedger && <button type="button" onClick={onReturnToLedger}>Return to Ledger</button>}
     </header>

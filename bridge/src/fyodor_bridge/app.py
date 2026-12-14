@@ -1,6 +1,8 @@
 from __future__ import annotations
 
-from contextlib import asynccontextmanager
+import asyncio
+from contextlib import asynccontextmanager, suppress
+from contextvars import ContextVar
 import json
 from pathlib import Path
 from time import monotonic, perf_counter, time
@@ -9,15 +11,17 @@ from uuid import UUID, uuid4
 
 from fastapi import FastAPI, HTTPException, Query, Request
 from fastapi.concurrency import run_in_threadpool
+from fastapi.exception_handlers import http_exception_handler
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import StreamingResponse
 
 from .calendar_ingestion import CalendarStore
 from .candle_activity import MAX_TICK_HISTORY_CANDLES, MAX_TICK_HISTORY_SECONDS
 from .contracts import CalendarIngestPayload
-from .currency_indices import STEPS
+from .currency_indices import SERVER, STEPS
 from .market_data import TIMEFRAME_NAMES
 from .mt5_worker import Mt5UnavailableError, Mt5Worker, SupersededRequest
+from .mt5_terminals import Mt5Terminals
 from .runtime_activity import ActivityLedger, HeartbeatRegistry, utc_milliseconds
 from .settings import load_settings
 from .trade_receipts import TradeReceipts
@@ -33,7 +37,10 @@ activity = ActivityLedger()
 heartbeat = HeartbeatRegistry()
 calendar_store = CalendarStore(activity)
 profile_data = Path(__file__).resolve().parents[3] / "storage" / "data"
-mt5_worker = Mt5Worker(settings, activity, strategy_path=str(profile_data / 'mt5-live-strategy.sqlite3'))
+mt5_worker = Mt5Worker(settings, activity)
+terminals = Mt5Terminals(settings, activity, str(profile_data / 'mt5-live-strategy.sqlite3'))
+request_terminal: ContextVar[str | None] = ContextVar("mt5_terminal", default=None)
+request_tab: ContextVar[str] = ContextVar("mt5_tab", default="")
 volume_profile_cache = VolumeProfileCache(profile_data / "volume-profile.sqlite3")
 trade_receipts = TradeReceipts(profile_data / "mt5-trade-receipts.sqlite3")
 started_at = utc_milliseconds()
@@ -42,13 +49,23 @@ started_at = utc_milliseconds()
 @asynccontextmanager
 async def lifespan(_: FastAPI):
     activity.append("Bridge", "Bridge started", f"API v{API_VERSION}", "success")
-    mt5_worker.start()
+    terminals.start()
+    discovery = asyncio.create_task(discover_terminals())
     try:
         yield
     finally:
+        discovery.cancel()
+        with suppress(asyncio.CancelledError):
+            await discovery
         await profile_preload.stop()
-        mt5_worker.stop()
+        await run_in_threadpool(terminals.stop)
         activity.append("Bridge", "Bridge stopped")
+
+
+async def discover_terminals():
+    while True:
+        await asyncio.sleep(settings.mt5_status_interval_seconds)
+        await run_in_threadpool(terminals.discover)
 
 
 app = FastAPI(
@@ -63,8 +80,40 @@ app.add_middleware(
     allow_origins=list(settings.allowed_origins),
     allow_credentials=False,
     allow_methods=["GET", "POST"],
-    allow_headers=["Content-Type", "X-Fyodor-Calendar-Protocol", "X-Fyodor-Trade"],
+    allow_headers=["Content-Type", "X-Fyodor-Calendar-Protocol", "X-Fyodor-Trade", "X-Fyodor-Terminal", "X-Fyodor-Tab"],
 )
+
+
+@app.middleware("http")
+async def bind_terminal(request: Request, call_next):
+    selection = request.headers.get("x-fyodor-terminal")
+    terminal_token = request_terminal.set(selection if selection is not None else terminals.default_id())
+    tab = request.headers.get("x-fyodor-tab", "")[:64]
+    tab_token = request_tab.set(tab)
+    try:
+        return await call_next(request)
+    finally:
+        request_terminal.reset(terminal_token)
+        request_tab.reset(tab_token)
+
+
+def active_worker() -> Mt5Worker:
+    terminal_id = request_terminal.get()
+    if terminal_id is None:
+        return mt5_worker
+    worker = terminals.workers.get(terminal_id)
+    if worker is None:
+        raise Mt5UnavailableError("The selected MT5 installation is unavailable. Choose a terminal in the footer.")
+    return worker
+
+
+def source_category(category: str) -> str:
+    tab = request_tab.get()
+    return f"{tab}:{category}" if tab else category
+
+
+def source_heartbeat() -> HeartbeatRegistry:
+    return terminals.operations.get(request_terminal.get(), heartbeat)
 
 
 def bridge_error(error: Exception) -> HTTPException:
@@ -78,6 +127,11 @@ def bridge_error(error: Exception) -> HTTPException:
     return HTTPException(status_code=502, detail={"code": "mt5-call-failed", "message": message})
 
 
+@app.exception_handler(Mt5UnavailableError)
+async def unavailable_terminal(request: Request, error: Mt5UnavailableError):
+    return await http_exception_handler(request, bridge_error(error))
+
+
 def require_trade_request(request: Request):
     origin = request.headers.get("origin")
     if request.headers.get("x-fyodor-trade") != "1" or (origin and origin not in settings.allowed_origins):
@@ -88,7 +142,7 @@ def require_trade_request(request: Request):
 def get_trading(request: Request, symbol: str = Query(default="", max_length=64)):
     require_trade_request(request)
     try:
-        return mt5_worker.submit("trade-snapshot", "trade-snapshot", {"symbol": symbol}, priority=4, supersede=False)
+        return active_worker().submit("trade-snapshot", "trade-snapshot", {"symbol": symbol}, priority=4, supersede=False)
     except Exception as error:
         raise bridge_error(error) from error
 
@@ -121,13 +175,21 @@ def execute_trade(payload: LimitOrder | MarketOrder | PositionStops | WorkingLim
     data = payload.model_dump(mode="json", exclude_none=True)
     request_id = data["request_id"]
     try:
-        created, existing = trade_receipts.claim(data)
+        worker = active_worker()
+    except Mt5UnavailableError as error:
+        return outcome("rejected", str(error))
+    source = worker.snapshot()
+    if (not source["connected"] or source["account_server"] != data["server"]
+            or str(source["account_login"]) != data["login"]):
+        return outcome("rejected", "The selected MT5 account is unavailable or changed. Reopen the trade ticket.")
+    try:
+        created, existing = trade_receipts.claim({**data, "_terminal_id": request_terminal.get()})
     except ValueError as error:
         raise HTTPException(status_code=409, detail={"message": str(error)}) from error
     if existing is not None:
         return existing
     try:
-        result = mt5_worker.submit("trade-submit", "trade-submit", {"request": data, "created_at": created},
+        result = worker.submit("trade-submit", "trade-submit", {"request": data, "created_at": created},
                                    priority=0, supersede=False)
     except Exception as error:
         result = outcome("unknown", f"The bridge could not verify the result: {error}")
@@ -141,9 +203,14 @@ def get_trade_receipt(request: Request, request_id: UUID):
     if record is None:
         raise HTTPException(status_code=404, detail={"message": "The bridge has no receipt for this request."})
     payload, created, result = record
+    pinned_terminal = payload.pop("_terminal_id", None)
+    source = active_worker().snapshot()
+    if ((pinned_terminal is not None and pinned_terminal != request_terminal.get())
+            or payload["server"] != source["account_server"] or payload["login"] != str(source["account_login"])):
+        raise HTTPException(status_code=404, detail={"message": "This receipt belongs to another MT5 terminal."})
     if result["status"] in ("unknown", "placed"):
         try:
-            verified = mt5_worker.submit("trade-reconcile", "trade-reconcile", {"request": payload, "created_at": created},
+            verified = active_worker().submit("trade-reconcile", "trade-reconcile", {"request": payload, "created_at": created},
                                          priority=4, supersede=False)
         except Exception:
             return result
@@ -155,6 +222,9 @@ def get_trade_receipt(request: Request, request_id: UUID):
 @app.get("/api/v1/health")
 def get_health() -> dict[str, object]:
     now = utc_milliseconds()
+    available = terminals.snapshots()
+    terminal_id = request_terminal.get()
+    selected = next((item for item in available if item["id"] == terminal_id), None)
     return {
         "api_version": API_VERSION,
         "bridge": {
@@ -164,9 +234,11 @@ def get_health() -> dict[str, object]:
             "now": now,
             "uptime_ms": now - started_at,
         },
-        "mt5": mt5_worker.snapshot(),
+        "mt5": selected or mt5_worker.snapshot(),
+        "mt5_terminal_id": terminal_id,
+        "mt5_terminals": available,
         "calendar": calendar_store.health(),
-        "operations": heartbeat.snapshot(),
+        "operations": source_heartbeat().snapshot(),
     }
 
 
@@ -178,14 +250,19 @@ def get_activity(after: int = Query(default=0, ge=0)) -> dict[str, object]:
 @app.get("/api/v1/market-watch")
 def get_market_watch() -> dict[str, object]:
     component = "market_watch"
+    heartbeat = source_heartbeat()
     token = heartbeat.begin(component, "Reading visible MT5 symbols")
     try:
-        symbols = mt5_worker.submit(component, "market-watch", priority=5)
+        worker = active_worker()
+        generation = worker.snapshot()["generation"]
+        symbols = worker.submit(source_category(component), "market-watch", priority=5)
+        if worker.snapshot()["generation"] != generation:
+            raise Mt5UnavailableError("The MT5 connection changed during Market Watch")
     except Exception as error:
         heartbeat.fail(component, token, str(error))
         raise bridge_error(error) from error
     duration = heartbeat.succeed(component, token, len(symbols))
-    return {"symbols": symbols, "observed_at": utc_milliseconds(), "duration_ms": duration}
+    return {"symbols": symbols, "observed_at": utc_milliseconds(), "duration_ms": duration, "source_generation": generation}
 
 
 @app.get("/api/v1/ohlc")
@@ -220,6 +297,8 @@ def get_profile_candles(
     timeframe: Literal["M15", "M30", "H1", "H4", "D1"],
     count: int = Query(default=10, ge=2, le=64),
 ) -> dict[str, object]:
+    if active_worker().snapshot().get("account_server") != SERVER:
+        raise HTTPException(status_code=422, detail={"message": "Currency-index profile history is available on Pepperstone."})
     return _read_ohlc(symbol, timeframe, 0, count, None, background=True)
 
 
@@ -234,6 +313,7 @@ def _read_ohlc(
         raise HTTPException(status_code=422, detail={"code": "invalid-timeframe", "message": timeframe})
     component = "ohlc_background" if background else "ohlc" if focused else "ohlc_pinned"
     operation_name = f"Reading {symbol} {timeframe}"
+    heartbeat = source_heartbeat()
     token = heartbeat.begin(component, operation_name)
     started = perf_counter()
     older = start_pos > 0 or before is not None
@@ -248,8 +328,10 @@ def _read_ohlc(
         category = "ohlc-history" if older else "ohlc-live"
         priority = (8 if older else 1) if focused else (9 if older else 7)
     try:
-        page = mt5_worker.submit(
-            category,
+        worker = active_worker()
+        generation = worker.snapshot()["generation"]
+        page = worker.submit(
+            source_category(category),
             "ohlc",
             {
                 "symbol": symbol,
@@ -262,6 +344,8 @@ def _read_ohlc(
             priority=priority,
             supersede=not (trend_alert or background),
         )
+        if worker.snapshot()["generation"] != generation:
+            raise Mt5UnavailableError("The MT5 connection changed during the candle read")
     except Exception as error:
         heartbeat.fail(component, token, str(error))
         raise bridge_error(error) from error
@@ -277,7 +361,7 @@ def _read_ohlc(
         "next_before": page.get("next_before"),
         "observed_at": utc_milliseconds(),
         "duration_ms": max(duration, round((perf_counter() - started) * 1000)),
-        "source_generation": mt5_worker.snapshot()["generation"],
+        "source_generation": generation,
     }
 
 
@@ -303,13 +387,13 @@ def get_candle_replay(
     generation: Annotated[int, Query(ge=0)],
     detailed: bool = False,
 ) -> dict[str, object]:
-    if mt5_worker.snapshot()["generation"] != generation:
+    if active_worker().snapshot()["generation"] != generation:
         raise bridge_error(Mt5UnavailableError("MT5 session changed before the candle read"))
     try:
-        result = mt5_worker.submit("candle-replay", "candle-replay",
+        result = active_worker().submit("candle-replay", "candle-replay",
                                    dict(symbol=symbol, timeframe=timeframe, start=start, detailed=detailed),
                                    priority=8, supersede=False)
-        if mt5_worker.snapshot()["generation"] != generation:
+        if active_worker().snapshot()["generation"] != generation:
             raise Mt5UnavailableError("MT5 session changed during the candle read")
         return result
     except Exception as error:
@@ -324,13 +408,13 @@ def get_reaction_history(
     count: Annotated[int, Query(ge=2, le=5000)] = 5000,
 ) -> dict[str, object]:
     try:
-        if mt5_worker.snapshot()["generation"] != generation:
+        if active_worker().snapshot()["generation"] != generation:
             raise Mt5UnavailableError("MT5 session changed before the reaction history read")
-        page = mt5_worker.submit("reaction-history", "ohlc",
+        page = active_worker().submit("reaction-history", "ohlc",
                                  dict(symbol=symbol, timeframe="H1", count=count, start_pos=0,
                                       before=before, native_before=before),
                                  priority=9, supersede=False)
-        if mt5_worker.snapshot()["generation"] != generation:
+        if active_worker().snapshot()["generation"] != generation:
             raise Mt5UnavailableError("MT5 session changed during the reaction history read")
         return {"bars": page["bars"], "has_older": page["has_older"]}
     except Exception as error:
@@ -347,12 +431,12 @@ def get_reaction_quotes(
     if not 0 < end_ms - start_ms <= 300_000:
         raise HTTPException(status_code=422, detail="Reaction quote windows must be between 1 ms and 5 minutes")
     try:
-        if mt5_worker.snapshot()["generation"] != generation:
+        if active_worker().snapshot()["generation"] != generation:
             raise Mt5UnavailableError("MT5 session changed before the reaction quote read")
-        quotes = mt5_worker.submit("reaction-quotes", "reaction-quotes",
+        quotes = active_worker().submit("reaction-quotes", "reaction-quotes",
                                    dict(symbol=symbol, start_ms=start_ms, end_ms=end_ms),
                                    priority=8, supersede=False)
-        if mt5_worker.snapshot()["generation"] != generation:
+        if active_worker().snapshot()["generation"] != generation:
             raise Mt5UnavailableError("MT5 session changed during the reaction quote read")
         return {"quotes": quotes}
     except Exception as error:
@@ -389,7 +473,7 @@ async def read_candle_ticks(request, symbol, timeframe, start, history=None):
     try:
         while not await request.is_disconnected():
             reading = await run_in_threadpool(
-                mt5_worker.submit, "candle-ticks", "candle-ticks", arguments, priority=priority, supersede=False,
+                active_worker().submit, "candle-ticks", "candle-ticks", arguments, priority=priority, supersede=False,
             )
             if reading is not None:
                 return reading
@@ -403,9 +487,9 @@ def read_volume_profile_page(symbol, start, end, generation, *, priority=10, sli
     arguments = dict(symbol=symbol, start=start, end=end, read_id=uuid4().hex, begin=True)
     if slices:
         arguments["slices"] = True
-    while mt5_worker.snapshot()["generation"] == generation:
-        result = mt5_worker.submit("volume-profile", "volume-profile", arguments, priority=priority, supersede=False, adapter_timeout=adapter_timeout)
-        if mt5_worker.snapshot()["generation"] != generation:
+    while active_worker().snapshot()["generation"] == generation:
+        result = active_worker().submit("volume-profile", "volume-profile", arguments, priority=priority, supersede=False, adapter_timeout=adapter_timeout)
+        if active_worker().snapshot()["generation"] != generation:
             break
         if result is not None:
             return result
@@ -453,7 +537,7 @@ def get_volume_profile(
 ) -> dict[str, object]:
     if not 0 < end - start <= MAX_PROFILE_PAGE_SECONDS or start % 60 or end % 60:
         raise HTTPException(status_code=422, detail="Volume profile requires a minute-aligned window of at most one day")
-    source = mt5_worker.snapshot()
+    source = active_worker().snapshot()
     generation = source["generation"]
     try:
         result = None
@@ -462,7 +546,7 @@ def get_volume_profile(
             result = read_exact_window(scope, symbol, start, end, generation, int(time()) + broker_offset, retry, split_ticks)
         if result is None:
             result = read_volume_profile_page(symbol, start, end, generation)
-        if mt5_worker.snapshot()["generation"] != generation:
+        if active_worker().snapshot()["generation"] != generation:
             raise Mt5UnavailableError("MT5 session changed during the volume profile read")
     except Exception as error:
         raise bridge_error(error) from error
@@ -485,7 +569,7 @@ async def get_volume_profile_range(
     today = chart_now // day * day
     if not start < end <= today or start % 60 or end % 60:
         raise HTTPException(status_code=422, detail="Historical profiles require completed dates and minute-aligned bounds")
-    source = mt5_worker.snapshot()
+    source = active_worker().snapshot()
     if not source["connected"] or source["account_login"] is None:
         raise bridge_error(Mt5UnavailableError("MT5 account is unavailable"))
     generation = source["generation"]
@@ -496,7 +580,7 @@ async def get_volume_profile_range(
         return ProfileHistory(start, end, cached)
 
     def read_calendar():
-        return mt5_worker.submit("volume-profile", "volume-profile-days", dict(symbol=symbol, start=start, end=end),
+        return active_worker().submit("volume-profile", "volume-profile-days", dict(symbol=symbol, start=start, end=end),
                                  priority=10, supersede=False)
 
     def read_and_save(first, stop, known_day, empty_page):
@@ -540,7 +624,7 @@ async def get_volume_profile_range(
         empty = dict(digits=calendar["digits"], missing_minutes=0, levels=[]) if dates else None
         last_update = monotonic() - 1
         for first, stop in history.pending:
-            if await request.is_disconnected() or mt5_worker.snapshot()["generation"] != generation:
+            if await request.is_disconnected() or active_worker().snapshot()["generation"] != generation:
                 return
             try:
                 closed_day = stop - first == day and dates and dates[0] <= first <= dates[-1] and first not in trading_days
@@ -564,7 +648,9 @@ async def get_volume_profile_range(
 
 @app.get("/api/v1/volume-profile/preload")
 async def get_volume_profile_preload():
-    return {"job": profile_preload.status(mt5_worker.snapshot()), "exact_ticks": True, "symbol_groups": PRELOAD_SYMBOL_GROUPS}
+    source = active_worker().snapshot()
+    return {"job": profile_preload.status(source), "exact_ticks": True,
+            "symbol_groups": PRELOAD_SYMBOL_GROUPS if source["account_server"] == SERVER else {}}
 
 
 @app.post("/api/v1/volume-profile/preload")
@@ -574,14 +660,16 @@ async def start_volume_profile_preload(
     broker_offset: Annotated[int, Query(ge=-50_400, le=50_400)] = 0,
     symbol: Annotated[str | None, Query(min_length=1, max_length=64, pattern=r"^[A-Za-z0-9._#-]+$")] = None,
 ):
-    source = mt5_worker.snapshot()
+    source = active_worker().snapshot()
     if not source["connected"] or not source["account_server"] or source["account_login"] is None:
         raise bridge_error(Mt5UnavailableError("Connect MT5 to preload exact tick history"))
+    if symbol is None and source["account_server"] != SERVER:
+        raise HTTPException(status_code=422, detail={"message": "Select a symbol to preload from this MT5 terminal."})
     stop = (int(time()) + broker_offset) // 60 * 60
     if start is not None and (start >= stop or start % MAX_PROFILE_PAGE_SECONDS):
         raise HTTPException(status_code=422, detail={"message": "Choose a start date before the current broker minute"})
     try:
-        job = profile_preload.start(mt5_worker, source, (symbol,) if symbol else PRELOAD_SYMBOLS, start, stop, broker_offset, timeout_seconds)
+        job = profile_preload.start(active_worker(), source, (symbol,) if symbol else PRELOAD_SYMBOLS, start, stop, broker_offset, timeout_seconds)
     except ValueError as error:
         raise HTTPException(status_code=409, detail={"message": str(error)}) from error
     return {"job": job}
@@ -591,7 +679,7 @@ async def start_volume_profile_preload(
 async def control_volume_profile_preload(action: Literal["pause", "resume", "cancel"],
                                          timeout_seconds: Annotated[int | None, Query(ge=1, le=600)] = None):
     try:
-        return {"job": profile_preload.control(mt5_worker, mt5_worker.snapshot(), action, timeout_seconds)}
+        return {"job": profile_preload.control(active_worker(), active_worker().snapshot(), action, timeout_seconds)}
     except ValueError as error:
         raise HTTPException(status_code=409, detail={"message": str(error)}) from error
 
@@ -599,7 +687,7 @@ async def control_volume_profile_preload(action: Literal["pause", "resume", "can
 @app.get("/api/v1/currency-activity")
 def get_currency_activity(timeframe: CandleTimeframe, start: CandleStart) -> dict[str, object]:
     try:
-        rows = mt5_worker.submit(
+        rows = active_worker().submit(
             "currency-activity", "currency-activity", dict(timeframe=timeframe, start=start), priority=7, supersede=False,
         )
     except Exception as error:

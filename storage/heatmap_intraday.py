@@ -37,7 +37,7 @@ class HeatmapIntraday(HeatmapHistory):
         if len(names) > 128 or any(not isinstance(s, str) or not s or len(s)>128 for s in names):
             raise ValueError('Invalid intraday symbols')
         with self.lock:
-            health = self.fetch_health()
+            health = self.fetch_health(source_id, generation)
             if (source_id != 'Pepperstone-Demo' or not health.get('connected') or not health.get('process_running')
                     or health.get('account_server') != source_id or health.get('generation') != generation or not health.get('terminal_path')):
                 raise ValueError('Connected source does not match intraday request')
@@ -61,7 +61,7 @@ class HeatmapIntraday(HeatmapHistory):
                 # Three preceding days permit an explicitly dated Friday baseline
                 # after weekends without fetching an entire intraday year.
                 records = self.read(identity, batch, {s: from_utc-3*86400 for s in batch}, min(through_utc, int(now)+1))
-                after = self.fetch_health()
+                after = self.fetch_health(source_id, generation)
                 if (not after.get('connected') or not after.get('process_running') or any(after.get(k)!=v for k,v in identity.items())):
                     self.years.clear()
                     raise ValueError('Intraday source changed during read')

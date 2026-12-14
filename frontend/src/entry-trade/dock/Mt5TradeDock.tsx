@@ -89,13 +89,14 @@ function PositionsTable({ snapshot, blocked, edit, editLimit, showEntry, selecte
   </div>
 }
 
-export function Mt5TradeDock({ symbol, timeframe = 'M1', generation, synthetic, onChartDraft, onPositionsChange, onSelectSymbol, onShowEntry, entryNotice, onCancelEntry }: {
+export function Mt5TradeDock({ symbol, timeframe = 'M1', generation, synthetic, terminalId, accountScope, onChartDraft, onPositionsChange, onSelectSymbol, onShowEntry, entryNotice, onCancelEntry }: {
   symbol: string; timeframe?: ChartTimeframe; generation?: number; synthetic: boolean; onChartDraft?: (draft: TradeChartDraft | null) => void
+  terminalId?: string | null; accountScope?: string
   onPositionsChange?: (positions: readonly Position[] | null) => void; onSelectSymbol?: (symbol: string) => void
   onShowEntry?: (position: Position) => void; entryNotice?: string | null; onCancelEntry?: () => void
 }) {
-  const { snapshot, error, refresh } = useTradingSnapshot(symbol, generation)
-  const submission = useTradeSubmission(refresh)
+  const { snapshot, error, refresh } = useTradingSnapshot(symbol, generation, terminalId)
+  const submission = useTradeSubmission(refresh, terminalId, accountScope)
   const [editing, setEditing] = useState<{ account: string; position: Position } | null>(null)
   const [selectedLimit, setSelectedLimit] = useState<{ account: string; order: LimitRow } | null>(null)
   const [oneClick, setOneClick] = useState(readOneClick)

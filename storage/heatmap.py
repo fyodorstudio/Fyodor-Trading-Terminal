@@ -16,7 +16,7 @@ from .market_watch_daily import DailyMarketWatch, broker_day
 
 class HeatmapHistory:
     def __init__(self, fetch_health=None, read=None, clock=time.time):
-        self.fetch_health = fetch_health or DailyMarketWatch._health
+        self.fetch_health = (lambda source, generation: fetch_health()) if fetch_health else DailyMarketWatch._health
         self.read = read or self._read
         self.clock = clock
         self.lock = threading.Lock()
@@ -41,7 +41,7 @@ class HeatmapHistory:
         if len(names) > 128 or any(not isinstance(s, str) or not s or len(s) > 128 for s in names):
             raise ValueError('Invalid heatmap symbols')
         with self.lock:
-            health = self.fetch_health()
+            health = self.fetch_health(source_id, generation)
             if (source_id != 'Pepperstone-Demo' or not health.get('connected')
                     or not health.get('process_running') or health.get('account_server') != source_id
                     or health.get('generation') != generation or not health.get('terminal_path')):
@@ -76,7 +76,7 @@ class HeatmapHistory:
                 starts = {s: max(start, today - 7 * 86400) if not retry and s in cache
                     and cache[s]['availability'] == 'available' and not historical else start for s in batch}
                 records = self.read(identity, batch, starts, end)
-                after = self.fetch_health()
+                after = self.fetch_health(source_id, generation)
                 if (not after.get('connected') or not after.get('process_running')
                         or any(after.get(k) != v for k, v in identity.items()) or broker_day(self.clock()) != today):
                     self.years.clear()

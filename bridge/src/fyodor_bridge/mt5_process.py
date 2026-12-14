@@ -18,17 +18,26 @@ class MultipleTerminalProcessesError(RuntimeError):
 
 def find_terminal_process(configured_path: str | None) -> TerminalProcess | None:
     configured = str(Path(configured_path).resolve()).casefold() if configured_path else None
+    candidates = running_terminals()
+    if configured:
+        return next((candidate for candidate in candidates if candidate.executable.casefold() == configured), None)
+    if len(candidates) > 1:
+        raise MultipleTerminalProcessesError(
+            "Multiple MT5 installations are running; set FYODOR_MT5_TERMINAL_PATH to the intended terminal64.exe",
+        )
+    return candidates[0] if candidates else None
+
+
+def running_terminals() -> list[TerminalProcess]:
     candidates: list[tuple[float, TerminalProcess]] = []
 
     for process in psutil.process_iter(("pid", "name", "exe", "create_time")):
         try:
             name = (process.info.get("name") or "").casefold()
             executable = process.info.get("exe") or ""
-            if name not in {"terminal.exe", "terminal64.exe"}:
+            if name not in {"terminal.exe", "terminal64.exe"} or not executable:
                 continue
-            resolved = str(Path(executable).resolve()) if executable else ""
-            if configured and resolved.casefold() != configured:
-                continue
+            resolved = str(Path(executable).resolve())
             candidates.append(
                 (
                     float(process.info.get("create_time") or 0),
@@ -38,12 +47,8 @@ def find_terminal_process(configured_path: str | None) -> TerminalProcess | None
         except (psutil.AccessDenied, psutil.NoSuchProcess, OSError):
             continue
 
-    if not candidates:
-        return None
     candidates.sort(key=lambda item: item[0], reverse=True)
-    distinct_paths = sorted({candidate.executable for _, candidate in candidates})
-    if configured is None and len(distinct_paths) > 1:
-        raise MultipleTerminalProcessesError(
-            "Multiple MT5 installations are running; set FYODOR_MT5_TERMINAL_PATH to the intended terminal64.exe",
-        )
-    return candidates[0][1]
+    terminals: dict[str, TerminalProcess] = {}
+    for _, candidate in candidates:
+        terminals.setdefault(candidate.executable.casefold(), candidate)
+    return list(terminals.values())

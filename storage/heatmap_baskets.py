@@ -71,7 +71,7 @@ class HeatmapBaskets:
         if len({frozenset((p[:3], p[3:])) for p in pairs}) != len(pairs) or len(set(pairs.values())) != len(pairs):
             raise ValueError('Duplicate basket counterparts')
         now = self.daily.clock()
-        health = self.daily.fetch_health()
+        health = self.daily.fetch_health(source_id, generation)
         if (source_id != 'Pepperstone-Demo' or not health.get('connected') or not health.get('process_running')
                 or health.get('account_server') != source_id or health.get('generation') != generation or not health.get('terminal_path')):
             raise ValueError('Connected source does not match basket request')
@@ -117,7 +117,7 @@ class HeatmapBaskets:
                 start, end = chart_utc(source_id, wall), chart_utc(source_id, wall + 86400)
                 missing = [s for s in needed_pairs.values() if s not in records]
                 fetched = self.read(identity, missing, {s: start for s in missing}, min(end, int(now) + 1)) if missing else {}
-                after = self.daily.fetch_health()
+                after = self.daily.fetch_health(source_id, generation)
                 if (not after.get('connected') or not after.get('process_running') or any(after.get(k) != v for k, v in identity.items())):
                     self.cache.clear(); self.partial.clear()
                     raise ValueError('Basket source changed during read')

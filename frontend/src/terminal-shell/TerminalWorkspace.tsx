@@ -160,7 +160,7 @@ function TerminalWorkspaceContent() {
     rankingOpen, toggleRanking, closeRanking, newsOpen, toggleNews, closeNews, openNews, detailOpen, toggleDetail, closeDetail, openDetail, viewLedgerEvent, viewMacroRelease, returnToLedger,
     priceAlerts, leftDockTab, setLeftDockTab } = useTerminalWorkspace()
   const groupId = chartGroups.activeGroupId
-  const viewportScope = `${brokerId}:${bridge.generation}:${groupId}`
+  const viewportScope = `${bridge.terminalId}:${brokerId}:${bridge.generation}:${groupId}`
   const refocusChart = (symbol: string) => {
     const pane = chartTabs.focused
     setRefocusRequests(current => ({ ...current, [pane]: { scope: `${viewportScope}:${symbol}`, revision: (current[pane]?.revision ?? 0) + 1 } }))
@@ -508,6 +508,7 @@ function TerminalWorkspaceContent() {
             sessionCursorTime={chartAppearance.showSessionCursor ? sessionCursorTime : null}
             marketWatch={marketWatch}
             symbol={activeSymbol}
+            brokerId={brokerId}
             quote={quote}
             timeframe={timeframe}
             onSelectTimeframe={selectTimeframe}
@@ -676,8 +677,11 @@ function TerminalWorkspaceContent() {
                     <div className="chart-watermark-column">
                       <div className="chart-watermark-text">
                         <strong>{symbol}{tab.labelSuffix ? ` | ${tab.labelSuffix}` : ''}</strong>
-                        <span>{paneTimeframe} · {focused && chartReplayEnd !== null ? trueReplay ? 'MS Backtest Replay' : 'Replay' : paneQuote?.synthetic ? 'Synthetic index'
-                          : feed.chartStatus === 'live' ? 'MT5 broker data' : 'Awaiting MT5 data'}</span>
+                        <span>{[paneTimeframe, bridge.terminalLabel ? sourceLabel : null,
+                          focused && chartReplayEnd !== null ? trueReplay ? 'MS Backtest Replay' : 'Replay'
+                            : paneQuote?.synthetic ? 'Synthetic index'
+                              : feed.chartStatus === 'live' ? null : feed.chartStatus === 'unavailable' ? 'Data unavailable' : 'Awaiting data',
+                        ].filter(Boolean).join(' · ')}</span>
                       </div>
                     </div>
                   </div>
@@ -734,7 +738,8 @@ function TerminalWorkspaceContent() {
             lines={ma.lines} onChangeLines={changeTechnicalMaLines} />}
           {bottomDockWindow === 'profile' && <ProfileDock brokerId={brokerId} generation={bridge.generation} connected={bridge.connected} quotes={marketData.symbols} />}
           {bottomDockWindow === 'alert' && <EventsDock brokerId={brokerId} focus={alertFocus} />}
-          {bottomDockWindow === 'entry-trade' && <Mt5TradeDock key={`${viewportScope}:${chartTabs.focused}`} symbol={activeSymbol} timeframe={timeframe} synthetic={quote?.synthetic === true}
+          {bottomDockWindow === 'entry-trade' && <Mt5TradeDock key={`${viewportScope}:${bridge.accountLogin}:${chartTabs.focused}`} symbol={activeSymbol} timeframe={timeframe} synthetic={quote?.synthetic === true}
+            terminalId={bridge.terminalId} accountScope={bridge.terminalId && bridge.accountLogin !== null ? `${bridge.terminalId}:${brokerId}:${bridge.accountLogin}` : undefined}
             generation={bridge.connected ? bridge.generation : undefined} onChartDraft={setTradeDraft} onPositionsChange={setTradePositions}
             onSelectSymbol={symbol => { setTradeEntry(null); showTradeChart(symbol) }} onShowEntry={showTradeEntry}
             onCancelEntry={tradeEntry && !tradeEntry.unavailable ? () => setTradeEntry(null) : undefined}
@@ -750,6 +755,9 @@ function TerminalWorkspaceContent() {
         sourceState={sourceState}
         sourceLabel={sourceLabel}
         sourceSymbolCount={marketData.brokerSymbols.length}
+        terminalId={bridge.terminalId}
+        terminals={bridge.terminals}
+        onSelectTerminal={bridge.selectTerminal}
         selectedSymbol={activeSymbol}
         timeframe={timeframe}
         barCount={bars.length}
@@ -785,7 +793,7 @@ function TerminalWorkspaceContent() {
         />
       )}
       {volumeSettingsOpen && <VolumeSettingsDialog preferences={volume} synthetic={quote?.synthetic} onSave={changeVolume} onClose={closeVolumeSettings} />}
-      {volumeProfileSettingsOpen && <VolumeProfileSettingsDialog preferences={volumeProfile} preloadTimeout={chartAppearance.vpPreloadTimeout}
+      {volumeProfileSettingsOpen && <VolumeProfileSettingsDialog key={bridge.terminalId} preferences={volumeProfile} preloadTimeout={chartAppearance.vpPreloadTimeout}
         symbol={activeSymbol} connected={bridge.connected} brokerOffset={brokerOffsetSeconds}
         onSave={changeVolumeProfile} onClose={closeVolumeProfileSettings}
         onSensitivityChange={patch => setVolumeProfile(current => ({ ...current, sensitivity: { ...current.sensitivity, ...patch } }))} />}

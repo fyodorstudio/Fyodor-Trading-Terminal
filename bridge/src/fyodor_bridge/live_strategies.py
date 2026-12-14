@@ -10,7 +10,7 @@ from uuid import uuid4
 from .candle_activity import read_ticks
 from .live_strategy_rules import FRAME_SECONDS, fixed_level, ma_crosses, milestone_stop, uses_usd
 from .market_data import TIMEFRAME_NAMES
-from .trading import (_account, _broker_offset, _fresh_tick, _magic, _matches, _position, _trade_block,
+from .trading import (_account, _broker_offset, _clock_ready, _fresh_tick, _magic, _matches, _position, _trade_block,
                       outcome, reconcile_trade, submit_trade, trade_snapshot)
 
 TRAIL_QUOTE_LOOKBACK = 10
@@ -59,6 +59,8 @@ class LiveStrategies:
         state = self._get(scope, 'position', identifier)
         if state is not None:
             return state
+        if not _clock_ready(scope[0]):
+            return None
         pending = self._get(scope, 'entry', str(getattr(position, 'magic', 0)))
         if pending is None or pending['symbol'] != position.symbol or pending['side'] != self._side(mt5, position):
             return None

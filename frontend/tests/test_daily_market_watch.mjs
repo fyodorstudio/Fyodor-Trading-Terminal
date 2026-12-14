@@ -32,11 +32,11 @@ try {
   const { useDailyMarketQuotes, pepperstoneDay } = await server.ssrLoadModule('./src/market-data/mt5-feed/use-daily-market-quotes.ts')
   const { ChartWorkspaceHeader } = await server.ssrLoadModule('./src/terminal-shell/ChartWorkspaceHeader.tsx')
   const { forexSessions } = await server.ssrLoadModule('./src/market-data/market-watch/forex-sessions.ts')
-  function Probe({ generation = 1, connected = true, selected = 'EURUSD', enrichCatalog = true }) {
+  function Probe({ generation = 1, connected = true, selected = 'EURUSD', enrichCatalog = true, headerBroker = 'Pepperstone-Demo' }) {
     const data = useDailyMarketQuotes(connected, generation, 'Pepperstone-Demo', selected, enrichCatalog)
     React.useEffect(() => { latest = data })
     renderCount++
-    return React.createElement(ChartWorkspaceHeader, { symbol: selected,
+    return React.createElement(ChartWorkspaceHeader, { symbol: selected, brokerId: headerBroker,
       quote: data.symbols.find(quote => quote.symbol === selected) ?? null, timeframe: 'H1', onSelectTimeframe() {} })
   }
   const render = props => React.act(async () => root.render(React.createElement(Probe, props)))
@@ -85,6 +85,8 @@ try {
   assert.equal(latest.symbols[0].dailyHigh, null)
   await render({ selected: 'USDIDR' })
   assert.equal(host.querySelector('.market-instrument-badge').textContent, 'NDF')
+  await render({ selected: 'USDIDR', headerBroker: 'EGlobalTrade-Classic' })
+  assert.equal(host.querySelector('.market-instrument-badge'), null, 'Pepperstone classifications are specific to that server')
   const obsolete = pending.shift(); assert.ok(obsolete)
   await render({ generation: 2, selected: 'USDIDR' })
   assert.ok(obsolete.options.signal.aborted)

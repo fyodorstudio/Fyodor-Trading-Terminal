@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 import type { ActivitySeverity, ActivitySource } from '../../system-observability/activity-log/activity-log-entry'
 import { useActivityActions } from '../../system-observability/activity-log/use-activity-log'
-import { bridgeRequest } from './bridge-client'
+import { bridgeRequest, setDefaultBridgeTerminal } from './bridge-client'
 import type { BridgeActivityEvent, BridgeHealth } from './bridge-contract'
 
 type ActivityResponse = {
@@ -59,6 +59,7 @@ export function useBridgeStatus(): BridgeStatusState {
         const health = await bridgeRequest<BridgeHealth>('/health', healthController.signal)
         const finishedAt = Date.now()
         if (disposed) return
+        setDefaultBridgeTerminal(health.mt5_terminal_id ?? null)
         if (bridgeStartedAtRef.current !== null && bridgeStartedAtRef.current !== health.bridge.started_at) {
           activitySequenceRef.current = 0
         }

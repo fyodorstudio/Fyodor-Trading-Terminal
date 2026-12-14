@@ -42,8 +42,8 @@ export function getSymbolCategory(rawSymbol: string, brokerId?: string | null): 
   return category
 }
 
-export function isNdfSymbol(symbol: string) {
-  return catalog.groups['Markets\\Forex\\NDFs'].includes(symbol)
+export function isNdfSymbol(symbol: string, brokerId?: string | null) {
+  return brokerId === catalog.server && catalog.groups['Markets\\Forex\\NDFs'].includes(symbol)
 }
 
 function classifyFallback(rawSymbol: string): MarketCategory {

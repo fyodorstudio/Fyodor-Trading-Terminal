@@ -48,7 +48,7 @@ def daily_record(rates, day):
 
 class DailyMarketWatch:
     def __init__(self, fetch_health=None, read=None, clock=time.time):
-        self.fetch_health = fetch_health or self._health
+        self.fetch_health = (lambda source, generation: fetch_health()) if fetch_health else self._health
         self.read = read or self._read
         self.clock = clock
         self.lock = threading.Lock()
@@ -58,10 +58,14 @@ class DailyMarketWatch:
         self.identity = None
 
     @staticmethod
-    def _health():
+    def _health(source_id, generation):
         root = os.environ.get('FYODOR_BRIDGE_API_URL', 'http://127.0.0.1:8001').rstrip('/')
         with urlopen(root + '/api/v1/health', timeout=2) as response:
-            return json.load(response)['mt5']
+            health = json.load(response)
+        if 'mt5_terminals' not in health:
+            return health['mt5']
+        return next((terminal for terminal in health['mt5_terminals']
+                     if terminal['account_server'] == source_id and terminal['generation'] == generation), {})
 
     @staticmethod
     def _read(identity, symbols, day):
@@ -77,7 +81,7 @@ class DailyMarketWatch:
     def snapshot(self, source_id, generation, symbols, selected, date=None, retry=False):
         # One native reader at a time; bounded subprocess also isolates MT5 hangs.
         with self.lock:
-            health = self.fetch_health()
+            health = self.fetch_health(source_id, generation)
             if (source_id != 'Pepperstone-Demo' or not health.get('connected')
                     or not health.get('process_running') or health.get('account_server') != source_id
                     or health.get('generation') != generation or not health.get('terminal_path')):
@@ -114,7 +118,7 @@ class DailyMarketWatch:
                 and now - self.cache[symbol]['checked_at'] >= (5 if symbol == selected else 15))]
             if needed:
                 records = self.read(identity, needed, day)
-                after = self.fetch_health()
+                after = self.fetch_health(source_id, generation)
                 if (not after.get('connected') or not after.get('process_running')
                         or any(after.get(key) != value for key, value in identity.items()) or broker_day(self.clock()) != today):
                     self.days.clear()

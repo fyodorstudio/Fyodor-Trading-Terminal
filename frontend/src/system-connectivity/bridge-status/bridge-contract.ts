@@ -8,6 +8,25 @@ export type BridgeOperation = {
   count: number | null
 }
 
+export type Mt5Status = {
+  process_running: boolean
+  process_id: number | null
+  terminal_path: string | null
+  adapter_process_id: number | null
+  connected: boolean
+  state: string
+  generation: number
+  last_attempt_at: number | null
+  last_success_at: number | null
+  last_error: string | null
+  package_version: string | null
+  account_login: number | null
+  account_server: string | null
+  clock_offset_seconds?: number | null
+}
+
+export type Mt5Terminal = Mt5Status & { id: string; label: string }
+
 export type BridgeHealth = {
   api_version: string
   bridge: {
@@ -17,21 +36,9 @@ export type BridgeHealth = {
     now: number
     uptime_ms: number
   }
-  mt5: {
-    process_running: boolean
-    process_id: number | null
-    terminal_path: string | null
-    adapter_process_id: number | null
-    connected: boolean
-    state: string
-    generation: number
-    last_attempt_at: number | null
-    last_success_at: number | null
-    last_error: string | null
-    package_version: string | null
-    account_login: number | null
-    account_server: string | null
-  }
+  mt5: Mt5Status
+  mt5_terminal_id?: string | null
+  mt5_terminals?: Mt5Terminal[]
   calendar: CalendarSourceHealth
   operations: Record<string, BridgeOperation>
 }

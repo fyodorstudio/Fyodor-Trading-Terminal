@@ -89,9 +89,20 @@ try {
   ))
 
   const docks = []
+  const selectedTerminals = []
   await React.act(async () => root.render(React.createElement(TerminalStatusBar, {
     sourceState: 'live', timeDisplay: { mode: 'utc' }, onToggleBottomDock: dock => docks.push(dock),
+    sourceLabel: 'Pepperstone', sourceSymbolCount: 1700, terminalId: 'pepperstone',
+    terminals: [{ id: 'pepperstone', label: 'Pepperstone-Demo', connected: true, account_login: 10 },
+      { id: 'classic', label: 'EGlobalTrade-Classic', connected: true, account_login: 20 }],
+    onSelectTerminal: id => selectedTerminals.push(id),
   })))
+  await click('Select MT5 terminal · Pepperstone')
+  const terminalOptions = host.querySelector('[aria-label="MT5 terminals"]')
+  assert.equal(terminalOptions.querySelector('[aria-pressed="true"]').firstChild.textContent, 'Pepperstone')
+  await React.act(async () => terminalOptions.querySelectorAll('button')[1].click())
+  assert.deepEqual(selectedTerminals, ['classic'])
+  assert.equal(host.querySelector('[aria-label="MT5 terminals"]'), null)
   assert.equal(button('Technical').nextElementSibling, button('Profile'))
   await click('Technical')
   assert.deepEqual(docks, ['technical'])

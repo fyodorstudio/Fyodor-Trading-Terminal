@@ -26,5 +26,10 @@ try{
  const bell=host.querySelector('.event-alarm-toggle');assert.equal(bell.disabled,false);await React.act(async()=>bell.click());assert.equal(host.querySelector('.event-alarm-toggle').getAttribute('aria-pressed'),'true')
  await React.act(async()=>host.querySelector('.alert-event-name').click());assert.ok(host.querySelector('.alert-event-details'))
  assert.ok(calls.every(([url])=>url.startsWith('/alarm-api/alarms')||url.startsWith('/storage-api/alert-calendar')))
+ const beforeSwitch=calls.length
+ await React.act(async()=>root.render(React.createElement(EventsDock,{brokerId:'EGlobalTrade-Classic'})))
+ assert.match(host.textContent,/Calendar alerts are unavailable for EGlobalTrade-Classic/)
+ assert.equal(host.querySelectorAll('.alert-summary-row, .event-alarm-toggle').length,0)
+ assert.ok(calls.slice(beforeSwitch).every(([url])=>!url.startsWith('/storage-api/alert-calendar')))
  console.log('✓ Plain Alert: raw calendar rows, one package bell, subscription and row details')
 }finally{await React.act(async()=>root.unmount());await server.close();await dom.happyDOM.close();for(const[k,d]of previous){if(d)Object.defineProperty(globalThis,k,d);else delete globalThis[k]}}

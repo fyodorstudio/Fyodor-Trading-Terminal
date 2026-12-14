@@ -79,14 +79,20 @@ const storageKey = 'fyodor.market-watch.v1'
 // Requested initial shortlist, applied only until the user saves a preference.
 const initialFavourites = ['NZDCHF', 'EURUSD', 'EURAUD']
 
-export function readMarketWatchPreferences(): MarketWatchPreferences {
+function brokerPreferenceKey(brokerId?: string | null) {
+  return !brokerId || brokerId === 'Pepperstone-Demo' ? storageKey : `${storageKey}:${brokerId}`
+}
+
+export function readMarketWatchPreferences(brokerId?: string | null): MarketWatchPreferences {
+  const key = brokerPreferenceKey(brokerId)
+  const defaults = key === storageKey ? initialFavourites : []
   try {
-    const parsed = JSON.parse(window.localStorage.getItem(storageKey) ?? 'null') as Partial<MarketWatchPreferences> | null
+    const parsed = JSON.parse(window.localStorage.getItem(key) ?? 'null') as Partial<MarketWatchPreferences> | null
     const oldCategory = parsed?.category as string | undefined
     const category = oldCategory === 'minors' ? 'crosses' : oldCategory === 'ndfs' ? 'exotics' : oldCategory
     const favourites = Array.isArray(parsed?.favourites)
       ? [...new Set(parsed.favourites.filter((symbol): symbol is string => typeof symbol === 'string' && symbol.trim().length > 0))]
-      : [...initialFavourites]
+      : [...defaults]
     return {
       favourites,
       category: category && marketCategories.includes(category as MarketCategory) ? category as MarketCategory : 'all',
@@ -94,13 +100,13 @@ export function readMarketWatchPreferences(): MarketWatchPreferences {
       sort: ['highest', 'lowest', 'biggest'].includes(parsed?.sort ?? '') ? parsed!.sort! : 'saved',
     }
   } catch {
-    return { favourites: [...initialFavourites], category: 'all', sections: normalizeSections(null, initialFavourites), sort: 'saved' }
+    return { favourites: [...defaults], category: 'all', sections: normalizeSections(null, defaults), sort: 'saved' }
   }
 }
 
-export function saveMarketWatchPreferences(preferences: MarketWatchPreferences) {
+export function saveMarketWatchPreferences(preferences: MarketWatchPreferences, brokerId?: string | null) {
   try {
-    window.localStorage.setItem(storageKey, JSON.stringify(preferences))
+    window.localStorage.setItem(brokerPreferenceKey(brokerId), JSON.stringify(preferences))
   } catch {
     // Keep favourites usable in this session when browser storage is unavailable.
   }

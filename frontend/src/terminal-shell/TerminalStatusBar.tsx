@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useId, useRef, useState } from 'react'
 import {
   formatAppTimestamp,
   timeDisplayLabel,
@@ -6,11 +6,15 @@ import {
 } from '../appearance/time-display/time-display-preference'
 import type { ChartTimeframe } from '../market-data/contracts/ChartTimeframe'
 import type { BottomDockWindow } from '../workspace-docking/bottom-dock/bottom-dock-window'
+import type { Mt5Terminal } from '../system-connectivity/bridge-status/bridge-contract'
 
 type TerminalStatusBarProps = {
   sourceState: 'live' | 'waiting' | 'error'
   sourceLabel: string
   sourceSymbolCount: number
+  terminalId: string | null
+  terminals: readonly Mt5Terminal[]
+  onSelectTerminal: (id: string) => void
   selectedSymbol: string
   timeframe: ChartTimeframe
   barCount: number
@@ -26,6 +30,9 @@ export function TerminalStatusBar({
   sourceState,
   sourceLabel,
   sourceSymbolCount,
+  terminalId = null,
+  terminals = [],
+  onSelectTerminal,
   selectedSymbol,
   timeframe,
   barCount,
@@ -37,6 +44,9 @@ export function TerminalStatusBar({
   onToggleSettings,
 }: TerminalStatusBarProps) {
   const [now, setNow] = useState(() => Date.now())
+  const [terminalsOpen, setTerminalsOpen] = useState(false)
+  const terminalPickerId = useId()
+  const terminalButton = useRef<HTMLButtonElement>(null)
 
   useEffect(() => {
     const timer = window.setInterval(() => setNow(Date.now()), 1000)
@@ -45,7 +55,33 @@ export function TerminalStatusBar({
 
   return (
     <footer className="status-bar">
-      <span className="status-message"><i className={`status-dot ${sourceState}`} /> {sourceLabel} · {sourceSymbolCount} symbols</span>
+      <div className="status-terminal" onBlur={event => {
+        if (!event.currentTarget.contains(event.relatedTarget)) setTerminalsOpen(false)
+      }} onKeyDown={event => {
+        if (event.key === 'Escape') {
+          setTerminalsOpen(false)
+          terminalButton.current?.focus()
+        }
+      }}>
+        <button type="button" className="status-message status-terminal-button" ref={terminalButton}
+          title="Select MT5 terminal for this tab" aria-label={`Select MT5 terminal · ${sourceLabel}`}
+          aria-expanded={terminalsOpen} aria-controls={terminalPickerId} onClick={() => setTerminalsOpen(open => !open)}>
+          <i className={`status-dot ${sourceState}`} /> <span>{sourceLabel} · {sourceSymbolCount} symbols</span>
+          <span aria-hidden="true">▾</span>
+        </button>
+        {terminalsOpen && <div className="status-terminal-options" id={terminalPickerId} role="group" aria-label="MT5 terminals">
+          {terminals.map(terminal => <button type="button" key={terminal.id} aria-pressed={terminal.id === terminalId}
+            onClick={() => {
+              onSelectTerminal(terminal.id)
+              setTerminalsOpen(false)
+              terminalButton.current?.focus()
+            }}>
+            {terminal.label === 'Pepperstone-Demo' ? 'Pepperstone' : terminal.label}
+            <small>{terminal.connected ? `#${terminal.account_login}` : terminal.process_running ? 'Connecting' : 'Offline'}</small>
+          </button>)}
+          {!terminals.length && <span role="status">Open MT5 to select a terminal.</span>}
+        </div>}
+      </div>
       <span className="status-clock">{formatAppTimestamp(now, timeDisplay, 'time')} · {timeDisplayLabel(timeDisplay)}</span>
       <span className="status-selection">{selectedSymbol} · {timeframe} · {barCount} bars</span>
       <div className="status-actions status-primary" role="group" aria-label="App features">

@@ -290,7 +290,7 @@ const HeatmapContent = memo(function HeatmapContent({ catalogJson, currencyChart
     </div>}
     <div className="heatmap-status" role="status">
       {!eventMode && rangeRequest && data && !ranges.error && (!ranges.data || ranges.data.pending > 0) && <span>Loading basket ranges…</span>}
-      {eventMode ? <span>{intraday.data ? `${rows.length} rows · ${intraday.data.pending} instruments pending · Common anchor ${jakartaTime(eventWindow.anchor)}` : 'Loading intraday history…'}</span> : <>
+      {broker && broker !== 'Pepperstone-Demo' ? 'Heatmap price history is available on Pepperstone.' : eventMode ? <span>{intraday.data ? `${rows.length} rows · ${intraday.data.pending} instruments pending · Common anchor ${jakartaTime(eventWindow.anchor)}` : 'Loading intraday history…'}</span> : <>
       {!broker ? 'Connect your broker to load the heatmap.' : !catalog.length ? 'Waiting for broker Market Watch symbols…' : !ids.length ? 'Choose instruments to start your heatmap.'
         : !data && names ? 'Loading broker daily history…' : missing || data?.pending ? `Loading history · ${missing || data?.pending} instruments remaining…`
         : `${rows.length} rows · ${unavailable ? `${unavailable} instruments unavailable · ` : ''}Drag to browse · Click a cell · Ctrl-click to toggle · Shift-click for dates`}
@@ -309,9 +309,9 @@ const HeatmapContent = memo(function HeatmapContent({ catalogJson, currencyChart
       onSave={next => { save(next); setManager(false) }} onClose={closeManager} />}
   </section>
     {rankingTarget && createPortal(<div onKeyDown={e=>{if(e.key==='Escape' && !(e.target as HTMLElement).closest('input, select, textarea, [contenteditable="true"]')){e.stopPropagation();if(currentSelection)clearSelection();else onCloseRanking?.()}}} className="heatmap-dock heatmap-ranking-panel" style={{'--heat-fields':preferences.fields.length} as import('react').CSSProperties}>
-      {!eventMode && !data && <p role="status">Loading broker daily history…</p>}{error && <p role="alert" className="heatmap-message">{error}</p>}{saveError && <p role="alert" className="heatmap-message">{saveError}</p>}
+      {!eventMode && broker === 'Pepperstone-Demo' && !data && <p role="status">Loading broker daily history…</p>}{error && <p role="alert" className="heatmap-message">{error}</p>}{saveError && <p role="alert" className="heatmap-message">{saveError}</p>}
       {copied?.key===copyKey && <small role="status">{copied.message}</small>}
-      {eventMode && !intraday.data && <p role="status">Loading intraday history…</p>}
+      {eventMode && broker === 'Pepperstone-Demo' && !intraday.data && <p role="status">Loading intraday history…</p>}
       {eventMode && eventWindow.anchor>clock && <p role="status">Waiting for the anchor time before calculating returns.</p>}
       {rankingView}
     </div>,rankingTarget)}

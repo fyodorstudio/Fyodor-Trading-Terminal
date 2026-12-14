@@ -27,6 +27,7 @@ type MarketWatchResponse = {
   }>
   observed_at: number
   duration_ms: number
+  source_generation?: number
 }
 
 type OhlcResponse = {
@@ -104,7 +105,7 @@ function toBars(response: OhlcResponse): OhlcBar[] {
 }
 
 function useMarketWatchFeed(connected: boolean, sourceGeneration: number, selectedSymbol: string, brokerId: string | null,
-  brokerOffsetSeconds: number, enrichCatalog: boolean): MarketWatchFeed {
+  brokerOffsetSeconds: number, enrichCatalog: boolean, terminalId?: string | null): MarketWatchFeed {
   const { appendActivity } = useActivityActions()
   const { symbols, updateQuotes } = useDailyMarketQuotes(connected, sourceGeneration, brokerId, selectedSymbol, enrichCatalog)
   const [marketWatchStatus, setMarketWatchStatus] = useState<FeedStatus>('waiting')
@@ -126,8 +127,8 @@ function useMarketWatchFeed(connected: boolean, sourceGeneration: number, select
       setMarketAttemptGeneration(sourceGeneration)
       setMarketWatchStatus((current) => current === 'live' ? current : 'loading')
       try {
-        const response = await bridgeRequest<MarketWatchResponse>('/market-watch', controller.signal)
-        if (disposed) return
+        const response = await bridgeRequest<MarketWatchResponse>('/market-watch', controller.signal, 'GET', { terminalId })
+        if (disposed || (terminalId && response.source_generation !== sourceGeneration)) return
         const now = Date.now()
         const clock = { brokerId: brokerClockProfile(brokerId) ? brokerId : null, brokerOffsetSeconds }
         const nextSymbols = response.symbols.map((symbol) => {
@@ -174,7 +175,7 @@ function useMarketWatchFeed(connected: boolean, sourceGeneration: number, select
       controller?.abort()
       if (timer) window.clearTimeout(timer)
     }
-  }, [appendActivity, brokerId, brokerOffsetSeconds, connected, sourceGeneration, updateQuotes])
+  }, [appendActivity, brokerId, brokerOffsetSeconds, connected, sourceGeneration, terminalId, updateQuotes])
 
   const symbolsAreCurrent = connected && marketGeneration === sourceGeneration
   const currentSymbols = symbolsAreCurrent ? symbols : noSymbols
@@ -189,7 +190,7 @@ function useMarketWatchFeed(connected: boolean, sourceGeneration: number, select
 }
 
 function useTabCandleFeed(connected: boolean, sourceGeneration: number, symbols: SymbolQuote[], tab: ChartTab | undefined,
-  visible: boolean, focused: boolean, fallback = false): ChartFeed {
+  visible: boolean, focused: boolean, terminalId?: string | null, fallback = false): ChartFeed {
   const { appendActivity } = useActivityActions()
   const [bars, setBars] = useState<OhlcBar[]>([])
   const [chartStatus, setChartStatus] = useState<FeedStatus>('waiting')
@@ -241,14 +242,14 @@ function useTabCandleFeed(connected: boolean, sourceGeneration: number, symbols:
       try {
         const response = await bridgeRequest<OhlcResponse>(
           `${endpoint}?symbol=${encodeURIComponent(activeSymbol)}&timeframe=${timeframe}${paneParam}&${pagination}${priority()}`,
-          olderController.signal,
+          olderController.signal, 'GET', { terminalId },
         )
         if (disposed || chartDataKeyRef.current !== requestedChartKey) return
         if (
           response.symbol !== activeSymbol
           || response.timeframe !== timeframe
           || response.start_pos !== requestedStart
-          || (synthetic && response.source_generation !== sourceGeneration)
+          || ((terminalId || synthetic) && response.source_generation !== sourceGeneration)
         ) {
           setHistoryState({ key: requestedChartKey, loading: false, complete: false, stalled: true })
           return
@@ -297,10 +298,10 @@ function useTabCandleFeed(connected: boolean, sourceGeneration: number, symbols:
       try {
         const response = await bridgeRequest<OhlcResponse>(
           `${endpoint}?symbol=${encodeURIComponent(activeSymbol)}&timeframe=${timeframe}${paneParam}&start_pos=0&count=${requestedBarCount}${priority()}`,
-          controller.signal,
+          controller.signal, 'GET', { terminalId },
         )
         if (disposed || response.symbol !== activeSymbol || response.timeframe !== timeframe || response.start_pos !== 0
-          || (synthetic && response.source_generation !== sourceGeneration)) return
+          || ((terminalId || synthetic) && response.source_generation !== sourceGeneration)) return
         const receivedBars = toBars(response)
         const nextBars = firstLoad ? receivedBars : replaceRecentBars(barsRef.current, receivedBars)
         if (nextBars !== barsRef.current) {
@@ -346,7 +347,7 @@ function useTabCandleFeed(connected: boolean, sourceGeneration: number, symbols:
       if (olderLoading) setHistoryState(current => current.key === requestedChartKey && current.loading ? { ...current, loading: false } : current)
       if (timer) window.clearTimeout(timer)
     }
-  }, [activeSymbol, appendActivity, connected, visible, requestedChartKey, sourceGeneration, synthetic, timeframe, endpoint, paneParam, pane])
+  }, [activeSymbol, appendActivity, connected, visible, requestedChartKey, sourceGeneration, synthetic, timeframe, endpoint, paneParam, pane, terminalId])
 
   const chartIsCurrent = connected && chartDataKey === requestedChartKey
   const chartFailureIsCurrent = chartAttemptKey === requestedChartKey && chartStatus === 'unavailable'
@@ -372,18 +373,19 @@ export function useMt5MarketData(
   brokerOffsetSeconds = 0,
   chartTabs?: ChartTabsState,
   enrichCatalog = true,
+  terminalId?: string | null,
 ): Mt5MarketData {
-  const marketWatch = useMarketWatchFeed(connected, sourceGeneration, selectedSymbol, brokerId, brokerOffsetSeconds, enrichCatalog)
+  const marketWatch = useMarketWatchFeed(connected, sourceGeneration, selectedSymbol, brokerId, brokerOffsetSeconds, enrichCatalog, terminalId)
   const visible = chartTabs?.panes.slice(0, chartTabs.layout) ?? [1]
   const focused = chartTabs?.focused ?? 1
   const first = chartTabs ? chartTabs.tabs.find(tab => tab.id === 1) : { id: 1 as const, symbol: selectedSymbol, timeframe }
   const fallback = !chartTabs || (chartTabs.tabs.length === 1 && first?.symbol === 'EURUSD')
-  const firstFeed = useTabCandleFeed(connected, sourceGeneration, marketWatch.symbols, first, visible.includes(1), focused === 1, fallback)
-  const secondFeed = useTabCandleFeed(connected, sourceGeneration, marketWatch.symbols, chartTabs?.tabs.find(tab => tab.id === 2), visible.includes(2), focused === 2)
-  const thirdFeed = useTabCandleFeed(connected, sourceGeneration, marketWatch.symbols, chartTabs?.tabs.find(tab => tab.id === 3), visible.includes(3), focused === 3)
-  const fourthFeed = useTabCandleFeed(connected, sourceGeneration, marketWatch.symbols, chartTabs?.tabs.find(tab => tab.id === 4), visible.includes(4), focused === 4)
-  const fifthFeed = useTabCandleFeed(connected, sourceGeneration, marketWatch.symbols, chartTabs?.tabs.find(tab => tab.id === 5), visible.includes(5), focused === 5)
-  const sixthFeed = useTabCandleFeed(connected, sourceGeneration, marketWatch.symbols, chartTabs?.tabs.find(tab => tab.id === 6), visible.includes(6), focused === 6)
+  const firstFeed = useTabCandleFeed(connected, sourceGeneration, marketWatch.symbols, first, visible.includes(1), focused === 1, terminalId, fallback)
+  const secondFeed = useTabCandleFeed(connected, sourceGeneration, marketWatch.symbols, chartTabs?.tabs.find(tab => tab.id === 2), visible.includes(2), focused === 2, terminalId)
+  const thirdFeed = useTabCandleFeed(connected, sourceGeneration, marketWatch.symbols, chartTabs?.tabs.find(tab => tab.id === 3), visible.includes(3), focused === 3, terminalId)
+  const fourthFeed = useTabCandleFeed(connected, sourceGeneration, marketWatch.symbols, chartTabs?.tabs.find(tab => tab.id === 4), visible.includes(4), focused === 4, terminalId)
+  const fifthFeed = useTabCandleFeed(connected, sourceGeneration, marketWatch.symbols, chartTabs?.tabs.find(tab => tab.id === 5), visible.includes(5), focused === 5, terminalId)
+  const sixthFeed = useTabCandleFeed(connected, sourceGeneration, marketWatch.symbols, chartTabs?.tabs.find(tab => tab.id === 6), visible.includes(6), focused === 6, terminalId)
   const chartFeeds = { 1: firstFeed, 2: secondFeed, 3: thirdFeed, 4: fourthFeed, 5: fifthFeed, 6: sixthFeed }
   return { ...marketWatch, ...chartFeeds[focused], chartFeeds }
 }

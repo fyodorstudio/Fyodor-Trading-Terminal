@@ -2,9 +2,12 @@ from __future__ import annotations
 
 from pathlib import Path
 from queue import Empty
+from time import time
 from typing import Any
 
+from . import trading
 from .candle_activity import CandleTickReader, read_candle_replay, read_currency_activity, read_reaction_quotes
+from .classic_clock import CLASSIC_SERVER, ClassicClock
 from .currency_indices import SERVER, SYMBOLS, CurrencyIndexHistory
 from .market_data import read_market_watch, read_ohlc
 from .live_strategies import LiveStrategies
@@ -49,8 +52,30 @@ def run_mt5_adapter(
                 },
             )
             return
+        if Path(terminal_info.path).resolve() != Path(terminal_path).resolve().parent:
+            response_queue.put({"kind": "ready", "ok": False, "error": "MT5 attached to a different installation"})
+            return
 
         account_info = mt5.account_info()
+        if not account_info:
+            response_queue.put({"kind": "ready", "ok": False, "error": "MT5 account is unavailable"})
+            return
+        identity = account_info.server, account_info.login
+        classic_clock = ClassicClock() if account_info.server == CLASSIC_SERVER else None
+
+        def account_matches():
+            account = mt5.account_info()
+            terminal = mt5.terminal_info()
+            return account and terminal and terminal.connected and (account.server, account.login) == identity
+
+        def refresh_clock():
+            if classic_clock:
+                trading.classic_live_offset = classic_clock.observe(mt5)
+                return trading.classic_live_offset
+            if account_info.server in trading.CLOCK_PROFILES:
+                return trading._broker_offset(account_info.server, time())
+            return None
+
         index_history = CurrencyIndexHistory()
         tick_reader = CandleTickReader()
         profile_reader = VolumeProfileReader(index_history)
@@ -60,8 +85,9 @@ def run_mt5_adapter(
                 "kind": "ready",
                 "ok": True,
                 "package_version": getattr(mt5, "__version__", None),
-                "account_login": int(account_info.login) if account_info else None,
-                "account_server": str(account_info.server) if account_info else None,
+                "account_login": int(account_info.login),
+                "account_server": str(account_info.server),
+                "clock_offset_seconds": refresh_clock(),
             },
         )
 
@@ -77,7 +103,13 @@ def run_mt5_adapter(
             operation = str(command["operation"])
             arguments = command.get("arguments", {})
             try:
-                if operation == "market-watch":
+                if not account_matches():
+                    response_queue.put({"kind": "result", "request_id": request_id, "ok": False, "reconnect": True,
+                                        "error": "The MT5 connection or account changed"})
+                    return
+                if operation == "connection-status":
+                    result = {"clock_offset_seconds": refresh_clock()}
+                elif operation == "market-watch":
                     result = read_market_watch(mt5)
                     account = mt5.account_info()
                     if account and account.server == SERVER:
@@ -106,16 +138,22 @@ def run_mt5_adapter(
                 elif operation == "trade-snapshot":
                     result = (strategies.snapshot if strategies else trade_snapshot)(mt5, **arguments)
                 elif operation == "trade-submit":
+                    refresh_clock()
                     result = (strategies.submit if strategies else submit_trade)(mt5, **arguments)
                 elif operation == "trade-reconcile":
                     result = (strategies.reconcile if strategies else reconcile_trade)(mt5, **arguments)
                 elif operation == 'trade-strategy-tick' and strategies:
+                    refresh_clock()
                     result = strategies.tick(mt5)
                 else:
                     raise RuntimeError(f"Unsupported MT5 adapter operation: {operation}")
             except Exception as error:
                 response_queue.put({"kind": "result", "request_id": request_id, "ok": False, "error": str(error)})
             else:
+                if not operation.startswith("trade-") and not account_matches():
+                    response_queue.put({"kind": "result", "request_id": request_id, "ok": False, "reconnect": True,
+                                        "error": "The MT5 connection or account changed during the read"})
+                    return
                 response_queue.put({"kind": "result", "request_id": request_id, "ok": True, "result": result})
     finally:
         try:

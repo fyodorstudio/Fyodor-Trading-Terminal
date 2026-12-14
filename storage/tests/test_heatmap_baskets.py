@@ -28,7 +28,7 @@ class BasketTests(unittest.TestCase):
         self.health = dict(connected=True, process_running=True, account_server='Pepperstone-Demo',
                            account_login=7, terminal_path='C:/MT5/terminal64.exe', generation=2)
         self.calls = []
-        self.reader = SimpleNamespace(fetch_health=lambda: dict(self.health), clock=lambda: self.now,
+        self.reader = SimpleNamespace(fetch_health=lambda _source, _generation: dict(self.health), clock=lambda: self.now,
             snapshot=lambda *args: dict(symbols=self.daily, pending=0))
 
     def read(self, identity, names, starts, end):

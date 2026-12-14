@@ -75,6 +75,8 @@ export function DataHeartbeatPanel({ health, reachable, lastContactAt, roundTrip
   const healthFresh = !healthOverdue
   const mt5Available = healthFresh && mt5?.connected === true
   const terminalName = mt5?.terminal_path ? mt5.terminal_path.split(/[\\/]/).pop() : null
+  const mt5Offset = mt5Available ? mt5.clock_offset_seconds : null
+  const classic = mt5?.account_server === 'EGlobalTrade-Classic'
   const cards = [
     {
       label: 'Bridge',
@@ -121,7 +123,15 @@ export function DataHeartbeatPanel({ health, reachable, lastContactAt, roundTrip
         : 'Attach the calendar publisher EA',
       onClick: undefined,
     },
-    {
+    health?.mt5_terminals ? {
+      label: 'Source clock',
+      state: mt5Offset != null ? 'good' : mt5Available ? 'warn' : 'bad',
+      value: mt5Offset != null ? (classic ? 'Verified' : 'Configured') : 'Unverified',
+      detail: mt5Offset != null ? `UTC${mt5Offset >= 0 ? '+' : ''}${mt5Offset / 3600} · ${mt5?.account_server}`
+        : classic ? 'Waiting for fresh MT5 quotes to verify the Classic clock' : 'Waiting for the selected MT5 clock',
+      onClick: undefined,
+      extra: clockExtra,
+    } : {
       label: 'Source clock',
       state: healthFresh && calendar?.clock_trust === 'observed' && calendar.status === 'live'
         ? (clockVerified ? 'good' : 'warn')

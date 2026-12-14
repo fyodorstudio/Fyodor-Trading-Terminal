@@ -12,6 +12,8 @@ from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict, Field, FiniteFloat, field_validator
 
+from .classic_clock import CLASSIC_SERVER
+
 from .currency_indices import SERVER, SYMBOLS
 from .live_strategy_rules import LiveStrategy, uses_usd
 
@@ -21,6 +23,7 @@ SYMBOL_ORDER_LIMIT = 2
 SYMBOL_EXPIRATION_GTC = 1
 SYMBOL_EXPIRATION_DAY = 2
 CLOCK_PROFILES = json.loads((Path(__file__).resolve().parents[3] / "config" / "broker-clock-profiles.json").read_text())
+classic_live_offset: int | None = None
 
 
 class TradeRequest(BaseModel):
@@ -89,7 +92,13 @@ def _matches(account, request):
     return str(account.login) == request["login"] and account.server == request["server"]
 
 
+def _clock_ready(server):
+    return server != CLASSIC_SERVER or classic_live_offset is not None
+
+
 def _trade_block(terminal, account):
+    if not _clock_ready(account.server):
+        return "Trading is paused until the EGlobalTrade-Classic clock is confirmed by live MT5 quotes."
     if not account.trade_allowed:
         return "The connected MT5 account is read-only or the broker has disabled trading."
     if not account.trade_expert:
@@ -102,6 +111,8 @@ def _trade_block(terminal, account):
 
 
 def _broker_offset(server, now):
+    if server == CLASSIC_SERVER:
+        return classic_live_offset or 0
     profile = CLOCK_PROFILES.get(server)
     if profile is None:
         return 0

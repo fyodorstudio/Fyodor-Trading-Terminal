@@ -4,12 +4,13 @@ from copy import deepcopy
 from pathlib import Path
 from time import time
 from types import SimpleNamespace
-from unittest.mock import MagicMock
+from unittest.mock import MagicMock, patch
 from uuid import uuid4
 
 import MetaTrader5 as constants
 import numpy as np
 
+from fyodor_bridge.classic_clock import CLASSIC_SERVER
 from fyodor_bridge.trade_receipts import TradeReceipts
 from fyodor_bridge.live_strategies import LiveStrategies
 from fyodor_bridge.trading import LimitOrder, MarketOrder, _magic, outcome, reconcile_trade, submit_trade, trade_snapshot
@@ -255,6 +256,18 @@ class TradingTest(unittest.TestCase):
         self.mt5.terminal_info.return_value.tradeapi_disabled = True
         self.assertIn("external Python API", submit_trade(self.mt5, self.order, time())["message"])
         self.mt5.order_send.assert_not_called()
+
+    def test_classic_requires_a_verified_clock_before_dispatch(self):
+        self.account.server = CLASSIC_SERVER
+        self.tick.time_msc += 3_600_000
+        order = dict(self.order, server=CLASSIC_SERVER)
+        self.assertFalse(trade_snapshot(self.mt5, "EURUSD")["can_trade"])
+        self.assertIn("clock is confirmed", submit_trade(self.mt5, order, time())["message"])
+        self.mt5.order_send.assert_not_called()
+        with patch("fyodor_bridge.trading.classic_live_offset", 3600):
+            self.assertTrue(trade_snapshot(self.mt5, "EURUSD")["quote"]["fresh"])
+            self.assertEqual(submit_trade(self.mt5, order, time())["status"], "done")
+
 
     def test_account_volume_stale_quotes_and_invalid_stops_prevent_dispatch(self):
         for change in ({"login": "456"}, {"volume": 0.025}, {"sl": 1.1001}, {"tp": 1.101235}):
