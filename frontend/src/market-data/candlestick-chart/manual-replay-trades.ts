@@ -1,7 +1,7 @@
 import { activeTradeStop, tradePriceMove, type TradeRisk } from '../../backtest/trade-risk'
 import type { BacktestRun } from '../../backtest/backtest-run'
 import type { OhlcBar } from '../contracts/OhlcBar'
-import type { PaperExperiment, PaperMaRule } from './paper-experiment-two'
+import type { PaperExperiment, PaperMaCross, PaperMaRule } from './paper-experiment-two'
 import type { PaperMeasurement, PaperTrail } from './paper-strategy'
 import type { CandleFrame } from './replay-candle-frames'
 
@@ -166,7 +166,7 @@ export function projectManualTick(order: ManualReplayOrder, partial: PaperPartia
 }
 
 export function projectManualTrade(order: ManualReplayOrder, closed: readonly OhlcBar[], closedCount = closed.length,
-  crosses?: ReadonlyMap<number, 'up' | 'down'>) {
+  crosses?: ReadonlyMap<number, PaperMaCross>) {
   const first = candleIndex(closed, order.entry.time)
   if (first >= closedCount || closed[first]?.time !== order.entry.time) return
   const trade = openTrade(order)
@@ -180,7 +180,8 @@ export function projectManualTrade(order: ManualReplayOrder, closed: readonly Oh
       atr = (atr * (trail.period - 1) + range) / trail.period
     }
     projectBar(trade, order, { bar, frame: completedCandle }, atr)
-    if (!trade.exit && index > first && crosses?.get(bar.time) === (order.side === 'long' ? 'down' : 'up'))
+    const cross = crosses?.get(bar.time)
+    if (!trade.exit && index > first && (cross === 'both' || cross === (order.side === 'long' ? 'down' : 'up')))
       trade.exit = { time: bar.time, price: bar.close, reason: 'ma-crossover' }
   }
   return trade

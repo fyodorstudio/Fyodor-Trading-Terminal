@@ -1,4 +1,5 @@
 import { useState } from 'react'
+import { chartTimeframes, type ChartTimeframe } from '../contracts/ChartTimeframe'
 import { paperExperimentTwoError, paperExperimentTwoUsesUsd, type PaperExperimentTwo, type PaperMaRule } from './paper-experiment-two'
 
 function Amount({ label, value, change, signed = false, disabled }: {
@@ -20,9 +21,9 @@ function Average({ label, value, change }: {
   </div>
 }
 
-export function PaperExperimentTwoForm({ settings, onChange, entriesUnavailable, cashAvailable, close }: {
+export function PaperExperimentTwoForm({ settings, onChange, entriesUnavailable, cashAvailable, close, chartTimeframe }: {
   settings: PaperExperimentTwo; onChange: (settings: PaperExperimentTwo) => void
-  entriesUnavailable: boolean; cashAvailable: boolean; close: () => void
+  entriesUnavailable: boolean; cashAvailable: boolean; close: () => void; chartTimeframe: ChartTimeframe
 }) {
   const [draft, setDraft] = useState(settings)
   const { stop, target, trail, maExit } = draft
@@ -81,9 +82,18 @@ export function PaperExperimentTwoForm({ settings, onChange, entriesUnavailable,
         <label className="replay-strategy-check"><input type="checkbox" checked={maExit.enabled}
           onChange={event => changeMa({ enabled: event.currentTarget.checked })} />Exit on MA crossover</label>
         {maExit.enabled && <>
+          <label>MA timeframe<select value={maExit.timeframe ?? ''} onChange={event => changeMa({
+            timeframe: (event.currentTarget.value || undefined) as ChartTimeframe | undefined,
+          })}>
+            <option value="">Chart ({chartTimeframe})</option>
+            {chartTimeframes.map(frame => <option value={frame} key={frame}>{frame}</option>)}
+          </select></label>
           <Average label="First average" value={maExit.first} change={first => changeMa({ first })} />
           <Average label="Second average" value={maExit.second} change={second => changeMa({ second })} />
           <small className="replay-popover-note">Close a long when the first average crosses below the second. Close a short when it crosses above.</small>
+          {maExit.timeframe && maExit.timeframe !== chartTimeframe && <small className="replay-popover-note">
+            Confirm the cross on {maExit.timeframe}. Exit at the first {chartTimeframe} close that includes it.
+          </small>}
         </>}
       </fieldset>
     </div>

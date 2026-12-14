@@ -64,7 +64,7 @@ export function ChartReplayDock({ scope, source, replay, manual, precision, hist
           onClick={() => replay.setTimelineHidden(!replay.timelineHidden)}>{replay.timelineHidden ? 'Show timeline' : 'Hide timeline'}</button>
         <ReplayStrategy settings={manual.settings} onChange={manual.updateStrategy} active={manual.experiment} select={manual.selectExperiment}
           second={manual.experimentTwo} changeSecond={manual.updateExperimentTwo}
-          entriesUnavailable={manual.strategyEntriesUnavailable} cashAvailable={!!manual.usd} />
+          entriesUnavailable={manual.strategyEntriesUnavailable} cashAvailable={!!manual.usd} chartTimeframe={manual.timeframe} />
         <button type="button" disabled={replay.end === null} onClick={() => { manual.reset(); replay.returnToLive() }}>Return to live</button>
       </div>
       {hasEarlier && <button type="button" disabled={historyLoading} onClick={loadEarlier}>
@@ -73,6 +73,8 @@ export function ChartReplayDock({ scope, source, replay, manual, precision, hist
     </header>
     {replay.speed.kind === 'ticks' && !replay.ticksAvailable && <small>MT5 historical ticks are unavailable for this instrument.</small>}
     {replay.tickError && <div className="replay-ticks-error" role="status">{replay.tickError} <button type="button" onClick={replay.retryTicks}>Retry</button></div>}
+    {manual.maHistoryStatus && <small role="status">{manual.maHistoryStatus === 'loading' ? 'Loading MA exit candles…' :
+      'MA exit candle history is unavailable. Retrying…'}</small>}
     <div className="chart-replay-ruler" id={timelineId} hidden={replay.timelineHidden}>
       <input type="range" aria-label="Replay playhead" aria-valuetext={current ? label(current) : 'No completed candles loaded'}
         min={0} max={Math.max(1, replay.latest)} value={Math.max(0, replay.index)} disabled={replay.latest < 1}

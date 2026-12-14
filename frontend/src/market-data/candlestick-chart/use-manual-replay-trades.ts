@@ -3,15 +3,18 @@ import { useSimulatedLots } from '../../backtest/use-simulated-lots'
 import type { TradeRisk } from '../../backtest/trade-risk'
 import { getPipMultiplier } from '../../entry-trade/contracts/entry-trade-types'
 import { isTradePriceAligned } from '../../entry-trade/dock/trade-stop-units'
+import { timeframeToSeconds } from '../chart-drawings/position-drawing-geometry'
+import type { ChartTimeframe } from '../contracts/ChartTimeframe'
 import type { OhlcBar } from '../contracts/OhlcBar'
 import { createAtrCalculator } from '../indicators/atr/atr-calculation'
 import { candleIndex, completedCandle, projectManualTick, projectManualTrade, type ManualReplayOrder, type PaperLevels } from './manual-replay-trades'
-import { defaultPaperExperimentTwo, paperExperimentTwoError, paperExperimentTwoUsesUsd, paperMaCrosses,
-  resolvePaperExperimentTwo, type PaperExperiment, type PaperExperimentTwo, type PaperMaRule } from './paper-experiment-two'
+import { alignPaperMaCrosses, defaultPaperExperimentTwo, paperExperimentTwoError, paperExperimentTwoUsesUsd, paperMaCrosses,
+  resolvePaperExperimentTwo, type PaperExperiment, type PaperExperimentTwo, type PaperMaCross, type PaperMaRule } from './paper-experiment-two'
 import { findPaperLimitFill, limitTermsAt, type PaperLimit, type WorkingPaperLimit } from './paper-limit-orders'
 import { defaultPaperStrategy, paperStrategyUsesAtr, paperStrategyUsesUsd, paperStrategyValid, resolvePaperStrategy, type PaperStrategy } from './paper-strategy'
 import type { ReplayInstrument } from './replay-candle-frames'
 import type { useChartReplay } from './use-chart-replay'
+import { usePaperMaHistory, type PaperMaHistoryRequest } from './use-paper-ma-history'
 
 const noOrders: ManualReplayOrder[] = []
 const noLimits: PaperLimit[] = []
@@ -20,6 +23,10 @@ type Book = { orders: ManualReplayOrder[]; limits: PaperLimit[] }
 const emptyBook: Book = { orders: noOrders, limits: noLimits }
 type Session = { scope: string } & Record<Mode, Book>
 type StrategyLevels = NonNullable<ReturnType<typeof resolvePaperStrategy>> & { crossover?: PaperMaRule }
+const maWarmup = ({ first, second }: PaperMaRule) => {
+  const period = Math.max(first.length, second.length)
+  return Math.max(period + 1, Math.min(5000, period * 3))
+}
 
 export function validPaperLevels(side: TradeRisk['side'], reference: number, levels: PaperLevels, step: number) {
   const direction = side === 'long' ? 1 : -1
@@ -29,7 +36,7 @@ export function validPaperLevels(side: TradeRisk['side'], reference: number, lev
 }
 
 export function useManualReplayTrades(open: boolean, scope: string, replay: ReturnType<typeof useChartReplay>,
-  source: OhlcBar[], { symbol, generation, precision, ticksAvailable }: ReplayInstrument) {
+  source: OhlcBar[], { symbol, timeframe, generation, precision, ticksAvailable }: ReplayInstrument & { timeframe: ChartTimeframe }) {
   const volume = useSimulatedLots(open && ticksAvailable && Boolean(symbol), generation, symbol)
   const [settings, setSettings] = useState(defaultPaperStrategy)
   const [experimentTwo, setExperimentTwo] = useState(defaultPaperExperimentTwo)
@@ -78,19 +85,43 @@ export function useManualReplayTrades(open: boolean, scope: string, replay: Retu
     return [order]
   }), [book.limits, closedBars, closedCount, partial, atrSeries, source, settings, experimentTwo, pip])
   const orders = useMemo(() => limitFills.length ? [...book.orders, ...limitFills] : book.orders, [book.orders, limitFills])
+  const chartStep = timeframeToSeconds(timeframe)
+  const lastClosed = closedBars[closedCount - 1]?.time
+  const demands = useMemo(() => {
+    const requests = new Map<ChartTimeframe, PaperMaHistoryRequest>()
+    if (lastClosed === undefined) return []
+    for (const order of orders) {
+      const ma = order.crossover
+      const frame = ma?.timeframe
+      if (!ma || !frame || frame === timeframe || order.entry.time > lastClosed) continue
+      const step = timeframeToSeconds(frame)
+      const through = Math.floor((lastClosed + chartStep) / step) * step
+      const prior = requests.get(frame)
+      requests.set(frame, { timeframe: frame, through, from: Math.min(prior?.from ?? Infinity, order.entry.time),
+        warmup: Math.max(prior?.warmup ?? 0, maWarmup(ma)) })
+    }
+    return [...requests.values()]
+  }, [orders, lastClosed, timeframe, chartStep])
+  const { rows: maHistory, status: maHistoryStatus } = usePaperMaHistory(scope, symbol, generation, demands)
   const closedTrades = useMemo(() => {
-    const rules = new Map<string, ReturnType<typeof paperMaCrosses>>()
+    const rules = new Map<string, ReadonlyMap<number, PaperMaCross>>()
     return orders.map(order => {
       if (!order.crossover) return projectManualTrade(order, closedBars, closedCount)
+      const frame = order.crossover.timeframe
+      const alternate = frame && frame !== timeframe ? maHistory[frame] : undefined
+      if (frame && frame !== timeframe && (!alternate || alternate.from > order.entry.time || alternate.warmup < maWarmup(order.crossover)))
+        return projectManualTrade(order, closedBars, closedCount)
       const key = JSON.stringify(order.crossover)
       let crosses = rules.get(key)
       if (!crosses) {
-        crosses = paperMaCrosses(closedBars, order.crossover)
+        crosses = alternate
+          ? alignPaperMaCrosses(paperMaCrosses(alternate.bars, order.crossover), timeframeToSeconds(frame), closedBars, closedCount, chartStep)
+          : paperMaCrosses(closedBars, order.crossover)
         rules.set(key, crosses)
       }
       return projectManualTrade(order, closedBars, closedCount, crosses)
     })
-  }, [orders, closedBars, closedCount])
+  }, [orders, closedBars, closedCount, timeframe, chartStep, maHistory])
   const trades = useMemo(() => orders.flatMap((order, index) => {
     if (!closedTrades[index] && (!partial || order.entry.frame > partial.frame)) return []
     const trade = partial ? projectManualTick(order, partial, closedTrades[index]) : closedTrades[index]
@@ -245,7 +276,7 @@ export function useManualReplayTrades(open: boolean, scope: string, replay: Retu
   }
 
   return {
-    ...volume, mode, settings, updateStrategy, experiment, experimentTwo, updateExperimentTwo,
+    ...volume, mode, settings, updateStrategy, experiment, experimentTwo, updateExperimentTwo, timeframe, maHistoryStatus,
     selectExperiment(next: PaperExperiment) { cancelPicking(); setExperiment(next) },
     trades, workingLimits, symbol, priceStep, limitValid, expanded: expanded[mode], toggleTrade,
     strategyEntriesUnavailable: orders.some(order => order.strategyUnavailable),

@@ -1,5 +1,6 @@
 import type { BacktestRun } from '../../backtest/backtest-run'
 import type { TradeRisk } from '../../backtest/trade-risk'
+import type { ChartTimeframe } from '../contracts/ChartTimeframe'
 import type { OhlcBar } from '../contracts/OhlcBar'
 import { createMaCalculator } from '../indicators/ma/ma-calculation'
 import type { MaLine } from '../indicators/ma/ma-preferences'
@@ -8,7 +9,8 @@ import { defaultPaperStrategy, resolvePaperStrategy } from './paper-strategy'
 export type PaperExperiment = 1 | 2
 type Unit = 'usd' | 'pips'
 type Average = Pick<MaLine, 'mode' | 'length'>
-export type PaperMaRule = { first: Average; second: Average }
+export type PaperMaRule = { first: Average; second: Average; timeframe?: ChartTimeframe }
+export type PaperMaCross = 'up' | 'down' | 'both'
 
 export type PaperExperimentTwo = {
   stop: { amount: number; unit: Unit }
@@ -58,7 +60,8 @@ export function resolvePaperExperimentTwo(settings: PaperExperimentTwo, side: Tr
   }, side, price, pip, 0, lots, usd, true)
   if (!resolved || (resolved.stop !== undefined && resolved.stop <= 0) ||
     (resolved.takeProfit !== undefined && resolved.takeProfit <= 0)) return
-  return { ...resolved, crossover: maExit.enabled ? { first: maExit.first, second: maExit.second } : undefined }
+  return { ...resolved, crossover: maExit.enabled
+    ? { first: maExit.first, second: maExit.second, timeframe: maExit.timeframe } : undefined }
 }
 
 /** A tie keeps the last side so touching and separating on the same side never exits. */
@@ -77,4 +80,21 @@ export function paperMaCrosses(bars: OhlcBar[], rule: PaperMaRule) {
     previous = direction
   }
   return crosses
+}
+
+/** Project a source candle's confirmed close onto the chart's completed candles. */
+export function alignPaperMaCrosses(crosses: ReadonlyMap<number, 'up' | 'down'>, sourceStep: number,
+  chart: readonly OhlcBar[], count: number, chartStep: number) {
+  const aligned = new Map<number, PaperMaCross>()
+  let index = 0
+  for (const [start, direction] of crosses) {
+    const confirmed = start + sourceStep
+    while (index < count && chart[index].time + chartStep < confirmed) index++
+    if (index === count) break
+    const bar = chart[index]
+    if (bar.closeOnly || confirmed <= bar.time) continue
+    const previous = aligned.get(bar.time)
+    aligned.set(bar.time, previous && previous !== direction ? 'both' : direction)
+  }
+  return aligned
 }

@@ -20,7 +20,7 @@ try {
   const { defaultPaperStrategy, paperStrategyUsesUsd, resolvePaperStrategy } =
     await server.ssrLoadModule('/src/market-data/candlestick-chart/paper-strategy.ts')
   const { findPaperLimitFill } = await server.ssrLoadModule('/src/market-data/candlestick-chart/paper-limit-orders.ts')
-  const { defaultPaperExperimentTwo, paperMaCrosses, resolvePaperExperimentTwo } =
+  const { alignPaperMaCrosses, defaultPaperExperimentTwo, paperMaCrosses, resolvePaperExperimentTwo } =
     await server.ssrLoadModule('/src/market-data/candlestick-chart/paper-experiment-two.ts')
   const { formatPaperChartMove } = await server.ssrLoadModule('/src/market-data/candlestick-chart/paper-chart-measurements.ts')
   const settings = { ...defaultBacktestSettings, swingStrength: 1, atrBufferPercent: 0, zoneTolerancePercent: 0, confirmationCloses: 3 }
@@ -152,6 +152,15 @@ try {
   const tpBeforeCross = maBars.map(bar => bar.time === 6 ? { ...bar, high: 110 } : bar)
   assert.deepEqual(projectManualTrade({ ...maOrder, takeProfit: 109 }, tpBeforeCross, tpBeforeCross.length, crosses).exit,
     { time: 6, price: 109, reason: 'take-profit' }, 'An earlier price target has priority over a cross at the close')
+  const hourly = maBars.slice(0, 6).map((bar, index) => ({ ...bar, time: (index + 1) * 3600 }))
+  const higherFrameCross = new Map([[7200, 'down']])
+  assert.deepEqual([...alignPaperMaCrosses(higherFrameCross, 14400, hourly, 4, 3600)], [],
+    'An H4 cross is hidden until the H4 candle closes')
+  assert.deepEqual([...alignPaperMaCrosses(higherFrameCross, 14400, hourly, 5, 3600)], [[18000, 'down']])
+  const lowerFrameCrosses = new Map([[7200, 'up'], [9000, 'down']])
+  assert.deepEqual([...alignPaperMaCrosses(lowerFrameCrosses, 1800, hourly, 1, 3600)], [])
+  assert.deepEqual([...alignPaperMaCrosses(lowerFrameCrosses, 1800, hourly, 2, 3600)], [[7200, 'both']],
+    'Either direction can exit if two M30 candles cross within one H1 candle')
   const bought = { id: 7, side: 'long', terms: [{ time: 1, price: 99, levels: {} }] }
   const limitBars = candles([[100, 105, 90, 104], [104, 105, 101, 104], [104, 105, 98, 100]])
   assert.equal(findPaperLimitFill(bought, limitBars, 2), undefined, 'The order cannot fill on the placement candle')

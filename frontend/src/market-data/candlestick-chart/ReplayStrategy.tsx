@@ -1,4 +1,5 @@
 import { useId, useState } from 'react'
+import type { ChartTimeframe } from '../contracts/ChartTimeframe'
 import { PaperExperimentTwoForm } from './PaperExperimentTwoForm'
 import type { PaperExperiment, PaperExperimentTwo } from './paper-experiment-two'
 import { paperStrategyUsesAtr, paperStrategyUsesUsd, paperStrategyValid, type DistanceUnit, type PaperStrategy } from './paper-strategy'
@@ -6,13 +7,13 @@ import { ReplayPopover } from './ReplayPopover'
 
 type Props = { settings: PaperStrategy; onChange: (settings: PaperStrategy) => void; entriesUnavailable: boolean; cashAvailable: boolean }
 type Experiments = Props & { active: PaperExperiment; select: (experiment: PaperExperiment) => void;
-  second: PaperExperimentTwo; changeSecond: (settings: PaperExperimentTwo) => void }
+  second: PaperExperimentTwo; changeSecond: (settings: PaperExperimentTwo) => void; chartTimeframe: ChartTimeframe }
 const distanceUnit: Record<DistanceUnit, string> = { pips: 'pips', atr: '× ATR', usd: '$' }
 const describeDistance = ({ amount, unit }: PaperStrategy['stop']) => unit === 'usd' ? `$${amount}` : `${amount} ${distanceUnit[unit]}`
 const trailUnits: Record<PaperStrategy['trail']['unit'], string> = { r: 'R', pips: 'pips', usd: '$' }
 type FirstStop = 'breakeven' | 'profit' | 'loss'
 
-export function ReplayStrategy({ active, select, second, changeSecond, ...props }: Experiments) {
+export function ReplayStrategy({ active, select, second, changeSecond, chartTimeframe, ...props }: Experiments) {
   const id = useId()
   return <ReplayPopover label="Strategy" width={760} doneOnly>{close => <>
     <div className="replay-popover-sections" role="tablist" aria-label="Strategy experiments">
@@ -28,7 +29,7 @@ export function ReplayStrategy({ active, select, second, changeSecond, ...props 
     </div>
     <div id={id} role="tabpanel" aria-labelledby={`${id}-${active}`}>
       {active === 1 ? <StrategyForm {...props} close={close} /> : <PaperExperimentTwoForm settings={second} onChange={changeSecond}
-        entriesUnavailable={props.entriesUnavailable} cashAvailable={props.cashAvailable} close={close} />}
+        entriesUnavailable={props.entriesUnavailable} cashAvailable={props.cashAvailable} close={close} chartTimeframe={chartTimeframe} />}
     </div>
   </>}</ReplayPopover>
 }

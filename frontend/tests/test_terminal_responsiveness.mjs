@@ -233,6 +233,7 @@ let wildcardFixture = { schema: 1, revision: 0, items: [] }
 let holdProfileRange = false, finishProfileRange, profileLivePeak = 111000
 let replayTickStart, retryReplayTicks = false
 let mt5Positions = []
+let paperMaCandles = []
 let replayProfileChangeAt = null
 let preloadJob = null
 const preloadCommands = []
@@ -243,6 +244,15 @@ const preloadSymbolGroups = {
 }
 globalThis.fetch = (url, options = {}) => {
   const u = String(url); requests.push(u)
+  if (u.startsWith('/api/v1/technical/candles?') && paperMaCandles.length) {
+    const query = new URL(u, 'http://localhost').searchParams
+    assert.equal(query.get('timeframe'), 'M30')
+    const before = Number(query.get('before'))
+    const available = paperMaCandles.filter(bar => bar.time < before)
+    const count = Number(query.get('count'))
+    return Promise.resolve({ ok: true, json: async () => ({ symbol: query.get('symbol'), timeframe: query.get('timeframe'),
+      source_generation: generation, bars: available.slice(-count), has_older: available.length > count }) })
+  }
   if (u.startsWith('/api/v1/trading?')) {
     const symbol = new URL(u, 'http://localhost').searchParams.get('symbol')
     const quote = quotes.find(row => row.symbol === symbol)
@@ -1678,6 +1688,8 @@ try {
   await click(strategyCheck('SL+'))
   assert.equal(strategyField('Move stop to (pips)').value, '0')
   await click(strategyCheck('Exit on MA crossover'))
+  assert.equal(strategyField('MA timeframe').selectedOptions[0].textContent, 'Chart (H1)')
+  assert.ok([...strategyField('MA timeframe').options].some(option => option.value === 'H4'))
   assert.equal(strategyField('First average').value, 'exponential')
   assert.equal(strategyField('First average period').value, '75')
   assert.equal(strategyField('Second average').value, 'simple')
@@ -1895,7 +1907,23 @@ try {
   const blankTradeRow = [...manualTable().querySelectorAll('tbody tr')].find(row => row.cells[5].textContent === '—')
   assert.ok(blankTradeRow, 'Experiment #2 can place a trade with both protective levels disabled')
   assert.equal(blankTradeRow.cells[2].textContent, '—', 'A trade without an initial SL has no R value')
+  const crossStart = Math.floor(bars[replayIndex + 2].time / 1800) * 1800
+  paperMaCandles = [1.10, 1.10, 1.10, 1.10, 1.14, 1.18, 1.14, 1.14].map((close, i) => ({
+    time: crossStart + (i - 6) * 1800, open: close, high: close, low: close, close,
+  }))
+  await click(strategyButton)
+  await click(strategyCheck('Exit on MA crossover'))
+  await strategySelect('MA timeframe', 'M30')
+  await strategyNumber('First average period', 2)
+  await strategyNumber('Second average period', 3)
+  await click(doneStrategy())
+  assert.match(blankTradeRow.textContent, /Open/)
+  await seekReplayTest(replayIndex + 2)
+  assert.ok(requests.some(url => url.startsWith('/api/v1/technical/candles?') && url.includes('timeframe=M30')))
+  assert.match([...manualTable().querySelectorAll('tbody tr')].find(row => row.cells[5].textContent === '—').textContent,
+    /MA crossover/, 'A completed cross on the selected M30 series exits on the H1 replay chart')
   await click(button('Return to live'))
+  paperMaCandles = []
   assert.equal(manualTable(), null, 'Returning to live clears the manual replay session')
   const closePaper = liveTable().querySelector('[aria-label^="Close position"]')
   assert.equal(closePaper.textContent, 'Close position', 'The live paper position is still open after returning from replay')
