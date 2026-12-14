@@ -5,7 +5,7 @@ import type { OhlcBar } from '../market-data/contracts/OhlcBar'
 import { tradePriceMove, type TradeRisk } from './trade-risk'
 import './backtest.css'
 
-type ChartTrade = TradeRisk & { id?: number; takeProfit?: number; exit?: { time: number; price: number };
+type ChartTrade = TradeRisk & { id?: number; takeProfit?: number; exit?: { time: number; price: number; chartTime?: number };
   manualStop?: number; manualStopTime?: number }
 type FormatMove = (price: number, field: 'stop' | 'target' | 'rung') => string
 
@@ -32,7 +32,7 @@ export function BacktestChartLayer<T extends ChartTrade>({ chartApi, seriesApi, 
       const expandable = stop !== undefined || (!!formatMove && (trade.takeProfit !== undefined ||
         Boolean(trade.manualStop || trade.stopSteps?.length)))
       const open = expandable && (expanded?.has(id) ?? false)
-      const end = open ? xAt(exit?.time ?? through) : null
+      const end = open ? xAt(exit?.chartTime ?? exit?.time ?? through) : null
       const position = `${entry.time}:${entry.price}:${side}`
       const stacked = positions.get(position) ?? 0
       positions.set(position, stacked + 1)

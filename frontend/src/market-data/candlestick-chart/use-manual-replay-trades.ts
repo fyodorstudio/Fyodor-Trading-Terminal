@@ -9,7 +9,7 @@ import type { OhlcBar } from '../contracts/OhlcBar'
 import { createAtrCalculator } from '../indicators/atr/atr-calculation'
 import { candleIndex, completedCandle, projectManualTick, projectManualTrade, type ManualReplayOrder, type PaperLevels } from './manual-replay-trades'
 import { alignPaperMaCrosses, defaultPaperExperimentTwo, paperExperimentTwoError, paperExperimentTwoUsesUsd, paperMaCrosses,
-  resolvePaperExperimentTwo, type PaperExperiment, type PaperExperimentTwo, type PaperMaCross, type PaperMaRule } from './paper-experiment-two'
+  resolvePaperExperimentTwo, type PaperExperiment, type PaperExperimentTwo, type PaperMaCrosses, type PaperMaRule } from './paper-experiment-two'
 import { findPaperLimitFill, limitTermsAt, type PaperLimit, type WorkingPaperLimit } from './paper-limit-orders'
 import { defaultPaperStrategy, paperStrategyUsesAtr, paperStrategyUsesUsd, paperStrategyValid, resolvePaperStrategy, type PaperStrategy } from './paper-strategy'
 import type { ReplayInstrument } from './replay-candle-frames'
@@ -18,6 +18,7 @@ import { usePaperMaHistory, type PaperMaHistoryRequest } from './use-paper-ma-hi
 
 const noOrders: ManualReplayOrder[] = []
 const noLimits: PaperLimit[] = []
+const noMaCrosses: (PaperMaCrosses | undefined)[] = []
 type Mode = 'live' | 'replay'
 type Book = { orders: ManualReplayOrder[]; limits: PaperLimit[] }
 const emptyBook: Book = { orders: noOrders, limits: noLimits }
@@ -87,46 +88,51 @@ export function useManualReplayTrades(open: boolean, scope: string, replay: Retu
   const orders = useMemo(() => limitFills.length ? [...book.orders, ...limitFills] : book.orders, [book.orders, limitFills])
   const chartStep = timeframeToSeconds(timeframe)
   const lastClosed = closedBars[closedCount - 1]?.time
+  const visibleTime = partial?.bar.time ?? lastClosed
+  const observedThrough = replay.end ?? (livePartial ? Math.min(replay.observedTime, livePartial.time + chartStep) :
+    lastClosed === undefined ? undefined : lastClosed + chartStep)
   const demands = useMemo(() => {
     const requests = new Map<ChartTimeframe, PaperMaHistoryRequest>()
-    if (lastClosed === undefined) return []
+    if (visibleTime === undefined || observedThrough === undefined) return []
     for (const order of orders) {
       const ma = order.crossover
       const frame = ma?.timeframe
-      if (!ma || !frame || frame === timeframe || order.entry.time > lastClosed) continue
+      if (!ma || !frame || frame === timeframe || order.entry.time > visibleTime) continue
       const step = timeframeToSeconds(frame)
-      const through = Math.floor((lastClosed + chartStep) / step) * step
+      const through = Math.floor(observedThrough / step) * step
       const prior = requests.get(frame)
       requests.set(frame, { timeframe: frame, through, from: Math.min(prior?.from ?? Infinity, order.entry.time),
         warmup: Math.max(prior?.warmup ?? 0, maWarmup(ma)) })
     }
     return [...requests.values()]
-  }, [orders, lastClosed, timeframe, chartStep])
+  }, [orders, visibleTime, observedThrough, timeframe])
   const { rows: maHistory, status: maHistoryStatus } = usePaperMaHistory(scope, symbol, generation, demands)
-  const closedTrades = useMemo(() => {
-    const rules = new Map<string, ReadonlyMap<number, PaperMaCross>>()
+  const maCrosses = useMemo(() => {
+    if (!orders.some(order => order.crossover)) return noMaCrosses
+    const rules = new Map<string, PaperMaCrosses>()
     return orders.map(order => {
-      if (!order.crossover) return projectManualTrade(order, closedBars, closedCount)
+      if (!order.crossover || observedThrough === undefined) return undefined
       const frame = order.crossover.timeframe
       const alternate = frame && frame !== timeframe ? maHistory[frame] : undefined
       if (frame && frame !== timeframe && (!alternate || alternate.from > order.entry.time || alternate.warmup < maWarmup(order.crossover)))
-        return projectManualTrade(order, closedBars, closedCount)
+        return undefined
       const key = JSON.stringify(order.crossover)
       let crosses = rules.get(key)
       if (!crosses) {
-        crosses = alternate
-          ? alignPaperMaCrosses(paperMaCrosses(alternate.bars, order.crossover), timeframeToSeconds(frame), closedBars, closedCount, chartStep)
-          : paperMaCrosses(closedBars, order.crossover)
+        const source = alternate?.bars ?? closedBars
+        crosses = alignPaperMaCrosses(paperMaCrosses(source, order.crossover), source, frame ?? timeframe, bars, timeframe, observedThrough)
         rules.set(key, crosses)
       }
-      return projectManualTrade(order, closedBars, closedCount, crosses)
+      return crosses
     })
-  }, [orders, closedBars, closedCount, timeframe, chartStep, maHistory])
+  }, [orders, closedBars, bars, timeframe, observedThrough, maHistory])
+  const closedTrades = useMemo(() => orders.map((order, index) => projectManualTrade(order, closedBars, closedCount, maCrosses[index])),
+    [orders, closedBars, closedCount, maCrosses])
   const trades = useMemo(() => orders.flatMap((order, index) => {
     if (!closedTrades[index] && (!partial || order.entry.frame > partial.frame)) return []
-    const trade = partial ? projectManualTick(order, partial, closedTrades[index]) : closedTrades[index]
+    const trade = partial ? projectManualTick(order, partial, closedTrades[index], maCrosses[index]) : closedTrades[index]
     return trade ? [trade] : []
-  }), [orders, closedTrades, partial])
+  }), [orders, closedTrades, partial, maCrosses])
   const workingLimits = useMemo(() => book.limits.flatMap(limit => {
     const terms = mark && limitTermsAt(limit, mark.time)
     if (!terms || trades.some(trade => trade.id === limit.id)) return []
@@ -157,14 +163,14 @@ export function useManualReplayTrades(open: boolean, scope: string, replay: Retu
   // Keep an observed tick fill when the candle later becomes OHLC. A later
   // touch of the other level must not reverse an already observed outcome.
   if (partial && session?.scope === scope) {
-    const fills = trades.filter(trade => trade.exit?.time === partial.bar.time && trade.exit.reason !== 'manual')
+    const fills = trades.filter(trade => trade.exit?.time === partial.bar.time && trade.exit.reason !== 'manual' && trade.exit.reason !== 'ma-crossover')
     if (fills.length) {
       const frame = partial.frame
       function recordFill(order: ManualReplayOrder) {
         const exit = fills.find(trade => trade.id === order.id)?.exit
         const known = order.observedExit
         if (!exit || (known && (known.time < exit.time || (known.time === exit.time && known.frame <= frame)))) return order
-        return { ...order, observedExit: { ...exit, frame } }
+        return { ...order, observedExit: { ...exit, frame, at: observedThrough } }
       }
       const next = orders.map(recordFill)
       if (next.some((order, index) => order !== orders[index])) changeBook(current => ({
@@ -339,7 +345,7 @@ export function useManualReplayTrades(open: boolean, scope: string, replay: Retu
       if (!mark || !trades.some(trade => trade.id === id && !trade.exit)) return
       pause()
       cancelPicking()
-      const manualExit = { time: mark.time, price: mark.close, frame: partial?.frame ?? completedCandle, bar: partial?.bar }
+      const manualExit = { time: mark.time, price: mark.close, frame: partial?.frame ?? completedCandle, bar: partial?.bar, at: observedThrough }
       changeBook(current => updateOrder(current, id, order => mode === 'replay' || !order.manualExit ? { ...order, manualExit } : order))
     },
   }

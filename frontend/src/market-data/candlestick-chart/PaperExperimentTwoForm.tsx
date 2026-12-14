@@ -82,18 +82,17 @@ export function PaperExperimentTwoForm({ settings, onChange, entriesUnavailable,
         <label className="replay-strategy-check"><input type="checkbox" checked={maExit.enabled}
           onChange={event => changeMa({ enabled: event.currentTarget.checked })} />Exit on MA crossover</label>
         {maExit.enabled && <>
-          <label>MA timeframe<select value={maExit.timeframe ?? ''} onChange={event => changeMa({
-            timeframe: (event.currentTarget.value || undefined) as ChartTimeframe | undefined,
-          })}>
-            <option value="">Chart ({chartTimeframe})</option>
+          <label className="replay-strategy-check"><input type="checkbox" checked={maExit.fixed}
+            onChange={event => changeMa({ fixed: event.currentTarget.checked, timeframe: maExit.timeframe ?? chartTimeframe })} />Fixed timeframe</label>
+          {maExit.fixed && <label>MA timeframe<select value={maExit.timeframe ?? chartTimeframe}
+            onChange={event => changeMa({ timeframe: event.currentTarget.value as ChartTimeframe })}>
             {chartTimeframes.map(frame => <option value={frame} key={frame}>{frame}</option>)}
-          </select></label>
+          </select></label>}
           <Average label="First average" value={maExit.first} change={first => changeMa({ first })} />
           <Average label="Second average" value={maExit.second} change={second => changeMa({ second })} />
           <small className="replay-popover-note">Close a long when the first average crosses below the second. Close a short when it crosses above.</small>
-          {maExit.timeframe && maExit.timeframe !== chartTimeframe && <small className="replay-popover-note">
-            Confirm the cross on {maExit.timeframe}. Exit at the first {chartTimeframe} close that includes it.
-          </small>}
+          <small className="replay-popover-note">{maExit.fixed ? `Paper exit uses the ${maExit.timeframe ?? chartTimeframe} crossover candle’s closing price and time.`
+            : `Uses the chart timeframe (${chartTimeframe}) for the crossover and exit.`}</small>
         </>}
       </fieldset>
     </div>

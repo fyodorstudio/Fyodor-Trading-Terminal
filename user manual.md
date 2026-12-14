@@ -504,12 +504,13 @@ turns off subsequent steps. A zero trigger keeps SL+ inactive.
 
 Enable **Exit on MA crossover** under TP to close a long when the first average
 crosses below the second, or a short when it crosses above. It starts with EMA 75
-and SMA 200. **MA timeframe** applies to both averages. **Chart** uses the
-current chart timeframe, or you can select a fixed timeframe. Crosses count
-once the selected timeframe's candle closes. If the timeframes differ, the
-paper exit uses the first completed chart candle that includes the confirmed
-cross. Price-level exits within that chart candle take precedence. A crossover
-exit can run with the price target set to zero.
+and SMA 200. Enable **Fixed timeframe** to choose the candle timeframe for
+both averages and the exit. Otherwise the rule uses the chart timeframe.
+The paper exit records the time and closing price of the candle that confirms
+the crossover. In candle-by-candle replay, a cross inside a chart candle
+appears when that candle is revealed. Price-level exits that occur before the
+crossover take precedence. A crossover exit can run with the price target
+set to zero.
 
 For a paper market trade, select **Long** or **Short**, then choose the entry
 candle. **Buy Limit** and **Sell Limit** create working orders. Set the price in

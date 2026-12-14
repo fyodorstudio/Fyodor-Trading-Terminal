@@ -1,29 +1,32 @@
 import type { BacktestRun } from '../../backtest/backtest-run'
 import type { TradeRisk } from '../../backtest/trade-risk'
+import { timeframeToSeconds } from '../chart-drawings/position-drawing-geometry'
 import type { ChartTimeframe } from '../contracts/ChartTimeframe'
 import type { OhlcBar } from '../contracts/OhlcBar'
 import { createMaCalculator } from '../indicators/ma/ma-calculation'
 import type { MaLine } from '../indicators/ma/ma-preferences'
+import { candleIndex } from './manual-replay-trades'
 import { defaultPaperStrategy, resolvePaperStrategy } from './paper-strategy'
 
 export type PaperExperiment = 1 | 2
 type Unit = 'usd' | 'pips'
 type Average = Pick<MaLine, 'mode' | 'length'>
 export type PaperMaRule = { first: Average; second: Average; timeframe?: ChartTimeframe }
-export type PaperMaCross = 'up' | 'down' | 'both'
+export type PaperMaExit = { time: number; price: number; direction: 'up' | 'down'; range?: Pick<OhlcBar, 'open' | 'high' | 'low'> }
+export type PaperMaCrosses = ReadonlyMap<number, readonly PaperMaExit[]>
 
 export type PaperExperimentTwo = {
   stop: { amount: number; unit: Unit }
   target: { amount: number; unit: Unit }
   trail: { enabled: boolean; trigger: number; lock: number; interval: number; move: number }
-  maExit: PaperMaRule & { enabled: boolean }
+  maExit: PaperMaRule & { enabled: boolean; fixed: boolean }
 }
 
 export const defaultPaperExperimentTwo: PaperExperimentTwo = {
   stop: { amount: 0, unit: 'pips' },
   target: { amount: 0, unit: 'pips' },
   trail: { enabled: false, trigger: 0, lock: 0, interval: 0, move: 0 },
-  maExit: { enabled: false, first: { mode: 'exponential', length: 75 }, second: { mode: 'simple', length: 200 } },
+  maExit: { enabled: false, fixed: false, first: { mode: 'exponential', length: 75 }, second: { mode: 'simple', length: 200 } },
 }
 
 export function paperExperimentTwoUsesUsd({ stop, target, trail }: PaperExperimentTwo) {
@@ -61,7 +64,7 @@ export function resolvePaperExperimentTwo(settings: PaperExperimentTwo, side: Tr
   if (!resolved || (resolved.stop !== undefined && resolved.stop <= 0) ||
     (resolved.takeProfit !== undefined && resolved.takeProfit <= 0)) return
   return { ...resolved, crossover: maExit.enabled
-    ? { first: maExit.first, second: maExit.second, timeframe: maExit.timeframe } : undefined }
+    ? { first: maExit.first, second: maExit.second, timeframe: maExit.fixed ? maExit.timeframe : undefined } : undefined }
 }
 
 /** A tie keeps the last side so touching and separating on the same side never exits. */
@@ -82,19 +85,33 @@ export function paperMaCrosses(bars: OhlcBar[], rule: PaperMaRule) {
   return crosses
 }
 
-/** Project a source candle's confirmed close onto the chart's completed candles. */
-export function alignPaperMaCrosses(crosses: ReadonlyMap<number, 'up' | 'down'>, sourceStep: number,
-  chart: readonly OhlcBar[], count: number, chartStep: number) {
-  const aligned = new Map<number, PaperMaCross>()
+/** Group confirmed source exits by the chart candle used to simulate SL and TP. */
+export function alignPaperMaCrosses(crosses: ReadonlyMap<number, 'up' | 'down'>, source: readonly OhlcBar[],
+  sourceFrame: ChartTimeframe, chart: readonly OhlcBar[], chartFrame: ChartTimeframe, through: number): PaperMaCrosses {
+  const sourceStep = timeframeToSeconds(sourceFrame), chartStep = timeframeToSeconds(chartFrame)
+  const aligned = new Map<number, PaperMaExit[]>()
   let index = 0
   for (const [start, direction] of crosses) {
     const confirmed = start + sourceStep
-    while (index < count && chart[index].time + chartStep < confirmed) index++
-    if (index === count) break
+    if (confirmed > through) break
+    while (index < chart.length && chart[index].time + chartStep < confirmed) index++
+    if (index === chart.length) break
     const bar = chart[index]
     if (bar.closeOnly || confirmed <= bar.time) continue
-    const previous = aligned.get(bar.time)
-    aligned.set(bar.time, previous && previous !== direction ? 'both' : direction)
+    const exits = aligned.get(bar.time) ?? []
+    const last = candleIndex(source, start)
+    const price = source[last].close
+    let range: PaperMaExit['range']
+    if (sourceStep < chartStep && confirmed < bar.time + chartStep) {
+      const first = candleIndex(source, bar.time)
+      range = { open: first <= last ? source[first].open : bar.open, high: price, low: price }
+      for (let i = first; i <= last; i++) {
+        range.high = Math.max(range.high, source[i].high)
+        range.low = Math.min(range.low, source[i].low)
+      }
+    }
+    exits.push({ time: confirmed, price, direction, range })
+    aligned.set(bar.time, exits)
   }
   return aligned
 }

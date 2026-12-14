@@ -1,13 +1,14 @@
 import { activeTradeStop, tradePriceMove, type TradeRisk } from '../../backtest/trade-risk'
 import type { BacktestRun } from '../../backtest/backtest-run'
 import type { OhlcBar } from '../contracts/OhlcBar'
-import type { PaperExperiment, PaperMaCross, PaperMaRule } from './paper-experiment-two'
+import type { PaperExperiment, PaperMaCrosses, PaperMaExit, PaperMaRule } from './paper-experiment-two'
 import type { PaperMeasurement, PaperTrail } from './paper-strategy'
 import type { CandleFrame } from './replay-candle-frames'
 
 export type ReplayTradeMoment = { time: number; price: number; frame: number }
 export const completedCandle = Infinity
-type PaperExit = { time: number; price: number; reason: 'manual' | 'stop-loss' | 'trailing-stop' | 'take-profit' | 'ma-crossover' }
+type PaperExit = { time: number; price: number; chartTime?: number;
+  reason: 'manual' | 'stop-loss' | 'trailing-stop' | 'take-profit' | 'ma-crossover' }
 export type PaperLevels = { sl?: number; tp?: number }
 export type PaperLevelEdit = { time: number; levels: PaperLevels }
 
@@ -28,8 +29,8 @@ export type ManualReplayOrder = {
   measurement?: PaperMeasurement
   levelEdits?: PaperLevelEdit[]
   limitLevels?: PaperLevels
-  manualExit?: ReplayTradeMoment & { bar?: OhlcBar }
-  observedExit?: PaperExit & { frame: number }
+  manualExit?: ReplayTradeMoment & { bar?: OhlcBar; at?: number }
+  observedExit?: PaperExit & { frame: number; at?: number }
   strategyUnavailable?: true
 }
 
@@ -107,18 +108,23 @@ function advanceTrail(trade: ManualReplayTrade, trail: PaperTrail | undefined, f
   if (previousStop === undefined || (stop - previousStop) * direction > epsilon) (trade.stopSteps ??= []).push({ time, price: stop })
 }
 
-function applyBar(trade: ManualReplayTrade, order: ManualReplayOrder, bar: OhlcBar, frame: number, atr?: number) {
+function applyBar(trade: ManualReplayTrade, order: ManualReplayOrder, bar: OhlcBar, frame: number, atr?: number, maExit?: PaperMaExit) {
   const { side, entry, manualExit, observedExit } = order
   const { takeProfit } = trade
-  const exit = manualExit?.time === bar.time && manualExit.frame <= frame ? manualExit : undefined
-  if (observedExit?.time === bar.time && observedExit.frame <= (exit?.frame ?? frame)) {
+  const beforeCross = (at: number | undefined) => !maExit || at === undefined || at <= maExit.time
+  const exit = manualExit?.time === bar.time && manualExit.frame <= frame && beforeCross(manualExit.at) ? manualExit : undefined
+  if (observedExit?.time === bar.time && observedExit.frame <= (exit?.frame ?? frame) && beforeCross(observedExit.at)) {
     trade.exit = { time: observedExit.time, price: observedExit.price, reason: observedExit.reason }
     return
   }
   const entryCandle = bar.time === entry.time
   if (!entryCandle || entry.frame !== completedCandle) {
+    const firstFrameAfterCross = maExit && entryCandle
+      ? order.entryFrames?.findIndex(([offset]) => bar.time + offset / 1000 > maExit.time) ?? -1 : -1
+    const throughFrame = Math.min(exit?.frame ?? frame, firstFrameAfterCross < 0 ? Infinity : firstFrameAfterCross)
     const range = entryCandle && order.entryFrames
-      ? rangeAfterEntry(entry.price, order.entryFrames, entry.frame + Number(order.kind === 'limit'), exit?.frame ?? frame) : exit?.bar ?? bar
+      ? rangeAfterEntry(entry.price, order.entryFrames, entry.frame + Number(order.kind === 'limit'), throughFrame)
+      : exit?.bar ?? maExit?.range ?? bar
     const liveStop = paperActiveStop(trade)
     const direction = side === 'long' ? 1 : -1
     const favorable = side === 'long' ? range.high : range.low
@@ -134,16 +140,25 @@ function applyBar(trade: ManualReplayTrade, order: ManualReplayOrder, bar: OhlcB
     else if (liveStop !== undefined && stopped(adverse)) trade.exit = stopAt(liveStop)
     else if (takeProfit !== undefined && targeted(favorable)) trade.exit = { time: bar.time, price: takeProfit, reason: 'take-profit' }
     if (trade.exit) return
-    if (!exit && frame === completedCandle) {
+    if (!exit && !maExit && frame === completedCandle) {
       advanceTrail(trade, order.trail, favorable, bar.time, atr)
       return
     }
   }
   if (exit) trade.exit = { time: exit.time, price: exit.price, reason: 'manual' }
+  else if (maExit) trade.exit = { time: maExit.time, price: maExit.price, chartTime: bar.time, reason: 'ma-crossover' }
 }
 
-function projectBar(trade: ManualReplayTrade, order: ManualReplayOrder, { bar, frame }: PaperPartialBar, atr?: number) {
-  applyBar(trade, order, bar, frame, atr)
+function maExitFor(order: ManualReplayOrder, barTime: number, crosses?: PaperMaCrosses) {
+  const signals = crosses?.get(barTime)
+  if (!signals || barTime < order.entry.time) return undefined
+  const entryOffset = barTime === order.entry.time ? order.entryFrames?.[order.entry.frame - 1]?.[0] ?? Infinity : -Infinity
+  const direction = order.side === 'long' ? 'down' : 'up'
+  return signals.find(signal => signal.direction === direction && signal.time > barTime + entryOffset / 1000)
+}
+
+function projectBar(trade: ManualReplayTrade, order: ManualReplayOrder, { bar, frame }: PaperPartialBar, atr?: number, maExit?: PaperMaExit) {
+  applyBar(trade, order, bar, frame, atr, maExit)
   if (trade.exit) return
   // An edit takes effect after the candle it was made on. Its earlier range
   // cannot be used to fill the new stop or target.
@@ -157,16 +172,16 @@ function projectBar(trade: ManualReplayTrade, order: ManualReplayOrder, { bar, f
   }
 }
 
-export function projectManualTick(order: ManualReplayOrder, partial: PaperPartialBar, closedTrade?: ManualReplayTrade) {
+export function projectManualTick(order: ManualReplayOrder, partial: PaperPartialBar, closedTrade?: ManualReplayTrade, crosses?: PaperMaCrosses) {
   if (closedTrade?.exit) return closedTrade
   if (!closedTrade && (partial.bar.time !== order.entry.time || order.entry.frame > partial.frame)) return
   const trade = closedTrade ? { ...closedTrade } : openTrade(order)
-  projectBar(trade, order, partial)
+  projectBar(trade, order, partial, undefined, maExitFor(order, partial.bar.time, crosses))
   return trade
 }
 
 export function projectManualTrade(order: ManualReplayOrder, closed: readonly OhlcBar[], closedCount = closed.length,
-  crosses?: ReadonlyMap<number, PaperMaCross>) {
+  crosses?: PaperMaCrosses) {
   const first = candleIndex(closed, order.entry.time)
   if (first >= closedCount || closed[first]?.time !== order.entry.time) return
   const trade = openTrade(order)
@@ -179,10 +194,7 @@ export function projectManualTrade(order: ManualReplayOrder, closed: readonly Oh
       const range = Math.max(bar.high - bar.low, Math.abs(bar.high - previousClose), Math.abs(bar.low - previousClose))
       atr = (atr * (trail.period - 1) + range) / trail.period
     }
-    projectBar(trade, order, { bar, frame: completedCandle }, atr)
-    const cross = crosses?.get(bar.time)
-    if (!trade.exit && index > first && (cross === 'both' || cross === (order.side === 'long' ? 'down' : 'up')))
-      trade.exit = { time: bar.time, price: bar.close, reason: 'ma-crossover' }
+    projectBar(trade, order, { bar, frame: completedCandle }, atr, maExitFor(order, bar.time, crosses))
   }
   return trade
 }

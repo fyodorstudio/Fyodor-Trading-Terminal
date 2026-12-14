@@ -137,7 +137,7 @@ export function useChartReplay(open: boolean, scope: string, source: OhlcBar[], 
   }, [picking, latest, source, scope, cancelPicking])
 
   return {
-    bars, closedBars, partial, end, seekRevision: cursor?.seekRevision ?? null, index, latest, playing, speed, setSpeed, pause,
+    bars, closedBars, partial, end, observedTime: now, seekRevision: cursor?.seekRevision ?? null, index, latest, playing, speed, setSpeed, pause,
     ticksAvailable,
     closeOnlyPlayback: ticks && (sample?.frames.length === 0 || nextCandle?.closeOnly === true),
     tickError: error, retryTicks() { setRetry(value => value + 1) },

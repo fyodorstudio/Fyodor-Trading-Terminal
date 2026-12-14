@@ -140,27 +140,40 @@ try {
   assert.equal(resolvePaperExperimentTwo(zeroTrigger, 'long', 100, 1, .5).trail, undefined)
 
   const maBars = candles([100, 100, 100, 104, 108, 104, 96, 92, 96, 108].map(close => [close, close, close, close]))
+    .map(bar => ({ ...bar, time: bar.time * 60 }))
   const maRule = { first: { mode: 'exponential', length: 2 }, second: { mode: 'simple', length: 3 } }
-  const crosses = paperMaCrosses(maBars, maRule)
-  const maOrder = { ...manualOrder, ...blank, entry: { time: 4, price: 104, frame: completedCandle }, crossover: maRule }
+  const crosses = alignPaperMaCrosses(paperMaCrosses(maBars, maRule), maBars, 'M1', maBars, 'M1', Infinity)
+  const maOrder = { ...manualOrder, ...blank, entry: { time: 240, price: 104, frame: completedCandle }, crossover: maRule }
   assert.equal(projectManualTrade(maOrder, maBars, 5, crosses).exit, undefined)
   assert.equal(projectManualTick(maOrder, { bar: maBars[5], frame: 1 }, projectManualTrade(maOrder, maBars, 5, crosses)).exit,
     undefined, 'A forming candle cannot trigger the crossover exit')
-  assert.deepEqual(projectManualTrade(maOrder, maBars, maBars.length, crosses).exit, { time: 6, price: 104, reason: 'ma-crossover' })
+  assert.deepEqual(projectManualTrade(maOrder, maBars, maBars.length, crosses).exit,
+    { time: 420, chartTime: 360, price: 104, reason: 'ma-crossover' })
   assert.deepEqual(projectManualTrade({ ...maOrder, side: 'short' }, maBars, maBars.length, crosses).exit,
-    { time: 9, price: 96, reason: 'ma-crossover' })
-  const tpBeforeCross = maBars.map(bar => bar.time === 6 ? { ...bar, high: 110 } : bar)
+    { time: 600, chartTime: 540, price: 96, reason: 'ma-crossover' })
+  const tpBeforeCross = maBars.map(bar => bar.time === 360 ? { ...bar, high: 110 } : bar)
   assert.deepEqual(projectManualTrade({ ...maOrder, takeProfit: 109 }, tpBeforeCross, tpBeforeCross.length, crosses).exit,
-    { time: 6, price: 109, reason: 'take-profit' }, 'An earlier price target has priority over a cross at the close')
+    { time: 360, price: 109, reason: 'take-profit' }, 'An earlier price target has priority over a cross at the close')
   const hourly = maBars.slice(0, 6).map((bar, index) => ({ ...bar, time: (index + 1) * 3600 }))
   const higherFrameCross = new Map([[7200, 'down']])
-  assert.deepEqual([...alignPaperMaCrosses(higherFrameCross, 14400, hourly, 4, 3600)], [],
+  const higherFrame = [{ ...hourly[1], close: 99 }]
+  assert.deepEqual([...alignPaperMaCrosses(higherFrameCross, higherFrame, 'H4', hourly, 'H1', 21599)], [],
     'An H4 cross is hidden until the H4 candle closes')
-  assert.deepEqual([...alignPaperMaCrosses(higherFrameCross, 14400, hourly, 5, 3600)], [[18000, 'down']])
+  assert.deepEqual(alignPaperMaCrosses(higherFrameCross, higherFrame, 'H4', hourly, 'H1', 21600).get(18000),
+    [{ time: 21600, price: 99, direction: 'down', range: undefined }])
   const lowerFrameCrosses = new Map([[7200, 'up'], [9000, 'down']])
-  assert.deepEqual([...alignPaperMaCrosses(lowerFrameCrosses, 1800, hourly, 1, 3600)], [])
-  assert.deepEqual([...alignPaperMaCrosses(lowerFrameCrosses, 1800, hourly, 2, 3600)], [[7200, 'both']],
-    'Either direction can exit if two M30 candles cross within one H1 candle')
+  const lowerFrame = [{ ...hourly[1], close: 105, high: 106 }, { ...hourly[1], time: 9000, close: 99 }]
+  assert.deepEqual([...alignPaperMaCrosses(lowerFrameCrosses, lowerFrame, 'M30', hourly, 'H1', 8999)], [])
+  const lowerExits = alignPaperMaCrosses(lowerFrameCrosses, lowerFrame, 'M30', hourly, 'H1', 10800).get(7200)
+  assert.deepEqual(lowerExits.map(({ time, direction }) => [time, direction]), [[9000, 'up'], [10800, 'down']])
+  const coarse = [{ ...hourly[0], close: 100 }, { ...hourly[1], close: 92, low: 90 }]
+  const coarseOrder = { ...maOrder, side: 'short', stop: 110, takeProfit: 95, entry: { time: 3600, price: 100, frame: completedCandle } }
+  const beforeClose = alignPaperMaCrosses(lowerFrameCrosses, lowerFrame, 'M30', coarse, 'H1', 9000)
+  const expectedMaExit = { time: 9000, chartTime: 7200, price: 105, reason: 'ma-crossover' }
+  assert.deepEqual(projectManualTrade(coarseOrder, coarse, 2, beforeClose).exit, expectedMaExit,
+    'A price target reached after the M30 exit cannot win based on the full H1 range')
+  assert.deepEqual(projectManualTick(coarseOrder, { bar: coarse[1], frame: 4 }, projectManualTrade(coarseOrder, coarse, 1), beforeClose).exit,
+    expectedMaExit, 'Tick replay can recognize a confirmed M30 exit before the H1 candle closes')
   const bought = { id: 7, side: 'long', terms: [{ time: 1, price: 99, levels: {} }] }
   const limitBars = candles([[100, 105, 90, 104], [104, 105, 101, 104], [104, 105, 98, 100]])
   assert.equal(findPaperLimitFill(bought, limitBars, 2), undefined, 'The order cannot fill on the placement candle')

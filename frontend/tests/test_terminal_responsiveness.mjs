@@ -1688,7 +1688,9 @@ try {
   await click(strategyCheck('SL+'))
   assert.equal(strategyField('Move stop to (pips)').value, '0')
   await click(strategyCheck('Exit on MA crossover'))
-  assert.equal(strategyField('MA timeframe').selectedOptions[0].textContent, 'Chart (H1)')
+  assert.match(strategyPanel().textContent, /Uses the chart timeframe \(H1\)/)
+  await click(strategyCheck('Fixed timeframe'))
+  assert.equal(strategyField('MA timeframe').value, 'H1')
   assert.ok([...strategyField('MA timeframe').options].some(option => option.value === 'H4'))
   assert.equal(strategyField('First average').value, 'exponential')
   assert.equal(strategyField('First average period').value, '75')
@@ -1920,8 +1922,8 @@ try {
   assert.match(blankTradeRow.textContent, /Open/)
   await seekReplayTest(replayIndex + 2)
   assert.ok(requests.some(url => url.startsWith('/api/v1/technical/candles?') && url.includes('timeframe=M30')))
-  assert.match([...manualTable().querySelectorAll('tbody tr')].find(row => row.cells[5].textContent === '—').textContent,
-    /MA crossover/, 'A completed cross on the selected M30 series exits on the H1 replay chart')
+  assert.equal([...manualTable().querySelectorAll('tbody tr')].find(row => row.cells[5].textContent === '—').cells[7].textContent,
+    '1.14000 · MA crossover', 'The paper exit uses the M30 candle price on the H1 chart')
   await click(button('Return to live'))
   paperMaCandles = []
   assert.equal(manualTable(), null, 'Returning to live clears the manual replay session')
