@@ -16,7 +16,7 @@ import { chartClockToUtc } from '../../appearance/time-display/chart-clock'
 import { createSessionBreaks } from '../market-watch/session-breaks'
 import { formatChartTick, type TimeDisplayPreference } from '../../appearance/time-display/time-display-preference'
 import { ChartDrawingOverlay } from '../chart-drawings/ChartDrawingOverlay'
-import { drawingTimeToLogical, setChartDrawingTimeline } from '../chart-drawings/drawing-coordinates'
+import { drawingLogicalToTime, drawingTimeToLogical, setChartDrawingTimeline } from '../chart-drawings/drawing-coordinates'
 import type { ChartDrawingPoint, ChartDrawingRecord } from '../chart-drawings/chart-drawing-record'
 import type { DrawingToolId } from '../chart-drawings/drawing-tool'
 import type { ChartAppearance } from '../chart-settings/chart-appearance-preference'
@@ -317,10 +317,12 @@ function MarketCandlestickChartComponent({
     const label = axisYearRef.current
     if (!label) return
     const candles = prevTimelineRef.current
-    const right = Math.floor(range?.to ?? candles.length - 1)
-    const candle = candles[Math.max(0, Math.min(right, candles.length - 1))]
+    const right = Math.max(0, Math.floor(range?.to ?? candles.length - 1))
+    const time = drawingLogicalToTime(right, candles, previousStepRef.current)
+    const horizon = futureTimelineRef.current?.endTime() ?? candles.at(-1)?.time
     const { clock, timeDisplay } = axisClockRef.current
-    const year = candle ? formatChartTick(candle.time, TickMarkType.Year, timeDisplay, clock) : ''
+    const year = time !== null && horizon !== undefined
+      ? formatChartTick(Math.min(time, horizon) as OhlcBar['time'], TickMarkType.Year, timeDisplay, clock) : ''
     if (label.textContent !== year) label.textContent = year
   }, [])
   const setLogicalRange = useCallback((range: { from: number; to: number }) => {
@@ -340,6 +342,28 @@ function MarketCandlestickChartComponent({
     }
     scale.setVisibleLogicalRange(range)
   }, [])
+  const refocusChart = useCallback((resetZoom = false) => {
+    const chart = chartRef.current, candles = prevBarsRef.current
+    const last = candles.at(-1)
+    if (!chart || !last) return false
+    const range = readLogicalRange()
+    const width = chart.timeScale().width?.() || containerRef.current?.clientWidth || 0
+    const span = resetZoom && width > 0
+      ? Math.max(1, width / prevBarSpacingRef.current - 1)
+      : range ? range.to - range.from : candles.length + 7
+    const to = (drawingTimeToLogical(last.time, prevTimelineRef.current, previousStepRef.current) ?? candles.length - 1) + 8
+    applyingDataRef.current = true
+    try {
+      matchedPriceRef.current = null
+      pendingWindowRef.current = false; dateWindowRef.current = null
+      historyPagingArmedRef.current = false
+      liveFollowingRef.current = true
+      setMissingViewportHistory(false)
+      if (!resetZoom) chart.priceScale('right').applyOptions({ autoScale: true })
+      setLogicalRange({ from: to - span, to })
+    } finally { applyingDataRef.current = false }
+    return true
+  }, [readLogicalRange, setLogicalRange])
   const rememberUserRange = useCallback((range: { from: number; to: number }) => {
     matchedPriceRef.current = null
     dateWindowRef.current = captureDateWindow(range, prevTimelineRef.current, previousStepRef.current)
@@ -453,6 +477,48 @@ function MarketCandlestickChartComponent({
     // Capture Shift before the library's time-axis wheel listener.
     container.addEventListener('wheel', handleWheel, { capture: true, passive: false })
 
+    const onTimeAxis = ({ clientX, clientY }: { clientX: number; clientY: number }) => {
+      const scale = chart.timeScale()
+      const height = scale.height?.() ?? 0
+      const leftGutter = chart.priceScale('left').width?.() ?? 0
+      const bounds = container.getBoundingClientRect()
+      const x = clientX - bounds.left - leftGutter
+      return height > 0 && clientY >= bounds.bottom - height && clientY < bounds.bottom
+        && x >= 0 && x < (scale.width?.() ?? 0)
+    }
+    let touchStart: Touch | undefined
+    let lastTap: { point: Touch; at: number } | undefined
+    let lastTouchReset = -Infinity
+    const tapDistance = (a: Touch, b: Touch) => Math.abs(a.clientX - b.clientX) + Math.abs(a.clientY - b.clientY)
+    const handleTouchStart = (event: TouchEvent) => {
+      const point = event.touches[0]
+      touchStart = event.touches.length === 1 && onTimeAxis(point) ? point : undefined
+      if (!touchStart) lastTap = undefined
+    }
+    const handleTouchEnd = (event: TouchEvent) => {
+      const start = touchStart
+      touchStart = undefined
+      const point = event.changedTouches[0]
+      if (!start || !point || event.touches.length || tapDistance(start, point) > 10 || !onTimeAxis(point)) {
+        lastTap = undefined
+        return
+      }
+      const at = performance.now()
+      if (lastTap && at - lastTap.at < 500 && tapDistance(lastTap.point, point) < 30) {
+        lastTap = undefined
+        if (refocusChart(true)) lastTouchReset = at
+      } else lastTap = { point, at }
+    }
+    const handleTouchCancel = () => { touchStart = undefined; lastTap = undefined }
+    const handleDoubleClick = (event: MouseEvent) => {
+      if (event.button !== 0 || !onTimeAxis(event) || performance.now() - lastTouchReset < 500) return
+      refocusChart(true)
+    }
+    container.addEventListener('dblclick', handleDoubleClick)
+    container.addEventListener('touchstart', handleTouchStart, { passive: true, capture: true })
+    container.addEventListener('touchend', handleTouchEnd, { passive: true, capture: true })
+    container.addEventListener('touchcancel', handleTouchCancel, true)
+
     let futureFrame = 0
     const futureSlots = (range: { from: number; to: number }) => range.to - (prevTimelineRef.current.length - 1) + Math.max(64, (range.to - range.from) / 2)
     const handleLogicalRangeChange = (range: { from: number; to: number } | null) => {
@@ -498,6 +564,10 @@ function MarketCandlestickChartComponent({
           prices: prices.options().autoScale ? null : prices.getVisibleRange() }
       }
       container.removeEventListener('wheel', handleWheel, true)
+      container.removeEventListener('dblclick', handleDoubleClick)
+      container.removeEventListener('touchstart', handleTouchStart, true)
+      container.removeEventListener('touchend', handleTouchEnd, true)
+      container.removeEventListener('touchcancel', handleTouchCancel, true)
       paneResize.destroy()
       paneResizeRef.current = null
       macroPaneRef.current?.destroy()
@@ -539,7 +609,7 @@ function MarketCandlestickChartComponent({
       setChartDrawingTimeline(chart)
       chart.remove()
     }
-  }, [rememberUserRange, updateAxisYear, readLogicalRange, setLogicalRange, viewportMemory])
+  }, [rememberUserRange, updateAxisYear, readLogicalRange, refocusChart, setLogicalRange, viewportMemory])
 
   useEffect(() => {
     const chart = chartApi
@@ -1096,6 +1166,8 @@ function MarketCandlestickChartComponent({
     const container = containerRef.current
     if (!container) return
     const rect = container.getBoundingClientRect()
+    const timeAxisHeight = chartRef.current?.timeScale().height?.() ?? 0
+    if (timeAxisHeight > 0 && event.clientY >= rect.bottom - timeAxisHeight) return
     const leftWidth = chartRef.current?.options().leftPriceScale.visible ? chartRef.current.priceScale('left').width() : 0
     if (event.clientX < rect.left + leftWidth) return
     const paneHeight = (efficiencyRatio?.enabled || atr?.enabled || rsi?.enabled || volume?.enabled || tickDeltaEnabled || macroEnabled) ? chartRef.current?.paneSize(0).height : undefined
@@ -1150,24 +1222,9 @@ function MarketCandlestickChartComponent({
 
   useLayoutEffect(() => {
     if (!refocusRequest || lastRefocusRequest.current === refocusRequest) return
-    const chart = chartRef.current
-    if (!chart || !bars.length) return
-    lastRefocusRequest.current = refocusRequest
     stopPanRef.current?.()
-    const range = readLogicalRange()
-    const span = range ? range.to - range.from : bars.length + 7
-    const to = (drawingTimeToLogical(bars.at(-1)!.time, prevTimelineRef.current, previousStepRef.current) ?? bars.length - 1) + 8
-    applyingDataRef.current = true
-    try {
-      matchedPriceRef.current = null
-      pendingWindowRef.current = false; dateWindowRef.current = null
-      historyPagingArmedRef.current = false
-      liveFollowingRef.current = true
-      setMissingViewportHistory(false)
-      chart.priceScale('right').applyOptions({ autoScale: true })
-      setLogicalRange({ from: to - span, to })
-    } finally { applyingDataRef.current = false }
-  }, [refocusRequest, bars, readLogicalRange, setLogicalRange])
+    if (refocusChart()) lastRefocusRequest.current = refocusRequest
+  }, [refocusRequest, bars, refocusChart])
 
   useImperativeHandle(timeViewportRef, () => ({
     readView() {

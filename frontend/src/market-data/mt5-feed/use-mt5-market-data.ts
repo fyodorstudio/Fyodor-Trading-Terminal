@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import type { UTCTimestamp } from 'lightweight-charts'
-import { brokerClockProfile, chartClockToUtc } from '../../appearance/time-display/chart-clock'
+import { brokerClockProfile, chartClockToUtc, utcToChartClock, type ChartClockScope } from '../../appearance/time-display/chart-clock'
 import { BridgeRequestError, bridgeRequest } from '../../system-connectivity/bridge-status/bridge-client'
 import { useActivityActions } from '../../system-observability/activity-log/use-activity-log'
 import { mergeOlderBars, replaceRecentBars } from './market-snapshots'
@@ -93,16 +93,23 @@ type MarketWatchFeed = {
 
 export type Mt5MarketData = MarketWatchFeed & ChartFeed & { chartFeeds: Record<ChartSlot, ChartFeed> }
 
-function toBars(response: OhlcResponse): OhlcBar[] {
-  return response.bars.map((bar) => ({
-    time: bar.time as UTCTimestamp,
-    open: bar.open,
-    high: bar.high,
-    low: bar.low,
-    close: bar.close,
-    tickVolume: bar.tick_volume != null && Number.isFinite(bar.tick_volume) && bar.tick_volume >= 0 ? bar.tick_volume : undefined,
-    closeOnly: bar.close_only,
-  }))
+function toBars(response: OhlcResponse, clock: ChartClockScope): OhlcBar[] {
+  const now = Date.now() + 120_000
+  // Bound unknown broker wall time without assigning a historical UTC offset.
+  const latest = (utcToChartClock(now, clock) ?? now + 14 * 3600_000) / 1000
+  let previous = 0
+  return response.bars.map(({ time, open, high, low, close, tick_volume, close_only }) => {
+    if (!Number.isSafeInteger(time) || time <= previous || time > latest)
+      throw new Error('MT5 returned invalid, unordered, or future candle timestamps')
+    if (![open, high, low, close].every(Number.isFinite) || low > Math.min(open, close) || high < Math.max(open, close))
+      throw new Error('MT5 returned invalid candle prices')
+    previous = time
+    return {
+      time: time as UTCTimestamp, open, high, low, close,
+      tickVolume: tick_volume != null && Number.isFinite(tick_volume) && tick_volume >= 0 ? tick_volume : undefined,
+      closeOnly: close_only,
+    }
+  })
 }
 
 function useMarketWatchFeed(connected: boolean, sourceGeneration: number, selectedSymbol: string, brokerId: string | null,
@@ -192,7 +199,7 @@ function useMarketWatchFeed(connected: boolean, sourceGeneration: number, select
 }
 
 function useTabCandleFeed(connected: boolean, sourceGeneration: number, symbols: SymbolQuote[], tab: ChartTab | undefined,
-  visible: boolean, focused: boolean, terminalId?: string | null, fallback = false): ChartFeed {
+  visible: boolean, focused: boolean, clock: ChartClockScope, terminalId?: string | null, fallback = false): ChartFeed {
   const { appendActivity } = useActivityActions()
   const [bars, setBars] = useState<OhlcBar[]>([])
   const [chartStatus, setChartStatus] = useState<FeedStatus>('waiting')
@@ -208,7 +215,9 @@ function useTabCandleFeed(connected: boolean, sourceGeneration: number, symbols:
   const historyRequestRef = useRef<() => void>(() => undefined)
   const requestOlderBars = useCallback(() => historyRequestRef.current(), [])
   const focusedRef = useRef(focused)
+  const clockRef = useRef(clock)
   useEffect(() => { focusedRef.current = focused }, [focused])
+  useEffect(() => { clockRef.current = clock }, [clock])
 
   const activeQuote = symbols.find(quote => quote.symbol === tab?.symbol) ?? (fallback ? symbols[0] : undefined)
   const activeSymbol = activeQuote?.symbol ?? tab?.symbol ?? ''
@@ -257,7 +266,9 @@ function useTabCandleFeed(connected: boolean, sourceGeneration: number, symbols:
           return
         }
         const previousFirst = barsRef.current[0]?.time
-        const receivedBars = toBars(response)
+        const receivedBars = toBars(response, clockRef.current)
+        if ((receivedBars.at(-1)?.time ?? 0) > (barsRef.current.at(-1)?.time ?? 0))
+          throw new Error('MT5 history page extended beyond the latest candle')
         const nextBars = mergeOlderBars(barsRef.current, receivedBars)
         if (nextBars !== barsRef.current) {
           barsRef.current = nextBars
@@ -304,7 +315,9 @@ function useTabCandleFeed(connected: boolean, sourceGeneration: number, symbols:
         )
         if (disposed || response.symbol !== activeSymbol || response.timeframe !== timeframe || response.start_pos !== 0
           || ((terminalId || synthetic) && response.source_generation !== sourceGeneration)) return
-        const receivedBars = toBars(response)
+        const receivedBars = toBars(response, clockRef.current)
+        if (!firstLoad && (receivedBars.at(-1)?.time ?? 0) < (barsRef.current.at(-1)?.time ?? 0))
+          throw new Error('MT5 returned a candle window older than the chart')
         const nextBars = firstLoad ? receivedBars : replaceRecentBars(barsRef.current, receivedBars)
         if (nextBars !== barsRef.current) {
           barsRef.current = nextBars
@@ -377,17 +390,18 @@ export function useMt5MarketData(
   enrichCatalog = true,
   terminalId?: string | null,
 ): Mt5MarketData {
+  const clock = useMemo(() => ({ brokerId, brokerOffsetSeconds }), [brokerId, brokerOffsetSeconds])
   const marketWatch = useMarketWatchFeed(connected, sourceGeneration, selectedSymbol, brokerId, brokerOffsetSeconds, enrichCatalog, terminalId)
   const visible = chartTabs?.panes.slice(0, chartTabs.layout) ?? [1]
   const focused = chartTabs?.focused ?? 1
   const first = chartTabs ? chartTabs.tabs.find(tab => tab.id === 1) : { id: 1 as const, symbol: selectedSymbol, timeframe }
   const fallback = !chartTabs || (chartTabs.tabs.length === 1 && first?.symbol === 'EURUSD')
-  const firstFeed = useTabCandleFeed(connected, sourceGeneration, marketWatch.symbols, first, visible.includes(1), focused === 1, terminalId, fallback)
-  const secondFeed = useTabCandleFeed(connected, sourceGeneration, marketWatch.symbols, chartTabs?.tabs.find(tab => tab.id === 2), visible.includes(2), focused === 2, terminalId)
-  const thirdFeed = useTabCandleFeed(connected, sourceGeneration, marketWatch.symbols, chartTabs?.tabs.find(tab => tab.id === 3), visible.includes(3), focused === 3, terminalId)
-  const fourthFeed = useTabCandleFeed(connected, sourceGeneration, marketWatch.symbols, chartTabs?.tabs.find(tab => tab.id === 4), visible.includes(4), focused === 4, terminalId)
-  const fifthFeed = useTabCandleFeed(connected, sourceGeneration, marketWatch.symbols, chartTabs?.tabs.find(tab => tab.id === 5), visible.includes(5), focused === 5, terminalId)
-  const sixthFeed = useTabCandleFeed(connected, sourceGeneration, marketWatch.symbols, chartTabs?.tabs.find(tab => tab.id === 6), visible.includes(6), focused === 6, terminalId)
+  const firstFeed = useTabCandleFeed(connected, sourceGeneration, marketWatch.symbols, first, visible.includes(1), focused === 1, clock, terminalId, fallback)
+  const secondFeed = useTabCandleFeed(connected, sourceGeneration, marketWatch.symbols, chartTabs?.tabs.find(tab => tab.id === 2), visible.includes(2), focused === 2, clock, terminalId)
+  const thirdFeed = useTabCandleFeed(connected, sourceGeneration, marketWatch.symbols, chartTabs?.tabs.find(tab => tab.id === 3), visible.includes(3), focused === 3, clock, terminalId)
+  const fourthFeed = useTabCandleFeed(connected, sourceGeneration, marketWatch.symbols, chartTabs?.tabs.find(tab => tab.id === 4), visible.includes(4), focused === 4, clock, terminalId)
+  const fifthFeed = useTabCandleFeed(connected, sourceGeneration, marketWatch.symbols, chartTabs?.tabs.find(tab => tab.id === 5), visible.includes(5), focused === 5, clock, terminalId)
+  const sixthFeed = useTabCandleFeed(connected, sourceGeneration, marketWatch.symbols, chartTabs?.tabs.find(tab => tab.id === 6), visible.includes(6), focused === 6, clock, terminalId)
   const chartFeeds = { 1: firstFeed, 2: secondFeed, 3: thirdFeed, 4: fourthFeed, 5: fifthFeed, 6: sixthFeed }
   return { ...marketWatch, ...chartFeeds[focused], chartFeeds }
 }

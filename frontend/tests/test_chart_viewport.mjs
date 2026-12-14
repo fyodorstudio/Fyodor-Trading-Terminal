@@ -20,7 +20,7 @@ const timers = new Map(), listeners = new Set(), requests = []
 dom.setTimeout = (fn, delay) => { timers.set(++id, { fn, delay }); return id }; dom.clearTimeout = id => timers.delete(id)
 const emit = next => { range = next; for (const fn of listeners) fn(next) }
 const scale = {
-  width: () => 900,
+  width: () => 900, height: () => 24,
   getVisibleLogicalRange: () => range, setVisibleLogicalRange: next => {
     if (next.from === 0 && next.to === plotted.length + 7) fitted++
     emit(next)
@@ -107,7 +107,7 @@ try {
   await render('USDJPY')
   assert.equal(plotted.length, 0, 'Old candles disappear while the symbol loads')
   assert.equal(future.length, 0, 'Old future axis disappears with the old symbol')
-  await reply(pending()[0], make(0, 1, 2, 3, 4, 5).map(b => ({ ...b, open: 150, close: 151 })))
+  await reply(pending()[0], make(0, 1, 2, 3, 4, 5).map(b => ({ ...b, open: 150, close: 151, high: 152, low: 149 })))
   assert.deepEqual(range, { from: 1.25, to: 7.5 }, 'Date window including future blank space survives symbol replacement')
   assert.equal(fitted, 1, 'Changing currency never fits the full dataset')
   assert.equal(autoscaled, 2, 'Each new symbol refits its own price scale')
@@ -301,7 +301,7 @@ try {
   // EURX follows the same viewport rules as pairs, across asynchronous empty
   // loading states and large D1/intraday differences. The hidden 90-day axis
   // must never become the new visible range.
-  const end = base + 2200 * 86400
+  const end = (Math.floor(Date.now() / 86400_000) - 3) * 86400
   const frameSteps = { D1: 86400, H4: 14400, H1: 3600, M30: 1800, M15: 900, M5: 300, M1: 60 }
   const historyFor = step => bars(Array.from({ length: 2000 }, (_, i) => end - (1999 - i) * step))
   await render('EURX', 'D1', 'B'); await reply(pending()[0], historyFor(frameSteps.D1))
@@ -465,10 +465,74 @@ try {
   await render('USDJPY', 'H1', 'A', undefined, timeViewport)
   await reply(pending()[0], make(16, 17, 18, 19, 20), true)
   assert.deepEqual(priceRange, prices, 'The matched price zoom waits for history at the shared close')
-  const targetHistory = make(...Array.from({ length: 17 }, (_, index) => index - 1)).map(bar => ({ ...bar, close: bar.time === base + 13 * 3600 ? 150 : 170 }))
+  const targetHistory = make(...Array.from({ length: 17 }, (_, index) => index - 1))
+    .map(bar => ({ ...bar, open: 150, high: 175, low: 145, close: bar.time === base + 13 * 3600 ? 150 : 170 }))
   await reply(pending()[0], targetHistory)
   assert.deepEqual(timeViewport.current.readView().dates, syncedDates)
   assert.ok(Math.abs(priceRange.from - 147) < 1e-8 && Math.abs(priceRange.to - 156) < 1e-8, 'Peers map the exact percentage bounds to their own close')
+
+  await React.act(async () => root.render(null))
+  await render('EURUSD', 'H1', 'Pepperstone-Demo')
+  await reply(pending()[0], firstBars)
+  const axisCanvas = container.querySelector('.market-chart-canvas')
+  axisCanvas.getBoundingClientRect = () => ({ left: 0, top: 0, right: 960, bottom: 424 })
+  const clickAxis = (x, y) => React.act(async () =>
+    axisCanvas.dispatchEvent(new dom.MouseEvent('dblclick', { bubbles: true, button: 0, clientX: x, clientY: y })))
+  const horizon = firstBars.length - 1 + (future.at(-1).time - firstBars.at(-1).time) / 3600
+  const futureView = { from: horizon - 20, to: horizon }
+  await pan(futureView)
+  const year = () => container.querySelector('.chart-axis-year').textContent
+  assert.equal(year(), '2024', 'The year follows the visible timeline into future whitespace')
+  await clickAxis(920, 412)
+  await clickAxis(300, 350)
+  assert.deepEqual(range, futureView, 'The price gutter and plot do not trigger the time reset')
+  const priceBeforeAxisReset = priceRange, refitsBeforeAxisReset = autoscaled
+  await clickAxis(300, 412)
+  assert.equal(range.to, firstBars.length + 7, 'Time reset targets the last candle beside the current price')
+  assert.equal(year(), '2023')
+  assert.equal(priceRange, priceBeforeAxisReset)
+  assert.equal(autoscaled, refitsBeforeAxisReset, 'Time reset preserves the independent price axis')
+
+  const pollCandles = async rows => {
+    const [timer, { fn }] = [...timers].find(([, value]) => value.delay === 2000)
+    timers.delete(timer)
+    await React.act(async () => { void fn() })
+    await reply(pending()[0], rows)
+  }
+  const latest = plotted
+  for (const bad of [
+    make(2, 3, 4),
+    make(4, 4, 5),
+    make(5, 4),
+    [{ ...latest.at(-1), close: 3 }],
+    [{ ...latest.at(-1), time: Math.floor(Date.now() / 1000) + 60 * 86400 }],
+    [{ ...latest.at(-1), time: Date.now() }],
+  ]) {
+    await pollCandles(bad)
+    assert.equal(plotted, latest, 'A corrupt or older poll retains the last valid candles')
+  }
+  await pollCandles([{ ...latest.at(-1), close: 1.7 }])
+  assert.equal(plotted.at(-1).close, 1.7, 'A correction to the current candle is accepted after a rejected batch')
+
+  await React.act(async () => root.render(null))
+  const revealed = firstBars.slice(0, 3)
+  await renderCandles(revealed, false, { replayEnd: revealed.at(-1).time + 3600, replaySeekRevision: 1 })
+  const replayCanvas = container.querySelector('.market-chart-canvas')
+  replayCanvas.getBoundingClientRect = axisCanvas.getBoundingClientRect
+  await pan({ from: 30, to: 40 })
+  const tap = (type, touches) => {
+    const event = new dom.Event(type, { bubbles: true })
+    Object.assign(event, touches)
+    replayCanvas.dispatchEvent(event)
+  }
+  const point = { clientX: 300, clientY: 412 }
+  await React.act(async () => {
+    for (let i = 0; i < 2; i++) {
+      tap('touchstart', { touches: [point] })
+      tap('touchend', { touches: [], changedTouches: [point] })
+    }
+  })
+  assert.equal(range.to, revealed.length + 7, 'Double-tapping resets to the revealed replay candle')
   console.log('✓ Shared dates, zoom and future space; serial MT5 backfill, stop/retry, missing history, stale replies, timeframe/broker scope and cleanup')
 } finally {
   await React.act(async () => root.unmount()); await server.close(); await dom.happyDOM.close()

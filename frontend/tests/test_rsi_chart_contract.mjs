@@ -309,15 +309,23 @@ try {
   const canvasHost = host.querySelector('.market-chart-canvas')
   canvasHost.getBoundingClientRect = () => ({ left: 0, top: 0, right: 900, bottom: 480, width: 900, height: 480 })
   const priceRange = chart.priceScale('right').getVisibleRange()
+  const rsiY = chart.paneSize(0).height + chart.paneSize(1).height / 2
   await React.act(async () => {
     canvasHost.dispatchEvent(new dom.PointerEvent('pointerdown', { bubbles: true, button: 0, clientX: 100, clientY: chart.paneSize(0).height + 20 }))
     dom.dispatchEvent(new dom.PointerEvent('pointermove', { clientX: 110, clientY: 460 }))
     dom.dispatchEvent(new dom.PointerEvent('pointerup'))
-    canvasHost.dispatchEvent(new dom.MouseEvent('dblclick', { bubbles: true, clientX: 100, clientY: 460 }))
+    canvasHost.dispatchEvent(new dom.MouseEvent('dblclick', { bubbles: true, clientX: 100, clientY: rsiY }))
   })
   await paint()
   assert.deepEqual(chart.priceScale('right').getVisibleRange(), priceRange, 'RSI pointer gestures never move/reset the candle price scale')
   assert.deepEqual(chart.timeScale().getVisibleLogicalRange(), viewport, 'RSI double-click never resets the shared date window')
+  chart.timeScale().setVisibleLogicalRange({ from: 115, to: 160 }); await paint()
+  await React.act(async () => canvasHost.dispatchEvent(new dom.MouseEvent('dblclick',
+    { bubbles: true, clientX: 100, clientY: 480 - chart.timeScale().height() / 2 })))
+  await paint()
+  assert.equal(chart.timeScale().getVisibleLogicalRange().to, bars.length + 7,
+    'The real chart resets the time axis to the candles after navigating into the future')
+  chart.timeScale().setVisibleLogicalRange(viewport); await paint()
   const paneCanvas = chart.panes()[1].getHTMLElement().querySelector('canvas:last-of-type')
   paneCanvas.getBoundingClientRect = () => ({ left: 0, top: 0 })
   const hoverAt = async time => {

@@ -65,7 +65,7 @@ export function lightweightChartOptions(
         price: true,
       },
       axisDoubleClickReset: {
-        time: true,
+        time: false,
         price: true,
       },
       mouseWheel: true,
