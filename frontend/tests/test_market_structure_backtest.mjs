@@ -17,11 +17,9 @@ try {
   const { createAtrCalculator } = await server.ssrLoadModule('/src/market-data/indicators/atr/atr-calculation.ts')
   const { completedCandle, paperActiveStop, projectManualTick, projectManualTrade } =
     await server.ssrLoadModule('/src/market-data/candlestick-chart/manual-replay-trades.ts')
-  const { defaultPaperStrategy, paperStrategyUsesUsd, resolvePaperStrategy } =
+  const { alignPaperMaCrosses, defaultPaperStrategy, paperMaCrosses, paperStrategyUsesCash, resolvePaperStrategy } =
     await server.ssrLoadModule('/src/market-data/candlestick-chart/paper-strategy.ts')
   const { findPaperLimitFill } = await server.ssrLoadModule('/src/market-data/candlestick-chart/paper-limit-orders.ts')
-  const { alignPaperMaCrosses, defaultPaperExperimentTwo, paperMaCrosses, resolvePaperExperimentTwo } =
-    await server.ssrLoadModule('/src/market-data/candlestick-chart/paper-experiment-two.ts')
   const { formatPaperChartMove } = await server.ssrLoadModule('/src/market-data/candlestick-chart/paper-chart-measurements.ts')
   const settings = { ...defaultBacktestSettings, swingStrength: 1, atrBufferPercent: 0, zoneTolerancePercent: 0, confirmationCloses: 3 }
   const rows = [
@@ -33,7 +31,7 @@ try {
   const candles = source => source.map(([open, high, low, close], index) => ({ open, high, low, close, time: index + 1 }))
   const manualBars = candles([[95, 120, 80, 100], [101, 112, 95, 110], [110, 125, 102, 121], [107, 108, 104, 105]])
   const manualOrder = { id: 1, side: 'long', entry: { time: 1, price: 100, frame: completedCandle }, stop: 90, lots: 0.1,
-    trail: { kind: 'step', trigger: 10, lock: 0, repeat: { interval: 10, move: 10 } } }
+    trail: { milestones: [{ trigger: 10, lock: 0 }], repeat: { interval: 10, move: 10, lossMove: 10 } } }
   assert.equal(projectManualTrade(manualOrder, []), undefined)
   const atEntry = projectManualTrade(manualOrder, manualBars.slice(0, 1))
   assert.equal(atEntry.exit, undefined, 'The entry candle’s earlier wick cannot stop a close fill')
@@ -81,20 +79,22 @@ try {
   assert.deepEqual(projectManualTick(tickOrder, { bar: manualBars[0], frame: 2 }).exit,
     { time: 1, price: 90, reason: 'stop-loss' }, 'Interval extrema catch a post-entry stop within the earlier candle range')
 
-  const userStrategy = { ...defaultPaperStrategy, stop: { unit: 'pips', amount: 20 }, target: { enabled: true, unit: 'pips', amount: 100 },
-    trail: { ...defaultPaperStrategy.trail, unit: 'pips', trigger: 40, breakeven: false, lock: 20, repeat: false } }
+  const userStrategy = { ...defaultPaperStrategy, stop: { unit: 'pips', amount: 20 }, target: { unit: 'pips', amount: 100 },
+    trail: { ...defaultPaperStrategy.trail, milestones: { enabled: true, levels: [{ trigger: 40, lock: 20 }] } } }
   const userEntry = { time: 1, price: 1.1, frame: completedCandle }
   const paperOrder = { id: 2, side: 'long', entry: userEntry, lots: .1,
-    ...resolvePaperStrategy(userStrategy, 'long', userEntry.price, .0001, 0) }
+    ...resolvePaperStrategy(userStrategy, 'long', userEntry.price, .0001, .1) }
   assert.equal(paperOrder.stop.toFixed(5), '1.09800')
   assert.equal(paperOrder.takeProfit.toFixed(5), '1.11000')
   const profitBars = candles([[1.1, 1.1, 1.1, 1.1], [1.1, 1.104, 1.099, 1.103], [1.103, 1.107, 1.102, 1.104]])
   assert.equal(projectManualTrade(paperOrder, profitBars.slice(0, 2)).stopSteps[0].price.toFixed(5), '1.10200')
   assert.equal(projectManualTrade(paperOrder, profitBars).exit.reason, 'trailing-stop')
-  const noTarget = resolvePaperStrategy({ ...userStrategy, target: { ...userStrategy.target, enabled: false } }, 'long', userEntry.price, .0001, 0)
+  const noTarget = resolvePaperStrategy({ ...userStrategy, target: { ...userStrategy.target, amount: 0 } }, 'long', userEntry.price, .0001, .1)
   assert.equal(noTarget.takeProfit, undefined)
   assert.equal(projectManualTrade({ ...paperOrder, ...noTarget }, profitBars).exit.reason, 'trailing-stop')
-  const riskSide = resolvePaperStrategy({ ...userStrategy, trail: { ...userStrategy.trail, lock: -10 } }, 'long', userEntry.price, .0001, 0)
+  const riskSide = resolvePaperStrategy({ ...userStrategy, trail: {
+    ...userStrategy.trail, milestones: { enabled: true, levels: [{ trigger: 40, lock: -10 }] },
+  } }, 'long', userEntry.price, .0001, .1)
   assert.equal(projectManualTrade({ ...paperOrder, ...riskSide }, profitBars.slice(0, 2)).stopSteps[0].price.toFixed(5), '1.09900')
   const targetBar = { ...profitBars[2], open: 1.105, high: 1.111, low: 1.104 }
   assert.equal(projectManualTrade(paperOrder, [...profitBars.slice(0, 2), targetBar]).exit.reason, 'take-profit')
@@ -107,54 +107,50 @@ try {
     'A later stop touch in the same candle cannot override the observed tick target')
   assert.equal(projectManualTrade(recordedOrder, profitBars.slice(0, 2)).exit, undefined)
 
-  const atrStrategy = { ...defaultPaperStrategy, target: { enabled: true, unit: 'atr', amount: 8 }, trail: { ...defaultPaperStrategy.trail, enabled: false } }
-  assert.deepEqual(resolvePaperStrategy(atrStrategy, 'short', 100, .01, 3), { stop: 106, takeProfit: 76, trail: undefined,
-    measurement: { stopUnit: 'atr', targetUnit: 'atr', pip: .01, atr: 3 } })
   const usd = { step: .0001, loss: 10, profit: 12 }
   const mixed = { ...userStrategy, stop: { unit: 'usd', amount: 20 } }
-  assert.equal(resolvePaperStrategy(mixed, 'long', 1.1, .0001, 0, .1), undefined, 'Cash needs USD tick values')
-  const cashOrder = { ...paperOrder, lots: .1, usd, ...resolvePaperStrategy(mixed, 'long', 1.1, .0001, 0, .1, usd) }
+  assert.equal(resolvePaperStrategy(mixed, 'long', 1.1, .0001, .1), undefined, 'Cash needs USD tick values')
+  const cashOrder = { ...paperOrder, lots: .1, usd, ...resolvePaperStrategy(mixed, 'long', 1.1, .0001, .1, usd) }
   assert.equal(formatPaperChartMove(cashOrder, cashOrder.stop, 'stop'), '-$20.00')
   assert.equal(formatPaperChartMove(cashOrder, cashOrder.takeProfit, 'target'), '+100 pips')
-  const cashTrail = { ...userStrategy, trail: { ...userStrategy.trail, unit: 'usd', trigger: 20, lock: -10,
-    repeat: true, interval: 10, move: 6 } }
+  const cashTrail = { ...defaultPaperStrategy, stop: { unit: 'usd', amount: 0 }, trail: {
+    milestones: { enabled: true, levels: [{ trigger: 20, lock: -10 }] },
+    repeat: { enabled: true, interval: 10, move: 6 },
+  } }
   const cashTrailRates = { step: 1, profit: 20, loss: 10 }
-  assert.equal(paperStrategyUsesUsd(cashTrail), true, 'SL+ dollars require USD data even with pip stops and targets')
-  assert.equal(resolvePaperStrategy(cashTrail, 'long', 100, 1, 0, .5), undefined)
+  assert.equal(paperStrategyUsesCash(cashTrail), true, 'Dollar milestones require USD data even without an initial stop')
+  assert.equal(resolvePaperStrategy(cashTrail, 'long', 100, 1, .5), undefined)
   const trailBars = candles([[100, 100, 100, 100], [100, 102, 100, 102], [102, 103, 102, 103],
     [103, 104, 103, 104], [104, 105, 104, 105]])
-  const longCashTrail = { ...manualOrder, ...resolvePaperStrategy(cashTrail, 'long', 100, 1, 0, .5, cashTrailRates) }
-  const shortCashTrail = { ...shortOrder, ...resolvePaperStrategy(cashTrail, 'short', 100, 1, 0, .5, cashTrailRates) }
+  const longCashTrail = { ...manualOrder, ...resolvePaperStrategy(cashTrail, 'long', 100, 1, .5, cashTrailRates) }
+  const shortCashTrail = { ...shortOrder, ...resolvePaperStrategy(cashTrail, 'short', 100, 1, .5, cashTrailRates) }
   const mirrorTrailBars = trailBars.map(({ time, open, high, low, close }) => ({ time, open: 200 - open, high: 200 - low,
     low: 200 - high, close: 200 - close }))
   assert.deepEqual(projectManualTrade(longCashTrail, trailBars).stopSteps.map(step => step.price.toFixed(2)),
     ['98.00', '99.20', '100.20', '100.80'], 'Each step adds $6 across breakeven, even with different profit and loss tick values')
   assert.deepEqual(projectManualTrade(shortCashTrail, mirrorTrailBars).stopSteps.map(step => step.price.toFixed(2)),
     ['102.00', '100.80', '99.80', '99.20'])
-  assert.equal(resolvePaperStrategy({ ...cashTrail, trail: { ...cashTrail.trail, enabled: false } }, 'long', 100, 1, 0).trail, undefined)
-  assert.deepEqual(resolvePaperStrategy({ ...cashTrail, trail: { ...cashTrail.trail, kind: 'atr', breakeven: true } },
-    'long', 100, 1, 3, .5, cashTrailRates).trail, { kind: 'atr', trigger: 2, lock: 0, period: 14, multiplier: 2, entryAtr: 3 })
 
-  const blank = resolvePaperExperimentTwo(defaultPaperExperimentTwo, 'long', 100, 1, .5)
+  const blank = resolvePaperStrategy(defaultPaperStrategy, 'long', 100, 1, .5)
   assert.equal(blank.stop, undefined)
   assert.equal(blank.takeProfit, undefined)
   assert.equal(blank.trail, undefined)
-  const simpleTrail = { ...defaultPaperExperimentTwo, stop: { unit: 'usd', amount: 3 },
+  const simpleTrail = { ...defaultPaperStrategy, stop: { unit: 'usd', amount: 3 },
     trail: { milestones: { enabled: true, levels: [{ trigger: 3, lock: -1.5 }] }, repeat: { enabled: true, interval: 2, move: .5 } } }
   const simpleBars = candles([[100, 100, 100, 100], [100, 100.3, 100, 100.3], [100.3, 100.5, 100.3, 100.5]])
-  const simpleOrder = { ...manualOrder, ...resolvePaperExperimentTwo(simpleTrail, 'long', 100, 1, .5, cashTrailRates) }
+  const simpleOrder = { ...manualOrder, ...resolvePaperStrategy(simpleTrail, 'long', 100, 1, .5, cashTrailRates) }
   assert.equal(simpleOrder.stop, 99.4)
   assert.deepEqual(projectManualTrade(simpleOrder, simpleBars).stopSteps.map(step => step.price.toFixed(2)), ['99.70', '99.80'],
     'The first move sets a $1.50 loss and the next step adds $0.50 to the stop')
   const noInitialStop = { ...simpleTrail, stop: { unit: 'usd', amount: 0 }, trail: {
     milestones: { enabled: true, levels: [{ trigger: 3, lock: 0 }] }, repeat: { ...simpleTrail.trail.repeat, move: 0 },
   } }
-  const noInitialOrder = { ...manualOrder, ...resolvePaperExperimentTwo(noInitialStop, 'long', 100, 1, .5, cashTrailRates) }
+  const noInitialOrder = { ...manualOrder, ...resolvePaperStrategy(noInitialStop, 'long', 100, 1, .5, cashTrailRates) }
   assert.equal(noInitialOrder.stop, undefined)
   assert.deepEqual(projectManualTrade(noInitialOrder, simpleBars).stopSteps, [{ time: 2, price: 100 }],
     'SL+ installs breakeven with no initial stop, and a zero repeat amount keeps it there')
   const zeroTrigger = { ...noInitialStop, trail: { ...noInitialStop.trail, milestones: { enabled: true, levels: [{ trigger: 0, lock: 0 }] } } }
-  assert.equal(resolvePaperExperimentTwo(zeroTrigger, 'long', 100, 1, .5).trail, undefined)
+  assert.equal(resolvePaperStrategy(zeroTrigger, 'long', 100, 1, .5).trail, undefined)
 
   const milestoneTrail = { ...simpleTrail, trail: {
     milestones: { enabled: true, levels: [{ trigger: 15, lock: 8 }, { trigger: 5, lock: 0 }, { trigger: 10, lock: 4.5 }] },
@@ -163,7 +159,7 @@ try {
   const milestoneBars = candles([[100, 100, 100, 100], [100, 100.5, 100, 100.5], [100.5, 101, 100.5, 101],
     [101, 101.5, 101, 101.5], [101.5, 102, 101.5, 102], [102, 102.5, 102, 102.5]])
   const projectMilestones = (strategy, bars = milestoneBars) => {
-    const order = { ...manualOrder, ...resolvePaperExperimentTwo(strategy, 'long', 100, 1, .5, cashTrailRates) }
+    const order = { ...manualOrder, ...resolvePaperStrategy(strategy, 'long', 100, 1, .5, cashTrailRates) }
     return projectManualTrade(order, bars).stopSteps?.map(step => step.price.toFixed(2))
   }
   assert.deepEqual(projectMilestones(milestoneTrail), ['100.00', '100.45', '100.80', '101.00', '101.20'],
@@ -173,7 +169,7 @@ try {
     repeat: { enabled: true, interval: 500, move: 200 },
   } }
   const centOrder = { ...manualOrder, lots: .5, usd: cashTrailRates,
-    ...resolvePaperExperimentTwo(centTrail, 'long', 100, 1, .5, cashTrailRates) }
+    ...resolvePaperStrategy(centTrail, 'long', 100, 1, .5, cashTrailRates) }
   assert.equal(centOrder.stop, simpleOrder.stop)
   assert.equal(centOrder.takeProfit, 102.5)
   assert.deepEqual(projectMilestones(centTrail, milestoneBars.slice(0, -1)), projectMilestones(milestoneTrail, milestoneBars.slice(0, -1)))
@@ -189,14 +185,14 @@ try {
   } }
   assert.equal(projectMilestones(milestonesOff), undefined, 'Turning off milestones also pauses the repeating trail')
   const repeatWithZeroTrigger = { ...zeroTrigger, trail: { ...zeroTrigger.trail, repeat: milestoneTrail.trail.repeat } }
-  assert.equal(resolvePaperExperimentTwo(repeatWithZeroTrigger, 'long', 100, 1, .5).trail, undefined,
+  assert.equal(resolvePaperStrategy(repeatWithZeroTrigger, 'long', 100, 1, .5).trail, undefined,
     'A zero trigger cannot activate the repeating trail or require USD tick values')
   const looseMilestone = { ...milestoneTrail, trail: { ...milestoneTrail.trail, milestones: {
     enabled: true, levels: [{ trigger: 5, lock: 0 }, { trigger: 10, lock: 4.5 }, { trigger: 15, lock: 2 }],
   } } }
   assert.deepEqual(projectMilestones(looseMilestone), ['100.00', '100.45', '100.65', '100.85'],
     'A looser milestone leaves the stronger stop in place and the repeat builds from it')
-  const pipShort = { ...shortOrder, ...resolvePaperExperimentTwo({ ...milestoneTrail, stop: { unit: 'pips', amount: 0 } }, 'short', 100, .1, .5) }
+  const pipShort = { ...shortOrder, ...resolvePaperStrategy({ ...milestoneTrail, stop: { unit: 'pips', amount: 0 } }, 'short', 100, .1, .5) }
   const fallingMilestoneBars = milestoneBars.map(({ time, open, high, low, close }) => ({ time, open: 200 - open, high: 200 - low,
     low: 200 - high, close: 200 - close }))
   assert.deepEqual(projectManualTrade(pipShort, fallingMilestoneBars).stopSteps.map(step => step.price.toFixed(2)),
@@ -251,10 +247,6 @@ try {
   assert.equal(paperActiveStop(projectManualTrade(manualEdit, manualBars, 1)), 90)
   assert.equal(projectManualTrade(manualEdit, manualBars, 2).exit, undefined, 'Old wicks cannot hit an edited stop')
   assert.equal(paperActiveStop(projectManualTrade(manualEdit, manualBars, 2)), 103)
-  const atrOrder = { ...manualOrder, trail: { kind: 'atr', trigger: 10, lock: 0, period: 2, multiplier: 2, entryAtr: 2 } }
-  const rising = candles([[100, 100, 100, 100], [100, 110, 100, 110], [110, 120, 109, 119], [119, 122, 104, 110]])
-  assert.deepEqual(projectManualTrade(atrOrder, rising).stopSteps, [{ time: 2, price: 100 }, { time: 3, price: 103 }],
-    'The ATR trail starts at breakeven and can tighten with the current ATR without loosening')
   const run = (source, start = 19, rules = {}) => runMarketStructureBacktest(candles(source), start, { ...settings, ...rules })
 
   assert.deepEqual(run(rows.slice(0, -1)), { trades: [], pendingEntry: 19, pendingExit: undefined },

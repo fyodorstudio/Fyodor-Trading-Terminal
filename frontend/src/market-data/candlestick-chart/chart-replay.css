@@ -56,7 +56,7 @@
 .replay-popover-note { margin: 0; color: var(--text-muted); line-height: 1.4; }
 .replay-strategy, .replay-strategy-group { display: grid; align-content: start; gap: 8px; }
 .replay-strategy-columns { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px 16px; }
-.paper-experiment-form-fields { min-width: 0; border: 0; padding: 0; margin: 0; }
+.paper-strategy-form-fields { min-width: 0; border: 0; padding: 0; margin: 0; }
 .replay-strategy label { display: grid; grid-template-columns: minmax(0, 1fr) minmax(110px, 136px); align-items: center; gap: 8px; min-height: 32px; }
 .replay-strategy :is(input, select) { box-sizing: border-box; min-width: 0; }
 .replay-strategy label:has(:disabled) { opacity: .5; }
@@ -64,16 +64,10 @@
 .replay-strategy-check input { margin: 0; accent-color: var(--accent); }
 .replay-strategy-group { min-width: 0; margin: 0; padding: 8px; border: 1px solid var(--border-strong); border-radius: 6px; }
 .replay-strategy-group legend { padding: 0 4px; }
-.replay-strategy-group legend .replay-strategy-measure { display: flex; min-height: 0; }
 .replay-strategy-group legend .replay-strategy-check { min-height: 0; }
-.replay-trail-settings { gap: 12px; }
-.replay-trail-settings .replay-strategy-group { border-color: var(--border); }
-.replay-trail-row { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); align-items: end; gap: 8px 12px; }
-.replay-strategy .replay-trail-row label:not(.replay-strategy-check) { grid-template-columns: minmax(0, 1fr); gap: 4px; }
-.replay-trail-row .replay-strategy-check { min-height: 30px; }
-.paper-experiment-side { display: grid; gap: 8px; align-content: start; }
-.paper-experiment-fields { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 6px 10px; }
-.replay-strategy .paper-experiment-fields label { grid-template-columns: minmax(0, 1fr); align-content: end; gap: 4px; }
+.paper-strategy-side { display: grid; gap: 8px; align-content: start; }
+.paper-strategy-fields { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 6px 10px; }
+.replay-strategy .paper-strategy-fields label { grid-template-columns: minmax(0, 1fr); align-content: end; gap: 4px; }
 .paper-milestone-row { grid-template-columns: repeat(2, minmax(0, 1fr)) auto; align-items: end; }
 .paper-add-milestone { justify-self: start; }
 .paper-milestone-repeat { display: grid; gap: 6px; padding-top: 4px; border-top: 1px solid var(--border-strong); }
@@ -81,6 +75,6 @@
 .replay-strategy footer small { margin-right: auto; color: var(--negative); }
 .replay-strategy footer button { color: white; background: var(--accent); border-color: var(--accent); }
 @media (max-width: 640px) {
-  .replay-strategy-columns, .replay-trail-row { grid-template-columns: minmax(0, 1fr); }
+  .replay-strategy-columns { grid-template-columns: minmax(0, 1fr); }
 }
 .replay-ticks-error { font-size: 12px; }

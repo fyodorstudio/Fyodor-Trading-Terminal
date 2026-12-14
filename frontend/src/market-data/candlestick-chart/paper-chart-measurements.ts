@@ -17,7 +17,6 @@ export function formatPaperChartMove(trade: ManualReplayTrade, price: number, fi
     if (unit === 'cnt') return formatPaperCents(cash)
     return `${cash > 0 ? '+' : ''}${backtestUsdFormatter.format(cash)}`
   }
-  const divisor = unit === 'atr' ? measurement.atr : measurement.pip
-  if (divisor <= 0) return ''
-  return `${decimal.format(tradePriceMove(trade, price) / divisor)} ${unit === 'atr' ? '× ATR' : 'pips'}`
+  if (measurement.pip <= 0) return ''
+  return `${decimal.format(tradePriceMove(trade, price) / measurement.pip)} pips`
 }

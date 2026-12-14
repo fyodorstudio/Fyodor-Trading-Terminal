@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import type { ChartTimeframe } from '../../market-data/contracts/ChartTimeframe'
-import type { LiveStrategySettings } from '../../market-data/candlestick-chart/paper-experiment-two'
+import type { LiveStrategySettings } from '../../market-data/candlestick-chart/paper-strategy'
 import { BridgeRequestError, bridgeRequest } from '../../system-connectivity/bridge-status/bridge-client'
 
 type Account = { login: string; server: string }

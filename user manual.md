@@ -465,33 +465,11 @@ while replay runs. Use **Refocus chart** to follow the playhead again. Candle in
 MFDI, and VP follow the playhead. Opening an MFDI release pauses replay for
 inspection. Armed alerts keep monitoring the live market.
 
-Use **Done** to close the **Strategy** popover. The selected experiment applies
-to new paper trades and working orders. A trade or working order keeps the
-experiment it was created with.
+Open **Strategy** to configure paper trades and working orders. Valid edits reprice
+trades in the active paper session. Manual stop and target edits override the
+corresponding strategy levels for that trade. Use **Done** to close the popover.
 
-**Experiment #1** has independent **SL Measurement** and **TP Measurement** selectors
-for USD, pips, and ATR. **Enable TP** controls whether the strategy sets a target.
-USD uses the trade's lot size and available USD tick values. ATR uses the value
-available at entry, with a shared **ATR period**. **Result** summarizes the rules.
-Valid edits reprice trades using that experiment in the active paper session. A manual stop
-or target edit overrides its corresponding strategy level for that trade.
-
-Enable **SL+ trailing stop** to set the **First move** and what happens afterward.
-**Measure in** sets the profit trigger, first stop amount, and step amounts in
-R, pips, or USD. One R is the distance from entry to the original stop. USD
-estimates use the trade's lot size and USD tick values. Under **Move stop to**,
-choose **Breakeven (entry price)**, **Lock in profit**, or **Set stop at a loss**.
-For profit or loss, enter the amount that the new stop should target.
-
-With **Step trail**, enable **Keep tightening in steps** to set how much added
-profit triggers the next move and how far it tightens the stop. For example,
-start at $10 profit with the stop at breakeven, then tighten by $3 for every
-extra $5 of profit. **Moving ATR trail** uses the first-move settings, then
-keeps the stop the configured ATR distance behind the best price.
-Trail changes arm after the candle closes. Click an entry arrow to see its stop,
-target, and reached levels in the strategy's selected units.
-
-**Experiment #2** starts with both **Maximum Loss** and **Maximum Profit** at
+**Maximum Loss** and **Maximum Profit** both start at
 zero. Zero disables the corresponding price level. SL and SL+ share one unit
 selector for dollars, CNT, or pips. TP has its own unit selector. For example,
 enter 300 CNT for a $3 stop. Switching between dollars and CNT converts the
@@ -505,6 +483,8 @@ target measured from entry. A negative target sets a stop at a loss, zero uses
 breakeven, and a positive target locks in profit. For example, set moves at $5,
 $10, and $15 profit with targets of $0, $4.50, and $8. A zero trigger skips that
 row. A move only takes effect if it tightens the stop.
+Trail changes arm after the candle closes. Click an entry arrow to see its stop,
+target, and reached levels in the strategy's selected units.
 
 Below the milestone list, enable **Repeat after the last milestone** to use
 **For each extra profit of** and **Tighten SL by**. The first repeat waits for
@@ -525,7 +505,7 @@ set to zero.
 **Special rules** defaults to **Force close one hour before New York rollover**.
 The cutoff is 4:00 PM New York on trading weekdays, or 3:00 AM Jakarta during
 New York daylight time and 4:00 AM during standard time, on the following day.
-Paper Trade applies the setting to Experiment #2 trades in the active session.
+Paper Trade applies the setting to trades in the active session.
 Open trades carried through the cutoff exit at the first available replay tick or quote. When
 replay has candle data only, the simulated fill uses the next available candle
 open at or after the cutoff.
@@ -704,7 +684,7 @@ existing levels. A netting account
 has one strategy per broker position. Strategy defaults are available for new
 market positions on netting accounts. Working limits there use the manual ticket.
 
-Live Strategy uses Paper Trade’s Experiment #2 controls. SL and TP on a market
+Live Strategy shares Paper Trade’s strategy controls. SL and TP on a market
 ticket use the entry quote to estimate starting levels. MT5 can fill at a
 different price. SL+ measures from the actual entry and uses observed Bid for
 longs or Ask for shorts. Dollar settings use MT5 tick values from a USD or CNT

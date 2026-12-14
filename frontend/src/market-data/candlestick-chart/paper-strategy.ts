@@ -1,100 +1,158 @@
-import type { TradeRisk } from '../../backtest/trade-risk'
 import type { BacktestRun } from '../../backtest/backtest-run'
+import type { TradeRisk } from '../../backtest/trade-risk'
+import { timeframeToSeconds } from '../chart-drawings/position-drawing-geometry'
+import type { ChartTimeframe } from '../contracts/ChartTimeframe'
+import type { OhlcBar } from '../contracts/OhlcBar'
+import { createMaCalculator } from '../indicators/ma/ma-calculation'
+import type { MaLine } from '../indicators/ma/ma-preferences'
+import { candleIndex } from './manual-replay-trades'
 
-export type DistanceUnit = 'usd' | 'pips' | 'atr'
-export type PaperMeasurement = { stopUnit: DistanceUnit | 'cnt'; targetUnit: DistanceUnit | 'cnt'; pip: number; atr: number }
-type TrailKind = 'step' | 'atr'
-
-export type PaperStrategy = {
-  stop: { unit: DistanceUnit; amount: number }
-  target: { unit: DistanceUnit; amount: number; enabled: boolean }
-  atrPeriod: number
-  trail: {
-    enabled: boolean
-    kind: TrailKind
-    unit: 'r' | 'pips' | 'usd'
-    trigger: number
-    breakeven: boolean
-    lock: number
-    repeat: boolean
-    interval: number
-    move: number
-    atrMultiple: number
-  }
-}
-
-export const defaultPaperStrategy: PaperStrategy = {
-  stop: { unit: 'atr', amount: 2 },
-  target: { unit: 'pips', amount: 2, enabled: false },
-  atrPeriod: 14,
-  trail: { enabled: true, kind: 'step', unit: 'r', trigger: 1, breakeven: true, lock: 1, repeat: true, interval: 1, move: 1, atrMultiple: 2 },
-}
-
-export type PaperTrailRepeat = { interval: number; move: number; lossMove?: number }
+type Unit = 'usd' | 'cnt' | 'pips'
+type Average = Pick<MaLine, 'mode' | 'length'>
 export type PaperTrailMilestone = { trigger: number; lock: number }
-export type PaperTrail =
-  | (PaperTrailMilestone & { kind: 'step'; repeat?: PaperTrailRepeat })
-  | (PaperTrailMilestone & { kind: 'atr'; period: number; multiplier: number; entryAtr: number })
-  | { kind: 'milestones'; milestones: PaperTrailMilestone[]; repeat?: PaperTrailRepeat }
+export type PaperTrailRepeat = { interval: number; move: number; lossMove: number }
+export type PaperTrail = { milestones: PaperTrailMilestone[]; repeat?: PaperTrailRepeat }
+export type PaperMeasurement = { stopUnit: Unit; targetUnit: Unit; pip: number }
+export type PaperMaRule = { first: Average; second: Average; timeframe?: ChartTimeframe }
+export type PaperMaExit = { time: number; price: number; direction: 'up' | 'down'; range?: Pick<OhlcBar, 'open' | 'high' | 'low'> }
+export type PaperMaCrosses = ReadonlyMap<number, readonly PaperMaExit[]>
 
-export function paperStrategyUsesAtr({ stop, target, trail }: PaperStrategy) {
-  return stop.unit === 'atr' || (target.enabled && target.unit === 'atr') || (trail.enabled && trail.kind === 'atr')
+export type PaperStrategy<Units extends Unit = Unit> = {
+  stop: { amount: number; unit: Units }
+  target: { amount: number; unit: Units }
+  trail: {
+    milestones: { enabled: boolean; levels: PaperTrailMilestone[] }
+    repeat: { enabled: boolean; interval: number; move: number }
+  }
+  maExit: PaperMaRule & { enabled: boolean; fixed: boolean }
+  closeBeforeRollover?: boolean
 }
 
-export function paperStrategyUsesUsd({ stop, target, trail }: PaperStrategy) {
-  return stop.unit === 'usd' || (target.enabled && target.unit === 'usd') || (trail.enabled && trail.unit === 'usd')
+export type LiveStrategySettings = PaperStrategy<'usd' | 'pips'>
+
+export function isLiveStrategySettings(settings: PaperStrategy): settings is LiveStrategySettings {
+  return settings.stop.unit !== 'cnt' && settings.target.unit !== 'cnt'
 }
 
+export const defaultPaperStrategy: LiveStrategySettings = {
+  stop: { amount: 0, unit: 'pips' },
+  target: { amount: 0, unit: 'pips' },
+  trail: {
+    milestones: { enabled: false, levels: [{ trigger: 0, lock: 0 }] },
+    repeat: { enabled: false, interval: 0, move: 0 },
+  },
+  maExit: { enabled: false, fixed: false, first: { mode: 'exponential', length: 75 }, second: { mode: 'simple', length: 200 } },
+  closeBeforeRollover: true,
+}
+
+export function hasPaperMilestones({ enabled, levels }: PaperStrategy['trail']['milestones']) {
+  return enabled && levels.some(level => level.trigger > 0)
+}
+
+export function paperStrategyUsesCash({ stop, target, trail: { milestones } }: PaperStrategy) {
+  return (stop.unit !== 'pips' && (stop.amount > 0 || hasPaperMilestones(milestones))) ||
+    (target.unit !== 'pips' && target.amount > 0)
+}
+
+const nonnegative = (value: number) => Number.isFinite(value) && value >= 0
 const positive = (value: number) => Number.isFinite(value) && value > 0
 
-function validStrategy(settings: PaperStrategy, optionalStop: boolean) {
-  const { atrPeriod, stop, target, trail } = settings
-  const validAtr = !paperStrategyUsesAtr(settings) || (Number.isInteger(atrPeriod) && atrPeriod >= 1 && atrPeriod <= 1000)
-  const validTrail = !trail.enabled || (positive(trail.trigger) && (trail.breakeven || (Number.isFinite(trail.lock) && trail.lock <= trail.trigger)) &&
-    (trail.kind === 'atr' ? positive(trail.atrMultiple) : !trail.repeat || (positive(trail.interval) && positive(trail.move))))
-  return validAtr && validTrail && (positive(stop.amount) || (optionalStop && stop.amount === 0)) && (!target.enabled || positive(target.amount))
+export function paperStrategyError({ stop, target, trail: { milestones, repeat }, maExit }: PaperStrategy) {
+  if (![stop.unit, target.unit].every(unit => unit === 'usd' || unit === 'cnt' || unit === 'pips')) return 'Choose valid SL and TP units.'
+  if (!nonnegative(stop.amount) || !nonnegative(target.amount)) return 'Enter a nonnegative SL and TP amount.'
+  if (milestones.enabled) {
+    for (const [index, { trigger, lock }] of milestones.levels.entries()) {
+      if (!nonnegative(trigger)) return `Enter a nonnegative profit trigger for milestone ${index + 1}.`
+      if (trigger === 0) continue
+      if (!Number.isFinite(lock)) return `Enter a stop amount for milestone ${index + 1}. Zero uses breakeven.`
+      if (lock > trigger) return `Milestone ${index + 1} can lock in up to its profit trigger.`
+    }
+  }
+  if (hasPaperMilestones(milestones) && repeat.enabled && (!nonnegative(repeat.interval) || !nonnegative(repeat.move)))
+    return 'Enter nonnegative amounts for the repeating trail.'
+  if (maExit.enabled && [maExit.first, maExit.second].some(({ length }) => !Number.isSafeInteger(length) || length < 1))
+    return 'Enter a whole period of at least 1 for each average.'
+  return ''
 }
 
-export function paperStrategyValid(settings: PaperStrategy) {
-  return validStrategy(settings, false)
-}
-
-export function paperPriceDistance(unit: DistanceUnit, amount: number, pip: number, atr: number, lots: number,
-  usd: BacktestRun['usd'], profit: boolean) {
-  if (unit === 'usd') return usd ? amount * usd.step / (lots * (profit ? usd.profit : usd.loss)) : NaN
-  return amount * (unit === 'pips' ? pip : atr)
-}
-
-/** Resolve prices and step distances once, against the entry ATR and original risk. */
-export function resolvePaperStrategy(settings: PaperStrategy, side: TradeRisk['side'], price: number, pip: number, atr: number,
-  lots = 0, usd?: BacktestRun['usd'], optionalStop = false): {
-    stop: number | undefined; takeProfit: number | undefined; trail: PaperTrail | undefined; measurement: PaperMeasurement
-  } | undefined {
-  if (!validStrategy(settings, optionalStop)) return
+export function resolvePaperStrategy(settings: PaperStrategy, side: TradeRisk['side'], price: number, pip: number,
+  lots: number, usd?: BacktestRun['usd']) {
+  if (paperStrategyError(settings)) return
+  const { stop, target, trail: { milestones, repeat }, maExit, closeBeforeRollover } = settings
   const direction = side === 'long' ? 1 : -1
-  const { stop: initialStop, target, trail: rule } = settings
-  const distance = (unit: DistanceUnit, amount: number, profit: boolean) => paperPriceDistance(unit, amount, pip, atr, lots, usd, profit)
-  const risk = initialStop.amount === 0 ? undefined : distance(initialStop.unit, initialStop.amount, false)
-  const stop = risk === undefined ? undefined : price - direction * risk
-  const targetDistance = target.enabled ? distance(target.unit, target.amount, true) : undefined
-  const takeProfit = targetDistance === undefined ? undefined : price + direction * targetDistance
-  if ((risk !== undefined && (!positive(risk) || !Number.isFinite(stop) || stop === price)) ||
-    (targetDistance !== undefined && (!positive(targetDistance) || !Number.isFinite(takeProfit) || takeProfit === price))) return
+  function priceDistance(unit: Unit, amount: number, profit: boolean) {
+    if (unit === 'pips') return amount * pip
+    const dollars = unit === 'cnt' ? amount / 100 : amount
+    return usd ? dollars * usd.step / (lots * (profit ? usd.profit : usd.loss)) : NaN
+  }
+  const stopDistance = priceDistance(stop.unit, stop.amount, false)
+  const targetDistance = priceDistance(target.unit, target.amount, true)
+  const stopPrice = stop.amount > 0 ? price - direction * stopDistance : undefined
+  const takeProfit = target.amount > 0 ? price + direction * targetDistance : undefined
+  if ((stopPrice !== undefined && (!positive(stopDistance) || !positive(stopPrice) || stopPrice === price)) ||
+    (takeProfit !== undefined && (!positive(targetDistance) || !positive(takeProfit) || takeProfit === price))) return
+  const distance = (amount: number, profit = amount >= 0) => priceDistance(stop.unit, amount, profit)
+  const levels = milestones.enabled ? milestones.levels.filter(level => level.trigger > 0)
+    .map(({ trigger, lock }) => ({ trigger: distance(trigger), lock: lock === 0 ? 0 : distance(lock) }))
+    .sort((a, b) => a.trigger - b.trigger) : []
+  const steps = levels.length > 0 && repeat.enabled && repeat.interval > 0 && repeat.move > 0
+    ? { interval: distance(repeat.interval), move: distance(repeat.move),
+    lossMove: distance(repeat.move, false) } : undefined
+  if (levels.some(({ trigger, lock }) => !positive(trigger) || !Number.isFinite(lock)) ||
+    (steps && (!positive(steps.interval) || !positive(steps.move) || !positive(steps.lossMove)))) return
+  const trail: PaperTrail | undefined = levels.length ? { milestones: levels, repeat: steps } : undefined
+  return { stop: stopPrice, takeProfit, trail,
+    closeBeforeRollover,
+    measurement: { stopUnit: stop.unit, targetUnit: target.unit, pip },
+    crossover: maExit.enabled
+    ? { first: maExit.first, second: maExit.second, timeframe: maExit.fixed ? maExit.timeframe : undefined } : undefined }
+}
 
-  const trailDistance = (amount: number) => rule.unit === 'usd' ? distance('usd', amount, amount >= 0)
-    : amount * (rule.unit === 'r' ? Math.abs(price - (stop ?? NaN)) : pip)
-  const trigger = trailDistance(rule.trigger)
-  const lock = rule.breakeven ? 0 : trailDistance(rule.lock)
-  const trail: PaperTrail | undefined = !rule.enabled ? undefined : rule.kind === 'step'
-    ? { kind: 'step', trigger, lock, repeat: rule.repeat ? {
-      interval: trailDistance(rule.interval), move: trailDistance(rule.move),
-      ...(rule.unit === 'usd' && lock < 0 ? { lossMove: distance('usd', rule.move, false) } : {}),
-    } : undefined }
-    : { kind: 'atr', trigger, lock, period: settings.atrPeriod, multiplier: rule.atrMultiple, entryAtr: atr }
-  if (trail && (!positive(trail.trigger) || !Number.isFinite(trail.lock) ||
-    (trail.kind === 'step' && trail.repeat && (!positive(trail.repeat.interval) || !positive(trail.repeat.move) ||
-      (trail.repeat.lossMove !== undefined && !positive(trail.repeat.lossMove)))) ||
-    (trail.kind === 'atr' && !positive(trail.entryAtr)))) return
-  const measurement: PaperMeasurement = { stopUnit: initialStop.unit, targetUnit: target.unit, pip, atr }
-  return { stop, takeProfit, trail, measurement }
+/** A tie keeps the last side so touching and separating on the same side never exits. */
+export function paperMaCrosses(bars: OhlcBar[], rule: PaperMaRule) {
+  const first = createMaCalculator().sync(bars, rule.first, '').points
+  const second = createMaCalculator().sync(bars, rule.second, '').points
+  const crosses = new Map<number, 'up' | 'down'>()
+  let previous = 0
+  for (let index = 0; index < bars.length; index++) {
+    const a = first[index], b = second[index]
+    if (!('value' in a) || !('value' in b)) continue
+    const direction = Math.sign(a.value - b.value)
+    if (!direction) continue
+    if (previous && direction !== previous && !bars[index].closeOnly)
+      crosses.set(bars[index].time, direction > 0 ? 'up' : 'down')
+    previous = direction
+  }
+  return crosses
+}
+
+/** Group confirmed source exits by the chart candle used to simulate SL and TP. */
+export function alignPaperMaCrosses(crosses: ReadonlyMap<number, 'up' | 'down'>, source: readonly OhlcBar[],
+  sourceFrame: ChartTimeframe, chart: readonly OhlcBar[], chartFrame: ChartTimeframe, through: number): PaperMaCrosses {
+  const sourceStep = timeframeToSeconds(sourceFrame), chartStep = timeframeToSeconds(chartFrame)
+  const aligned = new Map<number, PaperMaExit[]>()
+  let index = 0
+  for (const [start, direction] of crosses) {
+    const confirmed = start + sourceStep
+    if (confirmed > through) break
+    while (index < chart.length && chart[index].time + chartStep < confirmed) index++
+    if (index === chart.length) break
+    const bar = chart[index]
+    if (bar.closeOnly || confirmed <= bar.time) continue
+    const exits = aligned.get(bar.time) ?? []
+    const last = candleIndex(source, start)
+    const price = source[last].close
+    let range: PaperMaExit['range']
+    if (sourceStep < chartStep && confirmed < bar.time + chartStep) {
+      const first = candleIndex(source, bar.time)
+      range = { open: first <= last ? source[first].open : bar.open, high: price, low: price }
+      for (let i = first; i <= last; i++) {
+        range.high = Math.max(range.high, source[i].high)
+        range.low = Math.min(range.low, source[i].low)
+      }
+    }
+    exits.push({ time: confirmed, price, direction, range })
+    aligned.set(bar.time, exits)
+  }
+  return aligned
 }

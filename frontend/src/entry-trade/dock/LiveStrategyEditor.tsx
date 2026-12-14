@@ -1,7 +1,7 @@
 import { useState } from 'react'
 import type { ChartTimeframe } from '../../market-data/contracts/ChartTimeframe'
-import { PaperExperimentTwoForm } from '../../market-data/candlestick-chart/PaperExperimentTwoForm'
-import { isLiveStrategySettings, type LiveStrategySettings } from '../../market-data/candlestick-chart/paper-experiment-two'
+import { PaperStrategyForm } from '../../market-data/candlestick-chart/PaperStrategyForm'
+import { isLiveStrategySettings, type LiveStrategySettings } from '../../market-data/candlestick-chart/paper-strategy'
 import { ReplayPopover } from '../../market-data/candlestick-chart/ReplayPopover'
 import type { LiveStrategy } from './use-mt5-trading'
 import '../../market-data/candlestick-chart/chart-replay.css'
@@ -33,7 +33,7 @@ function StrategyForm({ position, cashAvailable, settings, timeframe, paused, ce
     {centAccount && <small className="replay-popover-note">Cent account · Each $1 in the strategy is 100 CNT in MT5.</small>}
     {status && <small className="replay-popover-note" role="status">{status}</small>}
     {paused && <label><input type="checkbox" checked={resume} onChange={event => setResume(event.currentTarget.checked)} /> Resume SL+ when saved</label>}
-    <PaperExperimentTwoForm settings={settings} cashAvailable={cashAvailable} entriesUnavailable={false} close={close} chartTimeframe={timeframe}
+    <PaperStrategyForm settings={settings} cashAvailable={cashAvailable} entriesUnavailable={false} close={close} chartTimeframe={timeframe}
       save={async next => isLiveStrategySettings(next)
         ? apply({ settings: normalizeSettings(next), chartTimeframe: timeframe, slPaused: !!paused && !resume })
         : 'Choose dollars or pips for Live Trade.'} />

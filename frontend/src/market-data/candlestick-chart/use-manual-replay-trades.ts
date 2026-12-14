@@ -6,15 +6,12 @@ import { getPipMultiplier } from '../../entry-trade/contracts/entry-trade-types'
 import { isTradePriceAligned } from '../../entry-trade/dock/trade-stop-units'
 import { timeframeToSeconds } from '../chart-drawings/position-drawing-geometry'
 import type { ChartTimeframe } from '../contracts/ChartTimeframe'
-import type { OhlcBar } from '../contracts/OhlcBar'
 import type { SymbolQuote } from '../contracts/SymbolQuote'
-import { createAtrCalculator } from '../indicators/atr/atr-calculation'
 import { nextNewYorkRolloverCutoff } from '../market-watch/forex-sessions'
-import { candleIndex, completedCandle, projectManualTick, projectManualTrade, type ManualReplayOrder, type PaperLevels, type PaperPartialBar } from './manual-replay-trades'
-import { alignPaperMaCrosses, defaultPaperExperimentTwo, paperExperimentTwoError, paperExperimentTwoUsesCash, paperMaCrosses,
-  resolvePaperExperimentTwo, type PaperExperiment, type PaperExperimentTwo, type PaperMaCrosses, type PaperMaRule } from './paper-experiment-two'
+import { completedCandle, projectManualTick, projectManualTrade, type ManualReplayOrder, type PaperLevels, type PaperPartialBar } from './manual-replay-trades'
 import { findPaperLimitFill, limitTermsAt, type PaperLimit, type WorkingPaperLimit } from './paper-limit-orders'
-import { defaultPaperStrategy, paperStrategyUsesAtr, paperStrategyUsesUsd, paperStrategyValid, resolvePaperStrategy, type PaperStrategy } from './paper-strategy'
+import { alignPaperMaCrosses, defaultPaperStrategy, paperStrategyError, paperStrategyUsesCash, paperMaCrosses,
+  resolvePaperStrategy, type PaperStrategy, type PaperMaCrosses, type PaperMaRule } from './paper-strategy'
 import type { ReplayInstrument } from './replay-candle-frames'
 import type { useChartReplay } from './use-chart-replay'
 import { usePaperMaHistory, type PaperMaHistoryRequest } from './use-paper-ma-history'
@@ -26,7 +23,6 @@ type Mode = 'live' | 'replay'
 type Book = { orders: ManualReplayOrder[]; limits: PaperLimit[] }
 const emptyBook: Book = { orders: noOrders, limits: noLimits }
 type Session = { scope: string } & Record<Mode, Book>
-type StrategyLevels = NonNullable<ReturnType<typeof resolvePaperStrategy>> & { crossover?: PaperMaRule; closeBeforeRollover?: boolean }
 const maWarmup = ({ first, second }: PaperMaRule) => {
   const period = Math.max(first.length, second.length)
   return Math.max(period + 1, Math.min(5000, period * 3))
@@ -40,17 +36,14 @@ export function validPaperLevels(side: TradeRisk['side'], reference: number, lev
 }
 
 export function useManualReplayTrades(open: boolean, scope: string, replay: ReturnType<typeof useChartReplay>,
-  source: OhlcBar[], { symbol, timeframe, generation, precision, ticksAvailable }: ReplayInstrument & { timeframe: ChartTimeframe },
+  { symbol, timeframe, generation, precision, ticksAvailable }: ReplayInstrument & { timeframe: ChartTimeframe },
   { brokerId, brokerOffsetSeconds }: ChartClockScope, quote: SymbolQuote | null) {
   const volume = useSimulatedLots(open && ticksAvailable && Boolean(symbol), generation, symbol)
-  const [settings, setSettings] = useState(defaultPaperStrategy)
-  const [experimentTwo, setExperimentTwo] = useState<PaperExperimentTwo>(defaultPaperExperimentTwo)
-  const [experiment, setExperiment] = useState<PaperExperiment>(1)
+  const [settings, setSettings] = useState<PaperStrategy>(defaultPaperStrategy)
   const [session, setSession] = useState<Session>()
   const [picker, setPicker] = useState<{ scope: string; mode: Mode; side: TradeRisk['side']; comment: string }>()
   const [error, setError] = useState<string>()
   const [expanded, setExpanded] = useState<Partial<Record<Mode, ReadonlySet<number>>>>({})
-  const [limitAtr] = useState(createAtrCalculator)
   const nextId = useRef(0)
   if (session && session.scope !== scope) {
     setSession(undefined)
@@ -75,27 +68,20 @@ export function useManualReplayTrades(open: boolean, scope: string, replay: Retu
   const pip = 1 / getPipMultiplier(symbol, precision)
   const priceStep = volume.lotQuote?.price_step ?? 10 ** -precision
   const { lots, validLots, metadataLoading, usd } = volume
-  const needsLimitAtr = book.limits.some(limit => limit.experiment !== 2 && !limit.filled && limit.cancelledAt === undefined) && paperStrategyUsesAtr(settings)
-  const atrSeries = useMemo(() => needsLimitAtr ? limitAtr.sync(source, settings.atrPeriod, scope).atr : undefined,
-    [needsLimitAtr, limitAtr, source, settings.atrPeriod, scope])
   const limitFills = useMemo(() => book.limits.flatMap(limit => {
     if (limit.filled) return [limit.filled]
     const fill = findPaperLimitFill(limit, closedBars, closedCount, partial)
     if (!fill) return []
-    const sample = atrSeries?.[candleIndex(source, fill.entry.time) - 1]
-    const atr = sample && 'value' in sample ? sample.value : 0
-    const resolved = limit.experiment === 2
-      ? resolvePaperExperimentTwo(experimentTwo, limit.side, fill.entry.price, pip, limit.lots, limit.usd)
-      : resolvePaperStrategy(settings, limit.side, fill.entry.price, pip, atr, limit.lots, limit.usd)
+    const resolved = resolvePaperStrategy(settings, limit.side, fill.entry.price, pip, limit.lots, limit.usd)
     if (!resolved) return []
     const levels = fill.terms.levels
-    const order: ManualReplayOrder = { ...resolved, id: limit.id, kind: 'limit', side: limit.side, lots: limit.lots, experiment: limit.experiment,
+    const order: ManualReplayOrder = { ...resolved, id: limit.id, kind: 'limit', side: limit.side, lots: limit.lots,
       comment: limit.comment, usd: limit.usd, entry: fill.entry, entryFrames: fill.frames, limitLevels: levels,
       stop: levels.sl || resolved.stop,
       takeProfit: levels.tp === undefined ? resolved.takeProfit : levels.tp || undefined,
       trail: levels.sl === undefined ? resolved.trail : undefined }
     return [order]
-  }), [book.limits, closedBars, closedCount, partial, atrSeries, source, settings, experimentTwo, pip])
+  }), [book.limits, closedBars, closedCount, partial, settings, pip])
   const orders = useMemo(() => limitFills.length ? [...book.orders, ...limitFills] : book.orders, [book.orders, limitFills])
   const lastClosed = closedBars[closedCount - 1]?.time
   const visibleTime = partial?.bar.time ?? lastClosed
@@ -200,8 +186,8 @@ export function useManualReplayTrades(open: boolean, scope: string, replay: Retu
       }))
     }
   }
-  const validSettings = experiment === 2 ? !paperExperimentTwoError(experimentTwo) : paperStrategyValid(settings)
-  const needsUsd = experiment === 2 ? paperExperimentTwoUsesCash(experimentTwo) : paperStrategyUsesUsd(settings)
+  const validSettings = !paperStrategyError(settings)
+  const needsUsd = paperStrategyUsesCash(settings)
   const canEnter = open && closedCount > 0 && validLots && !metadataLoading && validSettings && (!needsUsd || !!usd)
 
   const cancelPicking = useCallback(() => {
@@ -218,21 +204,13 @@ export function useManualReplayTrades(open: boolean, scope: string, replay: Retu
       return true
     }
     if (!candle || candle.closeOnly) return false
-    const needsAtr = experiment === 1 && paperStrategyUsesAtr(settings)
-    const atr = needsAtr ? createAtrCalculator().sync(closedBars, settings.atrPeriod, scope).atr[candleIndex] : undefined
-    const atrValue = atr && 'value' in atr && typeof atr.value === 'number' ? atr.value : 0
-    if (needsAtr && !(atrValue > 0 && Number.isFinite(atrValue))) {
-      setError('ATR is unavailable here. Pick a candle with more price history.')
-      return true
-    }
-    const levels = experiment === 2 ? resolvePaperExperimentTwo(experimentTwo, picking, candle.close, pip, lots, usd)
-      : resolvePaperStrategy(settings, picking, candle.close, pip, atrValue, lots, usd)
+    const levels = resolvePaperStrategy(settings, picking, candle.close, pip, lots, usd)
     if (!levels) {
       setError('The strategy distances do not produce valid prices for this candle.')
       return true
     }
     const order: ManualReplayOrder = {
-      id: ++nextId.current, side: picking, ...levels, lots, usd, kind: 'market', comment: picker?.comment, experiment,
+      id: ++nextId.current, side: picking, ...levels, lots, usd, kind: 'market', comment: picker?.comment,
       entry: { time, price: candle.close, frame: onTick ? replayPartial.frame : completedCandle },
       entryFrames: onTick ? replayPartial.frames : undefined,
     }
@@ -243,8 +221,7 @@ export function useManualReplayTrades(open: boolean, scope: string, replay: Retu
     })
     cancelPicking()
     return true
-  }, [picking, picker?.comment, canEnter, mode, replayPartial, closedBars, closedCount, pip, scope, lots, usd, settings,
-    experiment, experimentTwo, cancelPicking])
+  }, [picking, picker?.comment, canEnter, mode, replayPartial, closedBars, closedCount, pip, scope, lots, usd, settings, cancelPicking])
 
   const toggleTrade = useCallback((id: number) => setExpanded(previous => {
     const next = new Set(previous[mode])
@@ -253,16 +230,13 @@ export function useManualReplayTrades(open: boolean, scope: string, replay: Retu
     return { ...previous, [mode]: next }
   }), [mode])
 
-  function repriceExperiment(id: PaperExperiment, resolve: (order: ManualReplayOrder, entryAtr: number) => StrategyLevels | undefined, atrPeriod?: number) {
+  function updateStrategy(next: PaperStrategy) {
+    if (paperStrategyError(next)) return
+    setSettings(next)
     changeBook(current => {
       if (!current.orders.length && !current.limits.some(limit => limit.filled)) return current
-      const atr = atrPeriod === undefined ? undefined : createAtrCalculator().sync(source, atrPeriod, scope).atr
       const reprice = (order: ManualReplayOrder): ManualReplayOrder => {
-        if ((order.experiment ?? 1) !== id) return order
-        const index = atr ? candleIndex(source, order.entry.time) : -1
-        const sample = source[index]?.time === order.entry.time ? atr?.[index - Number(order.kind === 'limit' || order.entry.frame !== completedCandle)] : undefined
-        const entryAtr = sample && 'value' in sample && typeof sample.value === 'number' ? sample.value : 0
-        const resolved = resolve(order, entryAtr)
+        const resolved = resolvePaperStrategy(next, order.side, order.entry.price, pip, order.lots, order.usd)
         const keepStop = order.limitLevels?.sl !== undefined || order.levelEdits?.some(edit => edit.levels.sl !== undefined)
         const keepTarget = order.limitLevels?.tp !== undefined || order.levelEdits?.some(edit => edit.levels.tp !== undefined)
         const levels = resolved && { ...resolved, stop: keepStop ? order.stop : resolved.stop,
@@ -275,26 +249,13 @@ export function useManualReplayTrades(open: boolean, scope: string, replay: Retu
           && JSON.stringify(levels.crossover) === JSON.stringify(order.crossover)) return order
         // A tick fill belongs to the levels that produced it. The entry,
         // manual exit and entry frames can still be used with the new levels.
-        return { ...order, ...levels, crossover: levels.crossover, strategyUnavailable: undefined,
+        return { ...order, ...levels, strategyUnavailable: undefined,
           observedExit: (order.observedExit?.reason === 'rollover' ? sameRollover : sameLevels) ? order.observedExit : undefined }
       }
       return { orders: current.orders.map(reprice), limits: current.limits.map(limit => limit.filled ? {
         ...limit, filled: reprice(limit.filled),
       } : limit) }
     })
-  }
-
-  function updateStrategy(next: PaperStrategy) {
-    if (!paperStrategyValid(next)) return
-    setSettings(next)
-    repriceExperiment(1, (order, entryAtr) => resolvePaperStrategy(next, order.side, order.entry.price, pip, entryAtr, order.lots, order.usd),
-      paperStrategyUsesAtr(next) ? next.atrPeriod : undefined)
-  }
-
-  function updateExperimentTwo(next: PaperExperimentTwo) {
-    if (paperExperimentTwoError(next)) return
-    setExperimentTwo(next)
-    repriceExperiment(2, order => resolvePaperExperimentTwo(next, order.side, order.entry.price, pip, order.lots, order.usd))
   }
 
   function limitValid(side: TradeRisk['side'], price: number, levels: PaperLevels) {
@@ -304,8 +265,7 @@ export function useManualReplayTrades(open: boolean, scope: string, replay: Retu
   }
 
   return {
-    ...volume, mode, settings, updateStrategy, experiment, experimentTwo, updateExperimentTwo, timeframe, maHistoryStatus,
-    selectExperiment(next: PaperExperiment) { cancelPicking(); setExperiment(next) },
+    ...volume, mode, settings, updateStrategy, timeframe, maHistoryStatus,
     trades, workingLimits, symbol, priceStep, limitValid, expanded: expanded[mode], toggleTrade,
     strategyEntriesUnavailable: orders.some(order => order.strategyUnavailable),
     markPrice: mark?.close, markTime: mark?.time, picking, canEnter, error,
@@ -320,7 +280,7 @@ export function useManualReplayTrades(open: boolean, scope: string, replay: Retu
       if (!canEnter || !mark || !limitValid(side, price, levels)) return false
       pause()
       cancelPicking()
-      const limit: PaperLimit = { id: ++nextId.current, side, lots, usd, comment, experiment, terms: [{ time: mark.time, price, levels }] }
+      const limit: PaperLimit = { id: ++nextId.current, side, lots, usd, comment, terms: [{ time: mark.time, price, levels }] }
       changeBook(current => ({ ...current, limits: [...current.limits, limit] }))
       return true
     },

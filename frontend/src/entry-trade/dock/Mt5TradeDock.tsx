@@ -1,6 +1,6 @@
 import { useCallback, useLayoutEffect, useState, type ReactNode } from 'react'
 import { useDisplayClock } from '../../appearance/time-display/useDisplayClock'
-import { defaultPaperExperimentTwo, isLiveStrategySettings, paperExperimentTwoError, type PaperExperimentTwo } from '../../market-data/candlestick-chart/paper-experiment-two'
+import { defaultPaperStrategy, isLiveStrategySettings, paperStrategyError, type PaperStrategy } from '../../market-data/candlestick-chart/paper-strategy'
 import type { ChartTimeframe } from '../../market-data/contracts/ChartTimeframe'
 import { useTradeColumns } from '../../workspace-docking/bottom-dock/useTradeColumns'
 import type { TradeChartDraft, TradePricePreview } from '../contracts/entry-trade-types'
@@ -29,11 +29,11 @@ function readOneClick() {
 
 function readLiveStrategyDefaults() {
   try {
-    const saved = JSON.parse(localStorage.getItem(strategyKey) ?? 'null') as PaperExperimentTwo | null
-    if (saved && isLiveStrategySettings(saved) && !paperExperimentTwoError(saved))
+    const saved = JSON.parse(localStorage.getItem(strategyKey) ?? 'null') as PaperStrategy | null
+    if (saved && isLiveStrategySettings(saved) && !paperStrategyError(saved))
       return { ...saved, closeBeforeRollover: saved.closeBeforeRollover !== false }
   } catch { /* Restore blank strategy settings. */ }
-  return defaultPaperExperimentTwo
+  return defaultPaperStrategy
 }
 
 function PositionsTable({ snapshot, blocked, edit, editLimit, showEntry, selectedPosition, selectedLimit, strategyEditor, draft, preview, closeTrade }: {
@@ -227,7 +227,7 @@ export function Mt5TradeDock({ symbol, timeframe = 'M1', generation, synthetic, 
     <PositionsTable key={accountKey} snapshot={snapshot} blocked={!!submission.pending} selectedLimit={limit?.ticket} selectedPosition={currentPosition?.ticket} showEntry={onShowEntry}
       draft={draft} preview={preview} closeTrade={position => setCloseReview({ position, account: accountKey })}
       strategyEditor={position => <LiveStrategyEditor label={`Strategy for ${position.symbol} #${position.ticket}`} position buttonText={position.strategy ? 'Strategy' : 'Configure'}
-        settings={position.strategy?.settings ?? defaultPaperExperimentTwo} timeframe={position.strategy?.chartTimeframe ?? timeframe}
+        settings={position.strategy?.settings ?? defaultPaperStrategy} timeframe={position.strategy?.chartTimeframe ?? timeframe}
         paused={position.strategy?.slPaused} status={position.strategy_status}
         centAccount={unitsPerUsd === 100} cashAvailable={!!unitsPerUsd && cashStopsAvailable(position)} save={async (next: LiveStrategy) => {
           if (!snapshot) return 'Waiting for MT5 position data.'

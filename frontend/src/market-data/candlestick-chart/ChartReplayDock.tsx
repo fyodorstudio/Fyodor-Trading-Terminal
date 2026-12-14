@@ -9,7 +9,8 @@ import type { TradeChartDraft } from '../../entry-trade/contracts/entry-trade-ty
 import type { ManualReplayTrade } from './manual-replay-trades'
 import { PaperTradeControls } from './PaperTradeControls'
 import { ReplaySpeed } from './ReplaySpeed'
-import { ReplayStrategy } from './ReplayStrategy'
+import { PaperStrategyForm } from './PaperStrategyForm'
+import { ReplayPopover } from './ReplayPopover'
 import './chart-replay.css'
 
 type Props = {
@@ -62,9 +63,9 @@ export function ChartReplayDock({ scope, source, replay, manual, precision, hist
       <div className="replay-settings-actions">
         <button type="button" aria-expanded={!replay.timelineHidden} aria-controls={timelineId}
           onClick={() => replay.setTimelineHidden(!replay.timelineHidden)}>{replay.timelineHidden ? 'Show timeline' : 'Hide timeline'}</button>
-        <ReplayStrategy settings={manual.settings} onChange={manual.updateStrategy} active={manual.experiment} select={manual.selectExperiment}
-          second={manual.experimentTwo} changeSecond={manual.updateExperimentTwo}
-          entriesUnavailable={manual.strategyEntriesUnavailable} cashAvailable={!!manual.usd} chartTimeframe={manual.timeframe} />
+        <ReplayPopover label="Strategy" width={760} doneOnly>{close => <PaperStrategyForm settings={manual.settings}
+          onChange={manual.updateStrategy} entriesUnavailable={manual.strategyEntriesUnavailable}
+          cashAvailable={!!manual.usd} close={close} chartTimeframe={manual.timeframe} />}</ReplayPopover>
         <button type="button" disabled={replay.end === null} onClick={() => { manual.reset(); replay.returnToLive() }}>Return to live</button>
       </div>
       {hasEarlier && <button type="button" disabled={historyLoading} onClick={loadEarlier}>

@@ -302,7 +302,7 @@ try {
   const saveStrategy = () => click([...popover().querySelectorAll('button')].find(node => node.textContent === 'Save strategy'))
   const dockStrategy = () => container.querySelector('button[aria-label="Strategy"]')
   await click(dockStrategy())
-  assert.equal(popover().querySelector('[role="tab"]'), null, 'Live Strategy opens directly to Experiment #2 controls')
+  assert.equal(popover().querySelector('[role="tab"]'), null, 'Live Strategy opens directly to its controls')
   assert.equal(field('Force close one hour before New York rollover').checked, true)
   await editNumber('Maximum loss', 20)
   await click(field('Exit on MA crossover'))

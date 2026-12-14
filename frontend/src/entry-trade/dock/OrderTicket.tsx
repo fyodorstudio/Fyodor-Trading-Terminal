@@ -1,5 +1,5 @@
 import { useCallback, useLayoutEffect, useMemo, useState, type ReactNode } from 'react'
-import { paperExperimentTwoUsesCash, type LiveStrategySettings } from '../../market-data/candlestick-chart/paper-experiment-two'
+import { paperStrategyUsesCash, type LiveStrategySettings } from '../../market-data/candlestick-chart/paper-strategy'
 import type { ChartTimeframe } from '../../market-data/contracts/ChartTimeframe'
 import { getPipMultiplier, type TradeChartDraft, type TradePriceField, type TradePricePreview } from '../contracts/entry-trade-types'
 import { StopFields } from './StopFields'
@@ -59,7 +59,7 @@ export function OrderTicket({ symbol, snapshot, synthetic, oneClick, blocked, su
   const nettingPosition = snapshot?.netting && snapshot.positions.find(position => position.symbol === symbol)
   const useStrategy = !original && !(snapshot?.netting && (nettingPosition || limitSide))
   const unitsPerUsd = accountUnitsPerUsd(snapshot?.currency)
-  const missingStrategyUsd = useStrategy && paperExperimentTwoUsesCash(strategy) && (!unitsPerUsd || !cashStopsAvailable(quote))
+  const missingStrategyUsd = useStrategy && paperStrategyUsesCash(strategy) && (!unitsPerUsd || !cashStopsAvailable(quote))
   const chartEntry = limitSide && quote && Number.isFinite(entryPrice) && entryPrice > 0 ? entryPrice : null
   const currency = snapshot?.currency, tick_profit = quote?.tick_profit, tick_loss = quote?.tick_loss
   const cash = useMemo(() => tradeCash(currency, chartEntry ?? 0, volume, { digits, price_step: priceStep, tick_profit, tick_loss }),
