@@ -43,7 +43,9 @@ Very narrow views may temporarily widen at the chart's minimum candle span on a
 higher timeframe; returning restores the original dates.
 The drawing toolbar adds and edits chart drawings. **Inspector** opens calendar
 release details; **Show events** opens recent/upcoming releases.
-Display timezone and theme are available in Settings.
+Fyodor displays time in Jakarta (UTC+07:00) by default. Change the display clock
+or theme in Settings. For brokers other than Pepperstone, Market Watch groups
+visible instruments by their MT5 folders when the terminal provides them.
 The chart header’s **Event icons** button cycles through Off, Wildcards only,
 Inspector only, All, and Special filter. It starts on Wildcards only and remembers
 your choice. **Special filter** shows releases from all eight calendar currencies

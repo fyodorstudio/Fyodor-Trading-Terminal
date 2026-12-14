@@ -23,11 +23,14 @@ try {
   const { releaseTimeLabel } = await server.ssrLoadModule('./src/inspector/releases/release-time-label.ts')
   const { InspectorDayTable } = await server.ssrLoadModule('./src/inspector/readings/InspectorDayTable.tsx')
   const { InspectorReadingTime } = await server.ssrLoadModule('./src/inspector/InspectorReadingTime.tsx')
+  const { ChartSettingsPopover } = await server.ssrLoadModule('./src/market-data/chart-settings/ChartSettingsPopover.tsx')
+  const { defaultChartAppearance, defaultSymbolLabelPosition } = await server.ssrLoadModule('./src/market-data/chart-settings/chart-appearance-preference.ts')
   const { buildInspectorMarkers } = await server.ssrLoadModule('./src/inspector/chart/build-markers.ts')
   const { defaultInspectorPreferences } = await server.ssrLoadModule('./src/inspector/preferences/inspector-preferences.ts')
   const { inspectorFamilyForEvent } = await server.ssrLoadModule('./src/inspector/catalog/inspector-families.ts')
   const pepper = { brokerId: 'Pepperstone-Demo', brokerOffsetSeconds: 10800 }
   const elev8 = { brokerId: 'Elev8-Demo2', brokerOffsetSeconds: 10800 }
+  const classic = { brokerId: 'EGlobalTrade-Classic', brokerOffsetSeconds: 3600 }
   const unknown = { brokerId: 'Unverified-Broker', brokerOffsetSeconds: 10800 }
   const jakarta = display.defaultTimeDisplayPreference
   assert.deepEqual(jakarta, { mode: 'fixed-offset', utcOffsetMinutes: 420, hour12: true })
@@ -36,17 +39,27 @@ try {
   assert.deepEqual(display.readTimeDisplayPreference(), jakarta, 'Legacy workstation default becomes explicit Jakarta')
   dom.localStorage.setItem('fyodor.time-display.v1', JSON.stringify({ mode: 'fixed-offset', utcOffsetMinutes: 420 }))
   assert.deepEqual(display.readTimeDisplayPreference(), jakarta, 'Existing Jakarta offset gains the default AM/PM format')
+  dom.localStorage.setItem('fyodor.time-display.v1', JSON.stringify({ mode: 'fixed-offset', version: 2 }))
+  assert.deepEqual(display.readTimeDisplayPreference(), jakarta, 'A missing offset uses Jakarta')
   const custom = { mode: 'utc', utcOffsetMinutes: 0, hour12: false }
   display.saveTimeDisplayPreference(custom)
   assert.deepEqual(display.readTimeDisplayPreference(), custom, 'Explicit alternate display choices survive reload')
   display.saveTimeDisplayPreference({ mode: 'local', utcOffsetMinutes: 0 })
   assert.equal(display.readTimeDisplayPreference().mode, 'local', 'New explicit local choice is retained')
   assert.match(display.timeDisplayLabel(jakarta), /Jakarta/)
+  const settingsProps = { appearance: defaultChartAppearance, theme: 'dark', symbolLabelPosition: defaultSymbolLabelPosition,
+    symbolLabelRef: { current: null } }
+  const jakartaSettings = renderToStaticMarkup(React.createElement(ChartSettingsPopover, { ...settingsProps, timeDisplay: jakarta }))
+  assert.match(jakartaSettings, /<option value="jakarta" selected="">Jakarta \(UTC\+07:00\)/)
+  assert.match(jakartaSettings, /<output aria-label="Active display timezone">Jakarta · UTC\+07:00/)
+  const utcSettings = renderToStaticMarkup(React.createElement(ChartSettingsPopover, { ...settingsProps, timeDisplay: custom }))
+  assert.match(utcSettings, /<option value="utc" selected="">UTC/)
+  assert.match(utcSettings, /<output aria-label="Active display timezone">UTC</)
   const samples = []
   for (let year = 2014; year <= 2031; year++) {
     for (const month of [0, 2, 6, 9, 10]) for (const day of [1, 8, 11, 25, 29]) {
       const utc = Date.UTC(year, month, day, 12)
-      for (const scope of [pepper, elev8]) {
+      for (const scope of year >= 2023 ? [pepper, elev8, classic] : [pepper, elev8]) {
         const chart = clock.utcToChartClock(utc, scope)
         assert.equal(clock.chartClockToUtc(chart, scope), utc)
         samples.push([scope.brokerId, utc / 1000, (chart - utc) / 1000])
@@ -60,6 +73,7 @@ try {
   for (const text of ['2026-03-11T12:30:00Z', '2026-10-28T12:30:00Z']) {
     assert.equal(clock.chartOffsetAt(Date.parse(text), pepper), 10800000)
     assert.equal(clock.chartOffsetAt(Date.parse(text), elev8), 7200000, 'US/European mismatch weeks keep separate broker rules')
+    assert.equal(clock.chartOffsetAt(Date.parse(text), classic), 3600000)
   }
   for (const [text, before, after] of [['2026-03-08T07:00:00Z', 7200000, 10800000], ['2026-11-01T06:00:00Z', 10800000, 7200000]]) {
     const at = Date.parse(text)
@@ -70,6 +84,11 @@ try {
   assert.equal(clock.utcToChartClock(Date.now(), unknown), null)
   assert.equal(clock.chartClockToUtc(Date.now(), unknown), null)
   assert.equal(clock.utcToChartClock(Date.UTC(2032, 0, 1), pepper), null)
+  assert.equal(clock.chartOffsetAt(Date.parse('2026-07-13T12:00:00Z'), classic), 7200000)
+  assert.equal(clock.chartOffsetAt(Date.parse('2022-12-31T12:00:00Z'), classic), null)
+  for (const wall of ['2026-01-12T08:00:00Z', '2026-07-13T09:00:00Z']) {
+    assert.match(display.formatChartCrosshairTime(Date.parse(wall) / 1000, jakarta, classic), /02:00\s*PM/i)
+  }
   const at = Date.parse('2026-10-22T23:30:00Z')
   const event = { value_id: 'japan-cpi', event_id: '392030001', currency: 'JPY', country_code: 'JP', country_name: 'Japan',
     name: 'Broker-specific renamed CPI', event_code: 'cpi', server_time_seconds: at / 1000 + 10800, release_at: at,

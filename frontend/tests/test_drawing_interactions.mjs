@@ -373,8 +373,8 @@ try {
   seed(octoberRange); await render({}, 'october-horizon')
   const horizon = () => host.querySelector('.drawing-range-dates .drawing-range-label').textContent
   const timeHorizon = () => host.querySelectorAll('.drawing-range-dates .drawing-range-label')[1].textContent
-  assert.equal(horizon(), '1 Oct 2026 - 3 Oct 2026', 'Dates use the requested day/month/year format')
-  assert.equal(timeHorizon(), '10:30 PM - 10:30 PM', 'Endpoint times appear on a second line in AM/PM format')
+  assert.equal(horizon(), '2 Oct 2026 - 4 Oct 2026', 'Dates default to Jakarta and use day/month/year')
+  assert.equal(timeHorizon(), '05:30 AM - 05:30 AM', 'Endpoint times default to Jakarta in AM/PM format')
   const clock = { brokerId: 'Elev8-Demo2', brokerOffsetSeconds: 10800, preference: { mode: 'fixed-offset', utcOffsetMinutes: 420 } }
   await render({ clock }, 'october-horizon')
   assert.equal(horizon(), '2 Oct 2026 - 4 Oct 2026', 'The horizon uses the chart display timezone after broker-clock conversion')
@@ -387,7 +387,7 @@ try {
   await React.act(async () => api.updateDrawingPoint(octoberRange.id, 0, { time: octoberStart, price: 0 }, true))
   assert.equal(host.querySelector('.drawing-range-pips .drawing-range-label').textContent, '120000.0 pips · % unavailable', 'A zero first price cannot provide a percentage baseline')
   assert.equal(host.querySelector('.drawing-range-prices .drawing-range-label').textContent, '0.00000 → 12.00000', 'Editing an endpoint updates its displayed price')
-  const novemberStart = Date.UTC(2026, 10, 2, 10, 5) / 1000, novemberEnd = Date.UTC(2026, 10, 2, 17, 45) / 1000
+  const novemberStart = Date.UTC(2026, 10, 2, 3, 5) / 1000, novemberEnd = Date.UTC(2026, 10, 2, 10, 45) / 1000
   timeline = [{ time: novemberStart }, { time: novemberStart + 86400 }]
   seed({ ...recordFor('date-price-range'), points: [{ time: novemberStart, price: 10 }, { time: novemberEnd, price: 12 }] })
   await render({}, 'same-day-horizon')
@@ -424,8 +424,8 @@ try {
   await React.act(async () => api.updateDrawingPoints('drawing', [{ time: novemberStart + 12 * 3600 + 25 * 60, price: 10 }, { time: novemberStart + 15 * 3600 + 25 * 60, price: 12 }], true))
   assert.equal(horizon(), '2 Nov 2026 - 3 Nov 2026', 'Different endpoint dates remain visible')
   await render({ clock }, 'same-day-horizon')
-  assert.equal(horizon(), '3 Nov 2026', 'Date deduplication uses the displayed dates, including midnight conversion')
-  assert.equal(timeHorizon(), '03:30 AM - 06:30 AM', 'November endpoint times use the historical broker offset')
+  assert.equal(horizon(), '2 Nov 2026', 'Date deduplication uses the displayed dates, including midnight conversion')
+  assert.equal(timeHorizon(), '08:30 PM - 11:30 PM', 'November endpoint times use the historical broker offset')
   timeline = originalTimeline; priceSpacing = 10
 
   // Text can be reopened by double-click (including captured SVG events) or

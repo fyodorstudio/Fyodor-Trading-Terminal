@@ -1,11 +1,12 @@
 export const marketCategories = ['all', 'favourites', 'majors', 'crosses', 'exotics',
   'metals', 'commodities', 'softs', 'indices', 'currency-indices', 'crypto', 'stocks', 'etfs', 'forwards', 'perps'] as const
 export type MarketCategory = typeof marketCategories[number]
+export type MarketWatchFilter = MarketCategory | `folder:${string}`
 export type MarketSort = 'saved' | 'highest' | 'lowest' | 'biggest'
 
 export type MarketWatchPreferences = {
   favourites: string[]
-  category: MarketCategory
+  category: MarketWatchFilter
   sections: FavouriteSection[]
   sort: MarketSort
 }
@@ -95,7 +96,8 @@ export function readMarketWatchPreferences(brokerId?: string | null): MarketWatc
       : [...defaults]
     return {
       favourites,
-      category: category && marketCategories.includes(category as MarketCategory) ? category as MarketCategory : 'all',
+      category: typeof category === 'string' && (category.startsWith('folder:') || marketCategories.includes(category as MarketCategory))
+        ? category as MarketWatchFilter : 'all',
       sections: normalizeSections(parsed?.sections, favourites),
       sort: ['highest', 'lowest', 'biggest'].includes(parsed?.sort ?? '') ? parsed!.sort! : 'saved',
     }

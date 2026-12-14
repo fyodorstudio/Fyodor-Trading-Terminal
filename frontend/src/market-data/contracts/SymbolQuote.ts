@@ -1,6 +1,7 @@
 export type SymbolQuote = {
   symbol: string
   description: string
+  mt5Folder?: string
   synthetic?: boolean
   indexLevel?: number
   indexExpiresAt?: number

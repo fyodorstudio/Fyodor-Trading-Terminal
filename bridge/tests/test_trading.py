@@ -11,6 +11,7 @@ import MetaTrader5 as constants
 import numpy as np
 
 from fyodor_bridge.classic_clock import CLASSIC_SERVER
+from fyodor_bridge.trading import _broker_offset
 from fyodor_bridge.trade_receipts import TradeReceipts
 from fyodor_bridge.live_strategies import LiveStrategies
 from fyodor_bridge.trading import LimitOrder, MarketOrder, _magic, outcome, reconcile_trade, submit_trade, trade_snapshot
@@ -259,12 +260,13 @@ class TradingTest(unittest.TestCase):
 
     def test_classic_requires_a_verified_clock_before_dispatch(self):
         self.account.server = CLASSIC_SERVER
-        self.tick.time_msc += 3_600_000
+        offset = _broker_offset(CLASSIC_SERVER, time())
+        self.tick.time_msc += offset * 1000
         order = dict(self.order, server=CLASSIC_SERVER)
         self.assertFalse(trade_snapshot(self.mt5, "EURUSD")["can_trade"])
         self.assertIn("clock is confirmed", submit_trade(self.mt5, order, time())["message"])
         self.mt5.order_send.assert_not_called()
-        with patch("fyodor_bridge.trading.classic_live_offset", 3600):
+        with patch("fyodor_bridge.trading.classic_live_offset", offset):
             self.assertTrue(trade_snapshot(self.mt5, "EURUSD")["quote"]["fresh"])
             self.assertEqual(submit_trade(self.mt5, order, time())["status"], "done")
 

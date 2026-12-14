@@ -5,6 +5,7 @@ import type { ColorTheme } from '../../appearance/color-theme/color-theme-prefer
 import {
   defaultTimeDisplayPreference,
   formatUtcOffset,
+  isJakartaDisplay,
   timeDisplayLabel,
   type TimeDisplayPreference,
   type TimeDisplayMode,
@@ -28,6 +29,7 @@ type ChartSettingsPopoverProps = {
   appearance: ChartAppearance
   theme: ColorTheme
   timeDisplay: TimeDisplayPreference
+  chartClockAvailable?: boolean
   onChange: (appearance: ChartAppearance) => void
   symbolLabelPosition: SymbolLabelPosition
   symbolLabelRef: RefObject<HTMLDivElement | null>
@@ -91,6 +93,7 @@ export function ChartSettingsPopover({
   appearance,
   theme,
   timeDisplay,
+  chartClockAvailable = true,
   onChange,
   symbolLabelPosition,
   symbolLabelRef,
@@ -101,7 +104,7 @@ export function ChartSettingsPopover({
   onThemeChanged,
   onClose,
 }: ChartSettingsPopoverProps) {
-  const jakarta = timeDisplay.mode === 'fixed-offset' && timeDisplay.utcOffsetMinutes === 420
+  const jakarta = isJakartaDisplay(timeDisplay)
   const breakSessions = appearance.sessionBreakSessions ?? forexSessionNames
   useEffect(() => {
     const closeOnEscape = (event: KeyboardEvent) => {
@@ -218,7 +221,8 @@ export function ChartSettingsPopover({
 
         <div className="chart-settings-section time-display-section">
           <h2>Display timezone</h2>
-          <p>Chart labels, releases, Activity and alerts use your chosen timezone. Default: Jakarta (UTC+07:00).</p>
+          <p>Charts, Live Trade, calendar releases, and Activity use this display clock. Default: Jakarta (UTC+07:00).</p>
+          {!chartClockAvailable && <p role="status">Chart times are unavailable until this broker has a verified clock profile.</p>}
           <div className="time-setting-row">
             <label>
               <span>Display clock</span>
@@ -241,7 +245,7 @@ export function ChartSettingsPopover({
                 </select>
               </label>
             )}
-            <output>{timeDisplayLabel(timeDisplay)}</output>
+            <output aria-label="Active display timezone">{timeDisplayLabel(timeDisplay)}</output>
           </div>
           <label className="toggle-setting"><span>Use AM/PM</span><input type="checkbox" checked={timeDisplay.hour12 === true}
             onChange={event => onTimeDisplayChange({ ...timeDisplay, hour12: event.target.checked })} /></label>

@@ -270,6 +270,22 @@ try {
   await render({symbols:ranked,visible:false,searchRequest:hiddenSearch},'sorted-sections')
   await render({symbols:ranked,searchRequest:hiddenSearch},'sorted-sections')
   assert.deepEqual(symbols(),['GBPUSD'],'A request received while collapsed is ready when the dock opens')
+  const classic = { brokerId: 'EGlobalTrade-Classic', symbols: [
+    { ...quotes[0], symbol: 'EURUSDc', mt5Folder: 'Cent symbols\\Forex' },
+    { ...quotes[0], symbol: 'XAUUSDc', mt5Folder: 'Cent symbols\\Commodities' },
+    { ...quotes[0], symbol: 'EURUSD', mt5Folder: 'Custom' },
+  ] }
+  await render(classic, 'native-folders')
+  assert.deepEqual([...host.querySelectorAll('.market-watch-folder-heading')].map(node => node.textContent),
+    ['Cent symbols › Forex', 'Cent symbols › Commodities', 'Custom'])
+  assert.equal(option('majors'), undefined, 'Native folders replace heuristic categories')
+  assert.equal(option('folder:Cent symbols\\Forex').textContent, 'Cent symbols › Forex (1)')
+  await category('folder:Cent symbols\\Forex')
+  assert.deepEqual(symbols(), ['EURUSDc'])
+  await render(classic, 'native-folders-reload')
+  assert.equal(categorySelect().value, 'folder:Cent symbols\\Forex')
+  await render({ ...classic, symbols: classic.symbols.slice(1) }, 'native-folders-reload')
+  assert.equal(categorySelect().value, 'all', 'A missing native folder falls back to All')
   console.log('✓ Market Watch favourites: requested initial stars, independent buttons, currency search navigation, persistence/empty lists, broker symbols, outage/quotes and bounded row work')
 } finally {
   await React.act(async () => root.unmount())

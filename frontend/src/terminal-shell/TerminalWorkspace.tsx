@@ -780,6 +780,7 @@ function TerminalWorkspaceContent() {
           appearance={chartAppearance}
           theme={theme}
           timeDisplay={timeDisplay}
+          chartClockAvailable={!brokerId || Boolean(brokerClockProfile(brokerId))}
           onChange={changeChartAppearance}
           symbolLabelPosition={symbolLabelPosition}
           symbolLabelRef={symbolLabelRef}

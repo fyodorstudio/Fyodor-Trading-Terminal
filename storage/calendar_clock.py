@@ -50,10 +50,11 @@ def broker_offset(source_id, utc_seconds):
         return None
     if profile['rule'] == 'fixed':
         return profile['offsetSeconds']
-    if profile['rule'] not in ('eu-eet-eest', 'us-ny-close'):
+    if profile['rule'] not in ('eu-eet-eest', 'eu-cet-cest', 'us-ny-close'):
         return None
     start, end = transitions(year, profile['rule'])
-    return 10800 if start <= utc_seconds < end else 7200
+    winter = profile.get('winterOffsetSeconds', 7200)
+    return winter + 3600 if start <= utc_seconds < end else winter
 
 
 def project(source_id, server_time, capture_offset):
@@ -68,6 +69,7 @@ def chart_utc(source_id, chart_seconds):
     profile = CLOCK_PROFILES.get(source_id)
     if not profile:
         return None
-    offsets = (profile['offsetSeconds'],) if profile['rule'] == 'fixed' else (7200, 10800)
+    winter = profile.get('winterOffsetSeconds', 7200)
+    offsets = (profile['offsetSeconds'],) if profile['rule'] == 'fixed' else (winter, winter + 3600)
     candidates = [chart_seconds-offset for offset in offsets if broker_offset(source_id, chart_seconds-offset) == offset]
     return candidates[0] if len(candidates) == 1 else None

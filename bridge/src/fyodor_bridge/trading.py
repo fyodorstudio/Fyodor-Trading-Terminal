@@ -111,8 +111,6 @@ def _trade_block(terminal, account):
 
 
 def _broker_offset(server, now):
-    if server == CLASSIC_SERVER:
-        return classic_live_offset or 0
     profile = CLOCK_PROFILES.get(server)
     if profile is None:
         return 0
@@ -131,7 +129,8 @@ def _broker_offset(server, now):
         return first.timestamp() + ((6 - first.weekday()) % 7 + (ordinal - 1) * 7) * 86400
 
     start, end = (sunday(3, 2, 7), sunday(11, 1, 6)) if rule == "us-ny-close" else (last_sunday(3), last_sunday(10))
-    return 10800 if start <= now < end else 7200
+    winter = profile.get("winterOffsetSeconds", 7200)
+    return winter + 3600 if start <= now < end else winter
 
 
 def _fresh_tick(tick, server):

@@ -1,4 +1,5 @@
 import { useLayoutEffect, useState, type ReactNode } from 'react'
+import { useDisplayClock } from '../../appearance/time-display/useDisplayClock'
 import { defaultPaperExperimentTwo, paperExperimentTwoError, type PaperExperimentTwo } from '../../market-data/candlestick-chart/paper-experiment-two'
 import type { ChartTimeframe } from '../../market-data/contracts/ChartTimeframe'
 import { useTradeColumns } from '../../workspace-docking/bottom-dock/useTradeColumns'
@@ -16,7 +17,7 @@ const price = (value: number, digits: number) => value.toFixed(digits)
 const level = (value: number, digits: number) => value ? price(value, digits) : '—'
 const sideLabel = { buy: 'LONG', sell: 'SHORT' } as const
 const liveColumns = [
-  ['symbol', 'Symbol'], ['ticket', 'Ticket'], ['time', 'Broker time'], ['side', 'Side'], ['volume', 'Lots'], ['entry', 'Entry'],
+  ['symbol', 'Symbol'], ['ticket', 'Ticket'], ['time', 'Time'], ['side', 'Side'], ['volume', 'Lots'], ['entry', 'Entry'],
   ['sl', 'S/L'], ['tp', 'T/P'], ['current', 'Current'], ['profit', 'P/L'], ['comment', 'Comment'], ['strategy', 'Strategy'],
 ] as const
 
@@ -32,24 +33,20 @@ function readLiveStrategyDefaults() {
   return defaultPaperExperimentTwo
 }
 
-const brokerTime = (time: number) => {
-  const date = new Date(time * 1000)
-  return time > 0 && Number.isFinite(date.valueOf()) ? date.toISOString().slice(0, 19).replace('T', ' ') : '—'
-}
-
 function PositionsTable({ snapshot, blocked, edit, editLimit, showEntry, selectedPosition, selectedLimit, strategyEditor }: {
   snapshot: TradeSnapshot | null; blocked: boolean; edit: (position: Position) => void
   editLimit: (order: LimitRow) => void; showEntry?: (position: Position) => void; selectedPosition?: string; selectedLimit?: string
   strategyEditor: (position: Position) => ReactNode
 }) {
   const canEditStops = !blocked && !!snapshot?.can_trade
+  const clock = useDisplayClock()
   const { columns, header, picker } = useTradeColumns(liveColumns.map(([id, label]) =>
     [id, id === 'profit' && snapshot?.currency ? `${label} ${snapshot.currency}` : label] as const), 'fyodor.live-trade.hidden-columns.v1')
   const span = columns.length + 1
 
   function cells(row: LimitRow, position?: Position) {
     const values: Record<typeof liveColumns[number][0], ReactNode> = {
-      symbol: row.symbol, ticket: row.ticket, time: brokerTime(row.time), volume: row.volume, entry: price(row.entry, row.digits),
+      symbol: row.symbol, ticket: row.ticket, time: row.time > 0 ? clock.chart(row.time * 1000, 'date-time-seconds') : '—', volume: row.volume, entry: price(row.entry, row.digits),
       sl: level(row.sl, row.digits), tp: level(row.tp, row.digits), current: level(row.current, row.digits), comment: row.comment,
       side: <span className={row.side === 'buy' ? 'mt5-positive' : 'mt5-negative'}>{position ? sideLabel[row.side]
         : row.side === 'buy' ? 'Buy Limit' : 'Sell Limit'}</span>,
@@ -96,6 +93,7 @@ export function Mt5TradeDock({ symbol, timeframe = 'M1', generation, synthetic, 
   onShowEntry?: (position: Position) => void; entryNotice?: string | null; onCancelEntry?: () => void
 }) {
   const { snapshot, error, refresh } = useTradingSnapshot(symbol, generation, terminalId)
+  const clock = useDisplayClock()
   const submission = useTradeSubmission(refresh, terminalId, accountScope)
   const [editing, setEditing] = useState<{ account: string; position: Position } | null>(null)
   const [selectedLimit, setSelectedLimit] = useState<{ account: string; order: LimitRow } | null>(null)
@@ -157,7 +155,7 @@ export function Mt5TradeDock({ symbol, timeframe = 'M1', generation, synthetic, 
       {error && <span role="status">{error}</span>}
       {entryNotice && <span role="status">{entryNotice}</span>}
       {onCancelEntry && <button type="button" onClick={onCancelEntry}>Cancel entry search</button>}
-      {strategyExit && <span role="status">{strategyExit.symbol} #{strategyExit.ticket} · {strategyExit.frame} MA exit · MT5 fill {strategyExit.price} @ {brokerTime(strategyExit.time)}</span>}
+      {strategyExit && <span role="status">{strategyExit.symbol} #{strategyExit.ticket} · {strategyExit.frame} MA exit · MT5 fill {strategyExit.price} @ {clock.chart(strategyExit.time * 1000, 'date-time-seconds')}</span>}
       {(receipt || submission.pending) && <span role="status">
         {receipt?.message ?? 'A trade request is awaiting verification.'}
         {!!receipt?.volume && ` ${Number(receipt.volume.toPrecision(8))} lots`}

@@ -1,7 +1,7 @@
 import { memo, useCallback, useEffect, useMemo, useState } from 'react'
 import type { SymbolQuote } from '../contracts/SymbolQuote'
 import type { FeedStatus } from '../mt5-feed/use-mt5-market-data'
-import { marketCategories, readMarketWatchPreferences, saveMarketWatchPreferences, toggleMarketFavourite, updateFavouriteSections, type FavouriteSection, type FavouriteSectionAction, type MarketCategory, type MarketSort } from './market-watch-preferences'
+import { marketCategories, readMarketWatchPreferences, saveMarketWatchPreferences, toggleMarketFavourite, updateFavouriteSections, type FavouriteSection, type FavouriteSectionAction, type MarketCategory, type MarketSort, type MarketWatchFilter } from './market-watch-preferences'
 import { FavouriteSections } from './FavouriteSections'
 import { categoryLabels, getSymbolCategory } from './symbol-classification'
 import { sortMarketQuotes } from './market-watch-sort'
@@ -19,6 +19,10 @@ type MarketWatchPanelProps = {
   brokerId?: string | null
   generation?: number
   searchRequest?: { query: string; revision: number } | null
+}
+
+function filterLabel(filter: MarketWatchFilter) {
+  return filter.startsWith('folder:') ? filter.slice(7).split('\\').join(' › ') || 'Ungrouped' : categoryLabels[filter as MarketCategory]
 }
 
 export const MarketWatchPanel = memo(function MarketWatchPanel(props: MarketWatchPanelProps) {
@@ -43,7 +47,7 @@ function BrokerMarketWatch({ visible = true, searchRequest, ...props }: MarketWa
   const organizeFavourites = useCallback((action: FavouriteSectionAction) => {
     setPreferences(current => updateFavouriteSections(current, action))
   }, [])
-  const setSelectedCategory = useCallback((category: MarketCategory) => {
+  const setSelectedCategory = useCallback((category: MarketWatchFilter) => {
     setPreferences(current => current.category === category ? current : { ...current, category })
   }, [])
   const setSort = useCallback((sort: MarketSort) => {
@@ -58,16 +62,38 @@ function BrokerMarketWatch({ visible = true, searchRequest, ...props }: MarketWa
 }
 
 function MarketWatchContents({ symbols: liveSymbols, selectedSymbol, status, error, onSelect, brokerId, generation = 0, query, onQueryChange, date, onDateChange,
-  selectedCategory, onCategoryChange, favourites, onToggleFavourite, sections, onOrganizeFavourites, sort, onSortChange }: MarketWatchPanelProps & {
+  selectedCategory: savedCategory, onCategoryChange, favourites, onToggleFavourite, sections, onOrganizeFavourites, sort, onSortChange }: MarketWatchPanelProps & {
   query: string; onQueryChange: (query: string) => void
   date: string | null; onDateChange: (date: string | null) => void
-  selectedCategory: MarketCategory; onCategoryChange: (category: MarketCategory) => void
+  selectedCategory: MarketWatchFilter; onCategoryChange: (category: MarketWatchFilter) => void
   favourites: ReadonlySet<string>; onToggleFavourite: (symbol: string) => void
   sections: FavouriteSection[]; onOrganizeFavourites: (action: FavouriteSectionAction) => void
   sort: MarketSort; onSortChange: (sort: MarketSort) => void
 }) {
   const dailyAvailable = brokerId === 'Pepperstone-Demo'
   const { quotes: symbols, message: historyMessage, retry } = useMarketWatchHistory(liveSymbols, dailyAvailable ? date : null, brokerId, generation, selectedSymbol)
+  const nativeFolders = !!brokerId && !brokerId.startsWith('Pepperstone-') && symbols.some(quote => quote.mt5Folder)
+  const categoryForQuote = useCallback((quote: SymbolQuote): MarketWatchFilter => nativeFolders
+    ? `folder:${quote.mt5Folder ?? ''}` : getSymbolCategory(quote.symbol, brokerId), [nativeFolders, brokerId])
+  const categoryCounts = useMemo(() => {
+    const counts = new Map<MarketWatchFilter, number>([['all', symbols.length], ['favourites', 0]])
+    const increment = (category: MarketWatchFilter) => counts.set(category, (counts.get(category) ?? 0) + 1)
+    for (const quote of symbols) {
+      if (favourites.has(quote.symbol)) increment('favourites')
+      const category = categoryForQuote(quote)
+      if (category !== 'all') increment(category)
+    }
+    return counts
+  }, [symbols, favourites, categoryForQuote])
+  const selectedCategory = categoryCounts.has(savedCategory)
+    || (!nativeFolders && !savedCategory.startsWith('folder:')) ? savedCategory : 'all'
+  const availableCategories = useMemo((): MarketWatchFilter[] => {
+    if (nativeFolders) {
+      const folders = [...categoryCounts.keys()].filter(category => category.startsWith('folder:'))
+      return ['all', 'favourites', ...folders]
+    }
+    return marketCategories.filter(category => categoryCounts.has(category) || category === selectedCategory)
+  }, [nativeFolders, categoryCounts, selectedCategory])
   const [sortOpen, setSortOpen] = useState(false)
   const [sortPass, setSortPass] = useState(0)
   const rankKey = `${brokerId}:${generation}:${date}:${selectedCategory}:${query}:${sort}:${sortPass}`
@@ -87,31 +113,13 @@ function MarketWatchContents({ symbols: liveSymbols, selectedSymbol, status, err
     }
   }
 
-  const categoryCounts = useMemo(() => {
-    const counts = Object.fromEntries(marketCategories.map(category => [category, 0])) as Record<MarketCategory, number>
-    counts.all = symbols.length
-    for (const quote of symbols) {
-      if (favourites.has(quote.symbol)) counts.favourites++
-      const cat = getSymbolCategory(quote.symbol, brokerId)
-      if (cat !== 'all') {
-        counts[cat] = (counts[cat] ?? 0) + 1
-      }
-    }
-    return counts
-  }, [symbols, favourites, brokerId])
-
-  const availableCategories = useMemo(() => {
-    return marketCategories.filter((cat) => cat === 'all' || cat === 'favourites' || cat === selectedCategory || categoryCounts[cat] > 0)
-  }, [categoryCounts, selectedCategory])
-
   const filteredSymbols = useMemo(() => {
     const normalized = query.trim().toLowerCase()
     return symbols.filter((quote) => {
       if (selectedCategory === 'favourites') {
         if (!favourites.has(quote.symbol)) return false
       } else if (selectedCategory !== 'all') {
-        const cat = getSymbolCategory(quote.symbol, brokerId)
-        if (cat !== selectedCategory) return false
+        if (categoryForQuote(quote) !== selectedCategory) return false
       }
       if (!normalized) return true
       return (
@@ -119,8 +127,21 @@ function MarketWatchContents({ symbols: liveSymbols, selectedSymbol, status, err
         quote.description.toLowerCase().includes(normalized)
       )
     })
-  }, [query, selectedCategory, symbols, favourites, brokerId])
+  }, [query, selectedCategory, symbols, favourites, categoryForQuote])
   const sortedSymbols = useMemo(() => sortMarketQuotes(filteredSymbols, sort, rankValues), [filteredSymbols, sort, rankValues])
+  const groupedSymbols = useMemo(() => {
+    if (!nativeFolders || selectedCategory !== 'all') return null
+    const groups = new Map<MarketWatchFilter, SymbolQuote[]>()
+    for (const quote of sortedSymbols) {
+      const category = categoryForQuote(quote)
+      const group = groups.get(category)
+      if (group) group.push(quote)
+      else groups.set(category, [quote])
+    }
+    return groups
+  }, [nativeFolders, selectedCategory, sortedSymbols, categoryForQuote])
+  const renderRow = (quote: SymbolQuote) => <MarketWatchRow key={quote.symbol} quote={quote} selected={quote.symbol === selectedSymbol}
+    onSelect={onSelect} favourite={favourites.has(quote.symbol)} onToggleFavourite={onToggleFavourite} />
 
   return (
     <aside className="market-watch" aria-label="Market Watch">
@@ -139,10 +160,10 @@ function MarketWatchContents({ symbols: liveSymbols, selectedSymbol, status, err
           className="market-watch-category-select"
           aria-label="Symbol category filter"
           value={selectedCategory}
-          onChange={(event) => onCategoryChange(event.target.value as MarketCategory)}
+          onChange={(event) => onCategoryChange(event.target.value as MarketWatchFilter)}
         >
           {availableCategories.map((cat) => (
-            <option key={cat} value={cat}>{categoryLabels[cat]} ({categoryCounts[cat]})</option>
+            <option key={cat} value={cat}>{filterLabel(cat)} ({categoryCounts.get(cat) ?? 0})</option>
           ))}
         </select>
       </div>
@@ -178,14 +199,19 @@ function MarketWatchContents({ symbols: liveSymbols, selectedSymbol, status, err
           </div>
         )}
         {selectedCategory === 'favourites' ? <FavouriteSections sections={sections} quotes={filteredSymbols} onChange={onOrganizeFavourites} sort={sort} sortValues={rankValues}
-          renderRow={quote => <MarketWatchRow key={quote.symbol} quote={quote} selected={quote.symbol === selectedSymbol}
-            onSelect={onSelect} favourite onToggleFavourite={onToggleFavourite} />} />
-          : sortedSymbols.map(quote => <MarketWatchRow key={quote.symbol} quote={quote}
-            selected={quote.symbol === selectedSymbol} onSelect={onSelect}
-            favourite={favourites.has(quote.symbol)} onToggleFavourite={onToggleFavourite} />)}
+          renderRow={renderRow} />
+          : groupedSymbols ? availableCategories.map(category => {
+            const group = groupedSymbols.get(category)
+            if (!group) return null
+            const label = filterLabel(category)
+            return <div key={category} role="group" aria-label={label}>
+              <div className="market-watch-folder-heading">{label}</div>
+              {group.map(renderRow)}
+            </div>
+          }) : sortedSymbols.map(renderRow)}
 
         {filteredSymbols.length === 0 && (symbols.length > 0 || selectedCategory === 'favourites') && <p className="market-watch-empty">
-          {selectedCategory === 'favourites' && !query.trim() && categoryCounts.favourites === 0
+          {selectedCategory === 'favourites' && !query.trim() && categoryCounts.get('favourites') === 0
             ? favourites.size === 0 ? 'Star an instrument to add it here.' : 'Your favourite symbols are unavailable from the current feed.'
             : 'No matching symbol'}
         </p>}

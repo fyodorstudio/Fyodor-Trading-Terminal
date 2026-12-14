@@ -1,4 +1,12 @@
 {
+  "EGlobalTrade-Classic": {
+    "version": "eglobal-classic-cet-cest-v1",
+    "rule": "eu-cet-cest",
+    "winterOffsetSeconds": 3600,
+    "firstYear": 2023,
+    "lastYear": 2031,
+    "evidence": "https://www.forex4you.com/en/faq/time-zone/"
+  },
   "Elev8-Demo2": {
     "version": "elev8-eet-eest-v1",
     "rule": "eu-eet-eest",

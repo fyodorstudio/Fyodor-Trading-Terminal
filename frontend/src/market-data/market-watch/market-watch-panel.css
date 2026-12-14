@@ -99,6 +99,13 @@
 .market-watch-section-heading strong { flex: 1; min-width: 0; overflow-wrap: anywhere; color: var(--text-muted); font-size: 11px; }
 .market-watch-section-empty { padding: 8px; margin: 0; color: var(--text-faint); font-size: 11px; }
 .market-watch-favourite-section:has(.market-watch-drag-handle:active) { outline: 1px solid var(--accent); outline-offset: -1px; }
+.market-watch-folder-heading {
+  padding: 5px 8px;
+  background: var(--surface-raised);
+  color: var(--text-muted);
+  font-size: 11px;
+  font-weight: 600;
+}
 .market-watch-draggable-row { position: relative; padding-left: 18px; }
 .market-watch-draggable-row select { display: block; width: calc(100% - 12px); margin: 4px 6px 6px; }
 .market-watch-drag-handle {

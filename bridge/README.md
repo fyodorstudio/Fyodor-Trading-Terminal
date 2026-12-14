@@ -21,7 +21,7 @@ pnpm dev:all
 its own directory and use the footer to select the terminal for each browser
 tab. Market Watch, charts, and Live Trade use that terminal. The optional
 `FYODOR_MT5_TERMINAL_PATH` sets the initial choice to its `terminal64.exe`.
-Classic execution requires fresh MT5 ticks to confirm its current UTC+1 offset.
+Classic execution requires fresh MT5 ticks to confirm the server's seasonal clock offset.
 
 MQL5 publisher/exporter programs are in `mql5/Active/`; earlier versions are in
 `mql5/legacy/`. Publisher EAs require their local service URL in MT5's allowed

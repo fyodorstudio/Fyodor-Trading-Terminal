@@ -17,17 +17,24 @@ export const defaultTimeDisplayPreference: TimeDisplayPreference = {
 
 const storageKey = 'fyodor.time-display.v1'
 
+export function isJakartaDisplay(preference: TimeDisplayPreference) {
+  return preference.mode === defaultTimeDisplayPreference.mode
+    && preference.utcOffsetMinutes === defaultTimeDisplayPreference.utcOffsetMinutes
+}
+
 export function readTimeDisplayPreference(): TimeDisplayPreference {
   try {
     const parsed = JSON.parse(window.localStorage.getItem(storageKey) ?? '{}') as Partial<TimeDisplayPreference> & { version?: number }
     if (!['local', 'utc', 'fixed-offset'].includes(parsed.mode ?? '') || (parsed.mode === 'local' && parsed.version !== 2))
       return defaultTimeDisplayPreference
     const mode = parsed.mode!
-    const utcOffsetMinutes = typeof parsed.utcOffsetMinutes === 'number'
+    const hasOffset = typeof parsed.utcOffsetMinutes === 'number' && Number.isFinite(parsed.utcOffsetMinutes)
+    if (mode === 'fixed-offset' && !hasOffset) return defaultTimeDisplayPreference
+    const utcOffsetMinutes = hasOffset && parsed.utcOffsetMinutes !== undefined
       ? Math.min(840, Math.max(-720, Math.round(parsed.utcOffsetMinutes / 30) * 30))
       : 0
     return { mode, utcOffsetMinutes, ...(typeof parsed.hour12 === 'boolean' ? { hour12: parsed.hour12 } :
-      mode === 'fixed-offset' && utcOffsetMinutes === 420 ? { hour12: true } : {}) }
+      isJakartaDisplay({ mode, utcOffsetMinutes }) ? { hour12: defaultTimeDisplayPreference.hour12 } : {}) }
   } catch {
     return defaultTimeDisplayPreference
   }
@@ -51,7 +58,10 @@ export function formatUtcOffset(offsetMinutes: number) {
 
 export function timeDisplayZoneLabel(preference: TimeDisplayPreference) {
   if (preference.mode === 'utc') return 'UTC'
-  if (preference.mode === 'fixed-offset') return preference.utcOffsetMinutes === 420 ? 'Jakarta · UTC+07:00' : formatUtcOffset(preference.utcOffsetMinutes)
+  if (preference.mode === 'fixed-offset') {
+    const offset = formatUtcOffset(preference.utcOffsetMinutes)
+    return isJakartaDisplay(preference) ? `Jakarta · ${offset}` : offset
+  }
   return Intl.DateTimeFormat().resolvedOptions().timeZone
 }
 
@@ -83,14 +93,17 @@ function dateFormatter(options: Intl.DateTimeFormatOptions) {
   return formatter
 }
 
+export type AppTimestampFormat = 'time' | 'time-short' | 'date-time' | 'date-time-seconds' | 'date'
+
 export function formatAppTimestamp(
   epochMilliseconds: number,
   preference: TimeDisplayPreference,
-  format: 'time' | 'time-short' | 'date-time' | 'date' = 'date-time',
+  format: AppTimestampFormat = 'date-time',
 ) {
   const { date, timeZone } = displayDate(epochMilliseconds, preference)
   const dateOptions: Intl.DateTimeFormatOptions = { day: '2-digit', month: 'short', year: 'numeric' }
-  const timeOptions: Intl.DateTimeFormatOptions = { hour: '2-digit', minute: '2-digit', second: format === 'time' ? '2-digit' : undefined, hourCycle: preference.hour12 ? 'h12' : 'h23' }
+  const timeOptions: Intl.DateTimeFormatOptions = { hour: '2-digit', minute: '2-digit',
+    second: format === 'time' || format === 'date-time-seconds' ? '2-digit' : undefined, hourCycle: preference.hour12 ? 'h12' : 'h23' }
   return dateFormatter({
     ...(format === 'time' || format === 'time-short' ? timeOptions : format === 'date' ? dateOptions : { ...dateOptions, ...timeOptions }),
     timeZone,

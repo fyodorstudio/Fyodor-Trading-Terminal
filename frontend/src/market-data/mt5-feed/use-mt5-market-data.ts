@@ -15,6 +15,7 @@ type MarketWatchResponse = {
   symbols: Array<{
     symbol: string
     description: string
+    folder?: string
     synthetic?: boolean
     index_level?: number
     oldest_tick?: number
@@ -136,6 +137,7 @@ function useMarketWatchFeed(connected: boolean, sourceGeneration: number, select
           return {
             symbol: symbol.symbol,
             description: symbol.description,
+            mt5Folder: symbol.folder,
             synthetic: symbol.synthetic,
             ...liveIndexQuote(symbol, brokerId, now),
             ...(tickAt !== null && symbol.tick_time_ms && tickAt >= now - maxTrendQuoteGapMs && tickAt <= now + 5_000

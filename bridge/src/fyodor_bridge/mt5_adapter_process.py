@@ -70,7 +70,8 @@ def run_mt5_adapter(
 
         def refresh_clock():
             if classic_clock:
-                trading.classic_live_offset = classic_clock.observe(mt5)
+                expected_offset = trading._broker_offset(account_info.server, time())
+                trading.classic_live_offset = classic_clock.observe(mt5, expected_offset)
                 return trading.classic_live_offset
             if account_info.server in trading.CLOCK_PROFILES:
                 return trading._broker_offset(account_info.server, time())
@@ -110,7 +111,7 @@ def run_mt5_adapter(
                 if operation == "connection-status":
                     result = {"clock_offset_seconds": refresh_clock()}
                 elif operation == "market-watch":
-                    result = read_market_watch(mt5)
+                    result = read_market_watch(mt5, include_folders=account_info.server != SERVER)
                     account = mt5.account_info()
                     if account and account.server == SERVER:
                         result = [row for row in result if row["symbol"] not in SYMBOLS] + index_history.quotes(mt5, account)

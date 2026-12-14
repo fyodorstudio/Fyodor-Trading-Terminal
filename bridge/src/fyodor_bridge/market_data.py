@@ -23,12 +23,13 @@ def _last_error(mt5: Any, prefix: str) -> RuntimeError:
         return RuntimeError(prefix)
 
 
-def read_market_watch(mt5: Any) -> list[dict[str, object]]:
+def read_market_watch(mt5: Any, include_folders: bool = True) -> list[dict[str, object]]:
     symbols = mt5.symbols_get()
     if symbols is None:
         raise _last_error(mt5, "Unable to read Market Watch")
 
     rows: list[dict[str, object]] = []
+    folder_order: dict[str, int] = {}
     for symbol in symbols:
         if not bool(getattr(symbol, "visible", False)):
             continue
@@ -37,19 +38,22 @@ def read_market_watch(mt5: Any) -> list[dict[str, object]]:
         session_open = float(getattr(symbol, "session_open", 0.0) or 0.0)
         daily_change = ((bid - session_open) / session_open * 100) if session_open else 0.0
         tick_time_ms = getattr(symbol, "time_msc", 0) or (getattr(symbol, "time", 0) or 0) * 1000
-        rows.append(
-            {
-                "symbol": str(symbol.name),
-                "description": str(getattr(symbol, "description", "") or symbol.name),
-                "bid": bid,
-                "ask": ask,
-                "tick_time_ms": int(tick_time_ms) if tick_time_ms > 0 else None,
-                "daily_change": daily_change,
-                "precision": int(getattr(symbol, "digits", 5) or 5),
-            },
-        )
+        row = {
+            "symbol": str(symbol.name),
+            "description": str(getattr(symbol, "description", "") or symbol.name),
+            "bid": bid,
+            "ask": ask,
+            "tick_time_ms": int(tick_time_ms) if tick_time_ms > 0 else None,
+            "daily_change": daily_change,
+            "precision": int(getattr(symbol, "digits", 5) or 5),
+        }
+        if include_folders:
+            folder = (getattr(symbol, "path", "") or "").rpartition("\\")[0]
+            folder_order.setdefault(folder, len(folder_order))
+            row["folder"] = folder
+        rows.append(row)
 
-    rows.sort(key=lambda row: str(row["symbol"]))
+    rows.sort(key=lambda row: (folder_order.get(str(row.get("folder", "")), 0), str(row["symbol"])))
     return rows
 
 

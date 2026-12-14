@@ -2,12 +2,14 @@ import asyncio
 import json
 from pathlib import Path
 from tempfile import TemporaryDirectory
+from types import SimpleNamespace
 from unittest import IsolatedAsyncioTestCase, TestCase
 from unittest.mock import patch
 from uuid import uuid4
 
 from fyodor_bridge import app as bridge
 from fyodor_bridge.classic_clock import CLASSIC_SERVER, ClassicClock
+from fyodor_bridge.market_data import read_market_watch
 from fyodor_bridge.runtime_activity import HeartbeatRegistry
 from fyodor_bridge.trade_receipts import TradeReceipts
 
@@ -93,8 +95,24 @@ class ClassicClockTest(TestCase):
     def test_static_or_misaligned_ticks_do_not_verify_execution_clock(self):
         probe = ClassicClock()
         fresh = {'EURUSDc': 4_600_000, 'GBPUSDc': 4_599_500}
-        self.assertIsNone(probe.check(fresh, 1000))
-        self.assertIsNone(probe.check(fresh, 1001))
-        self.assertEqual(probe.check({name: stamp + 2000 for name, stamp in fresh.items()}, 1002), 3600)
-        self.assertIsNone(probe.check(fresh, 1006))
-        self.assertIsNone(probe.check({name: stamp + 3_600_000 for name, stamp in fresh.items()}, 1007))
+        self.assertIsNone(probe.check(fresh, 1000, 3600))
+        self.assertIsNone(probe.check(fresh, 1001, 3600))
+        self.assertEqual(probe.check({name: stamp + 2000 for name, stamp in fresh.items()}, 1002, 3600), 3600)
+        self.assertIsNone(probe.check(fresh, 1006, 3600))
+        summer = {name: stamp + 3_607_000 for name, stamp in fresh.items()}
+        self.assertIsNone(probe.check(summer, 1007, 3600))
+        self.assertIsNone(probe.check(summer, 1007, 7200))
+        self.assertEqual(probe.check({name: stamp + 2000 for name, stamp in summer.items()}, 1009, 7200), 7200)
+        self.assertIsNone(probe.check({name: stamp - 3_597_000 for name, stamp in summer.items()}, 1010, 3600))
+
+    def test_market_watch_preserves_native_folder_order_when_requested(self):
+        symbols = [SimpleNamespace(name=name, visible=visible, path=f'{folder}\\{name}')
+                   for name, visible, folder in [('USDJPYc', True, 'Cent symbols\\Forex'),
+                      ('AAPLc', True, 'Cent symbols\\Stocks'), ('GOLDc', False, 'Cent symbols\\Commodities'),
+                      ('EURUSDc', True, 'Cent symbols\\Forex')]]
+        mt5 = SimpleNamespace(symbols_get=lambda: symbols)
+        self.assertEqual([(row['symbol'], row['folder']) for row in read_market_watch(mt5)],
+                         [('EURUSDc', 'Cent symbols\\Forex'), ('USDJPYc', 'Cent symbols\\Forex'),
+                          ('AAPLc', 'Cent symbols\\Stocks')])
+        self.assertEqual([row['symbol'] for row in read_market_watch(mt5, include_folders=False)],
+                         ['AAPLc', 'EURUSDc', 'USDJPYc'])
