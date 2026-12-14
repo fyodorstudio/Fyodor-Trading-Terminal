@@ -97,9 +97,9 @@ function milestoneStopLock(trail: Extract<PaperTrail, { kind: 'milestones' }>, i
     if (level.trigger > best + epsilon) break
     lock = Math.max(lock ?? -Infinity, level.lock)
   }
-  const anchor = trail.milestones.at(-1)?.trigger ?? 0
-  if (trail.repeat && best - anchor + epsilon >= trail.repeat.interval)
-    return repeatedStopLock(trail.repeat, anchor, lock ?? 0, best, epsilon)
+  const last = trail.milestones.at(-1)
+  if (trail.repeat && last && lock !== undefined && best - last.trigger + epsilon >= trail.repeat.interval)
+    return repeatedStopLock(trail.repeat, last.trigger, lock, best, epsilon)
   return lock
 }
 

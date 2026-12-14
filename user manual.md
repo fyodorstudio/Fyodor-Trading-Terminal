@@ -501,12 +501,11 @@ breakeven, and a positive target locks in profit. For example, set moves at $5,
 $10, and $15 profit with targets of $0, $4.50, and $8. A zero trigger skips that
 row. A move only takes effect if it tightens the stop.
 
-Enable **Repeating trail** to use **For each extra profit of** and **Tighten
-SL by**. With active milestones, the first repeat waits for one full interval
-past the highest trigger. With milestones off or all triggers at zero, the first
-repeat waits for one interval of profit and tightens from the initial stop, or
-from breakeven if there is no initial stop. Zero in either repeat field pauses
-the trail. Each checkbox preserves its settings when turned off.
+Below the milestone list, enable **Repeat after the last milestone** to use
+**For each extra profit of** and **Tighten SL by**. The first repeat waits for
+one full profit interval past the highest milestone trigger. Turning off
+**Milestones** or setting all triggers to zero also pauses the repeat. Zero in
+either repeat field pauses the trail. The form remembers the repeat settings.
 
 Enable **Exit on MA crossover** under TP to close a long when the first average
 crosses below the second, or a short when it crosses above. It starts with EMA 75

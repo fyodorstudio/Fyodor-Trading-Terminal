@@ -35,11 +35,12 @@ export const defaultPaperExperimentTwo: PaperExperimentTwo = {
   maExit: { enabled: false, fixed: false, first: { mode: 'exponential', length: 75 }, second: { mode: 'simple', length: 200 } },
 }
 
-const repeatActive = ({ enabled, interval, move }: PaperExperimentTwo['trail']['repeat']) => enabled && interval > 0 && move > 0
+export function hasPaperMilestones({ enabled, levels }: PaperExperimentTwo['trail']['milestones']) {
+  return enabled && levels.some(level => level.trigger > 0)
+}
 
-export function paperExperimentTwoUsesUsd({ stop, target, trail: { milestones, repeat } }: PaperExperimentTwo) {
-  return (stop.unit === 'usd' && (stop.amount > 0 || repeatActive(repeat) ||
-    (milestones.enabled && milestones.levels.some(level => level.trigger > 0)))) ||
+export function paperExperimentTwoUsesUsd({ stop, target, trail: { milestones } }: PaperExperimentTwo) {
+  return (stop.unit === 'usd' && (stop.amount > 0 || hasPaperMilestones(milestones))) ||
     (target.unit === 'usd' && target.amount > 0)
 }
 
@@ -55,7 +56,7 @@ export function paperExperimentTwoError({ stop, target, trail: { milestones, rep
       if (lock > trigger) return `Milestone ${index + 1} can lock in up to its profit trigger.`
     }
   }
-  if (repeat.enabled && (!nonnegative(repeat.interval) || !nonnegative(repeat.move)))
+  if (hasPaperMilestones(milestones) && repeat.enabled && (!nonnegative(repeat.interval) || !nonnegative(repeat.move)))
     return 'Enter nonnegative amounts for the repeating trail.'
   if (maExit.enabled && [maExit.first, maExit.second].some(({ length }) => !Number.isSafeInteger(length) || length < 1))
     return 'Enter a whole period of at least 1 for each average.'
@@ -77,12 +78,13 @@ export function resolvePaperExperimentTwo(settings: PaperExperimentTwo, side: Tr
   const levels = milestones.enabled ? milestones.levels.filter(level => level.trigger > 0)
     .map(({ trigger, lock }) => ({ trigger: distance(trigger), lock: lock === 0 ? 0 : distance(lock) }))
     .sort((a, b) => a.trigger - b.trigger) : []
-  const steps = repeatActive(repeat) ? { interval: distance(repeat.interval), move: distance(repeat.move),
+  const steps = levels.length > 0 && repeat.enabled && repeat.interval > 0 && repeat.move > 0
+    ? { interval: distance(repeat.interval), move: distance(repeat.move),
     lossMove: distance(repeat.move, false) } : undefined
   const positive = (value: number) => Number.isFinite(value) && value > 0
   if (levels.some(({ trigger, lock }) => !positive(trigger) || !Number.isFinite(lock)) ||
     (steps && (!positive(steps.interval) || !positive(steps.move) || !positive(steps.lossMove)))) return
-  return { ...resolved, trail: levels.length || steps ? { kind: 'milestones' as const, milestones: levels, repeat: steps } : undefined,
+  return { ...resolved, trail: levels.length ? { kind: 'milestones' as const, milestones: levels, repeat: steps } : undefined,
     crossover: maExit.enabled
     ? { first: maExit.first, second: maExit.second, timeframe: maExit.fixed ? maExit.timeframe : undefined } : undefined }
 }

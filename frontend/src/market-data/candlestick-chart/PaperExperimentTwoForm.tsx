@@ -1,6 +1,6 @@
 import { useState } from 'react'
 import { chartTimeframes, type ChartTimeframe } from '../contracts/ChartTimeframe'
-import { paperExperimentTwoError, paperExperimentTwoUsesUsd, type PaperExperimentTwo, type PaperMaRule } from './paper-experiment-two'
+import { hasPaperMilestones, paperExperimentTwoError, paperExperimentTwoUsesUsd, type PaperExperimentTwo, type PaperMaRule } from './paper-experiment-two'
 import type { PaperTrailMilestone } from './paper-strategy'
 
 function Amount({ label, value, change, signed = false, disabled }: {
@@ -31,7 +31,8 @@ export function PaperExperimentTwoForm({ settings, onChange, entriesUnavailable,
   const { milestones, repeat } = trail
   const error = paperExperimentTwoError(draft)
   const missingCash = !cashAvailable && paperExperimentTwoUsesUsd(draft)
-  const hasMilestones = milestones.enabled && milestones.levels.some(level => level.trigger > 0)
+  const hasMilestones = hasPaperMilestones(milestones)
+  const repeatEnabled = hasMilestones && repeat.enabled
   const slUnit = stop.unit === 'usd' ? '$' : 'pips'
   const tpUnit = target.unit === 'usd' ? '$' : 'pips'
   const cashAndPips = <><option value="usd" disabled={!cashAvailable}>$</option><option value="pips">Pips</option></>
@@ -79,18 +80,18 @@ export function PaperExperimentTwoForm({ settings, onChange, entriesUnavailable,
             <button type="button" className="paper-add-milestone" disabled={!milestones.enabled}
               onClick={() => changeMilestones({ levels: [...milestones.levels, { trigger: 0, lock: 0 }] })}>+ Add milestone</button>
             {milestones.enabled && <small className="replay-popover-note">Move stop to uses a loss (−), breakeven (0), or a profit (+). A zero trigger skips that milestone.</small>}
-          </fieldset>
-          <fieldset className="replay-strategy-group">
-            <legend><label className="replay-strategy-check"><input type="checkbox" checked={repeat.enabled}
-              onChange={event => changeRepeat({ enabled: event.currentTarget.checked })} />Repeating trail</label></legend>
-            <div className="paper-experiment-fields">
-              <Amount label={`For each extra profit of (${slUnit})`} value={repeat.interval} disabled={!repeat.enabled}
-                change={interval => changeRepeat({ interval })} />
-              <Amount label={`Tighten SL by (${slUnit})`} value={repeat.move} disabled={!repeat.enabled}
-                change={move => changeRepeat({ move })} />
+            <div className="paper-milestone-repeat">
+              <label className="replay-strategy-check"><input type="checkbox" checked={repeat.enabled} disabled={!hasMilestones}
+                onChange={event => changeRepeat({ enabled: event.currentTarget.checked })} />Repeat after the last milestone</label>
+              <div className="paper-experiment-fields">
+                <Amount label={`For each extra profit of (${slUnit})`} value={repeat.interval} disabled={!repeatEnabled}
+                  change={interval => changeRepeat({ interval })} />
+                <Amount label={`Tighten SL by (${slUnit})`} value={repeat.move} disabled={!repeatEnabled}
+                  change={move => changeRepeat({ move })} />
+              </div>
+              {repeatEnabled && <small className="replay-popover-note">First repeat is one profit interval after the highest milestone. Zero in either field pauses the trail.</small>}
+              {milestones.enabled && !hasMilestones && <small className="replay-popover-note">Set a milestone trigger above zero to use the repeating trail.</small>}
             </div>
-            {repeat.enabled && <small className="replay-popover-note">{hasMilestones ? 'Starts after the highest profit milestone.'
-              : 'Starts from the initial stop, or breakeven if there’s no initial stop.'} Zero in either field pauses the trail.</small>}
           </fieldset>
         </fieldset>
       </div>

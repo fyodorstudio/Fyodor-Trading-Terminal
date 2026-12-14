@@ -160,12 +160,10 @@ try {
   const milestonesOff = { ...milestoneTrail, trail: {
     ...milestoneTrail.trail, milestones: { ...milestoneTrail.trail.milestones, enabled: false },
   } }
-  assert.deepEqual(projectMilestones(milestonesOff, milestoneBars.slice(0, 4)), ['99.80', '100.10', '100.30'],
-    'The repeating trail can start at the initial stop and cross breakeven without milestones')
-  const repeatWithoutStop = { ...milestonesOff, stop: { unit: 'usd', amount: 0 } }
-  assert.equal(projectMilestones(repeatWithoutStop, milestoneBars.slice(0, 1)), undefined)
-  assert.deepEqual(projectMilestones(repeatWithoutStop, milestoneBars.slice(0, 3)), ['100.20', '100.40'],
-    'Without an initial stop, the first repeat installs a stop measured from breakeven')
+  assert.equal(projectMilestones(milestonesOff), undefined, 'Turning off milestones also pauses the repeating trail')
+  const repeatWithZeroTrigger = { ...zeroTrigger, trail: { ...zeroTrigger.trail, repeat: milestoneTrail.trail.repeat } }
+  assert.equal(resolvePaperExperimentTwo(repeatWithZeroTrigger, 'long', 100, 1, .5).trail, undefined,
+    'A zero trigger cannot activate the repeating trail or require USD tick values')
   const looseMilestone = { ...milestoneTrail, trail: { ...milestoneTrail.trail, milestones: {
     enabled: true, levels: [{ trigger: 5, lock: 0 }, { trigger: 10, lock: 4.5 }, { trigger: 15, lock: 2 }],
   } } }
