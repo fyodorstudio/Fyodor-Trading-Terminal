@@ -473,8 +473,9 @@ with their saved windows.
 
 ## Paper Trade
 
-Open **Paper Trade** in the bottom dock. Drag the playhead to a completed candle or
-press **⌖** and click a completed candle to mark the start on the chart. Press
+Open **Paper Trade** in the bottom dock. Choose **Show timeline** to reveal the
+playhead and drag it to a completed candle, or press **⌖** and click a completed
+candle to mark the start on the chart. Press
 **Play** to start from there. Set **Jump by** to change how many candles the
 arrow buttons and keyboard arrows step. A jump pauses at the destination.
 On the live chart, focus the chart and use the left and right arrows to pan by
@@ -485,8 +486,8 @@ the playhead. Their hover cards show the schedule with Actual hidden until the
 playhead reaches the release. Drawing tools work on the replay chart.
 With no selection, **Play** starts near the end of
 the loaded history. Use **Load earlier
-candles** to extend the timeline and **Return to live** to leave replay. **Hide
-timeline** collapses the playhead ruler. **Candle speed** groups historical
+candles** to extend the timeline and **Return to live** to leave replay.
+**Candle speed** groups historical
 **Tick** speeds in seconds per candle, **Standard** speeds in multiples, and
 **Fast** speeds in completed candles per second. You can pan, zoom, and hover
 while replay runs. Use **Refocus chart** to follow the playhead again. Candle indicators,
@@ -547,10 +548,11 @@ limit. In tick replay, they can fill as soon as a later candle's visible ticks
 reach the price. With candle data, the fill is recorded at the limit and its
 stops can trigger from the following candle.
 
-**Edit order** amends a working limit and **Cancel order** removes it from the
-working list. **Edit stops** opens a filled trade's stops for numeric or chart
-editing. Use **Show levels** to bring the draft into view, then **Update stops**
-to save. A saved stop edit applies forward from the next candle. **Show entry**
+**Edit order** opens an editor below the working limit. **Cancel order** removes
+the limit from the working list. **Edit stops** opens an editor below the filled
+trade for numeric or chart editing. Use **Show levels** to bring the draft into
+view, **Update stops** to save, or **Cancel edit** to close the editor and discard
+the draft. A saved stop edit applies forward from the next candle. **Show entry**
 centers the fill candle. **Close position** records a simulated exit and
 **Delete** removes a closed trade from the session. Click any trade column
 heading to choose displayed columns. Paper Trade saves its own column selection.

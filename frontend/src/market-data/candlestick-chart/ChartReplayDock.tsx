@@ -56,7 +56,7 @@ export function ChartReplayDock({ scope, source, replay, manual, precision, hist
         onClick={replay.togglePlay}>{replay.playing ? 'Pause' : 'Play'}</button>
       <button type="button" disabled={!!manual.picking || replay.end === null || (!replay.partial && replay.index >= replay.latest)} aria-label="Next candle"
         onClick={() => replay.stepBy(1)}>▶</button>
-      <label>Jump by <input type="number" min="1" step="1" inputMode="numeric" value={replay.jump}
+      <label className="replay-jump">Jump by <input type="number" min="1" step="1" inputMode="numeric" value={replay.jump}
         onChange={event => replay.setJump(event.target.valueAsNumber)} /> candles</label>
       <ReplaySpeed speed={replay.speed} onChange={replay.setSpeed} ticksAvailable={replay.ticksAvailable} closeOnly={replay.closeOnlyPlayback} />
       <output>{replay.picking ? 'Click a completed candle · Esc to cancel' : replay.end !== null && current ? label(current) : 'Live'}</output>

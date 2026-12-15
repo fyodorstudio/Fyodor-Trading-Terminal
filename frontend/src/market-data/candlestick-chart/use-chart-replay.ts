@@ -21,7 +21,7 @@ export function useChartReplay(open: boolean, scope: string, source: OhlcBar[], 
   const [load, setLoad] = useState<CandleLoad>()
   const [retry, setRetry] = useState(0)
   const [jump, setJump] = useState(1)
-  const [timelineHidden, setTimelineHidden] = useState(false)
+  const [timelineHidden, setTimelineHidden] = useState(true)
   const [observed, setObserved] = useState(Date.now)
   const now = observed / 1000 + offset
   const scopedPosition = position?.scope === scope ? position : null

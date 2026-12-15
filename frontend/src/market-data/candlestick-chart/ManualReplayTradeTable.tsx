@@ -1,4 +1,4 @@
-import type { ReactNode } from 'react'
+import { Fragment, useId, type ReactNode } from 'react'
 import { useTradeColumns } from '../../workspace-docking/bottom-dock/useTradeColumns'
 import { backtestProfitUsd, backtestUsdFormatter } from '../../backtest/backtest-run'
 import { tradePriceMove } from '../../backtest/trade-risk'
@@ -17,13 +17,17 @@ const tradeColumns = [
 type Column = typeof tradeColumns[number][0]
 
 export function ManualReplayTradeTable({ mode, trades, workingLimits, markPrice, exit, deleteClosedTrade, cancelLimit,
-  precision, formatTime, onEditTrade, onEditLimit, onShowEntry }: Pick<ReturnType<typeof useManualReplayTrades>,
+  precision, formatTime, editor, onEditTrade, onEditLimit, onShowEntry }: Pick<ReturnType<typeof useManualReplayTrades>,
   'mode' | 'trades' | 'workingLimits' | 'markPrice' | 'exit' | 'deleteClosedTrade' | 'cancelLimit'> & {
   precision: number; formatTime: (time: number) => string; onShowEntry: (trade: ManualReplayTrade) => void
-  onEditTrade: (trade: ManualReplayTrade) => void; onEditLimit: (limit: WorkingPaperLimit) => void
+  editor?: { kind: 'position' | 'limit'; id: number; content: ReactNode }
+  onEditTrade: (trade: ManualReplayTrade, trigger: HTMLButtonElement) => void
+  onEditLimit: (limit: WorkingPaperLimit, trigger: HTMLButtonElement) => void
 }) {
   const { columns, header, picker } = useTradeColumns(tradeColumns, 'fyodor.paper-trade.hidden-columns.v1', undefined,
     ['profitCnt', 'orderType', 'entryFill', 'exitFill', 'exitPrice', 'exitReason', 'comment'])
+  const editorId = useId()
+  const editorRow = editor && <tr id={editorId} className="paper-editor-row"><td colSpan={columns.length + 1}>{editor.content}</td></tr>
   const formatPrice = (price: number | undefined) => price && price.toFixed(precision) || '—'
   const renderCells = (side: ManualReplayTrade['side'], cells: Record<Column, ReactNode>) =>
     columns.map(([id]) => <td key={id} data-side={id === 'side' ? side : undefined}>{cells[id]}</td>)
@@ -45,22 +49,34 @@ export function ManualReplayTradeTable({ mode, trades, workingLimits, markPrice,
           exitFill: trade.exit ? formatTime(trade.exit.time) : '—', exitPrice: formatPrice(trade.exit?.price), exitReason: reason ?? '—',
           comment: trade.comment || '—',
         }
-        return <tr key={trade.id}>
-          {renderCells(trade.side, cells)}
-          <td className="paper-row-actions">{trade.exit
-            ? <button type="button" aria-label={'Delete closed trade ' + trade.id + ' (' + trade.side + ')'} onClick={() => deleteClosedTrade(trade.id)}>Delete</button>
-            : <><button type="button" aria-label={'Close position ' + trade.id + ' (' + trade.side + ')'} onClick={() => exit(trade.id)}>Close position</button>
-              <button type="button" aria-label={'Edit stops for paper trade ' + trade.id} onClick={() => onEditTrade(trade)}>Edit stops</button></>}
-            <button type="button" aria-label={'Show entry for paper trade ' + trade.id} onClick={() => onShowEntry(trade)}>Show entry</button></td>
-        </tr>
+        const expanded = editor?.kind === 'position' && editor.id === trade.id
+        return <Fragment key={trade.id}>
+          <tr data-editing={expanded || undefined}>
+            {renderCells(trade.side, cells)}
+            <td className="paper-row-actions">{trade.exit
+              ? <button type="button" aria-label={'Delete closed trade ' + trade.id + ' (' + trade.side + ')'} onClick={() => deleteClosedTrade(trade.id)}>Delete</button>
+              : <><button type="button" className="paper-destructive" aria-label={'Close position ' + trade.id + ' (' + trade.side + ')'}
+                onClick={() => exit(trade.id)}>Close position</button>
+                <button type="button" aria-label={'Edit stops for paper trade ' + trade.id} aria-expanded={expanded}
+                  aria-controls={expanded ? editorId : undefined} onClick={event => onEditTrade(trade, event.currentTarget)}>Edit stops</button></>}
+              <button type="button" aria-label={'Show entry for paper trade ' + trade.id} onClick={() => onShowEntry(trade)}>Show entry</button></td>
+          </tr>
+          {expanded && editorRow}
+        </Fragment>
       })}{workingLimits.map(limit => {
         const cells = { side: limit.side === 'long' ? 'Buy' : 'Sell', profitUsd: '—', profitCnt: '—', r: '—', lots: limit.lots,
           entryPrice: formatPrice(limit.price), stop: limit.levels.sl === undefined ? 'Strategy' : formatPrice(limit.levels.sl),
           target: limit.levels.tp === undefined ? 'Strategy' : formatPrice(limit.levels.tp),
           status: 'Working', orderType: 'Limit', entryFill: '—', exitFill: '—', exitPrice: '—', exitReason: '—', comment: limit.comment || '—' }
-        return <tr key={limit.id}>{renderCells(limit.side, cells)}
-          <td className="paper-row-actions"><button type="button" onClick={() => onEditLimit(limit)}>Edit order</button>
-            <button type="button" onClick={() => cancelLimit(limit.id)}>Cancel order</button></td></tr>
+        const expanded = editor?.kind === 'limit' && editor.id === limit.id
+        return <Fragment key={limit.id}>
+          <tr data-editing={expanded || undefined}>{renderCells(limit.side, cells)}
+            <td className="paper-row-actions"><button type="button" aria-expanded={expanded} aria-controls={expanded ? editorId : undefined}
+              onClick={event => onEditLimit(limit, event.currentTarget)}>Edit order</button>
+              <button type="button" className="paper-destructive" onClick={() => cancelLimit(limit.id)}>Cancel order</button></td>
+          </tr>
+          {expanded && editorRow}
+        </Fragment>
       })}</tbody>
     </table>
   </div>}{picker}</>

@@ -1,7 +1,23 @@
-.chart-replay { display: grid; gap: 10px; padding: 10px 16px; color: var(--text-strong); max-height: 100%; overflow: auto; }
+.chart-replay {
+  display: grid; grid-auto-rows: max-content; gap: 8px; padding: 8px 12px; max-height: 100%;
+  box-sizing: border-box; overflow: auto; color: var(--text-strong); font-size: 12px;
+}
+.chart-replay :where(button, input, select):where(:not(.trade-column-trigger, [type="checkbox"], [type="range"])) {
+  box-sizing: border-box; min-height: 28px; padding: 3px 8px; border: 1px solid var(--border-strong);
+  border-radius: 4px; background: var(--surface-raised); color: inherit; font: inherit;
+}
+.chart-replay :where(input, select):where(:not([type="checkbox"], [type="range"])) { background: var(--surface-inset); }
+.chart-replay button:enabled { cursor: pointer; }
+.chart-replay :where(button, input, select):disabled { opacity: .5; }
+.chart-replay :where(button):where(:hover:enabled:not(.trade-column-trigger)) { background: var(--surface-hover); }
+.chart-replay :where(button):where([aria-expanded="true"]:not(.trade-column-trigger)),
+.replay-trade-controls button[aria-pressed="true"] { border-color: var(--accent); background: var(--accent-soft); }
+.chart-replay :is(button, input, select):focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
 .chart-replay-controls { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
-.chart-replay-controls output { margin: 0 auto 0 8px; font-size: 12px; }
-.replay-settings-actions { display: inline-flex; align-items: center; gap: 8px; }
+.chart-replay-controls output { margin-inline-end: auto; color: var(--text-muted); }
+.chart-replay-controls label, .replay-trade-controls label { display: inline-flex; align-items: center; gap: 4px; }
+.replay-jump input { width: 7ch; }
+.replay-settings-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
 .chart-replay-ruler { border-top: 1px solid var(--border-strong); }
 .chart-replay-ruler input {
   appearance: none;
@@ -21,20 +37,44 @@
 }
 .chart-replay-ruler input::-moz-range-thumb { width: 2px; height: 32px; border: 0; border-radius: 0; background: var(--text-strong); }
 .chart-replay-endpoints { display: flex; justify-content: space-between; gap: 12px; color: var(--text-muted); font-size: 11px; }
-.replay-trade-controls { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; }
-.replay-trade-controls input { width: 8ch; }
+.replay-trade-controls {
+  display: flex; align-items: center; flex-wrap: wrap; gap: 6px 10px; padding: 6px 8px;
+  border: 1px solid var(--border); border-radius: 5px; background: var(--surface-raised);
+}
+.replay-trade-controls input { width: 9ch; }
 .replay-trade-controls .paper-order-comment { width: min(24ch, 45vw); }
-.replay-trade-controls .paper-one-click input { width: auto; }
-.paper-order-editor input[type="number"] { width: 12ch; }
-.paper-row-actions button + button { margin-left: 4px; }
+.replay-trade-controls .paper-one-click input { width: auto; margin: 0; accent-color: var(--accent); }
 .replay-trade-controls button[data-side="long"], .replay-trades td[data-side="long"] { color: var(--positive); }
 .replay-trade-controls button[data-side="short"], .replay-trades td[data-side="short"] { color: var(--negative); }
-.replay-trade-controls button[aria-pressed="true"] { border-color: currentColor; background: var(--surface-raised); }
-.replay-trades-scroll { overflow-x: auto; }
-.replay-trades { width: 100%; border-collapse: collapse; text-align: left; font-size: 12px; font-variant-numeric: tabular-nums; }
-.replay-trades :is(th, td) { padding: 4px 8px; border-bottom: 1px solid var(--border-strong); white-space: nowrap; }
-.replay-trades th { color: var(--text-muted); }
-.replay-trades button { padding: 2px 8px; }
+.replay-trades-scroll { overflow-x: auto; container-type: inline-size; }
+.replay-trades { width: 100%; border-collapse: collapse; text-align: left; font-variant-numeric: tabular-nums; }
+.replay-trades :is(th, td) { padding: 3px 8px; border-bottom: 1px solid var(--border-strong); white-space: nowrap; }
+.replay-trades th { background: var(--surface-raised); color: var(--text-muted); }
+.replay-trades .trade-column-trigger { min-height: 24px; padding: 0; }
+.replay-trades tr[data-editing], .replay-trades .paper-editor-row { background: var(--accent-soft); }
+.paper-row-actions button { border-color: transparent; background: transparent; }
+.paper-row-actions button + button { margin-inline-start: 2px; }
+.paper-row-actions .paper-destructive:hover { color: var(--negative); }
+.replay-trades .paper-editor-row td { padding: 6px 8px 8px; white-space: normal; }
+.paper-editor-row .paper-order-editor { position: sticky; left: 8px; max-width: calc(100cqw - 16px); }
+
+.paper-order-editor {
+  display: grid; gap: 8px; width: min(100%, 720px); box-sizing: border-box; padding: 10px 12px;
+  border: 1px solid var(--border-strong); border-radius: 6px; background: var(--surface-panel);
+}
+.paper-order-editor:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+.paper-editor-fields { display: flex; flex-wrap: wrap; align-items: end; gap: 8px 12px; }
+.paper-editor-fields label { display: grid; gap: 4px; color: var(--text-muted); }
+.paper-editor-fields .mt5-stop-input { display: flex; align-items: end; gap: 4px; }
+.paper-editor-fields input[type="number"] { width: 13ch; }
+.paper-editor-footer, .paper-editor-tools, .paper-editor-actions { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; }
+.paper-editor-footer { justify-content: space-between; padding-top: 8px; border-top: 1px solid var(--border); }
+.paper-editor-tools { flex: 1 1 280px; }
+.paper-editor-tools small { color: var(--text-muted); }
+.paper-editor-tools small[data-invalid] { color: var(--negative); }
+.paper-editor-actions { justify-content: flex-end; margin-inline-start: auto; }
+.paper-order-editor .paper-primary { border-color: var(--accent); background: var(--accent-soft); font-weight: 600; }
+.paper-order-editor .paper-primary:hover:enabled { background: color-mix(in srgb, var(--accent) 18%, var(--accent-soft)); }
 .replay-popover {
   position: fixed; z-index: 1000; width: min(440px, calc(100vw - 16px)); box-sizing: border-box; overflow: auto;
   display: grid; gap: 10px; padding: 12px; border: 1px solid var(--border-strong); border-radius: 8px;
