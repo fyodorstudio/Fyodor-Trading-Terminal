@@ -6,11 +6,12 @@ import './chart-tabs.css'
 const layouts = ['Single', 'Double', 'Triple', 'Quad', 'Five', 'Six']
 export type ChartTabPopup = 'add' | 'layout' | 'charts' | null
 
-export function ChartTabStrip({ state, chartGroups, paneFocused, symbols, popup, setPopup, onFocus, onClose, onLayout,
+export function ChartTabStrip({ state, chartGroups, paneFocused, symbols, popup, setPopup, onFocus, onClose, onLayout, chartSettings,
   onAddChart, onCancelAdd, onAddGroup, onSelectGroup, onRenameGroup, onDeleteGroup, onMoveGroup }: {
   state: ChartTabsState; chartGroups: ChartGroupsState; paneFocused: boolean; symbols: SymbolQuote[];
   popup: ChartTabPopup; setPopup: (popup: ChartTabPopup) => void;
   onFocus: (id: ChartSlot) => void; onClose: (id: ChartSlot) => void; onLayout: (layout: ChartSlot) => void;
+  chartSettings?: { open: boolean; toggle: () => void };
   onAddChart: (symbol: string) => void; onCancelAdd: () => void;
   onAddGroup: () => void; onSelectGroup: (id: number) => void; onRenameGroup: (id: number, name: string) => void; onDeleteGroup: (id: number) => void;
   onMoveGroup: (id: number, before: number | null) => void;
@@ -164,6 +165,8 @@ export function ChartTabStrip({ state, chartGroups, paneFocused, symbols, popup,
     <button className="chart-tab-action" type="button" aria-label="Add chart group" title="Add chart group" onClick={onAddGroup}>+</button>
     <button className="chart-tab-action chart-layout-action" type="button" ref={layoutButton} aria-label="Chart layout" title="Chart layout"
       aria-expanded={popup === 'layout'} onClick={() => setPopup(popup === 'layout' ? null : 'layout')}>⋯</button>
+    {chartSettings && <button className="chart-tab-action" type="button" aria-label="Chart settings" title="Chart settings"
+      aria-haspopup="dialog" aria-expanded={chartSettings.open} onClick={chartSettings.toggle}>⚙</button>}
     {popup === 'layout' && <div className="chart-tab-popover chart-layout-popover">
       <div className="chart-layout-options" role="group" aria-label="Visible charts">
         {chartSlots.map((layout, index) => <button type="button" key={layout} aria-pressed={layout === state.layout} onClick={() => {

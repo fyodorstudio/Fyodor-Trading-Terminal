@@ -21,6 +21,7 @@ import { ChartSettingsPopover } from '../market-data/chart-settings/ChartSetting
 import { readSymbolLabelPosition, saveSymbolLabelPosition, type SymbolLabelPosition } from '../market-data/chart-settings/chart-appearance-preference'
 import { CandleHistoryLoadingNotice, MarketDataNotice } from '../market-data/mt5-feed/MarketDataNotice'
 import { BottomDockPanel } from '../workspace-docking/bottom-dock/BottomDockPanel'
+import { readBottomDockLayout, saveBottomDockLayout, type BottomDockLayout } from '../workspace-docking/bottom-dock/bottom-dock-layout'
 import { LeftDockPanel } from '../workspace-docking/left-dock/LeftDockPanel'
 import { ChartWorkspaceHeader } from './ChartWorkspaceHeader'
 import { ActivityDock, InspectorDock, LiveTerminalStatusBar } from './LiveTerminalPanels'
@@ -114,6 +115,11 @@ function TerminalWorkspaceContent() {
   const [refocusRequests, setRefocusRequests] = useState<Partial<Record<ChartSlot, { scope: string; revision: number }>>>({})
   const [viewportsByGroup, setViewportsByGroup] = useState<Record<number, Record<ChartSlot, ChartViewportMemory>>>({})
   const [chartPopup, setChartPopup] = useState<ChartTabPopup>(null)
+  const [bottomDockLayout, setBottomDockLayout] = useState(readBottomDockLayout)
+  const changeBottomDockLayout = (layout: BottomDockLayout) => {
+    setBottomDockLayout(layout)
+    saveBottomDockLayout(layout)
+  }
   const [symbolLabelPosition, setSymbolLabelPosition] = useState(readSymbolLabelPosition)
   const symbolLabelRef = useRef<HTMLDivElement>(null)
   const changeSymbolLabelPosition = (position: SymbolLabelPosition) => {
@@ -159,6 +165,8 @@ function TerminalWorkspaceContent() {
     recentEventsOpen, toggleRecentEvents, closeRecentEvents, alertFocus, viewReleaseInAlert,
     rankingOpen, toggleRanking, closeRanking, newsOpen, toggleNews, closeNews, openNews, detailOpen, toggleDetail, closeDetail, openDetail, viewLedgerEvent, viewMacroRelease, returnToLedger,
     priceAlerts, leftDockTab, setLeftDockTab } = useTerminalWorkspace()
+  const toggleChartSettings = () => setSettingsOpen(current => !current)
+  const settingsButtonHidden = bottomDockLayout.some(button => button.id === 'settings' && !button.visible)
   const groupId = chartGroups.activeGroupId
   const viewportScope = `${bridge.terminalId}:${brokerId}:${bridge.generation}:${groupId}`
   const refocusChart = (symbol: string) => {
@@ -597,6 +605,7 @@ function TerminalWorkspaceContent() {
           />
           <ChartTabStrip state={chartTabs} chartGroups={chartGroups} paneFocused={paneFocused} symbols={marketData.symbols}
             popup={chartPopup} setPopup={setChartPopup} onFocus={focusPane} onLayout={selectChartLayout}
+            chartSettings={settingsButtonHidden ? { open: settingsOpen, toggle: toggleChartSettings } : undefined}
             onAddChart={symbol => { addChart(symbol); setPaneFocused(true) }} onCancelAdd={() => addChartTrigger.current?.focus()}
             onAddGroup={() => { setChartPopup(null); setPaneFocused(false); setSessionCursorTime(null); addChartGroup() }}
             onSelectGroup={switchGroup} onRenameGroup={renameChartGroup} onDeleteGroup={removeGroup} onMoveGroup={moveChartGroup} onClose={id => {
@@ -785,6 +794,7 @@ function TerminalWorkspaceContent() {
         timeframe={timeframe}
         barCount={bars.length}
         bottomDockWindow={bottomDockWindow}
+        bottomDockLayout={bottomDockLayout}
         settingsOpen={settingsOpen}
         timeDisplay={timeDisplay}
         onToggleBottomDock={dock => {
@@ -795,7 +805,7 @@ function TerminalWorkspaceContent() {
           }
           toggleBottomDock(dock)
         }}
-        onToggleSettings={() => setSettingsOpen((current) => !current)}
+        onToggleSettings={toggleChartSettings}
       />
 
       {settingsOpen && (
@@ -812,6 +822,7 @@ function TerminalWorkspaceContent() {
           onSymbolLabelPositionChange={changeSymbolLabelPosition}
           onSymbolLabelSuffixChange={changeChartLabelSuffix}
           onTimeDisplayChange={changeTimeDisplay}
+          bottomDock={{ layout: bottomDockLayout, onChange: changeBottomDockLayout }}
           onThemeChanged={changeTheme}
           onClose={() => setSettingsOpen(false)}
         />

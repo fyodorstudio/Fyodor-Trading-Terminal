@@ -46,6 +46,12 @@ release details; **Show events** opens recent/upcoming releases.
 Fyodor displays time in Jakarta (UTC+07:00) by default. Change the display clock
 or theme in Settings. For brokers other than Pepperstone, Market Watch groups
 visible instruments by their MT5 folders when the terminal provides them.
+To customize the bottom dock, open **Settings** and expand **Bottom dock
+buttons** at the bottom. Choose a position for any button or use its eye icon to
+hide or show it. Position 1 is leftmost. Changes apply immediately and are
+saved on this device. If you hide Settings, open it with the gear beside
+**Chart layout** in the chart tab strip. **Reset dock buttons** shows every
+button in its original position.
 The chart header’s **Event icons** button cycles through Off, Wildcards only,
 Inspector only, All, and Special filter. It starts on Wildcards only and remembers
 your choice. **Special filter** shows releases from all eight calendar currencies
@@ -280,7 +286,7 @@ The default is Simple with a length of 20 and a thickness of 1 px. Both modes us
 closing prices, and Exponential starts with the simple average of its first full
 window. Settings and visibility are saved across reloads.
 
-Open **Technical** to the left of **Profile** in the bottom dock. It shows each
+Open **Technical** in the bottom dock. It shows each
 configured MA for every symbol and timeframe in its watchlist, including when the
 chart overlay is hidden. In **Edit**, type a symbol or description to search broker
 Market Watch. Click a match to add it, or click **×** on a symbol row to remove it

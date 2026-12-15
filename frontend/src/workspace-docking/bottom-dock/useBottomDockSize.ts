@@ -1,8 +1,6 @@
 import { useEffect, useRef, useState, type KeyboardEvent, type PointerEvent } from 'react'
-import type { BottomDockWindow } from './bottom-dock-window'
+import { bottomDockWindowLabels, type BottomDockWindow } from './bottom-dock-window'
 import { bottomDockHeightKey, readBottomDockHeight, saveBottomDockHeight } from './bottom-dock-height'
-
-const dockLabels: Record<BottomDockWindow, string> = { inspector: 'Inspector', activity: 'Activity', technical: 'Technical', profile: 'Profile', alert: 'Alert', 'entry-trade': 'Live Trade', wildcards: 'Wildcards', ledger: 'Ledger', heatmap: 'Heatmap', replay: 'Paper Trade', backtest: 'MS Backtest' }
 
 export function useBottomDockSize(activeWindow: BottomDockWindow | null) {
   const [preferredHeight, setPreferredHeight] = useState(() => readBottomDockHeight(activeWindow))
@@ -77,7 +75,7 @@ export function useBottomDockSize(activeWindow: BottomDockWindow | null) {
     save(clamp(next))
   }
   return { height, resizeHandle: activeWindow ? {
-    role: 'separator' as const, tabIndex: 0, 'aria-label': `Resize ${dockLabels[activeWindow]} dock`, 'aria-orientation': 'horizontal' as const,
+    role: 'separator' as const, tabIndex: 0, 'aria-label': `Resize ${bottomDockWindowLabels[activeWindow]} dock`, 'aria-orientation': 'horizontal' as const,
     'aria-valuemin': minHeight, 'aria-valuemax': maxHeight, 'aria-valuenow': height, 'aria-valuetext': `${height} pixels high`,
     'data-resizing': resizingDock === activeWindow, onPointerDown, onPointerMove, onPointerUp: finishDrag, onPointerCancel: finishDrag,
     onLostPointerCapture: finishDrag, onKeyDown,

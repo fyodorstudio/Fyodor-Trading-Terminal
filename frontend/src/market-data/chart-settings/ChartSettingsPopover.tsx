@@ -10,6 +10,8 @@ import {
   type TimeDisplayPreference,
   type TimeDisplayMode,
 } from '../../appearance/time-display/time-display-preference'
+import { BottomDockSettings } from '../../workspace-docking/bottom-dock/BottomDockSettings'
+import type { BottomDockLayout } from '../../workspace-docking/bottom-dock/bottom-dock-layout'
 import { symbolLabelSuffixLimit } from '../candlestick-chart/chart-tabs'
 import { forexSessionColors, forexSessionNames } from '../market-watch/forex-sessions'
 import {
@@ -37,6 +39,7 @@ type ChartSettingsPopoverProps = {
   onSymbolLabelPositionChange: (position: SymbolLabelPosition) => void
   onSymbolLabelSuffixChange: (suffix: string) => void
   onTimeDisplayChange: (preference: TimeDisplayPreference) => void
+  bottomDock?: { layout: BottomDockLayout; onChange: (layout: BottomDockLayout) => void }
   onThemeChanged: (theme: ColorTheme) => void
   onClose: () => void
 }
@@ -101,6 +104,7 @@ export function ChartSettingsPopover({
   onSymbolLabelPositionChange,
   onSymbolLabelSuffixChange,
   onTimeDisplayChange,
+  bottomDock,
   onThemeChanged,
   onClose,
 }: ChartSettingsPopoverProps) {
@@ -250,6 +254,7 @@ export function ChartSettingsPopover({
           <label className="toggle-setting"><span>Use AM/PM</span><input type="checkbox" checked={timeDisplay.hour12 === true}
             onChange={event => onTimeDisplayChange({ ...timeDisplay, hour12: event.target.checked })} /></label>
         </div>
+        {bottomDock && <BottomDockSettings {...bottomDock} />}
       </div>
 
       <footer>

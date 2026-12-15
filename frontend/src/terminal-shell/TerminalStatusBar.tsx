@@ -5,6 +5,7 @@ import {
   type TimeDisplayPreference,
 } from '../appearance/time-display/time-display-preference'
 import type { ChartTimeframe } from '../market-data/contracts/ChartTimeframe'
+import { bottomDockButtonLabels, defaultBottomDockLayout, type BottomDockLayout } from '../workspace-docking/bottom-dock/bottom-dock-layout'
 import type { BottomDockWindow } from '../workspace-docking/bottom-dock/bottom-dock-window'
 import type { Mt5Terminal } from '../system-connectivity/bridge-status/bridge-contract'
 
@@ -20,6 +21,7 @@ type TerminalStatusBarProps = {
   barCount: number
   activityCount: number
   bottomDockWindow: BottomDockWindow | null
+  bottomDockLayout?: BottomDockLayout
   settingsOpen: boolean
   timeDisplay: TimeDisplayPreference
   onToggleBottomDock: (window: BottomDockWindow) => void
@@ -38,6 +40,7 @@ export function TerminalStatusBar({
   barCount,
   activityCount,
   bottomDockWindow,
+  bottomDockLayout = defaultBottomDockLayout,
   settingsOpen,
   timeDisplay,
   onToggleBottomDock,
@@ -85,30 +88,19 @@ export function TerminalStatusBar({
       <span className="status-clock">{formatAppTimestamp(now, timeDisplay, 'time')} · {timeDisplayLabel(timeDisplay)}</span>
       <span className="status-selection">{selectedSymbol} · {timeframe} · {barCount} bars</span>
       <div className="status-actions status-primary" role="group" aria-label="App features">
-        <button className={`status-action${bottomDockWindow === 'technical' ? ' active' : ''}`} type="button"
-          onClick={() => onToggleBottomDock('technical')} aria-expanded={bottomDockWindow === 'technical'}>Technical</button>
-        <button className={`status-action${bottomDockWindow === 'profile' ? ' active' : ''}`} type="button"
-          onClick={() => onToggleBottomDock('profile')} aria-expanded={bottomDockWindow === 'profile'}>Profile</button>
-        <button className={`status-action${bottomDockWindow === 'alert' ? ' active' : ''}`} type="button"
-          onClick={() => onToggleBottomDock('alert')} aria-expanded={bottomDockWindow === 'alert'}>Alert</button>
-        <button className={`status-action${bottomDockWindow === 'wildcards' ? ' active' : ''}`} type="button" onClick={() => onToggleBottomDock('wildcards')} aria-expanded={bottomDockWindow === 'wildcards'}>Wildcards</button>
-        <button className={`status-action${bottomDockWindow === 'ledger' ? ' active' : ''}`} type="button" onClick={() => onToggleBottomDock('ledger')} aria-expanded={bottomDockWindow === 'ledger'}>Ledger</button>
-        <button className={`status-action${bottomDockWindow === 'heatmap' ? ' active' : ''}`} type="button" onClick={() => onToggleBottomDock('heatmap')} aria-expanded={bottomDockWindow === 'heatmap'}>Heatmap</button>
-        <button className={`status-action${bottomDockWindow === 'inspector' ? ' active' : ''}`} type="button" onClick={() => onToggleBottomDock('inspector')} aria-expanded={bottomDockWindow === 'inspector'}>
-          Inspector
-        </button>
-        <button className={`status-action${bottomDockWindow === 'entry-trade' ? ' active' : ''}`} type="button"
-          onClick={() => onToggleBottomDock('entry-trade')} aria-expanded={bottomDockWindow === 'entry-trade'}>Live Trade</button>
-        <button className={`status-action${bottomDockWindow === 'activity' ? ' active' : ''}`} type="button" onClick={() => onToggleBottomDock('activity')} aria-expanded={bottomDockWindow === 'activity'}>
-          Activity <span className="activity-count">{activityCount}</span>
-        </button>
-        <button className={`status-action${bottomDockWindow === 'replay' ? ' active' : ''}`} type="button"
-          onClick={() => onToggleBottomDock('replay')} aria-expanded={bottomDockWindow === 'replay'}>Paper Trade</button>
-        <button className={`status-action${bottomDockWindow === 'backtest' ? ' active' : ''}`} type="button"
-          onClick={() => onToggleBottomDock('backtest')} aria-expanded={bottomDockWindow === 'backtest'}>MS Backtest</button>
-        <button className={`status-action${settingsOpen ? ' active' : ''}`} type="button" onClick={onToggleSettings} aria-expanded={settingsOpen}>
-          <span aria-hidden="true">⚙</span> Settings
-        </button>
+        {bottomDockLayout.filter(button => button.visible).map(({ id: button }) => {
+          const active = button === 'settings' ? settingsOpen : bottomDockWindow === button
+          return <button key={button} className={`status-action${active ? ' active' : ''}`} type="button"
+            onClick={button === 'settings' ? onToggleSettings : () => onToggleBottomDock(button)} aria-expanded={active}>
+            {button === 'settings' && <><span aria-hidden="true">⚙</span> </>}
+            {bottomDockButtonLabels[button]}
+            {button === 'activity' && <> <span className="activity-count">{activityCount}</span></>}
+          </button>
+        })}
+        {bottomDockWindow && bottomDockLayout.some(button => button.id === bottomDockWindow && !button.visible) &&
+          <button className="status-action" type="button" onClick={() => onToggleBottomDock(bottomDockWindow)}>
+            Close {bottomDockButtonLabels[bottomDockWindow]} dock
+          </button>}
       </div>
     </footer>
   )
