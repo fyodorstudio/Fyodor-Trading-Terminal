@@ -72,28 +72,34 @@ export function PositionStopEditor({ original, current, account, chartSymbol, bl
   const display = (field: StopField, price: number) => preview?.field === chartFields[field]
     ? stopInput(preview.price, unit, field, basis) : inputs[field] ?? stopInput(price, unit, field, basis)
 
-  return <div className="mt5-trade-review" role="group" aria-label="Edit position stops">
-    <strong>{symbol} #{ticket}</strong>
-    <StopFields id="mt5-position" draft={{ unit, sl: display('sl', sl), tp: display('tp', tp) }} currency={account?.currency}
-      cashAvailable={cashStopsAvailable(format)} step={priceStep} signedDistances disabled={disabled}
-      addOnChart={fresh ? addStop : undefined} update={(field, value) => {
-        setInputs(values => ({ ...values, [field]: value }))
-        const price = parseStop(field, value)
-        if (Number.isFinite(price)) setLevels(levels => ({ ...levels, [field]: price }))
-      }} changeUnit={next => { setUnit(next); setInputs({}) }} />
-    {showLevels && (sl > 0 || tp > 0) && <button type="button" onClick={() => setReveal(value => value + 1)}>Show levels</button>}
-    <button type="button" disabled={disabled || !quote?.fresh || !!preview || !valid || (sl === original.sl && tp === original.tp)}
-      onClick={() => {
-        if (!account) return
-        submit({ request_id: crypto.randomUUID(), login: account.login, server: account.server, symbol,
-          ticket, identifier: original.identifier, sl, tp, previous_sl: original.sl, previous_tp: original.tp })
-      }}>Update stops</button>
-    <button type="button" onClick={close}>Cancel</button>
-    {!current ? <span role="status">{account ? 'Position unavailable.' : 'Waiting for MT5 position data.'}</span> : changed ? <span role="status">Position changed in MT5. Reopen to review.</span>
-      : !account?.can_trade ? <span role="status">{account?.trade_block ?? 'Check the Algo Trading switch in the MT5 toolbar.'}</span>
-      : !quote?.fresh ? <span role="status">Waiting for a fresh MT5 quote.</span>
-      : !valid ? <span role="status">Changed stops must match the price tick size and meet the minimum distance from {side === 'buy' ? 'Bid' : 'Ask'}.</span>
-      : <span>{canDrag ? 'Drag levels on the chart or clear a field to remove its level.' : 'Clear a field to remove its level.'}</span>}
+  return <div className="mt5-trade-review mt5-stop-editor" role="group" aria-label="Edit position stops">
+    <div className="mt5-stop-editor-controls">
+      <strong>Editing stops · {symbol} #{ticket}</strong>
+      <StopFields id="mt5-position" draft={{ unit, sl: display('sl', sl), tp: display('tp', tp) }} currency={account?.currency}
+        cashAvailable={cashStopsAvailable(format)} step={priceStep} signedDistances disabled={disabled}
+        addOnChart={fresh ? addStop : undefined} update={(field, value) => {
+          setInputs(values => ({ ...values, [field]: value }))
+          const price = parseStop(field, value)
+          if (Number.isFinite(price)) setLevels(levels => ({ ...levels, [field]: price }))
+        }} changeUnit={next => { setUnit(next); setInputs({}) }} />
+      <div className="mt5-position-actions">
+        {showLevels && (sl > 0 || tp > 0) && <button type="button" onClick={() => setReveal(value => value + 1)}>Fit draft levels</button>}
+        <button type="button" disabled={disabled || !quote?.fresh || !!preview || !valid || (sl === original.sl && tp === original.tp)}
+          onClick={() => {
+            if (!account) return
+            submit({ request_id: crypto.randomUUID(), login: account.login, server: account.server, symbol,
+              ticket, identifier: original.identifier, sl, tp, previous_sl: original.sl, previous_tp: original.tp })
+          }}>Update stops</button>
+        <button type="button" onClick={close}>Cancel</button>
+      </div>
+    </div>
     {accountControls}
+    <div className="mt5-stop-editor-status">
+      {!current ? <span role="status">{account ? 'Position unavailable.' : 'Waiting for MT5 position data.'}</span> : changed ? <span role="status">Position changed in MT5. Reopen to review.</span>
+        : !account?.can_trade ? <span role="status">{account?.trade_block ?? 'Check the Algo Trading switch in the MT5 toolbar.'}</span>
+        : !quote?.fresh ? <span role="status">Waiting for a fresh MT5 quote.</span>
+        : !valid ? <span role="status">Changed stops must match the price tick size and meet the minimum distance from {side === 'buy' ? 'Bid' : 'Ask'}.</span>
+        : <span>{canDrag ? 'Drag levels on the chart or clear a field to remove its level.' : 'Clear a field to remove its level.'}</span>}
+    </div>
   </div>
 }

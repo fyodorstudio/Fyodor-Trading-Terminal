@@ -98,19 +98,27 @@ try {
   let selectedSymbol = null
   let chartPositions = null
   let entryPosition = null
+  let viewedPosition = null
   const onChartDraft = value => { draft = value }
   const onSelectSymbol = value => { selectedSymbol = value }
   const onPositionsChange = value => { chartPositions = value }
   const onShowEntry = value => { entryPosition = value }
+  const onToggleLevels = value => { viewedPosition = value }
   const render = (symbol = 'EURUSD', generation = 1, synthetic = false, timeframe = 'M1') =>
     React.act(async () => root.render(React.createElement(Mt5TradeDock, {
-      symbol, timeframe, generation: generation ?? undefined, synthetic, onChartDraft, onSelectSymbol, onPositionsChange, onShowEntry,
+      symbol, timeframe, generation: generation ?? undefined, synthetic, onChartDraft, onSelectSymbol, onPositionsChange, onShowEntry, onToggleLevels,
     })))
   await render()
   assert.deepEqual(chartPositions, [position], 'Open positions are available to the chart before opening the editor')
   await click(button('Show entry'))
   assert.deepEqual(entryPosition, position)
   assert.equal(draft, null, 'Locating the entry does not open the stop editor')
+  await click(button('Show levels'))
+  assert.deepEqual(viewedPosition, position)
+  viewedPosition = null
+  await click(button('Edit stops').closest('tr'))
+  assert.deepEqual(viewedPosition, position, 'Clicking a position row opens the read-only levels view')
+  assert.equal(draft, null, 'Viewing does not enter stop editing')
   assert.ok(container.textContent.includes(position.ticket))
   assert.match(container.textContent, /MT5 Mobile/)
   assert.match(container.textContent, /−\$555\.55/)
@@ -136,8 +144,8 @@ try {
   })
   assert.ok(container.textContent.includes('Deal #98'))
 
-  await click(button('Edit stops').closest('tr'))
-  assert.equal(selectedSymbol, 'BTCUSD', 'Selecting the open position opens its chart')
+  await click(button('Edit stops'))
+  assert.equal(selectedSymbol, 'BTCUSD', 'Editing the open position opens its chart')
   assert.equal(draft, null, 'Stops do not appear on a different symbol')
   await render('BTCUSD')
   assert.equal(draft.ticket, position.ticket)
@@ -151,7 +159,7 @@ try {
   assert.equal(button('Update stops').disabled, true, 'An off-tick stop cannot be submitted')
   await change('mt5-position-sl', String(position.sl))
   const firstReveal = draft.reveal
-  await click(button('Show levels'))
+  await click(button('Fit draft levels'))
   assert.ok(draft.reveal > firstReveal)
   await change('mt5-position-units', 'pips')
   const movedSl = 46008.86

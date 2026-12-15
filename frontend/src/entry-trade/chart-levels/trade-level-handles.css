@@ -1,3 +1,13 @@
+.live-position-markers { position: absolute; inset: 0 auto auto 0; z-index: 5; pointer-events: none; overflow: hidden; }
+.live-position-entry { color: #10b981; }
+.live-position-entry[data-side="sell"] { color: #e11d48; }
+.live-position-entry-hit { fill: transparent; }
+.live-position-entry[role="button"] :is(.live-position-entry-hit, .live-position-arrow, text) { pointer-events: all; cursor: pointer; }
+.live-position-entry[role="button"]:is(:hover, :focus-visible, [aria-pressed="true"]) .live-position-entry-hit {
+  fill: color-mix(in srgb, currentColor 12%, transparent);
+}
+.live-position-arrow { fill: currentColor; stroke: var(--surface-panel); stroke-linejoin: round; }
+.live-position-entry text { fill: currentColor; font-size: 11px; }
 .trade-level-handles { position: absolute; inset: 0; z-index: 6; pointer-events: none; touch-action: none; overflow: hidden; }
 .trade-level-handle { stroke: transparent; stroke-width: 10px; pointer-events: stroke; cursor: ns-resize; }
 .trade-level-handle[data-crowded] { stroke: color-mix(in srgb, currentColor 28%, transparent); }

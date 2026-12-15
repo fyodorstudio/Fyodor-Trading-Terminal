@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from 'react'
+import { useCallback, useEffect, useImperativeHandle, useMemo, useState, type Ref } from 'react'
 import type { IChartApi, ISeriesApi, Time } from 'lightweight-charts'
 import { BacktestChartLayer } from '../../backtest/BacktestChartLayer'
 import type { OhlcBar } from '../../market-data/contracts/OhlcBar'
@@ -7,10 +7,12 @@ import { PositionEntryMarkers } from './PositionEntryMarkers'
 import { positionEntryCandle } from './position-entry-candle'
 
 type Selected = { position: Position; expanded: boolean; exit?: ClosedTrade }
+export type LivePositionLadderControls = { setExpanded: (position: Position, expanded: boolean) => void }
 
-export function LivePositionLadders({ chart, series, bars, step, positions, account, terminalId, interactive }: {
+export function LivePositionLadders({ chart, series, bars, step, positions, account, terminalId, interactive, ref, onExpandedChange }: {
   chart: IChartApi; series: ISeriesApi<'Candlestick', Time>; bars: OhlcBar[]; step: number; positions: readonly Position[]
   account?: Pick<TradeSnapshot, 'login' | 'server'>; terminalId?: string | null; interactive: boolean
+  ref?: Ref<LivePositionLadderControls>; onExpandedChange?: (tickets: ReadonlySet<string>) => void
 }) {
   const [selected, setSelected] = useState<Selected[]>([])
   const [reveal, setReveal] = useState(0)
@@ -47,15 +49,20 @@ export function LivePositionLadders({ chart, series, bars, step, positions, acco
     return () => { controller.abort(); window.clearTimeout(retry) }
   }, [login, server, terminalId, missingKey])
 
-  const toggle = useCallback((position: Position) => {
+  const setExpanded = useCallback((position: Position, next?: boolean) => {
     setReveal(value => value + 1)
     setSelected(previous => {
       const match = previous.find(row => row.position.ticket === position.ticket)
-      if (!match) return [...previous, { position, expanded: true }]
-      if (!match.exit) return previous.filter(row => row !== match)
-      return previous.map(row => row === match ? { ...row, expanded: !row.expanded } : row)
+      const expanded = next ?? !match?.expanded
+      if (!match) return expanded ? [...previous, { position, expanded: true }] : previous
+      if (match.expanded === expanded) return previous
+      if (!expanded && !match.exit) return previous.filter(row => row !== match)
+      return previous.map(row => row === match ? { ...row, expanded } : row)
     })
   }, [])
+  useImperativeHandle(ref, () => ({ setExpanded }), [setExpanded])
+  const expanded = useMemo(() => new Set(selected.filter(row => row.expanded).map(row => row.position.ticket)), [selected])
+  useEffect(() => { onExpandedChange?.(expanded) }, [expanded, onExpandedChange])
   const markers = useMemo(() => [...positions, ...selected.flatMap(row => row.exit && !open.has(row.position.ticket) ? [row.position] : [])],
     [positions, selected, open])
   const through = bars.at(-1)?.time
@@ -77,9 +84,10 @@ export function LivePositionLadders({ chart, series, bars, step, positions, acco
   })
 
   return <>
-    <PositionEntryMarkers chart={chart} series={series} positions={markers} bars={bars} step={step} onToggle={interactive ? toggle : undefined} />
+    {markers.length > 0 && <PositionEntryMarkers chart={chart} series={series} positions={markers} bars={bars} step={step}
+      expanded={expanded} onToggle={interactive ? setExpanded : undefined} />}
     {interactive && through !== undefined && trades.length > 0 &&
       <BacktestChartLayer chartApi={chart} seriesApi={series} trades={trades} bars={bars} through={through}
-        precision={0} replaying={false} label="Live Trade" nativeMarkers eventTime={eventTime} reveal={reveal} />}
+        precision={0} replaying={false} label="Live Trade" externalEntryMarkers eventTime={eventTime} reveal={reveal} />}
   </>
 }

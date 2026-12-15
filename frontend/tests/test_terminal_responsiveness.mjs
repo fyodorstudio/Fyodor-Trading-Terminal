@@ -48,7 +48,7 @@ localStorage.setItem('fyodor.chart-drawings.v1', JSON.stringify([{ id: 'drawing'
   { id: 'third-pair', symbol: 'TEST2', timeframe: 'H4', tool: 'horizontal-line',
     points: [{ time: now / 1000, price: 1.2 }], createdAt: 1 }]))
 localStorage.setItem('fyodor.inspector.eurusd.v1', JSON.stringify({ version: 2, catalogVersion: 1, families: ['us-cpi','ecb'], showSymbols: true, symbolGrouping: 'release', detailView: 'r1', showHistograms: true, symbols: { 'us-cpi': 'star', ecb: 'moon' }, currencyColors: {} }))
-const primitives = new Set(), captures = new Set(), pointerPrices = [], tradeMarkers = new Set(), tradeLines = new Set()
+const primitives = new Set(), captures = new Set(), pointerPrices = [], tradeLines = new Set()
 let priceShift = 0, priceRange = { from: 1, to: 2 }
 dom.SVGElement.prototype.setPointerCapture = id => captures.add(id)
 dom.SVGElement.prototype.hasPointerCapture = id => captures.has(id)
@@ -137,19 +137,12 @@ const chart = { options: () => ({ leftPriceScale: { visible: false }, rightPrice
   subscribeCrosshairMove: fn => hoverListeners.add(fn), unsubscribeCrosshairMove: fn => hoverListeners.delete(fn),
   subscribeClick: fn => clickListeners.add(fn), unsubscribeClick: fn => clickListeners.delete(fn),
   remove: () => count('chartRemoved'), chartElement: () => document.querySelector('.market-chart-canvas') }
-globalThis.__terminalProbe = { count, clocks, createChart: () => { count('chartCreated'); return chart },
-  createMarkers: markers => {
-    count('tradeMarkerCreates'); tradeMarkers.add(markers)
-    let current = markers
-    return { setMarkers: next => { count('tradeMarkerUpdates'); tradeMarkers.delete(current); tradeMarkers.add(next); current = next },
-      detach: () => tradeMarkers.delete(current) }
-  } }
+globalThis.__terminalProbe = { count, clocks, createChart: () => { count('chartCreated'); return chart } }
 globalThis.Worker = class { constructor() { count('workerCreated'); throw new Error('Lite must not create calculation workers') } }
 
 const canvasModule = `export const CandlestickSeries = {type:'candle'}, HistogramSeries = {type:'histogram'}, LineSeries = {type:'line'}, ColorType = { Solid: 'solid' }, CrosshairMode = { Normal: 0 },
   TickMarkType = { Year: 0, Month: 1, DayOfMonth: 2, Time: 3, TimeWithSeconds: 4 }, LineStyle = { Dotted: 1, Dashed: 2 }, LineType = { Simple: 0 };
-  export const createChart = (...args) => globalThis.__terminalProbe.createChart(...args);
-  export const createSeriesMarkers = (_series, markers) => globalThis.__terminalProbe.createMarkers(markers);`
+  export const createChart = (...args) => globalThis.__terminalProbe.createChart(...args);`
 const server = await createServer({ root: path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..'),
   ssr: { noExternal: ['lightweight-charts'] },
   server: { middlewareMode: true, hmr: false }, plugins: [{ name: 'terminal-work-counts', enforce: 'pre',
@@ -3015,23 +3008,33 @@ try {
   const entryPanel = () => container.querySelector('[aria-label="Live Trade"]')
   assert.ok(entryPanel().querySelector('#mt5-volume'), 'Live Trade opens on the MT5 ticket')
   assert.ok(entryPanel().querySelector('.mt5-ticket-primary .mt5-trade-account'), 'Account sits on the order row')
-  assert.ok([...tradeMarkers].flat().some(marker => marker.id === '846' && marker.time === tradeEntryTime && marker.shape === 'arrowUp'))
+  const liveMarker = () => container.querySelector('.live-position-entry[aria-label$="#846"]')
+  assert.equal(liveMarker().textContent, 'Long 1.15000')
   const clickLiveEntry = () => React.act(async () => {
-    for (const listener of [...clickListeners]) listener({ hoveredInfo: { objectId: '846' }, paneIndex: 0, time: tradeEntryTime })
+    liveMarker().querySelector('.live-position-arrow').dispatchEvent(new dom.MouseEvent('click', { bubbles: true }))
   })
+  const levelsButton = () => entryPanel().querySelector('.mt5-view-levels')
   await clickLiveEntry()
   const liveLadder = () => container.querySelector('[aria-label="Live Trade risk ladder"]')
   assert.match(liveLadder()?.textContent, /MAX SL 1\.12000/)
   assert.match(liveLadder()?.textContent, /SL 1\.13000/)
   assert.ok(liveLadder().querySelector('.backtest-stop[data-trailing]'), 'The live arrow reveals bridge-confirmed stop steps')
   assert.equal(liveLadder().querySelector('[role="slider"]'), null, 'Live chart levels are for viewing')
+  assert.equal(levelsButton().textContent, 'Hide levels', 'The row reflects a chart arrow click')
   await clickLiveEntry()
+  assert.equal(liveLadder(), null)
+  await click(levelsButton())
+  await flush()
+  assert.ok(liveLadder(), 'Show levels opens the same read-only ladder from the row')
+  assert.equal(liveMarker().getAttribute('aria-pressed'), 'true')
+  assert.ok(entryPanel().querySelector('#mt5-volume'), 'Showing levels leaves the stop editor closed')
+  await click(levelsButton())
   assert.equal(liveLadder(), null)
   const beforeStopEdit = { ...logicalRange }
   await click(entryPanel().querySelector('[aria-label^="Edit stops for"]'))
   await flush()
   assert.deepEqual(logicalRange, beforeStopEdit, 'Editing a position on the current symbol preserves the time window')
-  await click(button('Show levels'))
+  await click(button('Fit draft levels'))
   await flush()
   assert.ok(container.querySelector('[aria-label="Drag Stop Loss price"]'))
   const priceBeforeAdd = { ...priceScale.getVisibleRange() }
@@ -3063,7 +3066,7 @@ try {
   assert.ok(container.querySelector('[aria-label="Drag Limit entry price"]'))
   await click(button('Alert'))
   assert.ok(![...tradeLines].some(line => line.options.title.startsWith('BUY LIMIT DRAFT')), 'Closing Live Trade removes the draft line')
-  assert.equal(tradeMarkers.size, 0, 'Closing the dock removes the live entry markers')
+  assert.equal(liveMarker(), null, 'Closing the dock removes the live entry markers')
   mt5Positions = []
   await React.act(async () => {
     priceRange = beforeLiveTradePriceScale.range
@@ -4096,7 +4099,7 @@ try {
   await React.act(async () => root.unmount())
   assert.equal(timers.size, 0); assert.equal(intervals.size, 0); assert.equal(frames.size, 0)
   assert.equal(rangeListeners.size, 0); assert.equal(sizeListeners.size, 0); assert.equal(hoverListeners.size, 0); assert.equal(clickListeners.size, 0)
-  assert.equal(tradeMarkers.size, 0); assert.equal(tradeLines.size, 0)
+  assert.equal(tradeLines.size, 0)
   Date.now = originalNow
   await server.close(); await dom.happyDOM.close()
   for (const [key, descriptor] of previous) {

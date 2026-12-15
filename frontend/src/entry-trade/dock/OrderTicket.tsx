@@ -206,7 +206,7 @@ export function OrderTicket({ symbol, snapshot, synthetic, oneClick, blocked, su
         <button type="button" className={limitSide === 'buy' ? 'mt5-buy' : 'mt5-sell'}
           disabled={!submittable(limitSide) || !!review} onClick={() => prepare(limitSide)}>
           {original ? 'Review changes' : 'Place ' + limitLabel[limitSide]}</button>
-        {chartEntry && !editUnavailable && <button type="button" onClick={() => setReveal(value => value + 1)}>Show levels</button>}
+        {chartEntry && !editUnavailable && <button type="button" onClick={() => setReveal(value => value + 1)}>Fit draft levels</button>}
         {edit && <button type="button" onClick={edit.close}>Cancel edit</button>}
       </> : <>
         <button type="button" className="mt5-buy" disabled={!submittable('buy') || !!review}

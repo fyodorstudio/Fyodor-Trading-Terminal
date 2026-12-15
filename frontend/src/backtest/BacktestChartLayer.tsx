@@ -15,12 +15,12 @@ type FormatMove = (price: number, field: 'stop' | 'target' | 'rung') => string
 type ChartLabel = 'Backtest' | 'Replay' | 'Live paper' | 'Live Trade'
 
 export function BacktestChartLayer<T extends ChartTrade>({ chartApi, seriesApi, trades, bars, through, replaying, precision, expanded, onToggle,
-  label = 'Backtest', formatMove, edit, nativeMarkers, eventTime, reveal }: {
+  label = 'Backtest', formatMove, edit, externalEntryMarkers, eventTime, reveal }: {
   chartApi: IChartApi; seriesApi: ISeriesApi<'Candlestick', Time>; trades: T[]; through: number; precision: number
   bars: readonly OhlcBar[]; replaying: boolean
   expanded?: ReadonlySet<number>; onToggle?: (id: number) => void; label?: ChartLabel
   formatMove?: (trade: T, price: number, field: 'stop' | 'target' | 'rung') => string
-  edit?: RiskLadderEdit<T>; nativeMarkers?: boolean; eventTime?: (time: number) => { candle: number; fraction: number } | undefined
+  edit?: RiskLadderEdit<T>; externalEntryMarkers?: boolean; eventTime?: (time: number) => { candle: number; fraction: number } | undefined
   reveal?: number
 }) {
   const overlay = useRef<SVGSVGElement>(null)
@@ -47,7 +47,7 @@ export function BacktestChartLayer<T extends ChartTrade>({ chartApi, seriesApi, 
       const id = trade.id ?? entry.time
       const toggle = typeof id === 'number' && onToggle && (stop !== undefined || (label !== 'Backtest' &&
         (trade.takeProfit !== undefined || Boolean(trade.manualStop || trade.stopSteps?.length)))) ? () => onToggle(id) : undefined
-      const open = nativeMarkers || (toggle && typeof id === 'number' && expanded?.has(id))
+      const open = externalEntryMarkers || (toggle && typeof id === 'number' && expanded?.has(id))
       const end = open ? exit ? eventX(exit.chartTime ?? exit.time) : xAt(through) : null
       const position = `${entry.time}:${entry.price}:${side}`
       const stacked = positions.get(position) ?? 0
@@ -60,7 +60,7 @@ export function BacktestChartLayer<T extends ChartTrade>({ chartApi, seriesApi, 
           x={x} y={y} right={Math.max(x + 2, end + (exit ? 0 : candleHalfWidth))}
           width={width} height={height} precision={trade.precision ?? precision} through={through} candleHalfWidth={eventTime ? 0 : candleHalfWidth}
           showNext={replaying && !exit} label={label} formatMove={formatMove && ((price, field) => formatMove(trade, price, field))} />}
-        {!nativeMarkers && markerVisible && <path className="backtest-entry-arrow" data-side={side}
+        {!externalEntryMarkers && markerVisible && <path className="backtest-entry-arrow" data-side={side}
           transform={`translate(${markerX} ${y})${side === 'short' ? ' rotate(180)' : ''}`}
           d="M 0 0 L 8 9 H 3.5 V 18 H -3.5 V 9 H -8 Z" role={toggle ? 'button' : 'img'} tabIndex={toggle ? 0 : undefined}
           aria-label={`${side === 'long' ? 'Long' : 'Short'} ${label.toLowerCase()} entry at ${entry.price.toFixed(precision)}`}

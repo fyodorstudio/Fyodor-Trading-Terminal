@@ -687,15 +687,17 @@ older entries. Existing manual News and wildcard notes migrate automatically.
 
 Live Trade places MT5 market and limit orders and lists open positions and working limit
 orders. Opening it during replay returns the chart to live candles. The live chart marks
-open positions for its symbol with long and short arrows on
-their entry candles. **Show entry** centers the chart on that candle and loads older
-history when available.
+open positions for its symbol with long and short arrows on their entry candles.
+Click an arrow, a position row, or **Show levels** in the row to toggle the position’s
+broker SL and TP on the chart. The row opens the symbol and locates the entry
+candle, loading older history when available. **Show entry** centers the chart
+on the candle for inspection.
 
 **Show entry** uses the chart’s default candle spacing and scales prices around the
-entry. Select a position or click **Edit stops** to edit its levels on the chart.
+entry. Click **Edit stops** to draft changes to the position’s levels on the chart.
 Drag a line or enter a level in price, pips, or account currency. **+** in the
 S/L and T/P cells adds a missing draft level. Adding or dragging levels preserves
-the current chart zoom. Use **Show levels** to bring off-screen lines into view.
+the current chart zoom. Use **Fit draft levels** to bring off-screen lines into view.
 The table and chart lines show estimated P/L at each level when tick values are
 available. Click **Update stops** to send a position’s draft to MT5.
 
