@@ -1,4 +1,4 @@
-import { useCallback, useLayoutEffect, useState, type ReactNode } from 'react'
+import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
 import { useDisplayClock } from '../../appearance/time-display/useDisplayClock'
 import { defaultPaperStrategy, isLiveStrategySettings, paperStrategyError, type PaperStrategy } from '../../market-data/candlestick-chart/paper-strategy'
 import type { ChartTimeframe } from '../../market-data/contracts/ChartTimeframe'
@@ -34,6 +34,52 @@ function readLiveStrategyDefaults() {
       return { ...saved, closeBeforeRollover: saved.closeBeforeRollover !== false }
   } catch { /* Restore blank strategy settings. */ }
   return defaultPaperStrategy
+}
+
+function PositionCloseButton({ position, disabled, close }: {
+  position: Position; disabled: boolean; close: (position: Position) => void
+}) {
+  const firstClick = useRef(false)
+  const keyboardTimer = useRef<number | undefined>(undefined)
+  const [keyboardReady, setKeyboardReady] = useState(false)
+  useEffect(() => () => window.clearTimeout(keyboardTimer.current), [])
+
+  function reset() {
+    firstClick.current = false
+    window.clearTimeout(keyboardTimer.current)
+    keyboardTimer.current = undefined
+    setKeyboardReady(false)
+  }
+
+  function confirm() {
+    reset()
+    if (!disabled) close(position)
+  }
+
+  return <>
+    <button type="button" className="mt5-close-position" disabled={disabled}
+      aria-label={`Close position ${position.symbol} #${position.ticket}`}
+      aria-description="Double-click to close. With the button focused, press Enter or Space twice."
+      title="Double-click to close position" onBlur={reset}
+      onKeyDown={event => {
+        if (event.repeat && (event.key === 'Enter' || event.key === ' ')) event.preventDefault()
+        if (event.key === 'Escape') reset()
+      }} onClick={event => {
+        event.stopPropagation()
+        if (event.detail > 0) {
+          if (event.detail === 1) { reset(); firstClick.current = true }
+          return
+        }
+        if (keyboardTimer.current !== undefined) { confirm(); return }
+        firstClick.current = false
+        setKeyboardReady(true)
+        keyboardTimer.current = window.setTimeout(reset, 2500)
+      }} onDoubleClick={event => {
+        event.stopPropagation()
+        if (firstClick.current) confirm()
+      }}>×</button>
+    {keyboardReady && !disabled && <small role="status">Press again to close</small>}
+  </>
 }
 
 function PositionsTable({ snapshot, blocked, edit, editLimit, showEntry, toggleLevels, expandedTickets,
@@ -79,8 +125,8 @@ function PositionsTable({ snapshot, blocked, edit, editLimit, showEntry, toggleL
         : row.side === 'buy' ? 'Buy Limit' : 'Sell Limit'}</span>,
       profit: position ? <div className="mt5-level-cell">
         <span className={position.profit >= 0 ? 'mt5-positive' : 'mt5-negative'}>{position.profit.toFixed(2)}</span>
-        <button type="button" className="mt5-close-position" disabled={!canEditStops} aria-label={`Close position ${position.symbol} #${position.ticket}`}
-          title="Close position" onClick={event => { event.stopPropagation(); closeTrade(position) }}>×</button>
+        <PositionCloseButton key={JSON.stringify([position.ticket, position.identifier, position.symbol, position.side, position.volume, canEditStops])}
+          position={position} disabled={!canEditStops} close={closeTrade} />
       </div> : '—',
       strategy: position ? <>{strategyEditor(position)}{position.strategy_status && <small className="mt5-strategy-status">{position.strategy_status}</small>}</> : '—',
     }
@@ -140,7 +186,6 @@ export function Mt5TradeDock({ symbol, timeframe = 'M1', generation, synthetic, 
   const submission = useTradeSubmission(refresh, terminalId, accountScope)
   const [editing, setEditing] = useState<{ account: string; position: Position; seed?: StopSeed } | null>(null)
   const [selectedLimit, setSelectedLimit] = useState<{ account: string; order: LimitRow; seed?: StopSeed } | null>(null)
-  const [closeReview, setCloseReview] = useState<{ account: string; position: Position } | null>(null)
   const [showClosed, setShowClosed] = useState(false)
   const [draft, setDraft] = useState<TradeChartDraft | null>(null)
   const [preview, setPreview] = useState<TradePricePreview | null>(null)
@@ -160,10 +205,12 @@ export function Mt5TradeDock({ symbol, timeframe = 'M1', generation, synthetic, 
   }
   if (accountKey && editing && editing.account !== accountKey) setEditing(null)
   if (accountKey && selectedLimit && selectedLimit.account !== accountKey) setSelectedLimit(null)
-  if (accountKey && closeReview && closeReview.account !== accountKey) setCloseReview(null)
-  const closing = closeReview?.account === accountKey ? closeReview?.position : undefined
-  const canClose = closing && snapshot?.can_trade && !submission.pending && snapshot.positions.some(row => row.identifier === closing.identifier &&
-    row.symbol === closing.symbol && row.ticket === closing.ticket && row.side === closing.side && row.volume === closing.volume)
+  function closeTrade(position: Position) {
+    if (!snapshot?.can_trade || submission.pending || !snapshot.positions.some(row => row.identifier === position.identifier &&
+        row.symbol === position.symbol && row.ticket === position.ticket && row.side === position.side && row.volume === position.volume)) return
+    void submission.submit({ request_id: crypto.randomUUID(), login: snapshot.login, server: snapshot.server,
+      symbol: position.symbol, ticket: position.ticket, identifier: position.identifier, close_side: position.side, volume: position.volume })
+  }
   const position = editing?.position
   const currentPosition = position && snapshot && editing.account === accountKey
     ? snapshot.positions.find(row => row.ticket === position.ticket && row.identifier === position.identifier && row.symbol === position.symbol) : undefined
@@ -213,17 +260,6 @@ export function Mt5TradeDock({ symbol, timeframe = 'M1', generation, synthetic, 
             setSelectedLimit(current => current === selectedLimit ? null : current)
           }
         }} />}
-    {closing && <div className="mt5-trade-review" role="group" aria-label="Confirm position close">
-      <strong>Close {closing.symbol} #{closing.ticket} · {closing.volume} lots</strong>
-      <button type="button" disabled={!canClose} onClick={() => {
-        if (!snapshot || !canClose) return
-        setCloseReview(null)
-        void submission.submit({ request_id: crypto.randomUUID(), login: snapshot.login, server: snapshot.server,
-          symbol: closing.symbol, ticket: closing.ticket, identifier: closing.identifier, close_side: closing.side, volume: closing.volume })
-      }}>Close position</button>
-      <button type="button" onClick={() => setCloseReview(null)}>Cancel</button>
-      {!canClose && <span role="status">Position changed or is unavailable. Review the latest row.</span>}
-    </div>}
     {(error || receipt || submission.pending || entryNotice || strategyExit) && <div className="mt5-trade-feedback">
       {error && <span role="status">{error}</span>}
       {entryNotice && <span role="status">{entryNotice}</span>}
@@ -243,7 +279,7 @@ export function Mt5TradeDock({ symbol, timeframe = 'M1', generation, synthetic, 
     </div>}
     <PositionsTable key={accountKey} snapshot={snapshot} blocked={!!submission.pending} selectedLimit={limit?.ticket} selectedPosition={currentPosition?.ticket} showEntry={onShowEntry}
       toggleLevels={onToggleLevels} expandedTickets={expandedTickets} draft={draft} preview={preview}
-      closeTrade={position => setCloseReview({ position, account: accountKey })}
+      closeTrade={closeTrade}
       strategyEditor={position => <LiveStrategyEditor label={`Strategy for ${position.symbol} #${position.ticket}`} position buttonText={position.strategy ? 'Strategy' : 'Configure'}
         settings={position.strategy?.settings ?? defaultPaperStrategy} timeframe={position.strategy?.chartTimeframe ?? timeframe}
         paused={position.strategy?.slPaused} status={position.strategy_status}

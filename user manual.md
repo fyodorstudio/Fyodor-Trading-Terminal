@@ -701,7 +701,8 @@ the current chart zoom. Use **Fit draft levels** to bring off-screen lines into 
 The table and chart lines show estimated P/L at each level when tick values are
 available. Click **Update stops** to send a position’s draft to MT5.
 
-Use **×** in a position’s **P/L** cell to review and confirm a manual close.
+Double-click **×** in a position’s **P/L** cell to close it. With the button
+focused, press Enter or Space twice to close it using the keyboard.
 **Show closed trades** loads the connected account’s recent MT5 history, with
 older history available in 30-day pages. Closed rows show the actual fill time,
 average exit price, realized P/L and exit reason. A partially closed position
