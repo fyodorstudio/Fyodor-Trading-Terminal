@@ -94,12 +94,12 @@ class LiveStrategy(Rule):
     slPaused: bool = False
 
 
-def uses_usd(settings):
+def uses_usd(settings, *, include_fixed=True):
     stop, target = settings['stop'], settings['target']
     milestones = settings['trail']['milestones']
-    return ((stop['unit'] == 'usd' and (stop['amount'] > 0 or
+    return ((stop['unit'] == 'usd' and ((include_fixed and stop['amount'] > 0) or
              (milestones['enabled'] and any(level['trigger'] > 0 for level in milestones['levels'])))) or
-            (target['unit'] == 'usd' and target['amount'] > 0))
+            (include_fixed and target['unit'] == 'usd' and target['amount'] > 0))
 
 
 def account_units_per_usd(currency):
@@ -141,6 +141,41 @@ def fixed_level(info, position, direction, distance, *, profit, units_per_usd):
     if (price - position.price_open) * direction * (1 if profit else -1) <= 0:
         raise ValueError('The strategy level rounds to the entry price.')
     return price
+
+
+def level_amount(info, position, direction, price, unit, *, profit, units_per_usd):
+    move = (price - position.price_open) * direction * (1 if profit else -1)
+    if not price or move <= 0:
+        return 0
+    gain, loss = _rates(info, position.symbol, position.volume, unit, units_per_usd)
+    return float(f'{move / (gain if profit else loss):.12g}')
+
+
+def pending_milestone_levels(info, position, settings, best, units_per_usd):
+    milestones = settings['trail']['milestones']
+    if not milestones['enabled'] or not any(level['trigger'] > 0 for level in milestones['levels']):
+        return []
+    gain, loss = _rates(info, position['symbol'], position['volume'], settings['stop']['unit'], units_per_usd)
+    entry = position['entry']
+    direction = 1 if position['side'] == 'buy' else -1
+    epsilon = max(abs(entry), abs(entry + direction * best)) * 2e-15
+    guides = []
+    for index, level in enumerate(milestones['levels'], start=1):
+        distance = level['trigger'] * gain
+        if not level['trigger'] or distance <= best + epsilon:
+            continue
+        trigger = entry + direction * distance
+        lock = level['lock']
+        raw_stop = entry + direction * lock * (gain if lock >= 0 else loss)
+        if not all(isfinite(price) and price > 0 for price in (trigger, raw_stop)):
+            continue
+        try:
+            stop = _snap(info, raw_stop)
+        except ArithmeticError:
+            continue
+        if stop > 0:
+            guides.append(dict(index=index, trigger=trigger, stop=stop))
+    return guides
 
 
 def milestone_stop(info, position, settings, direction, best, baseline, units_per_usd):

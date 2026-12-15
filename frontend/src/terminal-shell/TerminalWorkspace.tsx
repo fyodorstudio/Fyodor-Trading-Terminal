@@ -392,7 +392,8 @@ function TerminalWorkspaceContent() {
     setTradeAccount(positions && { positions, account })
     if (!positions) setTradeLevels(null)
   }, [])
-  const [tradeEntry, setTradeEntry] = useState<{ scope: string; position: Position; showLevels: boolean; unavailable?: 'entry' | 'position' } | null>(null)
+  const [tradeEntry, setTradeEntry] = useState<{ scope: string; position: Position; showLevels: boolean; strategyRevision?: number;
+    unavailable?: 'entry' | 'position' } | null>(null)
   const liveLadders = useRef<LivePositionLadderControls>(null)
   const tradeChartLive = bottomDockWindow === 'entry-trade' && bridge.connected && chartReplayEnd === null && !quote?.synthetic
   const tradeLadderScope = `${chartScope}:${tradeAccount?.account?.server}:${tradeAccount?.account?.login}`
@@ -426,6 +427,7 @@ function TerminalWorkspaceContent() {
           setTradeEntry({ ...tradeEntry, unavailable: 'position' })
           return
         }
+        if (openPosition && (openPosition.strategy_revision ?? 0) < (tradeEntry.strategyRevision ?? 0)) return
         const located = chartViewportRefs[chartTabs.focused].current?.focusEntry(bar.time, position.entry, true)
         if (located && openPosition) controls?.setExpanded(openPosition, true)
         setTradeEntry(located ? null : { ...tradeEntry, unavailable: 'entry' })
@@ -446,10 +448,10 @@ function TerminalWorkspaceContent() {
     if (refocus) refocusChart(symbol)
     selectSymbol(symbol)
   }
-  const showTradeEntry = (position: Position, showLevels = false) => {
+  const showTradeEntry = (position: Position, showLevels = false, strategyRevision?: number) => {
     showTradeChart(position.symbol, false)
     if (position.symbol === activeSymbol && chartHistoryStalled && position.time < chartBars[0]?.time) requestOlderBars()
-    setTradeEntry({ scope: `${viewportScope}:${chartTabs.focused}:${position.symbol}:${timeframe}`, position, showLevels })
+    setTradeEntry({ scope: `${viewportScope}:${chartTabs.focused}:${position.symbol}:${timeframe}`, position, showLevels, strategyRevision })
   }
   const toggleTradeLevels = (position: Position) => {
     if (position.symbol === activeSymbol && expandedTradeTickets?.has(position.ticket)) {
@@ -461,7 +463,8 @@ function TerminalWorkspaceContent() {
     {renderChartOverlay(chartApi, chartReplayEnd === null ? undefined : { bars: chartBars, end: chartReplayEnd, pause: chartPause })}
     {tradeChartLive && tradeAccount && <LivePositionLadders key={tradeLadderScope} ref={liveLadders}
       chart={chartApi} series={seriesApi} positions={focusedPositions} bars={chartBars} step={tradeStep}
-      account={tradeAccount.account} terminalId={bridge.terminalId} interactive={liveLadderInteractive} onExpandedChange={publishTradeLevels} />}
+      account={tradeAccount.account} terminalId={bridge.terminalId} interactive={liveLadderInteractive} onExpandedChange={publishTradeLevels}
+      editingTicket={activeTradeDraft?.entryPrice === undefined ? activeTradeDraft?.ticket : undefined} />}
     {activeTradeDraft && <TradeChartLevels key={`${brokerId}:${activeSymbol}:${timeframe}:${activeTradeDraft.entryPrice === undefined ? 'position' : 'limit'}:${activeTradeDraft.ticket ?? 'draft'}`}
       chartApi={chartApi} seriesApi={seriesApi} draft={activeTradeDraft} dragEnabled={tradeDragEnabled} />}
     {backtestChartRun && !!backtestChartTrades?.length && backtestChartThrough !== undefined && !activeDrawingTool &&
@@ -770,6 +773,7 @@ function TerminalWorkspaceContent() {
             terminalId={bridge.terminalId} accountScope={bridge.terminalId && bridge.accountLogin !== null ? `${bridge.terminalId}:${brokerId}:${bridge.accountLogin}` : undefined}
             generation={bridge.connected ? bridge.generation : undefined} onChartDraft={setTradeDraft} onPositionsChange={publishTradePositions}
             onSelectSymbol={symbol => { setTradeEntry(null); showTradeChart(symbol) }} onShowEntry={showTradeEntry}
+            onShowLevels={position => showTradeEntry(position, true, (position.strategy_revision ?? 0) + 1)}
             onToggleLevels={toggleTradeLevels} expandedTickets={expandedTradeTickets}
             onCancelEntry={tradeEntry && !tradeEntry.unavailable ? () => setTradeEntry(null) : undefined}
             entryNotice={tradeEntry ? tradeEntry.unavailable === 'position' ? 'This position is no longer open.' :

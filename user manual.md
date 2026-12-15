@@ -694,8 +694,9 @@ candle, loading older history when available. **Show entry** centers the chart
 on the candle for inspection.
 
 **Show entry** uses the chart’s default candle spacing and scales prices around the
-entry. Click **Edit stops** to draft changes to the position’s levels on the chart.
-Drag a line or enter a level in price, pips, or account currency. **+** in the
+entry. Click **Edit stops** to draft the position’s maximum loss and profit using
+the same S/L and T/P that MT5 holds. Drag either horizontal line or enter a level
+in price, pips, or account currency under the shared unit selector. **+** in the
 S/L and T/P cells adds a missing draft level. Adding or dragging levels preserves
 the current chart zoom. Use **Fit draft levels** to bring off-screen lines into view.
 The table and chart lines show estimated P/L at each level when tick values are
@@ -709,14 +710,12 @@ average exit price, realized P/L and exit reason. A partially closed position
 stays in the open table while any volume remains.
 
 Click a table heading to choose which Live Trade columns are visible. The dock’s
-**Strategy** button sets the defaults for new live orders. A market order or a
-pending limit on a hedging account takes a copy when sent. Editing the defaults
-later leaves each existing position and working order with its saved settings.
-Use **Strategy** in a position’s row to edit that position. **Opened from** shows
-the position’s source in both tables. Trades opened in MT5 keep their broker
-levels. Use **Configure** in their Strategy column to apply a strategy manually.
-On the first save, leave Maximum Loss and Maximum Profit at zero to preserve
-existing levels. A netting account
+**Strategy** button sets reusable defaults for new orders, with one unit for
+SL, TP, and SL+. Each eligible order takes a copy and the filled position uses
+its actual broker levels. Editing defaults leaves existing orders and positions
+with their saved settings. Use **Strategy** or **Configure** in a position row
+for milestones, MA exits, and rollover. Use **Edit stops** to change its S/L and
+T/P. **Opened from** shows the position’s source in both tables. A netting account
 has one strategy per broker position. Strategy defaults are available for new
 market positions on netting accounts. Working limits there use the manual ticket.
 
@@ -725,10 +724,12 @@ ticket use the entry quote to estimate starting levels. MT5 can fill at a
 different price. SL+ measures from the actual entry and uses observed Bid for
 longs or Ask for shorts. Dollar settings use MT5 tick values from a USD or CNT
 account. On a CNT account, $1 in a strategy equals 100 CNT. Dollar presets
-keep their amounts when switching accounts. A confirmed manual SL edit pauses
-SL+ for that position. To restart it,
-open that position’s **Strategy**, select **Resume SL+ when saved**, and save.
-A manual TP edit changes the fixed target and leaves the MA exit available.
+keep their amounts when switching accounts. A base stop edit before the trail
+starts keeps SL+ armed. Editing a trailed stop, removing it, or moving it to
+breakeven or profit pauses SL+. To restart it, open the position’s **Strategy**,
+select **Resume SL+ when saved**, and save. Saving a strategy with milestones
+opens the risk ladder. Dashed guides show each pending profit trigger and its
+configured stop. Confirmed SL+ moves appear as solid steps.
 
 With **Fixed timeframe** enabled, both averages use the selected timeframe.
 With the checkbox off, the order saves the chart timeframe in use when sent.

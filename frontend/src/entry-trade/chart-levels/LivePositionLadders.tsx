@@ -9,10 +9,11 @@ import { positionEntryCandle } from './position-entry-candle'
 type Selected = { position: Position; expanded: boolean; exit?: ClosedTrade }
 export type LivePositionLadderControls = { setExpanded: (position: Position, expanded: boolean) => void }
 
-export function LivePositionLadders({ chart, series, bars, step, positions, account, terminalId, interactive, ref, onExpandedChange }: {
+export function LivePositionLadders({ chart, series, bars, step, positions, account, terminalId, interactive, ref, onExpandedChange, editingTicket }: {
   chart: IChartApi; series: ISeriesApi<'Candlestick', Time>; bars: OhlcBar[]; step: number; positions: readonly Position[]
   account?: Pick<TradeSnapshot, 'login' | 'server'>; terminalId?: string | null; interactive: boolean
   ref?: Ref<LivePositionLadderControls>; onExpandedChange?: (tickets: ReadonlySet<string>) => void
+  editingTicket?: string
 }) {
   const [selected, setSelected] = useState<Selected[]>([])
   const [reveal, setReveal] = useState(0)
@@ -70,16 +71,22 @@ export function LivePositionLadders({ chart, series, bars, step, positions, acco
     const candle = positionEntryCandle(bars, time, step)?.time
     if (candle !== undefined) return { candle, fraction: (time - candle) / step }
   }
-  const trades = selected.flatMap(row => {
+  const editing = editingTicket ? open.get(editingTicket) : undefined
+  const visible = editing && !expanded.has(editing.ticket) ? [...selected, { position: editing, expanded: true }] : selected
+  const trades = visible.flatMap((row: Selected) => {
     const position = open.get(row.position.ticket) ?? (row.exit ? row.position : undefined)
     const candle = position && positionEntryCandle(bars, position.time, step)
     if (!row.expanded || !position || !candle) return []
     const initial = position.strategy_initial_sl ?? (position.strategy ? undefined : position.sl)
+    const fixed = position.strategy_fixed_sl ?? initial
+    const baseline = position.strategy_stop_steps?.length ? initial ?? fixed : fixed
     const side = position.side === 'buy' ? 'long' as const : 'short' as const
-    const stop = initial && (side === 'long' ? initial < position.entry : initial > position.entry) ? initial : undefined
+    const stop = baseline && (side === 'long' ? baseline < position.entry : baseline > position.entry) ? baseline : undefined
     return [{ id: position.ticket, entry: { time: candle.time, price: position.entry }, side, stop,
-      maxStop: initial || undefined, takeProfit: position.tp || undefined, liveStop: position.sl || undefined,
+      maxStop: fixed, takeProfit: position.tp || undefined, liveStop: position.sl || undefined,
       stopSteps: position.strategy_stop_steps?.filter(point => point.time >= position.time && (!row.exit || point.time <= row.exit.close_time)),
+      pendingMilestones: row.exit ? undefined : position.strategy_pending_milestones,
+      milestonesPaused: position.strategy?.slPaused, draftLevels: editingTicket === position.ticket,
       precision: position.digits, exit: row.exit && { time: row.exit.close_time, price: row.exit.exit } }]
   })
 

@@ -71,6 +71,7 @@ class PositionClose(TradeIdentity):
 class PositionStrategyEdit(PositionStops):
     strategy: LiveStrategy
     strategy_revision: int = Field(ge=0)
+    preserve_levels: bool = False
 
 
 class LimitOrder(MarketOrder):
@@ -432,7 +433,7 @@ def submit_trade(mt5, request, created_at, before_send=None):
         if latest is None or (latest.sl, latest.tp) != (position.sl, position.tp):
             return rejected("The MT5 position changed before submission. Reopen the editor to review it.")
         if 'stop_basis' in request and [latest.price_open, latest.volume, latest.type] != request['stop_basis']:
-            return rejected('The MT5 fill changed before SL+ could update the stop.')
+            return rejected('The MT5 fill changed before the stop update. Review the position.')
     if closing:
         latest = _position(mt5, request)
         if latest is None or latest.type != position.type or latest.volume != position.volume:

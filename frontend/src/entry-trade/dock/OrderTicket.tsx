@@ -179,7 +179,7 @@ export function OrderTicket({ symbol, snapshot, synthetic, oneClick, blocked, su
       return
     }
     const order: EntryOrder = { ...request, volume, comment, ...(limitSide ? { limit_price: entryPrice } : {}),
-      ...(useStrategy ? { strategy: { settings: strategy, chartTimeframe: timeframe, slPaused: limitSide ? !!limitOverrides.sl : !!marketStops.sl } } : {}) }
+      ...(useStrategy ? { strategy: { settings: strategy, chartTimeframe: timeframe, slPaused: false } } : {}) }
     if (oneClick) submit(order)
     else setReview(order)
   }

@@ -16,7 +16,8 @@ export type LimitRow = {
 export type Position = LimitRow & PriceFormat & {
   identifier: string; profit: number
   strategy?: LiveStrategy; strategy_revision?: number; strategy_status?: string | null
-  strategy_initial_sl?: number; strategy_stop_steps?: { time: number; price: number }[]
+  strategy_initial_sl?: number; strategy_fixed_sl?: number; strategy_stop_steps?: { time: number; price: number }[]
+  strategy_pending_milestones?: { index: number; trigger: number; stop: number }[]
 }
 export type LiveStrategy = { settings: LiveStrategySettings; chartTimeframe: ChartTimeframe; slPaused: boolean }
 export type TradeSnapshot = Account & {
@@ -31,7 +32,7 @@ type TradeRequest = Account & { request_id: string; symbol: string; sl: number; 
 export type EntryOrder = TradeRequest & { side: 'buy' | 'sell'; volume: number; comment: string; limit_price?: number; strategy?: LiveStrategy }
 export type PositionStops = TradeRequest & { ticket: string; identifier: string; previous_sl: number; previous_tp: number }
 export type PositionClose = Account & { request_id: string; symbol: string; ticket: string; identifier: string; close_side: Position['side']; volume: number }
-export type PositionStrategyEdit = PositionStops & { strategy: LiveStrategy; strategy_revision: number }
+export type PositionStrategyEdit = PositionStops & { strategy: LiveStrategy; strategy_revision: number; preserve_levels: boolean }
 export type WorkingLimitEdit = TradeRequest & { order_ticket: string; side: LimitRow['side']; limit_price: number;
   previous_price: number; previous_sl: number; previous_tp: number }
 type Receipt = {

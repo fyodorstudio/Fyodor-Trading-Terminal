@@ -21,10 +21,11 @@ function Average({ label, value, change }: {
   </div>
 }
 
-export function PaperStrategyForm({ settings, onChange, save, entriesUnavailable, cashAvailable, close, chartTimeframe }: {
+export function PaperStrategyForm({ settings, onChange, save, entriesUnavailable, cashAvailable, close, chartTimeframe, levelsInPosition }: {
   settings: PaperStrategy; onChange?: (settings: PaperStrategy) => void
   save?: (settings: PaperStrategy) => Promise<string | undefined>
   entriesUnavailable: boolean; cashAvailable: boolean; close: () => void; chartTimeframe: ChartTimeframe
+  levelsInPosition?: boolean
 }) {
   const [draft, setDraft] = useState(settings)
   const [saving, setSaving] = useState(false)
@@ -33,9 +34,10 @@ export function PaperStrategyForm({ settings, onChange, save, entriesUnavailable
   const { milestones, repeat } = trail
   const error = paperStrategyError(draft) || (save && maExit.enabled && Math.max(maExit.first.length, maExit.second.length) > 4998
     ? 'Live MA periods must be 4,998 or smaller.' : '')
-  const missingCash = !cashAvailable && paperStrategyUsesCash(draft)
+  const missingCash = !cashAvailable && (levelsInPosition ? stop.unit !== 'pips' && hasPaperMilestones(milestones) : paperStrategyUsesCash(draft))
   const hasMilestones = hasPaperMilestones(milestones)
   const repeatEnabled = hasMilestones && repeat.enabled
+  const sharedUnits = !!save && !levelsInPosition
   const unitLabels = { usd: '$', cnt: 'CNT', pips: 'pips' } as const
   const slUnit = unitLabels[stop.unit]
   const tpUnit = unitLabels[target.unit]
@@ -71,7 +73,8 @@ export function PaperStrategyForm({ settings, onChange, save, entriesUnavailable
 
   function changeStopUnit(unit: typeof stop.unit) {
     const factor = cashUnitFactor(stop.unit, unit)
-    update({ ...draft, stop: { unit, amount: stop.amount * factor }, trail: {
+    update({ ...draft, stop: { unit, amount: stop.amount * factor },
+      target: sharedUnits ? { unit, amount: target.amount * cashUnitFactor(target.unit, unit) } : target, trail: {
       milestones: { ...milestones, levels: milestones.levels.map(({ trigger, lock }) => ({ trigger: trigger * factor, lock: lock * factor })) },
       repeat: { ...repeat, interval: repeat.interval * factor, move: repeat.move * factor },
     } })
@@ -84,17 +87,22 @@ export function PaperStrategyForm({ settings, onChange, save, entriesUnavailable
   return <form className="replay-strategy" onSubmit={event => event.preventDefault()}>
     <fieldset disabled={saving} className="replay-strategy-columns paper-strategy-form-fields">
       <div className="paper-strategy-side">
-        <fieldset className="replay-strategy-group">
+        {!levelsInPosition && <fieldset className="replay-strategy-group">
           <legend>SL (Maximum Loss)</legend>
           <div className="paper-strategy-fields">
             <Amount label="Maximum loss" value={stop.amount} change={amount => update({ ...draft, stop: { ...stop, amount } })} />
-            <label>SL and SL+ units<select value={stop.unit}
-              onChange={event => changeStopUnit(event.currentTarget.value as typeof stop.unit)}>{cashAndPips}</select></label>
+            <label>{sharedUnits ? 'SL, TP and SL+ units' : 'SL and SL+ units'}<select
+              value={sharedUnits && stop.unit !== target.unit ? 'mixed' : stop.unit}
+              onChange={event => changeStopUnit(event.currentTarget.value as typeof stop.unit)}>
+              {sharedUnits && stop.unit !== target.unit && <option value="mixed" disabled>Mixed preset</option>}{cashAndPips}
+            </select></label>
           </div>
           <small className="replay-popover-note">0 disables the initial stop.</small>
-        </fieldset>
+        </fieldset>}
         <fieldset className="replay-strategy-group">
           <legend>SL+</legend>
+          {levelsInPosition && <label>SL+ units<select value={stop.unit}
+            onChange={event => changeStopUnit(event.currentTarget.value as typeof stop.unit)}>{cashAndPips}</select></label>}
           <fieldset className="replay-strategy-group">
             <legend><label className="replay-strategy-check"><input type="checkbox" checked={milestones.enabled}
               onChange={event => changeMilestones({ enabled: event.currentTarget.checked })} />Milestones</label></legend>
@@ -126,15 +134,17 @@ export function PaperStrategyForm({ settings, onChange, save, entriesUnavailable
         </fieldset>
       </div>
       <fieldset className="replay-strategy-group">
-        <legend>TP (Maximum Profit)</legend>
-        <div className="paper-strategy-fields">
-          <Amount label={`Maximum profit (${tpUnit})`} value={target.amount} change={amount => update({ ...draft, target: { ...target, amount } })} />
-          <label>TP units<select value={target.unit} onChange={event => {
-            const unit = event.currentTarget.value as typeof target.unit
-            update({ ...draft, target: { unit, amount: target.amount * cashUnitFactor(target.unit, unit) } })
-          }}>{cashAndPips}</select></label>
-        </div>
-        <small className="replay-popover-note">0 disables the price target.</small>
+        <legend>{levelsInPosition ? 'Exit rules' : 'TP (Maximum Profit)'}</legend>
+        {!levelsInPosition && <>
+          <div className="paper-strategy-fields">
+            <Amount label={`Maximum profit (${tpUnit})`} value={target.amount} change={amount => update({ ...draft, target: { ...target, amount } })} />
+            {!sharedUnits && <label>TP units<select value={target.unit} onChange={event => {
+              const unit = event.currentTarget.value as typeof target.unit
+              update({ ...draft, target: { unit, amount: target.amount * cashUnitFactor(target.unit, unit) } })
+            }}>{cashAndPips}</select></label>}
+          </div>
+          <small className="replay-popover-note">0 disables the price target.</small>
+        </>}
         <label className="replay-strategy-check"><input type="checkbox" checked={maExit.enabled}
           onChange={event => changeMa({ enabled: event.currentTarget.checked })} />Exit on MA crossover</label>
         {maExit.enabled && <>

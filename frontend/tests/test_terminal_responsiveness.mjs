@@ -254,6 +254,13 @@ globalThis.fetch = (url, options = {}) => {
         tick_profit: 1, tick_loss: 1,
         stop_distance: 0.0001, volume_min: 0.01, volume_max: 10, volume_step: 0.01, buy: true, sell: true, fresh: true, limit_time: 'gtc' } : null }) })
   }
+  if (u === '/api/v1/trading/strategy' && options.method === 'POST') {
+    const edit = JSON.parse(options.body)
+    assert.equal(edit.preserve_levels, true)
+    mt5Positions = mt5Positions.map(row => row.ticket === edit.ticket ? { ...row, strategy: edit.strategy,
+      strategy_revision: edit.strategy_revision + 1, strategy_pending_milestones: [{ index: 1, trigger: 1.17, stop: 1.15 }] } : row)
+    return Promise.resolve({ ok: true, json: async () => ({ status: 'done', message: 'Position strategy saved.' }) })
+  }
   if (u.startsWith('/api/v1/trading/history?')) return Promise.resolve({ ok: true, json: async () => ({
     login: '123', server: 'Pepperstone-Demo', currency: 'USD', rows: mt5Closed, next_before: null,
   }) })
@@ -3030,6 +3037,17 @@ try {
   assert.ok(entryPanel().querySelector('#mt5-volume'), 'Showing levels leaves the stop editor closed')
   await click(levelsButton())
   assert.equal(liveLadder(), null)
+  await click(entryPanel().querySelector('[aria-label^="Strategy for"]'))
+  const liveStrategy = container.ownerDocument.querySelector('.replay-popover')
+  const milestone = [...liveStrategy.querySelectorAll('label')].find(label => label.textContent === 'Milestones')
+  await click(milestone.querySelector('input'))
+  const trigger = liveStrategy.querySelector('[aria-label="Milestone 1"] input[type="number"]')
+  await React.act(async () => props(trigger).onChange({ currentTarget: { valueAsNumber: 200 } }))
+  await click([...liveStrategy.querySelectorAll('button')].find(item => item.textContent === 'Save strategy'))
+  await flush()
+  assert.match(liveLadder()?.querySelector('.risk-ladder-pending-milestone')?.textContent ?? '', /SL\+ 1 pending · 1\.17000 → SL 1\.15000/,
+    'Saving a milestone opens the ladder as soon as the updated position is available')
+  await click(levelsButton())
   const beforeStopEdit = { ...logicalRange }
   await click(entryPanel().querySelector('[aria-label^="Edit stops for"]'))
   await flush()

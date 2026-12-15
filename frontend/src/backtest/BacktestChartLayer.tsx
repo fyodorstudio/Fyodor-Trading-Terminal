@@ -10,6 +10,7 @@ import './backtest.css'
 
 type ChartTrade = Omit<TradeRisk, 'stopSteps'> & { id?: number | string; takeProfit?: number; exit?: { time: number; price: number; chartTime?: number };
   manualStop?: number; manualStopTime?: number; maxStop?: number; liveStop?: number; precision?: number;
+  pendingMilestones?: readonly { index: number; trigger: number; stop: number }[]; milestonesPaused?: boolean; draftLevels?: boolean;
   stopSteps?: (NonNullable<TradeRisk['stopSteps']>[number] & { rule?: PaperTrailStep; base?: true })[] }
 type FormatMove = (price: number, field: 'stop' | 'target' | 'rung') => string
 type ChartLabel = 'Backtest' | 'Replay' | 'Live paper' | 'Live Trade'
@@ -25,7 +26,8 @@ export function BacktestChartLayer<T extends ChartTrade>({ chartApi, seriesApi, 
 }) {
   const overlay = useRef<SVGSVGElement>(null)
   const { width, height, revision } = useDrawingViewport(chartApi, seriesApi, overlay)
-  const revealPrices = reveal ? trades.flatMap(trade => [trade.entry.price, trade.maxStop ?? 0, trade.liveStop ?? 0, trade.takeProfit ?? 0]) : []
+  const revealPrices = reveal ? trades.flatMap(trade => [trade.entry.price, trade.maxStop ?? 0, trade.liveStop ?? 0, trade.takeProfit ?? 0,
+    ...(trade.pendingMilestones?.map(level => level.trigger) ?? [])]) : []
   useRevealTradePrices(chartApi, seriesApi, revealPrices, reveal, height, revision)
   const scale = chartApi.timeScale()
   const xAt = (time: number) => scale.timeToCoordinate(time as UTCTimestamp)
@@ -102,8 +104,8 @@ function RiskLadder<T extends ChartTrade>({ trade, stop, bars, seriesApi, xAt, x
   const stopY = stop === undefined ? null : seriesApi.priceToCoordinate(stop)
   if (label === 'Backtest' && (!risk || stopY === null)) return null
   const target = label === 'Backtest' ? undefined : (drag.change ?? trade).takeProfit
-  const targetY = target === undefined ? null : seriesApi.priceToCoordinate(target)
-  const baseStop = label === 'Backtest' ? stop : (drag.change ?? trade).maxStop ?? stop
+  const targetY = target === undefined || trade.draftLevels ? null : seriesApi.priceToCoordinate(target)
+  const baseStop = trade.draftLevels ? undefined : (label === 'Backtest' ? stop : (drag.change ?? trade).maxStop ?? stop) || undefined
   const baseY = baseStop === undefined ? null : seriesApi.priceToCoordinate(baseStop)
   const priceAtR = (rung: number) => entry.price + direction * rung * risk
   const yAtR = (rung: number) => seriesApi.priceToCoordinate(priceAtR(rung))
@@ -169,10 +171,22 @@ function RiskLadder<T extends ChartTrade>({ trade, stop, bars, seriesApi, xAt, x
       <text className="backtest-risk-label" x={labelX} y={nextTo - 4}>{rungLabel(reached + 1)}</text>}
     <line className="backtest-risk-rung" x1={x} x2={right} y1={y} y2={y} />
     {y >= 12 && y <= height && <text className="backtest-risk-label" x={labelX} y={y - 4}>BE</text>}
+    {trade.pendingMilestones?.map(level => {
+      const triggerY = seriesApi.priceToCoordinate(level.trigger)
+      if (triggerY === null || triggerY < 0 || triggerY > height) return null
+      const alignRight = labelX > width - 250
+      return <g key={level.index} className="risk-ladder-pending-milestone">
+        <line x1={Math.max(0, x)} x2={width} y1={triggerY} y2={triggerY} />
+        <text x={alignRight ? width - 4 : labelX} textAnchor={alignRight ? 'end' : 'start'} y={stopLabelY(triggerY)}>
+          {`SL+ ${level.index} ${trade.milestonesPaused ? 'paused' : 'pending'} · ${level.trigger.toFixed(precision)} → SL ${level.stop.toFixed(precision)}`}
+        </text>
+      </g>
+    })}
     {baseY !== null && (label !== 'Backtest' || stops.length > 1) &&
       <line className="backtest-stop-initial" x1={x} x2={right} y1={baseY} y2={baseY} />}
     {stops.map((point, index) => {
       const next = stops[index + 1]
+      if (trade.draftLevels && point.base && !next) return null
       const end = Math.min(next?.x ?? right, trade.manualStop === undefined ? right : manualX)
       const justArmed = !next && !!edit && !!point.rule && trade.manualStop === undefined && end === point.x
       const start = justArmed ? Math.max(x, end - 14) : point.x
@@ -192,7 +206,7 @@ function RiskLadder<T extends ChartTrade>({ trade, stop, bars, seriesApi, xAt, x
     </text>}
     {edit && baseY !== null && baseStop !== undefined && <line x1={x} x2={right} y1={baseY} y2={baseY}
       {...drag.handle('max-stop', baseStop, baseY, 'Drag MAX SL')} />}
-    {currentStop !== undefined && currentStop !== baseStop &&
+    {!trade.draftLevels && currentStop !== undefined && currentStop !== baseStop &&
       <g className="risk-ladder-current-stop">
         {currentStopY !== null && trade.liveStop !== undefined && stops.at(-1)?.price !== currentStop &&
           <line x1={x} x2={right} y1={currentStopY} y2={currentStopY} />}

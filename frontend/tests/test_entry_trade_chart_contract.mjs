@@ -65,7 +65,8 @@ try {
   const positions = [
     { ticket: '43', time: bars[4].time, side: 'sell', entry: 11, sl: 15, tp: 6 },
     { ticket: '44', time: bars[4].time + 5, side: 'sell', entry: 11.1, sl: 16, tp: 6.5 },
-    { ticket: '42', time: bars[2].time + 59, side: 'buy', entry: 10, sl: 5, tp: 16 },
+    { ticket: '42', time: bars[2].time + 59, side: 'buy', entry: 10, sl: 5, tp: 16, strategy_initial_sl: 4, strategy_fixed_sl: 5,
+      strategy_pending_milestones: [{ index: 2, trigger: 17, stop: 10.5 }] },
     { ticket: '41', time: bars[0].time - 1, side: 'buy', entry: 7, sl: 6, tp: 10 },
   ].map(position => ({ ...position, symbol: 'EURUSD', digits: 2 }))
   assert.equal(positionEntryCandle(bars.filter((_, i) => i !== 2), positions[2].time, 60), undefined)
@@ -98,8 +99,15 @@ try {
   await clickMarker('42')
   assert.match(liveLevels().textContent, /MAX SL 5\.00/)
   assert.match(liveLevels().textContent, /MAX TP 16\.00/)
+  const pendingMilestone = () => liveLevels()?.querySelector('.risk-ladder-pending-milestone')
+  assert.match(pendingMilestone().textContent, /SL\+ 2 pending · 17\.00 → SL 10\.50/)
+  assert.ok(Number(pendingMilestone().querySelector('line').getAttribute('y1')) >= 0, 'Showing levels fits future triggers even above TP')
   await clickMarker('42')
   assert.equal(liveLevels(), null, 'Clicking the long arrow twice hides its levels')
+  await React.act(async () => root.render(React.createElement(LivePositionLadders,
+    { chart, series: price, positions, bars, step: 60, interactive: true, editingTicket: '42' })))
+  await paint()
+  assert.doesNotMatch(liveLevels().textContent, /MAX SL|MAX TP/, 'Editing exposes the draft pair without duplicate broker lines')
   paintedText.length = 0
   const handle = label => overlayHost.querySelector(`[aria-label="Drag ${label} price"]`)
   await render()

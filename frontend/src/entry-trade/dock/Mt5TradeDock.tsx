@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
 import { useDisplayClock } from '../../appearance/time-display/useDisplayClock'
-import { defaultPaperStrategy, isLiveStrategySettings, paperStrategyError, type PaperStrategy } from '../../market-data/candlestick-chart/paper-strategy'
+import { defaultPaperStrategy, hasPaperMilestones, isLiveStrategySettings, paperStrategyError, type PaperStrategy } from '../../market-data/candlestick-chart/paper-strategy'
 import type { ChartTimeframe } from '../../market-data/contracts/ChartTimeframe'
 import { useTradeColumns } from '../../workspace-docking/bottom-dock/useTradeColumns'
 import type { TradeChartDraft, TradePricePreview } from '../contracts/entry-trade-types'
@@ -173,13 +173,13 @@ function PositionsTable({ snapshot, blocked, edit, editLimit, showEntry, toggleL
 }
 
 export function Mt5TradeDock({ symbol, timeframe = 'M1', generation, synthetic, terminalId, accountScope, onChartDraft, onPositionsChange,
-  onSelectSymbol, onShowEntry, onToggleLevels, expandedTickets, entryNotice, onCancelEntry }: {
+  onSelectSymbol, onShowEntry, onShowLevels, onToggleLevels, expandedTickets, entryNotice, onCancelEntry }: {
   symbol: string; timeframe?: ChartTimeframe; generation?: number; synthetic: boolean; onChartDraft?: (draft: TradeChartDraft | null) => void
   terminalId?: string | null; accountScope?: string
   onPositionsChange?: (positions: readonly Position[] | null, account?: Pick<TradeSnapshot, 'login' | 'server'>) => void
   onSelectSymbol?: (symbol: string) => void
   onShowEntry?: (position: Position) => void; entryNotice?: string | null; onCancelEntry?: () => void
-  onToggleLevels?: (position: Position) => void; expandedTickets?: ReadonlySet<string>
+  onShowLevels?: (position: Position) => void; onToggleLevels?: (position: Position) => void; expandedTickets?: ReadonlySet<string>
 }) {
   const { snapshot, error, refresh } = useTradingSnapshot(symbol, generation, terminalId)
   const clock = useDisplayClock()
@@ -287,8 +287,12 @@ export function Mt5TradeDock({ symbol, timeframe = 'M1', generation, synthetic, 
           if (!snapshot) return 'Waiting for MT5 position data.'
           const result = await submission.submit({ request_id: crypto.randomUUID(), login: snapshot.login, server: snapshot.server,
             symbol: position.symbol, ticket: position.ticket, identifier: position.identifier, sl: position.sl, tp: position.tp,
-            previous_sl: position.sl, previous_tp: position.tp, strategy_revision: position.strategy_revision ?? 0, strategy: next })
-          if (result?.status === 'done') return undefined
+            previous_sl: position.sl, previous_tp: position.tp, strategy_revision: position.strategy_revision ?? 0,
+            strategy: next, preserve_levels: true })
+          if (result?.status === 'done') {
+            if (hasPaperMilestones(next.settings.trail.milestones)) onShowLevels?.(position)
+            return undefined
+          }
           return result?.message ?? 'Check the pending MT5 request before saving again.'
         }} />}
       edit={(position, seed) => {

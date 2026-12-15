@@ -30,10 +30,12 @@ function StrategyForm({ position, cashAvailable, settings, timeframe, paused, ce
   const [apply] = useState(() => save)
   return <>
     <strong>{position ? 'Position strategy' : 'Strategy for new live orders'}</strong>
+    {position && <small className="replay-popover-note">Use Edit stops on the position row to set maximum loss and profit.</small>}
     {centAccount && <small className="replay-popover-note">Cent account · Each $1 in the strategy is 100 CNT in MT5.</small>}
     {status && <small className="replay-popover-note" role="status">{status}</small>}
     {paused && <label><input type="checkbox" checked={resume} onChange={event => setResume(event.currentTarget.checked)} /> Resume SL+ when saved</label>}
     <PaperStrategyForm settings={settings} cashAvailable={cashAvailable} entriesUnavailable={false} close={close} chartTimeframe={timeframe}
+      levelsInPosition={position}
       save={async next => isLiveStrategySettings(next)
         ? apply({ settings: normalizeSettings(next), chartTimeframe: timeframe, slPaused: !!paused && !resume })
         : 'Choose dollars or pips for Live Trade.'} />

@@ -99,14 +99,16 @@ try {
   let chartPositions = null
   let entryPosition = null
   let viewedPosition = null
+  let shownStrategyLevels = null
   const onChartDraft = value => { draft = value }
   const onSelectSymbol = value => { selectedSymbol = value }
   const onPositionsChange = value => { chartPositions = value }
   const onShowEntry = value => { entryPosition = value }
   const onToggleLevels = value => { viewedPosition = value }
+  const onShowLevels = value => { shownStrategyLevels = value }
   const render = (symbol = 'EURUSD', generation = 1, synthetic = false, timeframe = 'M1') =>
     React.act(async () => root.render(React.createElement(Mt5TradeDock, {
-      symbol, timeframe, generation: generation ?? undefined, synthetic, onChartDraft, onSelectSymbol, onPositionsChange, onShowEntry, onToggleLevels,
+      symbol, timeframe, generation: generation ?? undefined, synthetic, onChartDraft, onSelectSymbol, onPositionsChange, onShowEntry, onToggleLevels, onShowLevels,
     })))
   await render()
   assert.deepEqual(chartPositions, [position], 'Open positions are available to the chart before opening the editor')
@@ -138,7 +140,7 @@ try {
   await click(button('Send market order'))
   assert.equal(submits.length, 1)
   const { strategy: initialStrategy, ...initialOrder } = submits[0].payload
-  assert.equal(initialStrategy.slPaused, true, 'A manual ticket stop takes priority over SL+')
+  assert.equal(initialStrategy.slPaused, false, 'The ticket stop is the strategy baseline for a new position')
   assert.deepEqual({ ...initialOrder, request_id: undefined }, {
     request_id: undefined, symbol: 'EURUSD', login, server: account.server, side: 'buy', volume: 0.02, sl: 1.099, tp: 0, comment: 'order comment',
   })
@@ -346,16 +348,21 @@ try {
   selectedSymbol = null
   await click(rowStrategy())
   assert.equal(selectedSymbol, null, 'A position strategy opens without switching the chart')
-  assert.equal(field('Maximum loss').value, '20')
+  assert.doesNotMatch(popover().textContent, /SL \(Maximum Loss\)|TP \(Maximum Profit\)/)
+  assert.match(popover().textContent, /Use Edit stops/)
   assert.equal(field('MA timeframe').value, 'M15')
   assert.equal(field('Force close one hour before New York rollover').checked, true)
-  await editNumber('Maximum loss', 40)
+  await click(field('Milestones'))
+  await editNumber('When profit reaches', 40)
   await saveStrategy()
   const positionEdit = submits.at(-1)
   assert.equal(positionEdit.url, '/api/v1/trading/strategy')
   assert.equal(positionEdit.payload.identifier, position.identifier)
   assert.equal(positionEdit.payload.strategy_revision, 1)
-  assert.equal(positionEdit.payload.strategy.settings.stop.amount, 40)
+  assert.equal(positionEdit.payload.preserve_levels, true)
+  assert.deepEqual([positionEdit.payload.sl, positionEdit.payload.tp], [position.sl, position.tp])
+  assert.equal(positionEdit.payload.strategy.settings.trail.milestones.levels[0].trigger, 40)
+  assert.equal(shownStrategyLevels.ticket, position.ticket, 'Saving an enabled milestone opens the chart levels')
   await click(dockStrategy())
   assert.equal(field('Maximum loss').value, '30', 'Saving a row strategy leaves the defaults intact')
   await click([...popover().querySelectorAll('button')].find(node => node.textContent === 'Cancel'))
@@ -408,7 +415,7 @@ try {
   await render('EURUSD', 6)
   await click(dockStrategy())
   assert.match(popover().textContent, /Each \$1 in the strategy is 100 CNT/)
-  const slUnits = field('SL and SL+ units')
+  const slUnits = field('SL, TP and SL+ units')
   assert.equal(slUnits.querySelector('[value="usd"]').disabled, false)
   await React.act(async () => {
     slUnits.value = 'usd'
@@ -420,6 +427,7 @@ try {
   await click(button('Send market order'))
   assert.equal(submits.at(-1).payload.sl, 1.09711, 'A $3 strategy stop uses 300 CNT on this account')
   assert.deepEqual(submits.at(-1).payload.strategy.settings.stop, { amount: 3, unit: 'usd' }, 'The saved preset stays in dollars')
+  assert.equal(submits.at(-1).payload.strategy.settings.target.unit, 'usd', 'The preset shares one unit for both levels')
   activePositions = [position]
   await render('BTCUSD', 7)
   const beforeKeyboardClose = submits.length

@@ -411,6 +411,52 @@ with manager._account_write(('Demo', '123')) as held:
         self.assertEqual([row['strategy']['settings']['target']['amount'] for row in rows], [50, 30])
         self.assertEqual(manager.submit(self.mt5, self._strategy_edit(a, updated, 1), time())['status'], 'rejected')
 
+    def test_chart_stop_edits_sync_strategy_levels_and_guides_track_unreached_milestones(self):
+        manager = self._strategies()
+        position, strategy = self._arm_trail(manager)
+        strategy['settings']['trail']['milestones']['levels'].append(dict(trigger=10, lock=3))
+        self.assertEqual(manager.submit(self.mt5, self._strategy_edit(position, strategy, 1), time())['status'], 'done')
+
+        def snapshot():
+            return manager.snapshot(self.mt5, 'EURUSD')['positions'][0]
+
+        self.assertEqual([level['index'] for level in snapshot()['strategy_pending_milestones']], [1, 2])
+        first = snapshot()['strategy_pending_milestones'][0]
+        self.assertAlmostEqual(first['trigger'], 1.1007)
+        self.assertEqual(first['stop'], 1.1002)
+        self.assertNotIn('strategy_stop_steps', snapshot())
+
+        def apply_stop(request):
+            position.sl, position.tp = request['sl'], request['tp']
+            return self.mt5.order_send.return_value
+
+        self.mt5.order_send.side_effect = apply_stop
+        edit = dict(self._strategy_edit(position, strategy, 2), sl=1.0987, tp=1.1022)
+        del edit['strategy'], edit['strategy_revision']
+        self.assertEqual(manager.submit(self.mt5, edit, time())['status'], 'done')
+        row = snapshot()
+        self.assertEqual((row['sl'], row['tp'], row['strategy_fixed_sl']), (1.0987, 1.1022, 1.0987))
+        self.assertEqual([row['strategy']['settings'][field]['amount'] for field in ('stop', 'target')], [15, 20])
+        self.assertFalse(row['strategy']['slPaused'], 'Changing the base stop before a trail starts keeps milestones active')
+
+        self._quote(1.1008)
+        manager.tick(self.mt5)
+        manager.tick(self.mt5)
+        row = snapshot()
+        self.assertEqual(row['sl'], 1.1002)
+        self.assertEqual([level['index'] for level in row['strategy_pending_milestones']], [2])
+        self.assertEqual(row['strategy_stop_steps'][-1]['price'], 1.1002)
+
+        rules = deepcopy(row['strategy'])
+        rules['settings']['stop']['unit'] = 'usd'
+        self.mt5.order_send.reset_mock()
+        request = dict(self._strategy_edit(position, rules, row['strategy_revision']), preserve_levels=True)
+        self.assertEqual(manager.submit(self.mt5, request, time())['status'], 'done')
+        self.mt5.order_send.assert_not_called()
+        row = snapshot()
+        self.assertEqual((row['sl'], row['tp']), (1.1002, 1.1022))
+        self.assertEqual(row['strategy']['settings']['stop'], dict(unit='usd', amount=3))
+
     def test_live_stop_milestones_repeat_then_manual_sl_pauses_only_its_position(self):
         manager = self._strategies()
         strategy = self._strategy()
