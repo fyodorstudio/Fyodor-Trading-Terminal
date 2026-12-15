@@ -10,7 +10,7 @@ import './backtest.css'
 
 type ChartTrade = Omit<TradeRisk, 'stopSteps'> & { id?: number | string; takeProfit?: number; exit?: { time: number; price: number; chartTime?: number };
   manualStop?: number; manualStopTime?: number; maxStop?: number; liveStop?: number; precision?: number;
-  pendingMilestones?: readonly { index: number; trigger: number; stop: number }[]; milestonesPaused?: boolean; draftLevels?: boolean;
+  pendingMilestones?: readonly { index: number; trigger: number; stop: number; start?: number }[]; milestonesPaused?: boolean; draftLevels?: boolean;
   stopSteps?: (NonNullable<TradeRisk['stopSteps']>[number] & { rule?: PaperTrailStep; base?: true })[] }
 type FormatMove = (price: number, field: 'stop' | 'target' | 'rung') => string
 type ChartLabel = 'Backtest' | 'Replay' | 'Live paper' | 'Live Trade'
@@ -171,22 +171,28 @@ function RiskLadder<T extends ChartTrade>({ trade, stop, bars, seriesApi, xAt, x
       <text className="backtest-risk-label" x={labelX} y={nextTo - 4}>{rungLabel(reached + 1)}</text>}
     <line className="backtest-risk-rung" x1={x} x2={right} y1={y} y2={y} />
     {y >= 12 && y <= height && <text className="backtest-risk-label" x={labelX} y={y - 4}>BE</text>}
-    {trade.pendingMilestones?.map(level => {
+    {trade.pendingMilestones?.map((level, index, levels) => {
       const triggerY = seriesApi.priceToCoordinate(level.trigger)
-      if (triggerY === null || triggerY < 0 || triggerY > height) return null
+      const fromY = seriesApi.priceToCoordinate(level.start ?? levels[index - 1]?.trigger ?? entry.price)
+      if (triggerY === null || fromY === null) return null
+      const top = Math.max(0, Math.min(fromY, triggerY))
+      const bottom = Math.min(height, Math.max(fromY, triggerY))
+      const visible = triggerY >= 0 && triggerY <= height
       const alignRight = labelX > width - 250
       return <g key={level.index} className="risk-ladder-pending-milestone">
-        <line x1={Math.max(0, x)} x2={width} y1={triggerY} y2={triggerY} />
-        <text x={alignRight ? width - 4 : labelX} textAnchor={alignRight ? 'end' : 'start'} y={stopLabelY(triggerY)}>
+        {bottom > top && <rect className="risk-ladder-pending-fill" x={Math.max(0, x)} y={top}
+          width={width - Math.max(0, x)} height={bottom - top} />}
+        {visible && <><line x1={Math.max(0, x)} x2={width} y1={triggerY} y2={triggerY} />
+          <text x={alignRight ? width - 4 : labelX} textAnchor={alignRight ? 'end' : 'start'} y={stopLabelY(triggerY)}>
           {`SL+ ${level.index} ${trade.milestonesPaused ? 'paused' : 'pending'} · ${level.trigger.toFixed(precision)} → SL ${level.stop.toFixed(precision)}`}
-        </text>
+          </text></>}
       </g>
     })}
     {baseY !== null && (label !== 'Backtest' || stops.length > 1) &&
       <line className="backtest-stop-initial" x1={x} x2={right} y1={baseY} y2={baseY} />}
     {stops.map((point, index) => {
       const next = stops[index + 1]
-      if (trade.draftLevels && point.base && !next) return null
+      if (trade.draftLevels && !next) return null
       const end = Math.min(next?.x ?? right, trade.manualStop === undefined ? right : manualX)
       const justArmed = !next && !!edit && !!point.rule && trade.manualStop === undefined && end === point.x
       const start = justArmed ? Math.max(x, end - 14) : point.x

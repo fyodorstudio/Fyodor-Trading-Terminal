@@ -424,6 +424,7 @@ with manager._account_write(('Demo', '123')) as held:
         first = snapshot()['strategy_pending_milestones'][0]
         self.assertAlmostEqual(first['trigger'], 1.1007)
         self.assertEqual(first['stop'], 1.1002)
+        self.assertEqual(first['start'], position.price_open)
         self.assertNotIn('strategy_stop_steps', snapshot())
 
         def apply_stop(request):
@@ -431,12 +432,19 @@ with manager._account_write(('Demo', '123')) as held:
             return self.mt5.order_send.return_value
 
         self.mt5.order_send.side_effect = apply_stop
-        edit = dict(self._strategy_edit(position, strategy, 2), sl=1.0987, tp=1.1022)
-        del edit['strategy'], edit['strategy_revision']
+        edit = dict(self._strategy_edit(position, deepcopy(strategy), 2), sl=1.0987, tp=1.1022,
+                    position_basis=dict(entry=position.price_open, volume=position.volume * 2, side='buy'))
+        self.mt5.order_send.reset_mock()
+        self.assertEqual(manager.submit(self.mt5, edit, time())['status'], 'rejected')
+        self.mt5.order_send.assert_not_called()
+        edit['request_id'] = str(uuid4())
+        edit['position_basis']['volume'] = position.volume
+        edit['strategy']['settings']['closeBeforeRollover'] = not strategy['settings'].get('closeBeforeRollover', False)
         self.assertEqual(manager.submit(self.mt5, edit, time())['status'], 'done')
         row = snapshot()
         self.assertEqual((row['sl'], row['tp'], row['strategy_fixed_sl']), (1.0987, 1.1022, 1.0987))
         self.assertEqual([row['strategy']['settings'][field]['amount'] for field in ('stop', 'target')], [15, 20])
+        self.assertEqual(row['strategy']['settings']['closeBeforeRollover'], edit['strategy']['settings']['closeBeforeRollover'])
         self.assertFalse(row['strategy']['slPaused'], 'Changing the base stop before a trail starts keeps milestones active')
 
         self._quote(1.1008)
@@ -445,6 +453,7 @@ with manager._account_write(('Demo', '123')) as held:
         row = snapshot()
         self.assertEqual(row['sl'], 1.1002)
         self.assertEqual([level['index'] for level in row['strategy_pending_milestones']], [2])
+        self.assertAlmostEqual(row['strategy_pending_milestones'][0]['start'], 1.1007)
         self.assertEqual(row['strategy_stop_steps'][-1]['price'], 1.1002)
 
         rules = deepcopy(row['strategy'])

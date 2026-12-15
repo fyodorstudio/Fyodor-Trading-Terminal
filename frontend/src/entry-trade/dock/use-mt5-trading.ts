@@ -17,7 +17,7 @@ export type Position = LimitRow & PriceFormat & {
   identifier: string; profit: number
   strategy?: LiveStrategy; strategy_revision?: number; strategy_status?: string | null
   strategy_initial_sl?: number; strategy_fixed_sl?: number; strategy_stop_steps?: { time: number; price: number }[]
-  strategy_pending_milestones?: { index: number; trigger: number; stop: number }[]
+  strategy_pending_milestones?: { index: number; trigger: number; stop: number; start?: number }[]
 }
 export type LiveStrategy = { settings: LiveStrategySettings; chartTimeframe: ChartTimeframe; slPaused: boolean }
 export type TradeSnapshot = Account & {
@@ -32,7 +32,8 @@ type TradeRequest = Account & { request_id: string; symbol: string; sl: number; 
 export type EntryOrder = TradeRequest & { side: 'buy' | 'sell'; volume: number; comment: string; limit_price?: number; strategy?: LiveStrategy }
 export type PositionStops = TradeRequest & { ticket: string; identifier: string; previous_sl: number; previous_tp: number }
 export type PositionClose = Account & { request_id: string; symbol: string; ticket: string; identifier: string; close_side: Position['side']; volume: number }
-export type PositionStrategyEdit = PositionStops & { strategy: LiveStrategy; strategy_revision: number; preserve_levels: boolean }
+export type PositionStrategyEdit = PositionStops & { strategy: LiveStrategy; strategy_revision: number;
+  position_basis: Pick<Position, 'entry' | 'volume' | 'side'> }
 export type WorkingLimitEdit = TradeRequest & { order_ticket: string; side: LimitRow['side']; limit_price: number;
   previous_price: number; previous_sl: number; previous_tp: number }
 type Receipt = {
@@ -59,7 +60,8 @@ export function readTradingSnapshot(symbol: string, signal: AbortSignal, termina
 }
 
 export function useTradingSnapshot(symbol: string, generation: number | undefined, terminalId?: string | null) {
-  const [state, setState] = useState<{ symbol: string; generation: number; snapshot: TradeSnapshot | null; error: string | null }>()
+  const [state, setState] = useState<{ symbol: string; generation: number; terminalId?: string | null;
+    snapshot: TradeSnapshot | null; error: string | null }>()
   const [revision, setRevision] = useState(0)
   useEffect(() => {
     if (generation === undefined) return
@@ -70,9 +72,11 @@ export function useTradingSnapshot(symbol: string, generation: number | undefine
       controller = new AbortController()
       try {
         const snapshot = await readTradingSnapshot(symbol, controller.signal, terminalId)
-        if (!closed) setState({ symbol, generation, snapshot, error: null })
+        if (!closed) setState({ symbol, generation, terminalId, snapshot, error: null })
       } catch (error) {
-        if (!closed) setState({ symbol, generation, snapshot: null, error: String(error instanceof Error ? error.message : error) })
+        if (!closed) setState(previous => ({ symbol, generation, terminalId,
+          snapshot: previous?.generation === generation && previous.terminalId === terminalId ? previous.snapshot : null,
+          error: String(error instanceof Error ? error.message : error) }))
       } finally {
         if (!closed) timer = window.setTimeout(poll, 2000)
       }
@@ -84,8 +88,13 @@ export function useTradingSnapshot(symbol: string, generation: number | undefine
       window.clearTimeout(timer)
     }
   }, [symbol, generation, revision, terminalId])
-  const scoped = generation === state?.generation && symbol === state?.symbol ? state : undefined
-  return { snapshot: scoped?.snapshot ?? null, error: scoped?.error ?? null, refresh: () => setRevision(value => value + 1) }
+  const scoped = state?.generation === generation && state?.terminalId === terminalId ? state : undefined
+  const current = scoped?.symbol === symbol && !scoped?.error
+  const last = scoped?.snapshot
+  // Keep verified positions while loading a different symbol or recovering from a failed poll.
+  const snapshot = current || !last ? last ?? null : { ...last, symbol, quote: null, can_trade: false,
+    trade_block: 'Waiting for MT5 trade data.' }
+  return { snapshot, error: scoped?.symbol === symbol ? scoped.error : null, refresh: () => setRevision(value => value + 1) }
 }
 
 function readPending(key: string) {

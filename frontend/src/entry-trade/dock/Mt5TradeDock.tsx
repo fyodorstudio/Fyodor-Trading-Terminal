@@ -1,18 +1,19 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
 import { useDisplayClock } from '../../appearance/time-display/useDisplayClock'
-import { defaultPaperStrategy, hasPaperMilestones, isLiveStrategySettings, paperStrategyError, type PaperStrategy } from '../../market-data/candlestick-chart/paper-strategy'
+import { defaultPaperStrategy, isLiveStrategySettings, paperStrategyError, type PaperStrategy } from '../../market-data/candlestick-chart/paper-strategy'
+import { ReplayPopover } from '../../market-data/candlestick-chart/ReplayPopover'
 import type { ChartTimeframe } from '../../market-data/contracts/ChartTimeframe'
 import { useTradeColumns } from '../../workspace-docking/bottom-dock/useTradeColumns'
 import type { TradeChartDraft, TradePricePreview } from '../contracts/entry-trade-types'
 import { ClosedTrades } from './ClosedTrades'
 import { LiveStrategyEditor } from './LiveStrategyEditor'
 import { OrderTicket } from './OrderTicket'
-import { PositionStopEditor } from './PositionStopEditor'
-import { accountUnitsPerUsd, cashStopsAvailable, stopCashLabel, tradeCash, type StopField } from './trade-stop-units'
-import { type LimitRow, type LiveStrategy, type Position, type TradeSnapshot, tradeSource, useTradeSubmission, useTradingSnapshot } from './use-mt5-trading'
+import { PositionStrategyForm } from './PositionStrategyForm'
+import { accountUnitsPerUsd, stopCashLabel, tradeCash, type StopField } from './trade-stop-units'
+import { type LimitRow, type Position, type TradeSnapshot, tradeSource, useTradeSubmission, useTradingSnapshot } from './use-mt5-trading'
 import './mt5-trade-dock.css'
 
-const oneClickKey = 'fyodor.mt5.one-click.v1'
+const oneClickKey = 'fyodor.mt5.one-click.v2'
 const strategyKey = 'fyodor.live-trade.strategy.v1'
 const price = (value: number, digits: number) => value.toFixed(digits)
 const level = (value: number, digits: number) => value ? price(value, digits) : '—'
@@ -23,8 +24,8 @@ const liveColumns = [
   ['sl', 'S/L'], ['tp', 'T/P'], ['current', 'Current'], ['profit', 'P/L'], ['source', 'Opened from'], ['comment', 'Comment'], ['strategy', 'Strategy'],
 ] as const
 
-function readOneClick() {
-  try { return localStorage.getItem(oneClickKey) === 'true' } catch { return false }
+function readOneClick(account: string) {
+  try { return !!account && localStorage.getItem(`${oneClickKey}:${account}`) === 'true' } catch { return false }
 }
 
 function readLiveStrategyDefaults() {
@@ -39,54 +40,43 @@ function readLiveStrategyDefaults() {
 function PositionCloseButton({ position, disabled, close }: {
   position: Position; disabled: boolean; close: (position: Position) => void
 }) {
-  const firstClick = useRef(false)
-  const keyboardTimer = useRef<number | undefined>(undefined)
-  const [keyboardReady, setKeyboardReady] = useState(false)
-  useEffect(() => () => window.clearTimeout(keyboardTimer.current), [])
+  const timer = useRef<number | undefined>(undefined)
+  const [armed, setArmed] = useState(false)
+  useEffect(() => () => window.clearTimeout(timer.current), [])
 
   function reset() {
-    firstClick.current = false
-    window.clearTimeout(keyboardTimer.current)
-    keyboardTimer.current = undefined
-    setKeyboardReady(false)
+    window.clearTimeout(timer.current)
+    timer.current = undefined
+    setArmed(false)
   }
 
-  function confirm() {
-    reset()
-    if (!disabled) close(position)
-  }
-
-  return <>
+  return <span className="mt5-close-control">
     <button type="button" className="mt5-close-position" disabled={disabled}
       aria-label={`Close position ${position.symbol} #${position.ticket}`}
-      aria-description="Double-click to close. With the button focused, press Enter or Space twice."
-      title="Double-click to close position" onBlur={reset}
+      aria-description="Activate twice to close this position."
+      title="Click twice to close position" onBlur={reset}
       onKeyDown={event => {
         if (event.repeat && (event.key === 'Enter' || event.key === ' ')) event.preventDefault()
         if (event.key === 'Escape') reset()
       }} onClick={event => {
         event.stopPropagation()
-        if (event.detail > 0) {
-          if (event.detail === 1) { reset(); firstClick.current = true }
+        if (timer.current !== undefined) {
+          reset()
+          if (!disabled) close(position)
           return
         }
-        if (keyboardTimer.current !== undefined) { confirm(); return }
-        firstClick.current = false
-        setKeyboardReady(true)
-        keyboardTimer.current = window.setTimeout(reset, 2500)
-      }} onDoubleClick={event => {
-        event.stopPropagation()
-        if (firstClick.current) confirm()
+        setArmed(true)
+        timer.current = window.setTimeout(reset, 2500)
       }}>×</button>
-    {keyboardReady && !disabled && <small role="status">Press again to close</small>}
-  </>
+    {armed && !disabled && <small className="mt5-close-hint" role="status">Press again to confirm</small>}
+  </span>
 }
 
-function PositionsTable({ snapshot, blocked, edit, editLimit, showEntry, toggleLevels, expandedTickets,
+function PositionsTable({ snapshot, blocked, editLimit, showEntry, expandedTickets,
   selectedPosition, selectedLimit, strategyEditor, draft, preview, closeTrade }: {
-  snapshot: TradeSnapshot | null; blocked: boolean; edit: (position: Position, seed?: StopSeed) => void
+  snapshot: TradeSnapshot | null; blocked: boolean
   editLimit: (order: LimitRow, seed?: StopSeed) => void; showEntry?: (position: Position) => void; selectedPosition?: string; selectedLimit?: string
-  toggleLevels?: (position: Position) => void; expandedTickets?: ReadonlySet<string>
+  expandedTickets?: ReadonlySet<string>
   strategyEditor: (position: Position) => ReactNode; draft: TradeChartDraft | null; preview: TradePricePreview | null
   closeTrade: (position: Position) => void
 }) {
@@ -107,11 +97,10 @@ function PositionsTable({ snapshot, blocked, edit, editLimit, showEntry, toggleL
     return <div className="mt5-level-cell">
       <span>{level(value, row.digits)}{estimate && <small title="Estimated P/L at this price">{estimate}</small>}</span>
       {value !== row[field] && <small>Draft</small>}
-      {!value && <button type="button" disabled={!canEditStops} aria-label={`Add ${name} for ${row.symbol} #${row.ticket}`}
+      {!value && !position && <button type="button" disabled={!canEditStops} aria-label={`Add ${name} for ${row.symbol} #${row.ticket}`}
         title={`Add ${name} draft`} onClick={event => {
           event.stopPropagation()
-          if (position) edit(position, { field })
-          else editLimit(row, { field })
+          editLimit(row, { field })
         }}>+</button>}
     </div>
   }
@@ -141,18 +130,10 @@ function PositionsTable({ snapshot, blocked, edit, editLimit, showEntry, toggleL
         {snapshot?.positions.map(position => {
           const hasEntryTime = Number.isFinite(position.time) && position.time > 0
           const expanded = expandedTickets?.has(position.ticket) === true
-          const activate = toggleLevels && hasEntryTime ? () => toggleLevels(position) : canEditStops ? () => edit(position) : undefined
-          const levelLabel = expanded ? 'Hide levels' : 'Show levels'
-          return <tr key={position.ticket} className={activate ? 'mt5-editable-row' : undefined}
-            data-selected={selectedPosition === position.ticket || undefined} data-viewing-levels={expanded || undefined} onClick={activate}>
+          return <tr key={`${position.ticket}:${position.identifier}`}
+            data-selected={selectedPosition === position.ticket || undefined} data-viewing-levels={expanded || undefined}>
             {cells(position, position)}
             <td><div className="mt5-position-actions">
-              {toggleLevels && <button type="button" className="mt5-view-levels" disabled={!hasEntryTime}
-                aria-label={`${levelLabel} for ${position.symbol} #${position.ticket}`} aria-pressed={expanded}
-                onClick={event => { event.stopPropagation(); toggleLevels(position) }}>{levelLabel}</button>}
-              <button type="button" disabled={!canEditStops} aria-label={`Edit stops for ${position.symbol} #${position.ticket}`}
-                aria-pressed={selectedPosition === position.ticket}
-                onClick={event => { event.stopPropagation(); edit(position) }}>Edit stops</button>
               {showEntry && <button type="button" disabled={!hasEntryTime} aria-label={`Show entry for ${position.symbol} #${position.ticket}`}
                 onClick={event => { event.stopPropagation(); showEntry(position) }}>Show entry</button>}
             </div></td>
@@ -173,18 +154,18 @@ function PositionsTable({ snapshot, blocked, edit, editLimit, showEntry, toggleL
 }
 
 export function Mt5TradeDock({ symbol, timeframe = 'M1', generation, synthetic, terminalId, accountScope, onChartDraft, onPositionsChange,
-  onSelectSymbol, onShowEntry, onShowLevels, onToggleLevels, expandedTickets, entryNotice, onCancelEntry }: {
+  onSelectSymbol, onShowEntry, expandedTickets, entryNotice, onCancelEntry }: {
   symbol: string; timeframe?: ChartTimeframe; generation?: number; synthetic: boolean; onChartDraft?: (draft: TradeChartDraft | null) => void
   terminalId?: string | null; accountScope?: string
   onPositionsChange?: (positions: readonly Position[] | null, account?: Pick<TradeSnapshot, 'login' | 'server'>) => void
   onSelectSymbol?: (symbol: string) => void
   onShowEntry?: (position: Position) => void; entryNotice?: string | null; onCancelEntry?: () => void
-  onShowLevels?: (position: Position) => void; onToggleLevels?: (position: Position) => void; expandedTickets?: ReadonlySet<string>
+  expandedTickets?: ReadonlySet<string>
 }) {
   const { snapshot, error, refresh } = useTradingSnapshot(symbol, generation, terminalId)
   const clock = useDisplayClock()
   const submission = useTradeSubmission(refresh, terminalId, accountScope)
-  const [editing, setEditing] = useState<{ account: string; position: Position; seed?: StopSeed } | null>(null)
+  const [editing, setEditing] = useState<{ account: string; position: Position } | null>(null)
   const [selectedLimit, setSelectedLimit] = useState<{ account: string; order: LimitRow; seed?: StopSeed } | null>(null)
   const [showClosed, setShowClosed] = useState(false)
   const [draft, setDraft] = useState<TradeChartDraft | null>(null)
@@ -194,9 +175,11 @@ export function Mt5TradeDock({ symbol, timeframe = 'M1', generation, synthetic, 
     if (!next) setPreview(null)
     onChartDraft?.(next && { ...next, onPreview: value => { setPreview(value); next.onPreview(value) } })
   }, [onChartDraft])
-  const [oneClick, setOneClick] = useState(readOneClick)
   const [strategy, setStrategy] = useState(readLiveStrategyDefaults)
   const accountKey = snapshot ? `${snapshot.server}:${snapshot.login}` : ''
+  const [oneClickSetting, setOneClick] = useState({ account: accountKey, enabled: readOneClick(accountKey) })
+  const oneClick = oneClickSetting.account === accountKey && oneClickSetting.enabled
+  if (oneClickSetting.account !== accountKey) setOneClick({ account: accountKey, enabled: readOneClick(accountKey) })
   const [previousSymbol, setPreviousSymbol] = useState(symbol)
   if (previousSymbol !== symbol) {
     setPreviousSymbol(symbol)
@@ -211,9 +194,10 @@ export function Mt5TradeDock({ symbol, timeframe = 'M1', generation, synthetic, 
     void submission.submit({ request_id: crypto.randomUUID(), login: snapshot.login, server: snapshot.server,
       symbol: position.symbol, ticket: position.ticket, identifier: position.identifier, close_side: position.side, volume: position.volume })
   }
-  const position = editing?.position
-  const currentPosition = position && snapshot && editing.account === accountKey
-    ? snapshot.positions.find(row => row.ticket === position.ticket && row.identifier === position.identifier && row.symbol === position.symbol) : undefined
+  const currentPosition = editing && snapshot && editing.account === accountKey
+    ? snapshot.positions.find(row => row.ticket === editing.position.ticket && row.identifier === editing.position.identifier &&
+      row.symbol === editing.position.symbol) : undefined
+  if (editing && !currentPosition) setEditing(null)
   const limit = selectedLimit?.order.symbol === symbol && (!accountKey || selectedLimit.account === accountKey) ? selectedLimit.order : undefined
   const currentLimit = limit && snapshot?.limits?.find(order => order.ticket === limit.ticket && order.symbol === limit.symbol && order.side === limit.side)
   const closeLimit = () => setSelectedLimit(null)
@@ -226,40 +210,37 @@ export function Mt5TradeDock({ symbol, timeframe = 'M1', generation, synthetic, 
   useLayoutEffect(() => {
     onPositionsChange?.(positions, login && server ? { login, server } : undefined)
   }, [onPositionsChange, positions, login, server])
-  const accountControls = <div className="mt5-trade-account">
-      <button type="button" aria-expanded={showClosed} onClick={() => setShowClosed(value => !value)}>
-        {showClosed ? 'Hide closed trades' : 'Show closed trades'}</button>
-      <LiveStrategyEditor label="Strategy" settings={strategy} timeframe={timeframe} centAccount={unitsPerUsd === 100}
+  const headerStrategy = <LiveStrategyEditor label="Strategy for new live orders" buttonText="Strategy"
+        settings={strategy} timeframe={timeframe} centAccount={unitsPerUsd === 100}
         cashAvailable={!snapshot || !!unitsPerUsd} save={async next => {
           try { localStorage.setItem(strategyKey, JSON.stringify(next.settings)) }
           catch { return 'Live Trade could not save the strategy defaults.' }
           setStrategy(next.settings)
         }} />
-      <label><input type="checkbox" checked={oneClick} disabled={!!submission.pending}
+  const accountControls = <div className="mt5-trade-account">
+    <button type="button" onClick={() => { setEditing(null); closeLimit(); setShowClosed(value => !value) }}>
+      {showClosed ? 'Open Trade' : 'Closed Trade'}</button>
+    <ReplayPopover label="Live Trade settings" buttonText="⚙" width={232}>{() => <>
+      <strong>{snapshot ? `${snapshot.server} #${snapshot.login}` : generation === undefined ? 'MT5 is disconnected' : 'Connecting to MT5…'}</strong>
+      <label className="mt5-one-click"><input type="checkbox" checked={oneClick} disabled={!accountKey || !!submission.pending}
         onChange={event => {
-          const value = event.target.checked
-          try { localStorage.setItem(oneClickKey, String(value)) } catch { /* The selection lasts until the dock closes. */ }
-          setOneClick(value)
+          const enabled = event.target.checked
+          try { localStorage.setItem(`${oneClickKey}:${accountKey}`, String(enabled)) } catch { /* Keep the choice for this session. */ }
+          setOneClick({ account: accountKey, enabled })
         }} /> One-click trading</label>
-      <span>{snapshot ? `${snapshot.server} #${snapshot.login}` : generation === undefined ? 'MT5 is disconnected' : 'Connecting to MT5…'}</span>
-    </div>
+    </>}</ReplayPopover>
+  </div>
   return <section className="mt5-trade-dock" aria-label="Live Trade">
-    {position ? <PositionStopEditor key={`${editing.account}:${position.ticket}:${position.identifier}:${position.side}:${position.entry}:${position.sl}:${position.tp}`}
-      original={position} current={currentPosition} account={snapshot} chartSymbol={symbol} onChartDraft={publishDraft} seed={editing.seed}
-      blocked={!!submission.pending} close={() => setEditing(null)} accountControls={accountControls}
-      submit={async request => {
-        const result = await submission.submit(request)
-        if (result?.status === 'done') setEditing(current => current === editing ? null : current)
-      }} />
-      : <OrderTicket key={limit ? `${selectedLimit?.account}:${limit.ticket}:${limit.entry}:${limit.sl}:${limit.tp}` : `${symbol}:${accountKey}`} symbol={symbol} snapshot={snapshot} synthetic={synthetic}
-        oneClick={oneClick} blocked={!!submission.pending} onChartDraft={publishDraft} accountControls={accountControls} strategy={strategy} timeframe={timeframe}
+    <OrderTicket key={limit ? `${selectedLimit?.account}:${limit.ticket}:${limit.entry}:${limit.sl}:${limit.tp}` : `${symbol}:${accountKey}`} symbol={symbol} snapshot={snapshot} synthetic={synthetic}
+        oneClick={oneClick} blocked={!!submission.pending} onChartDraft={editing ? undefined : publishDraft}
+        headerStrategy={headerStrategy} accountControls={accountControls} strategy={strategy} timeframe={timeframe}
         edit={limit ? { original: limit, current: currentLimit, close: closeLimit, seed: selectedLimit?.seed } : undefined}
         submit={async order => {
           const result = await submission.submit(order)
           if ('order_ticket' in order && result?.status === 'done') {
             setSelectedLimit(current => current === selectedLimit ? null : current)
           }
-        }} />}
+        }} />
     {(error || receipt || submission.pending || entryNotice || strategyExit) && <div className="mt5-trade-feedback">
       {error && <span role="status">{error}</span>}
       {entryNotice && <span role="status">{entryNotice}</span>}
@@ -277,35 +258,34 @@ export function Mt5TradeDock({ symbol, timeframe = 'M1', generation, synthetic, 
       {submission.pending && receipt?.status === 'unknown' && <button type="button" disabled={submission.busy}
         onClick={submission.acknowledge}>I verified in MT5</button>}
     </div>}
-    <PositionsTable key={accountKey} snapshot={snapshot} blocked={!!submission.pending} selectedLimit={limit?.ticket} selectedPosition={currentPosition?.ticket} showEntry={onShowEntry}
-      toggleLevels={onToggleLevels} expandedTickets={expandedTickets} draft={draft} preview={preview}
+    {showClosed ? snapshot ? <ClosedTrades key={`${terminalId}:${accountKey}`} login={snapshot.login} server={snapshot.server}
+      currency={snapshot.currency} terminalId={terminalId}
+      refreshKey={snapshot.positions.map(row => `${row.identifier}:${row.volume}`).sort().join(',')} /> :
+      <div className="mt5-trade-feedback" role="status">Waiting for MT5 history.</div>
+      : <PositionsTable key={accountKey} snapshot={snapshot} blocked={!!submission.pending}
+      selectedLimit={limit?.ticket} selectedPosition={currentPosition?.ticket} showEntry={onShowEntry}
+      expandedTickets={expandedTickets} draft={draft} preview={preview}
       closeTrade={closeTrade}
-      strategyEditor={position => <LiveStrategyEditor label={`Strategy for ${position.symbol} #${position.ticket}`} position buttonText={position.strategy ? 'Strategy' : 'Configure'}
-        settings={position.strategy?.settings ?? defaultPaperStrategy} timeframe={position.strategy?.chartTimeframe ?? timeframe}
-        paused={position.strategy?.slPaused} status={position.strategy_status}
-        centAccount={unitsPerUsd === 100} cashAvailable={!!unitsPerUsd && cashStopsAvailable(position)} save={async (next: LiveStrategy) => {
-          if (!snapshot) return 'Waiting for MT5 position data.'
-          const result = await submission.submit({ request_id: crypto.randomUUID(), login: snapshot.login, server: snapshot.server,
-            symbol: position.symbol, ticket: position.ticket, identifier: position.identifier, sl: position.sl, tp: position.tp,
-            previous_sl: position.sl, previous_tp: position.tp, strategy_revision: position.strategy_revision ?? 0,
-            strategy: next, preserve_levels: true })
-          if (result?.status === 'done') {
-            if (hasPaperMilestones(next.settings.trail.milestones)) onShowLevels?.(position)
-            return undefined
+      strategyEditor={position => <ReplayPopover label={`Strategy for ${position.symbol} #${position.ticket}`} buttonText="Strategy"
+        expanded={currentPosition === position} width={660} keepOpen onOpenChange={open => {
+          if (!open) {
+            setEditing(previous => previous?.position.ticket === position.ticket ? null : previous)
+            return
           }
-          return result?.message ?? 'Check the pending MT5 request before saving again.'
-        }} />}
-      edit={(position, seed) => {
-        closeLimit()
-        setEditing({ account: accountKey, position, seed })
-        onSelectSymbol?.(position.symbol)
-      }}
+          closeLimit()
+          setEditing({ account: accountKey, position })
+          onSelectSymbol?.(position.symbol)
+        }}>{close => <PositionStrategyForm position={position} account={snapshot} timeframe={timeframe}
+          blocked={!!submission.pending} close={close} onChartDraft={publishDraft}
+          save={async request => {
+            const result = await submission.submit(request)
+            if (result?.status === 'done') return undefined
+            return result?.message ?? 'Check the pending MT5 request before saving again.'
+          }} />}</ReplayPopover>}
       editLimit={(order, seed) => {
         setEditing(null)
         setSelectedLimit({ account: accountKey, order, seed })
         onSelectSymbol?.(order.symbol)
-      }} />
-    {showClosed && snapshot && <ClosedTrades key={`${terminalId}:${accountKey}`} login={snapshot.login} server={snapshot.server}
-      currency={snapshot.currency} terminalId={terminalId} refreshKey={snapshot.positions.map(row => row.identifier).sort().join(',')} />}
+      }} />}
   </section>
 }

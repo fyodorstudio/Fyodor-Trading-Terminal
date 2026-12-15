@@ -160,11 +160,16 @@ def pending_milestone_levels(info, position, settings, best, units_per_usd):
     direction = 1 if position['side'] == 'buy' else -1
     epsilon = max(abs(entry), abs(entry + direction * best)) * 2e-15
     guides = []
-    for index, level in enumerate(milestones['levels'], start=1):
+    previous_trigger = entry
+    ordered = sorted(enumerate(milestones['levels'], start=1), key=lambda row: row[1]['trigger'])
+    for index, level in ordered:
         distance = level['trigger'] * gain
-        if not level['trigger'] or distance <= best + epsilon:
-            continue
         trigger = entry + direction * distance
+        if not level['trigger'] or not isfinite(trigger) or trigger <= 0:
+            continue
+        start, previous_trigger = previous_trigger, trigger
+        if distance <= best + epsilon:
+            continue
         lock = level['lock']
         raw_stop = entry + direction * lock * (gain if lock >= 0 else loss)
         if not all(isfinite(price) and price > 0 for price in (trigger, raw_stop)):
@@ -174,7 +179,7 @@ def pending_milestone_levels(info, position, settings, best, units_per_usd):
         except ArithmeticError:
             continue
         if stop > 0:
-            guides.append(dict(index=index, trigger=trigger, stop=stop))
+            guides.append(dict(index=index, trigger=trigger, stop=stop, start=start))
     return guides
 
 

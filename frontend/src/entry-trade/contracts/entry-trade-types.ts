@@ -16,6 +16,7 @@ export type TradeChartDraft = {
   reveal: number
   onPriceChange: (field: TradePriceField, price: number) => void
   onPreview: (preview: TradePricePreview | null) => void
+  draggableFields?: readonly TradePriceField[]
 }
 
 export function getPipMultiplier(symbol: string, precision: number): number {

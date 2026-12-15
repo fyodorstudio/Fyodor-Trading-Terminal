@@ -271,6 +271,10 @@ class LiveStrategies:
         position = _position(mt5, request)
         if position is None or (position.sl, position.tp) != (request['previous_sl'], request['previous_tp']):
             return outcome('rejected', 'The position changed in MT5. Reopen Strategy to review it.')
+        side = self._side(mt5, position)
+        basis = request.get('position_basis')
+        if basis and (position.price_open, position.volume, side) != (basis['entry'], basis['volume'], basis['side']):
+            return outcome('rejected', 'The position’s fill or size changed in MT5. Reopen Strategy to review it.')
         state = self._attach(mt5, scope, position)
         if (state['revision'] if state else 0) != request['strategy_revision']:
             return outcome('rejected', 'This position’s strategy changed. Reopen Strategy to review it.')
@@ -282,9 +286,9 @@ class LiveStrategies:
         old = state['strategy']['settings'] if state else {}
         new = strategy['settings']
         units_per_usd = account_units_per_usd(account.currency)
-        if uses_usd(new, include_fixed=not request.get('preserve_levels')) and not units_per_usd:
+        broker_prices = basis is not None or request.get('preserve_levels')
+        if uses_usd(new, include_fixed=not broker_prices) and not units_per_usd:
             return outcome('rejected', 'Dollar strategy settings require a USD or CNT account.')
-        side = self._side(mt5, position)
         direction = 1 if side == 'buy' else -1
         info = mt5.symbol_info(position.symbol)
         if info is None:
@@ -292,7 +296,13 @@ class LiveStrategies:
         sl, tp = position.sl, position.tp
         fixed_sl = state.get('chart_fixed_sl', state.get('chart_initial_sl', sl)) if state else sl
         try:
-            if request.get('preserve_levels'):
+            if broker_prices:
+                if basis is not None:
+                    sl, tp = request['sl'], request['tp']
+                    if sl != position.sl:
+                        fixed_sl = sl if sl and (sl - position.price_open) * direction < 0 else 0
+                        if not fixed_sl or (state and (state.get('auto_sl') or state.get('chart_stop_steps'))):
+                            strategy = dict(strategy, slPaused=True)
                 strategy = self._priced_strategy(strategy, info, position, direction, units_per_usd, sl=fixed_sl, tp=tp)
                 new = strategy['settings']
             else:

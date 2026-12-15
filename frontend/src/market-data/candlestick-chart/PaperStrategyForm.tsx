@@ -21,11 +21,12 @@ function Average({ label, value, change }: {
   </div>
 }
 
-export function PaperStrategyForm({ settings, onChange, save, entriesUnavailable, cashAvailable, close, chartTimeframe, levelsInPosition }: {
+export function PaperStrategyForm({ settings, onChange, save, entriesUnavailable, cashAvailable, close, chartTimeframe, levelsInPosition, saveDisabled }: {
   settings: PaperStrategy; onChange?: (settings: PaperStrategy) => void
   save?: (settings: PaperStrategy) => Promise<string | undefined>
   entriesUnavailable: boolean; cashAvailable: boolean; close: () => void; chartTimeframe: ChartTimeframe
   levelsInPosition?: boolean
+  saveDisabled?: boolean
 }) {
   const [draft, setDraft] = useState(settings)
   const [saving, setSaving] = useState(false)
@@ -50,7 +51,7 @@ export function PaperStrategyForm({ settings, onChange, save, entriesUnavailable
     if (!paperStrategyError(next) && (cashAvailable || !paperStrategyUsesCash(next))) onChange?.(next)
   }
   async function apply() {
-    if (!save || saving || error || missingCash) return
+    if (!save || saving || error || missingCash || saveDisabled) return
     setSaving(true)
     try {
       const message = await save(draft)
@@ -179,7 +180,7 @@ export function PaperStrategyForm({ settings, onChange, save, entriesUnavailable
           !cashAvailable ? 'USD values are unavailable for this symbol.' : '')}</small>
       {save ? <>
         <button type="button" onClick={close} disabled={saving}>Cancel</button>
-        <button type="button" onClick={() => void apply()} disabled={saving || !!error || missingCash}>{saving ? 'Saving…' : 'Save strategy'}</button>
+        <button type="button" onClick={() => void apply()} disabled={saving || !!error || missingCash || saveDisabled}>{saving ? 'Saving…' : 'Save strategy'}</button>
       </> : <button type="button" onClick={close}>Done</button>}
     </footer>
   </form>

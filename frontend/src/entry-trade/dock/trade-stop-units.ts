@@ -45,12 +45,6 @@ export function stopInput(price: number, unit: StopUnit, field: StopField, basis
   return Number.isFinite(amount) && (amount > 0 || basis.allowSigned) ? String(Number(amount.toPrecision(12))) : ''
 }
 
-export function changeStopUnit(draft: StopsDraft, unit: StopUnit, basis?: StopBasis): StopsDraft {
-  if (!basis) return { ...emptyStops, unit }
-  return { unit, sl: stopInput(stopPrice(draft, 'sl', basis), unit, 'sl', basis),
-    tp: stopInput(stopPrice(draft, 'tp', basis), unit, 'tp', basis) }
-}
-
 export function cashStopsAvailable(format?: PriceFormat | null) {
   return !!format?.price_step && !!format.tick_profit && format.tick_profit > 0 && !!format.tick_loss && format.tick_loss > 0
 }

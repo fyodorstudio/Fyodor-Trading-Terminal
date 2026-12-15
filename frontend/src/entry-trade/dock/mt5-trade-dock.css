@@ -25,7 +25,7 @@
   --mt5-sell: var(--negative);
 }
 
-.mt5-trade-account, .mt5-ticket-primary, .mt5-ticket-secondary, .mt5-trade-review, .mt5-trade-feedback {
+.mt5-trade-account, .mt5-ticket-primary, .mt5-ticket-limit, .mt5-trade-review, .mt5-trade-feedback {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
@@ -35,26 +35,24 @@
 .mt5-trade-review, .mt5-trade-feedback { padding: 4px 8px; flex-shrink: 0; }
 .mt5-trade-account { margin-left: auto; justify-content: flex-end; max-width: 100%; color: var(--text-muted); }
 .mt5-trade-dock label { display: inline-flex; align-items: center; gap: 4px; }
-.mt5-trade-account input[type="checkbox"] { width: auto; min-height: 0; margin: 0; accent-color: var(--accent); }
+.mt5-one-click { display: flex; align-items: center; gap: 6px; }
+.mt5-one-click input { margin: 0; accent-color: var(--accent); }
 
 .mt5-ticket { padding: 4px 8px; flex-shrink: 0; }
-.mt5-ticket-primary { margin-bottom: 4px; }
+.mt5-ticket-limit { margin-top: 4px; }
 .mt5-ticket-symbol { min-width: 6ch; overflow-wrap: anywhere; }
 .mt5-ticket-primary input { width: 9ch; }
-.mt5-ticket-primary input#mt5-limit-entry { width: 13ch; }
+.mt5-ticket-limit input { width: 13ch; }
 .mt5-stop-input { display: inline-flex; align-items: center; gap: 2px; }
 .mt5-ticket-primary button { font-weight: 700; text-align: center; }
-.mt5-ticket-primary .mt5-buy, .mt5-ticket-primary .mt5-sell { min-width: 19ch; }
-.mt5-ticket-primary .mt5-buy { color: var(--mt5-buy); border-color: currentColor; }
-.mt5-ticket-primary .mt5-sell { color: var(--mt5-sell); border-color: currentColor; }
-.mt5-ticket-secondary input, .mt5-trade-review input { width: 13ch; }
-.mt5-ticket-secondary input#mt5-comment { width: 27ch; max-width: 60vw; }
+.mt5-ticket .mt5-buy { color: var(--mt5-buy); border-color: currentColor; }
+.mt5-ticket .mt5-sell { color: var(--mt5-sell); border-color: currentColor; }
 .mt5-trade-dock input[aria-invalid="true"] { border-color: var(--mt5-sell); }
 .mt5-trade-review { background: var(--surface-raised); }
-.mt5-stop-editor { padding: 6px 8px; }
-.mt5-stop-editor-controls, .mt5-position-actions { display: flex; align-items: center; gap: 4px; }
-.mt5-stop-editor-controls { flex-wrap: wrap; gap: 4px 8px; }
-.mt5-stop-editor-status { flex-basis: 100%; color: var(--text-muted); }
+.mt5-position-actions { display: flex; align-items: center; gap: 4px; }
+.mt5-strategy-levels { display: grid; gap: 4px; }
+.mt5-strategy-level { display: flex; align-items: center; flex-wrap: wrap; gap: 6px 10px; }
+.mt5-strategy-level strong { min-width: 11ch; }
 .mt5-ticket .mt5-trade-review { margin-top: 4px; }
 .mt5-ticket-status:not(:empty) { padding-top: 4px; }
 .mt5-ticket-status, .mt5-trade-feedback { color: var(--text-muted); }
@@ -73,11 +71,22 @@
 .mt5-positions .trade-column-trigger { border: 0; background: transparent; min-height: 0; padding: 0; }
 .mt5-positions .mt5-positive { color: var(--mt5-buy); }
 .mt5-positions .mt5-negative { color: var(--mt5-sell); }
-.mt5-positions .mt5-view-levels:enabled { color: var(--accent); }
-.mt5-positions .mt5-view-levels[aria-pressed="true"] { border-color: var(--accent); }
 .mt5-level-cell { display: flex; align-items: center; gap: 6px; }
 .mt5-level-cell small { display: block; color: var(--text-muted); }
 .mt5-level-cell .mt5-close-position { color: var(--mt5-sell); touch-action: manipulation; }
+.mt5-close-control { position: relative; display: inline-flex; }
+.mt5-close-control .mt5-close-hint {
+  position: absolute;
+  z-index: 1;
+  inset: 50% auto auto calc(100% + 4px);
+  transform: translateY(-50%);
+  padding: 3px 6px;
+  border: 1px solid var(--border);
+  border-radius: 4px;
+  background: var(--surface-raised);
+  color: var(--text);
+  pointer-events: none;
+}
 .mt5-strategy-status { display: block; max-width: 30ch; white-space: normal; color: var(--text-muted); }
 .mt5-closed-trades { min-height: 80px; }
 .mt5-editable-row { cursor: pointer; }

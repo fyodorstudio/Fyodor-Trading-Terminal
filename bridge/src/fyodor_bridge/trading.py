@@ -68,10 +68,17 @@ class PositionClose(TradeIdentity):
     volume: FiniteFloat = Field(gt=0)
 
 
+class PositionBasis(BaseModel):
+    entry: FiniteFloat = Field(gt=0)
+    volume: FiniteFloat = Field(gt=0)
+    side: Literal['buy', 'sell']
+
+
 class PositionStrategyEdit(PositionStops):
     strategy: LiveStrategy
     strategy_revision: int = Field(ge=0)
     preserve_levels: bool = False
+    position_basis: PositionBasis | None = None
 
 
 class LimitOrder(MarketOrder):

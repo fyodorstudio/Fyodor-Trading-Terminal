@@ -25,24 +25,24 @@ function normalizeSettings(settings: LiveStrategySettings): LiveStrategySettings
 type Props = { label: string; buttonText?: string; position?: boolean; cashAvailable: boolean; settings: LiveStrategySettings; timeframe: ChartTimeframe;
   paused?: boolean; centAccount?: boolean; status?: string | null; save: (strategy: LiveStrategy) => Promise<string | undefined> }
 
-function StrategyForm({ position, cashAvailable, settings, timeframe, paused, centAccount, status, save, close }: Props & { close: () => void }) {
+export function LiveStrategyForm({ position, cashAvailable, settings, timeframe, paused, centAccount, status, save, close, saveDisabled }: Omit<Props, 'label' | 'buttonText'> & {
+  close: () => void; saveDisabled?: boolean
+}) {
   const [resume, setResume] = useState(false)
-  const [apply] = useState(() => save)
   return <>
-    <strong>{position ? 'Position strategy' : 'Strategy for new live orders'}</strong>
-    {position && <small className="replay-popover-note">Use Edit stops on the position row to set maximum loss and profit.</small>}
+    {!position && <strong>Strategy for new live orders</strong>}
     {centAccount && <small className="replay-popover-note">Cent account · Each $1 in the strategy is 100 CNT in MT5.</small>}
     {status && <small className="replay-popover-note" role="status">{status}</small>}
     {paused && <label><input type="checkbox" checked={resume} onChange={event => setResume(event.currentTarget.checked)} /> Resume SL+ when saved</label>}
     <PaperStrategyForm settings={settings} cashAvailable={cashAvailable} entriesUnavailable={false} close={close} chartTimeframe={timeframe}
-      levelsInPosition={position}
+      levelsInPosition={position} saveDisabled={saveDisabled}
       save={async next => isLiveStrategySettings(next)
-        ? apply({ settings: normalizeSettings(next), chartTimeframe: timeframe, slPaused: !!paused && !resume })
+        ? save({ settings: normalizeSettings(next), chartTimeframe: timeframe, slPaused: !!paused && !resume })
         : 'Choose dollars or pips for Live Trade.'} />
   </>
 }
 
 export function LiveStrategyEditor(props: Props) {
   return <ReplayPopover label={props.label} buttonText={props.buttonText ?? 'Strategy'} width={760}>{close =>
-    <StrategyForm {...props} close={close} />}</ReplayPopover>
+    <LiveStrategyForm {...props} close={close} />}</ReplayPopover>
 }

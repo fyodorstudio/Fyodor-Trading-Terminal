@@ -31,7 +31,7 @@ import { CurrencyDetailPanel } from '../currency-details/CurrencyDetailPanel'
 import { EventsDock } from '../events-alarms/EventsDock'
 import { Mt5TradeDock } from '../entry-trade/dock/Mt5TradeDock'
 import { TradeChartLevels } from '../entry-trade/chart-levels/TradeChartLevels'
-import { LivePositionLadders, type LivePositionLadderControls } from '../entry-trade/chart-levels/LivePositionLadders'
+import { LivePositionLadders } from '../entry-trade/chart-levels/LivePositionLadders'
 import { positionEntryCandle } from '../entry-trade/chart-levels/position-entry-candle'
 import type { TradeChartDraft } from '../entry-trade/contracts/entry-trade-types'
 import type { Position, TradeSnapshot } from '../entry-trade/dock/use-mt5-trading'
@@ -392,9 +392,7 @@ function TerminalWorkspaceContent() {
     setTradeAccount(positions && { positions, account })
     if (!positions) setTradeLevels(null)
   }, [])
-  const [tradeEntry, setTradeEntry] = useState<{ scope: string; position: Position; showLevels: boolean; strategyRevision?: number;
-    unavailable?: 'entry' | 'position' } | null>(null)
-  const liveLadders = useRef<LivePositionLadderControls>(null)
+  const [tradeEntry, setTradeEntry] = useState<{ scope: string; position: Position; unavailable?: boolean } | null>(null)
   const tradeChartLive = bottomDockWindow === 'entry-trade' && bridge.connected && chartReplayEnd === null && !quote?.synthetic
   const tradeLadderScope = `${chartScope}:${tradeAccount?.account?.server}:${tradeAccount?.account?.login}`
   const expandedTradeTickets = tradeChartLive && tradeLevels?.scope === tradeLadderScope ? tradeLevels.tickets : undefined
@@ -420,26 +418,17 @@ function TerminalWorkspaceContent() {
       const { position } = tradeEntry
       const bar = positionEntryCandle(chartBars, position.time, tradeStep)
       if (bar) {
-        const controls = liveLadders.current
-        if (tradeEntry.showLevels && !controls) return
-        const openPosition = tradeEntry.showLevels && focusedPositions.find(row => row.ticket === position.ticket && row.identifier === position.identifier)
-        if (tradeEntry.showLevels && !openPosition) {
-          setTradeEntry({ ...tradeEntry, unavailable: 'position' })
-          return
-        }
-        if (openPosition && (openPosition.strategy_revision ?? 0) < (tradeEntry.strategyRevision ?? 0)) return
         const located = chartViewportRefs[chartTabs.focused].current?.focusEntry(bar.time, position.entry, true)
-        if (located && openPosition) controls?.setExpanded(openPosition, true)
-        setTradeEntry(located ? null : { ...tradeEntry, unavailable: 'entry' })
+        setTradeEntry(located ? null : { ...tradeEntry, unavailable: true })
       } else if (chartStatus === 'unavailable' || (chartStatus === 'live' && !chartBars.length) || (chartBars.length &&
         (position.time >= chartBars[0].time || chartHistoryComplete || chartHistoryStalled))) {
-        setTradeEntry({ ...tradeEntry, unavailable: 'entry' })
+        setTradeEntry({ ...tradeEntry, unavailable: true })
       } else if (chartBars.length && !chartHistoryLoading) {
         requestOlderBars()
       }
     })
     return () => window.cancelAnimationFrame(frame)
-  }, [tradeEntry, tradeChartLive, chartScope, chartBars, chartTabs.focused, chartViewportRefs, tradeStep, chartStatus, focusedPositions,
+  }, [tradeEntry, tradeChartLive, chartScope, chartBars, chartTabs.focused, chartViewportRefs, tradeStep, chartStatus,
     chartHistoryComplete, chartHistoryStalled, chartHistoryLoading, requestOlderBars])
   const showTradeChart = (symbol: string, refocus = true) => {
     selectCrosshair()
@@ -448,22 +437,16 @@ function TerminalWorkspaceContent() {
     if (refocus) refocusChart(symbol)
     selectSymbol(symbol)
   }
-  const showTradeEntry = (position: Position, showLevels = false, strategyRevision?: number) => {
+  const showTradeEntry = (position: Position) => {
     showTradeChart(position.symbol, false)
     if (position.symbol === activeSymbol && chartHistoryStalled && position.time < chartBars[0]?.time) requestOlderBars()
-    setTradeEntry({ scope: `${viewportScope}:${chartTabs.focused}:${position.symbol}:${timeframe}`, position, showLevels, strategyRevision })
-  }
-  const toggleTradeLevels = (position: Position) => {
-    if (position.symbol === activeSymbol && expandedTradeTickets?.has(position.ticket)) {
-      setTradeEntry(null)
-      liveLadders.current?.setExpanded(position, false)
-    } else showTradeEntry(position, true)
+    setTradeEntry({ scope: `${viewportScope}:${chartTabs.focused}:${position.symbol}:${timeframe}`, position })
   }
   const renderChartWithLedger = useCallback((chartApi: IChartApi, seriesApi: ISeriesApi<'Candlestick', Time>) => <>
     {renderChartOverlay(chartApi, chartReplayEnd === null ? undefined : { bars: chartBars, end: chartReplayEnd, pause: chartPause })}
-    {tradeChartLive && tradeAccount && <LivePositionLadders key={tradeLadderScope} ref={liveLadders}
+    {tradeChartLive && tradeAccount && <LivePositionLadders key={tradeLadderScope}
       chart={chartApi} series={seriesApi} positions={focusedPositions} bars={chartBars} step={tradeStep}
-      account={tradeAccount.account} terminalId={bridge.terminalId} interactive={liveLadderInteractive} onExpandedChange={publishTradeLevels}
+      interactive={liveLadderInteractive} onExpandedChange={publishTradeLevels}
       editingTicket={activeTradeDraft?.entryPrice === undefined ? activeTradeDraft?.ticket : undefined} />}
     {activeTradeDraft && <TradeChartLevels key={`${brokerId}:${activeSymbol}:${timeframe}:${activeTradeDraft.entryPrice === undefined ? 'position' : 'limit'}:${activeTradeDraft.ticket ?? 'draft'}`}
       chartApi={chartApi} seriesApi={seriesApi} draft={activeTradeDraft} dragEnabled={tradeDragEnabled} />}
@@ -479,7 +462,7 @@ function TerminalWorkspaceContent() {
     <LedgerCandlePicker chartApi={chartApi} bars={chartBars} />
     <WildcardChartLayer chartApi={chartApi} seriesApi={seriesApi} bars={chartBars} step={timeframeToSeconds(timeframe)} visible={wildcardIconsVisible} context={`${brokerId}:${activeSymbol}:${timeframe}`} />
   </>, [renderChartOverlay, chartBars, chartReplayEnd, chartPause, timeframe, wildcardIconsVisible, brokerId, activeSymbol, activeTradeDraft, activeDrawingTool,
-    focusedPositions, tradeStep, tradeDragEnabled, tradeChartLive, tradeAccount, tradeLadderScope, chartScope, bridge.terminalId, liveLadderInteractive, publishTradeLevels, paperLadder,
+    focusedPositions, tradeStep, tradeDragEnabled, tradeChartLive, tradeAccount, tradeLadderScope, chartScope, liveLadderInteractive, publishTradeLevels, paperLadder,
     backtestChartRun, backtestChartTrades, backtestChartThrough, backtestRiskBars, backtestReplaying, expandedBacktestEntries, toggleBacktestEntry,
     backtestOpen, manualMode, manualTrades, manualThrough, replayClosedBars, replayInstrument.precision, manualExpanded, toggleManualTrade])
   const closeRsiSettings = useCallback(() => setRsiSettingsOpen(false), [setRsiSettingsOpen])
@@ -773,11 +756,9 @@ function TerminalWorkspaceContent() {
             terminalId={bridge.terminalId} accountScope={bridge.terminalId && bridge.accountLogin !== null ? `${bridge.terminalId}:${brokerId}:${bridge.accountLogin}` : undefined}
             generation={bridge.connected ? bridge.generation : undefined} onChartDraft={setTradeDraft} onPositionsChange={publishTradePositions}
             onSelectSymbol={symbol => { setTradeEntry(null); showTradeChart(symbol) }} onShowEntry={showTradeEntry}
-            onShowLevels={position => showTradeEntry(position, true, (position.strategy_revision ?? 0) + 1)}
-            onToggleLevels={toggleTradeLevels} expandedTickets={expandedTradeTickets}
+            expandedTickets={expandedTradeTickets}
             onCancelEntry={tradeEntry && !tradeEntry.unavailable ? () => setTradeEntry(null) : undefined}
-            entryNotice={tradeEntry ? tradeEntry.unavailable === 'position' ? 'This position is no longer open.' :
-              tradeEntry.unavailable === 'entry' ? 'The entry candle is unavailable on this timeframe.' : 'Locating the entry candle…' : null} />}
+            entryNotice={tradeEntry ? tradeEntry.unavailable ? 'The entry candle is unavailable on this timeframe.' : 'Locating the entry candle…' : null} />}
           {bottomDockWindow === 'inspector' && <InspectorDock view={inspector} symbol={activeSymbol}
             timeDisplay={timeDisplay} onViewInAlert={viewReleaseInAlert}
             onReturnToLedger={returnToLedger}

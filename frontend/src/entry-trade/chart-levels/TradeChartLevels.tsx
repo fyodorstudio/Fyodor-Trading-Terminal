@@ -125,6 +125,7 @@ export function TradeChartLevels({ chartApi, seriesApi, draft, dragEnabled }: {
   }
 
   const handles = enabled ? fields.flatMap(({ field, label, color }) => {
+    if (draft.draggableFields && !draft.draggableFields.includes(field)) return []
     const value = preview?.field === field ? preview.price : draft[field] ?? 0
     const y = value > 0 ? seriesApi.priceToCoordinate(value) : null
     return y !== null && y >= 0 && y <= viewport.height ? [{ field, label, color, value, y }] : []
