@@ -1,4 +1,4 @@
-import { memo, useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
+import { memo, useCallback, useEffect, useId, useMemo, useRef, useState, type ReactNode } from 'react'
 import { useDisplayClock } from '../../appearance/time-display/useDisplayClock'
 import { getPipMultiplier } from '../../entry-trade/contracts/entry-trade-types'
 import { useBridgeConnection } from '../../system-connectivity/bridge-status/bridge-status-context'
@@ -28,18 +28,30 @@ function compareSortValues(a: string | number | undefined, b: string | number | 
   return descending ? -order : order
 }
 
+function sortLabel(sort: DockSort) {
+  if (sort.column === 'context') return `${technicalContexts[sort.first]} first`
+  const descending = sort.direction === 'descending'
+  switch (sort.column) {
+    case 'symbol': return descending ? 'Z–A' : 'A–Z'
+    case 'timeframe': return descending ? 'Longest first' : 'Shortest first'
+    case 'crossover': return descending ? 'Newest' : 'Oldest'
+    default: return descending ? 'High to low' : 'Low to high'
+  }
+}
+
 function SortHeader({ column, label, title, sort, onSort, children }: {
   column: SortColumn; label: string; title?: string; sort: DockSort | null
   onSort: (column: SortColumn) => void; children?: ReactNode
 }) {
+  const sortId = useId()
   const selected = sort?.column === column ? sort : null
   const direction = selected?.column === 'context' ? 'other' : selected?.direction
-  const description = selected?.column === 'context' ? `${technicalContexts[selected.first]} first` : title
   const indicator = direction === 'other' ? '↻' : direction === 'descending' ? '↓' : direction === 'ascending' ? '↑' : '↕'
   return <th scope="col" aria-sort={direction}>
-    <button type="button" className="technical-sort-button" aria-label={label} title={description}
-      onClick={() => onSort(column)}>
-      {label}<span aria-hidden="true">{indicator}</span>
+    <button type="button" className="technical-sort-button" aria-label={label} aria-describedby={selected ? sortId : undefined}
+      title={title} onClick={() => onSort(column)}>
+      <span>{label}{selected && <span id={sortId} className="technical-sort-mode"> ({sortLabel(selected)})</span>}</span>
+      <span className="technical-sort-indicator" aria-hidden="true">{indicator}</span>
     </button>
     {children}
   </th>
@@ -210,7 +222,13 @@ const TechnicalRow = memo(function TechnicalRow({ symbol, timeframe, lines, prec
           </span>
         </> : 'Insufficient history'}
       </td>
-      <td>{comparison?.context || '—'}</td>
+      <td>{comparison?.context || '—'}{comparison?.trend && <>
+        {' | '}
+        <span className="technical-trend" data-direction={comparison.trend}
+          title={`EMA 75 was ${comparison.trend === 'up' ? 'above' : 'below'} SMA 200 at the latest candle close`}>
+          {comparison.trend === 'up' ? 'Trending up' : 'Trending down'}
+        </span>
+      </>}</td>
     </> : <td colSpan={lines.length + 2}>{message}</td>}
   </tr>
 })

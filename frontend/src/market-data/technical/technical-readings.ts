@@ -94,10 +94,12 @@ export function calculateTechnicalSnapshot(bars: OhlcBar[], closedCount: number,
   const ema = readings[emaIndex], sma = readings[smaIndex]
   const closedGap = spread(closedCount - 1), earlierGap = spread(closedCount - 4)
   let context: (typeof technicalContexts)[number] | '' = ''
+  let trend: 'up' | 'down' | null = null
   if (ema?.status === 'CONSOLIDATING' || sma?.status === 'CONSOLIDATING') context = 'Consolidating'
   else if (closedGap !== null && earlierGap !== null && Math.sign(closedGap) * Math.sign(earlierGap) > 0) {
     if (Math.abs(closedGap) > Math.abs(earlierGap)) context = 'Gap Expanding'
     else if (Math.abs(closedGap) < Math.abs(earlierGap)) context = 'Gap Contracting'
+    if (context) trend = closedGap > 0 ? 'up' : 'down'
   }
-  return { readings, comparison: { gap, cross, context } }
+  return { readings, comparison: { gap, cross, context, trend } }
 }

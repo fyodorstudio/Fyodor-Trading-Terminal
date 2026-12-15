@@ -67,6 +67,7 @@ const tableRows = () => [...host.querySelectorAll('tbody tr')].map(row =>
   [...row.cells].filter((_, index) => !scannerColumns.includes(headers()[index])).map(cell => cell.textContent.replace(/×$/, '')))
 const maColumns = () => headers().slice(2).filter(name => !scannerColumns.includes(name))
 const rowSymbols = () => tableRows().map(([symbol]) => symbol)
+const activeSortLabel = () => host.querySelector('.technical-sort-mode')?.textContent.trim()
 const changeCheckbox = label => React.act(async () => {
   const control = [...document.body.querySelectorAll('label')].find(node => node.textContent.trim() === label)?.querySelector('input[type="checkbox"]')
   assert.ok(control && !control.disabled, `Expected enabled checkbox ${label}`)
@@ -166,14 +167,20 @@ try {
   ])
   assert.deepEqual(headers().slice(-2), ['Crossover', 'Context'], 'Extra MA columns stay to the left of the event and context')
   await click('TF')
+  assert.equal(activeSortLabel(), '(Shortest first)')
   await click('TF')
+  assert.equal(activeSortLabel(), '(Longest first)')
   assert.deepEqual(tableRows().map(([, frame]) => frame), ['H1', 'H1', 'M1', 'M1'])
   await click('Symbol')
+  assert.equal(activeSortLabel(), '(A–Z)')
   await click('Symbol')
+  assert.equal(activeSortLabel(), '(Z–A)')
   assert.deepEqual(rowSymbols(), ['USDJPY.a', 'USDJPY.a', 'AUDUSD', 'AUDUSD'])
   await click('EMA 3')
+  assert.equal(activeSortLabel(), '(Low to high)')
   assert.deepEqual(tableRows().map(row => row[2]), ['BELOW (25)', 'BELOW (25)', 'BELOW (25)', 'ABOVE (25)'])
   await click('EMA 3')
+  assert.equal(activeSortLabel(), '(High to low)')
   assert.equal(tableRows()[0][2], 'ABOVE (25)', 'MA sort reverses the signed price-to-MA distance')
   await render({ key: 'reopened', symbol: 'USDJPY.a' })
   assert.equal(tableRows().length, 4, 'The watchlist is independent of the selected chart after reopening')
@@ -227,6 +234,11 @@ try {
   const expanding = gapContext(7)
   assert.ok(expanding.readings[0].distance > 0 && expanding.readings[1].distance < 0)
   assert.equal(expanding.comparison.context, 'Gap Expanding', 'Price between the MAs does not override the closed gap')
+  assert.equal(expanding.comparison.trend, 'down')
+  const formingReversal = calculateTechnicalSnapshot([...between.slice(0, -1), candle(30, 7)], 7,
+    [line(0, 'exponential', 2), line(1, 'simple', 3)], { ema: 0, sma: 1 }).comparison
+  assert.ok(formingReversal.gap > 0, 'The forming candle has moved EMA above SMA')
+  assert.equal(formingReversal.trend, 'down', 'Trend direction uses the latest completed candle')
   assert.equal(gapContext(8).comparison.context, 'Gap Contracting', 'The live contraction is labeled after its candle closes')
   const chopContext = bars => calculateTechnicalSnapshot(bars, bars.length - 1, lengths, { ema: 1, sma: 0 }).comparison.context
   assert.equal(chopContext(breakout), 'Gap Contracting')
@@ -353,7 +365,7 @@ try {
   const bySymbol = {
     AUDUSD: afterFall([4.03, 5, 6, 7, 8]),
     'USDJPY.a': afterFall([1.09, 5, 1.1, 1.1, 1.1, 1.1]).map(bar =>
-      ({ ...bar, open: bar.open * 100, high: bar.high * 100, low: bar.low * 100, close: bar.close * 100 })),
+      ({ ...bar, open: 600 - bar.open * 100, high: 600 - bar.low * 100, low: 600 - bar.high * 100, close: 600 - bar.close * 100 })),
     EURUSD: choppy,
     USDCHF: fixture(1.1, 1.1, 60),
   }
@@ -367,21 +379,29 @@ try {
   const sorted = label => button(label).closest('th').getAttribute('aria-sort')
   assert.deepEqual(headers(), ['Symbol', 'TF', ...scannerColumns])
   assert.deepEqual(rowSymbols(), ['USDCHF', 'AUDUSD', 'USDJPY.a', 'EURUSD'])
+  assert.equal(activeSortLabel(), undefined)
   await click('Crossover')
   assert.equal(sorted('Crossover'), 'descending')
+  assert.equal(activeSortLabel(), '(Newest)')
   assert.deepEqual(rowSymbols(), ['EURUSD', 'USDJPY.a', 'AUDUSD', 'USDCHF'])
   await click('Crossover')
   assert.equal(sorted('Crossover'), 'ascending')
+  assert.equal(activeSortLabel(), '(Oldest)')
   assert.deepEqual(rowSymbols(), ['AUDUSD', 'USDJPY.a', 'EURUSD', 'USDCHF'], 'Rows without a cross stay at the bottom')
-  for (const [labels, symbols] of [
-    [['Gap Expanding', 'Gap Contracting', 'Consolidating', '—'], ['AUDUSD', 'USDJPY.a', 'EURUSD', 'USDCHF']],
-    [['Gap Contracting', 'Consolidating', 'Gap Expanding', '—'], ['USDJPY.a', 'EURUSD', 'AUDUSD', 'USDCHF']],
-    [['Consolidating', 'Gap Expanding', 'Gap Contracting', '—'], ['EURUSD', 'AUDUSD', 'USDJPY.a', 'USDCHF']],
+  const contextBySymbol = { AUDUSD: 'Gap Expanding | Trending up', 'USDJPY.a': 'Gap Contracting | Trending down',
+    EURUSD: 'Consolidating', USDCHF: '—' }
+  for (const [first, symbols] of [
+    ['Gap Expanding', ['AUDUSD', 'USDJPY.a', 'EURUSD', 'USDCHF']],
+    ['Gap Contracting', ['USDJPY.a', 'EURUSD', 'AUDUSD', 'USDCHF']],
+    ['Consolidating', ['EURUSD', 'AUDUSD', 'USDJPY.a', 'USDCHF']],
   ]) {
     await click('Context')
     assert.equal(sorted('Context'), 'other')
+    assert.equal(activeSortLabel(), `(${first} first)`)
+    assert.equal(host.querySelectorAll('.technical-sort-mode').length, 1)
     assert.deepEqual(rowSymbols(), symbols)
-    assert.deepEqual([...host.querySelectorAll('tbody tr td:last-child')].map(cell => cell.textContent), labels)
+    assert.deepEqual([...host.querySelectorAll('tbody tr td:last-child')].map(cell => cell.textContent),
+      symbols.map(symbol => contextBySymbol[symbol]))
   }
   console.log('✓ Technical dock sorting, crossover timestamps, alarm popover, sound and opt-in desktop notifications')
 } finally {

@@ -304,12 +304,15 @@ on the focused chart.
 moving averages appear before **Crossover** and **Context** on the right.
 Click a header to sort. **Crossover** starts with the newest confirmed cross and
 reverses on the next click. Click **Context** to cycle which group comes first.
-Rows with no value for the selected column stay at the bottom.
+The active header shows the sort order. Rows with no value for the selected
+column stay at the bottom.
 
 **Context** shows **Consolidating** if price is consolidating around either MA.
 **Gap Expanding** or **Gap Contracting** compares the absolute gap at the latest
 close with the gap three closed candles earlier, when both gaps put the averages
-in the same order. A dash means none of these conditions applies.
+in the same order. Beside those labels, **Trending up** means EMA 75 was above
+SMA 200 at the latest candle close, and **Trending down** means it was below.
+A dash means none of these conditions applies.
 
 In **Edit**, enable **FX majors & crosses** to include eligible symbols visible
 in MT5 Market Watch. Your selected timeframes apply to the whole list.
