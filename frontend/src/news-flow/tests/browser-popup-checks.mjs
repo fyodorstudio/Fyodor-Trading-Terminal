@@ -26,6 +26,7 @@ export async function checkBrowserPopups({ server, dom, root, React, control, pe
   const { NewsAlarmControls } = await server.ssrLoadModule('./src/news-flow/NewsAlarm.tsx')
   const { NewsPopupSettings } = await server.ssrLoadModule('./src/news-flow/NewsPopupSettings.tsx')
   const popup = await server.ssrLoadModule('./src/news-flow/browser-notifications.ts')
+  const { allowBrowserPopups } = await server.ssrLoadModule('./src/system-connectivity/browser-notifications.ts')
   const { saveNewsAlertProfile } = await server.ssrLoadModule('./src/news-flow/alert-profile.ts')
   const now = Date.now()
   const item = (id, extra = {}) => ({ id, title: `Nvidia news ${id}`, source_id: 'reuters', source_name: 'Reuters', publisher: 'Reuters',
@@ -184,9 +185,9 @@ export async function checkBrowserPopups({ server, dom, root, React, control, pe
     assert.equal(readNewsSettings().browserNotifications, false, 'Closing settings cancels a late permission response')
     Toast.requestPermission = originalRequest
     Object.defineProperty(dom, 'isSecureContext', { configurable: true, value: false })
-    await assert.rejects(popup.allowNewsPopups(), /localhost or HTTPS/)
+    await assert.rejects(allowBrowserPopups(), /localhost or HTTPS/)
     Object.defineProperty(dom, 'Notification', { configurable: true, value: undefined })
-    await assert.rejects(popup.allowNewsPopups(), /does not support/)
+    await assert.rejects(allowBrowserPopups(), /does not support/)
     popup.stopNewsPopups(); reloaded.stopNewsPopups()
     console.log('✓ Browser popups: explicit permission/opt-in, persisted toggle, silent clickable WIB banners, scoped age, independent audio cursor, dedup/reload, cancellation, errors and cleanup')
   } finally {

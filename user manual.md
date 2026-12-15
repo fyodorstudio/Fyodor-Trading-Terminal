@@ -297,8 +297,8 @@ least three times and the latest price is within 0.25 ATR(14) of the MA.
 confirmed cross. A positive gap puts EMA 75 above SMA 200. A cross confirms when
 a candle closes on the opposite side, with equal values treated as a touch.
 The cell shows the age and confirmation time in your selected time zone and
-includes the date for earlier days. **Recent crosses** filters the table to the
-last 24 hours. Click a row to open its symbol and timeframe on the focused chart.
+includes the date for earlier days. Click a row to open its symbol and timeframe
+on the focused chart.
 
 **SMA 200** and **EMA 75** follow the symbol and timeframe. Any additional
 moving averages appear before **Crossover** and **Context** on the right.
@@ -312,12 +312,14 @@ close with the gap three closed candles earlier, when both gaps put the averages
 in the same order. A dash means none of these conditions applies.
 
 In **Edit**, enable **FX majors & crosses** to include eligible symbols visible
-in MT5 Market Watch. Your selected timeframes apply to the whole list. Use
-**Alarm setting** to turn on sound, choose or upload a tone, preview it, adjust
-volume, and select which watched timeframes ring. The terminal keeps scanning
-with another dock open when sound is enabled. Loading history after a reload
-or reconnect is silent. Crosses found within five minutes of confirmation share
-one chime per scan.
+in MT5 Market Watch. Your selected timeframes apply to the whole list.
+**Alarm setting** opens a popover for desktop notifications, sound, and alert
+timeframes. Allow browser notifications when prompted and use **Test notification**
+to check delivery. For sound, choose or upload a tone, preview it, and adjust
+the volume. Either alert option keeps scanning while the terminal tab stays
+open, including when another dock is selected. A scan groups fresh confirmed
+crosses into one desktop notification and one chime when both options are enabled.
+Loading history after a reload or reconnect does not trigger alarms.
 
 ## ATR, RSI and Volume
 

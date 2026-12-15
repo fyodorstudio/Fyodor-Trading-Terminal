@@ -1,19 +1,18 @@
-import { memo, useCallback, useEffect, useId, useMemo, useRef, useState, type ReactNode } from 'react'
+import { memo, useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { useDisplayClock } from '../../appearance/time-display/useDisplayClock'
 import { getPipMultiplier } from '../../entry-trade/contracts/entry-trade-types'
-import { AlertSoundFields } from '../../price-alerts/AlertSoundControls'
 import { useBridgeConnection } from '../../system-connectivity/bridge-status/bridge-status-context'
 import { chartTimeframes, type ChartTimeframe } from '../contracts/ChartTimeframe'
 import type { SymbolQuote } from '../contracts/SymbolQuote'
 import { createMaLine, type MaLine } from '../indicators/ma/ma-preferences'
 import { forexMajorsAndCrosses } from '../market-watch/symbol-classification'
+import { TechnicalAlarmPopover } from './TechnicalAlarmPopover'
 import { isTechnicalComparisonAverage, technicalContexts } from './technical-readings'
 import { useTechnicalMonitor, type TechnicalReading } from './use-technical-monitor'
 import './technical-dock.css'
 
 const storageKey = 'fyodor.technical-watchlist.v1'
 const pipFormat = new Intl.NumberFormat('en', { maximumFractionDigits: 1, useGrouping: false })
-const recentWindow = 24 * 60 * 60_000
 const consolidationRule = 'At least three side changes in the last 12 completed candles, with price within 0.25 ATR(14) of the moving average.'
 type Watchlist = { symbols: string[]; timeframes: ChartTimeframe[]; includeForex: boolean }
 type UpdateLines = (update: (current: MaLine[]) => MaLine[]) => void
@@ -21,7 +20,6 @@ type SelectChart = (symbol: string, timeframe: ChartTimeframe) => void
 type SortColumn = 'symbol' | 'timeframe' | 'sma200' | 'ema75' | 'crossover' | 'context' | number
 type DockSort = { column: Exclude<SortColumn, 'context'>; direction: 'ascending' | 'descending' } |
   { column: 'context'; first: number }
-const recentSort: DockSort = { column: 'crossover', direction: 'descending' }
 
 function compareSortValues(a: string | number | undefined, b: string | number | undefined, descending: boolean) {
   if (a === undefined) return b === undefined ? 0 : 1
@@ -227,9 +225,6 @@ export function TechnicalDock({ symbol, timeframe, quotes, lines, onChangeLines,
   if (visible && saved === null) setSaved(defaults)
   const watchlist = saved ?? defaults
   const [editing, setEditing] = useState(false)
-  const [showAlarm, setShowAlarm] = useState(false)
-  const alarmId = useId()
-  const [recent, setRecent] = useState(false)
   const [sort, setSort] = useState<DockSort | null>(null)
   const [now, setNow] = useState(Date.now)
   const bySymbol = useMemo(() => new Map(quotes.map(quote => [quote.symbol, quote])), [quotes])
@@ -267,15 +262,8 @@ export function TechnicalDock({ symbol, timeframe, quotes, lines, onChangeLines,
   const hasTimeframes = watchlist.timeframes.length > 0
   const intervals = hasTimeframes ? watchlist.timeframes : [null]
   const showTable = editing || (watchedSymbols.length > 0 && hasTimeframes)
-  const recentOnly = recent && !editing
   const visibleRows = watchedSymbols.flatMap(item => intervals.map((interval, index) => ({ item, interval, index, key: `${item}:${interval}` })))
-    .filter(({ key }) => {
-      if (!recentOnly) return true
-      const crossedAt = readings[key]?.crossedAt
-      return crossedAt != null && now - crossedAt < recentWindow
-    })
-  const selectedSort = typeof sort?.column === 'number' && !columns.lines.slice(2).some(line => line.id === sort.column) ? null : sort
-  const activeSort = selectedSort ?? (recentOnly ? recentSort : null)
+  const activeSort = typeof sort?.column === 'number' && !columns.lines.slice(2).some(line => line.id === sort.column) ? null : sort
   function sortBy(column: SortColumn) {
     if (column === 'context') {
       const first = activeSort?.column === column ? (activeSort.first + 1) % technicalContexts.length : 0
@@ -316,31 +304,10 @@ export function TechnicalDock({ symbol, timeframe, quotes, lines, onChangeLines,
       <h2>Technical</h2>
       <div className="technical-watchlist-controls">
         <button type="button" aria-expanded={editing} onClick={() => setEditing(current => !current)}>{editing ? 'Done' : 'Edit'}</button>
-        <button type="button" aria-pressed={recent} disabled={editing} title="Confirmed crosses from the last 24 hours"
-          onClick={() => { setNow(Date.now()); setRecent(current => !current) }}>Recent crosses</button>
-        <button type="button" aria-expanded={showAlarm} aria-controls={alarmId} onClick={() => setShowAlarm(current => !current)}>Alarm setting</button>
+        {visible && <TechnicalAlarmPopover alarm={alarm} timeframes={watchlist.timeframes} />}
       </div>
     </header>
     {visible && <div className="technical-dock-body">
-      <div id={alarmId} hidden={!showAlarm} className="technical-alarm-settings">
-        {showAlarm && <>
-          <AlertSoundFields name="Crossover alert" controller={alarm} storageError={alarm.storageError} />
-          <fieldset className="technical-watchlist">
-            <legend>Alert timeframes</legend>
-            <div className="technical-watchlist-controls">
-              <label><input type="checkbox" checked={alarm.timeframes === null} onChange={event =>
-                alarm.setTimeframes(event.currentTarget.checked ? null : [...watchlist.timeframes])} /> All watched</label>
-              {watchlist.timeframes.map(frame => <label key={frame}>
-                <input type="checkbox" checked={alarm.timeframes === null || alarm.timeframes.includes(frame)}
-                  disabled={alarm.timeframes === null} onChange={event => {
-                    const frames = alarm.timeframes ?? []
-                    alarm.setTimeframes(event.currentTarget.checked ? [...frames, frame] : frames.filter(value => value !== frame))
-                  }} /> {frame}
-              </label>)}
-            </div>
-          </fieldset>
-        </>}
-      </div>
       {editing && <div className="technical-editor">
         <fieldset className="technical-watchlist">
           <legend>Forex preset</legend>
@@ -364,10 +331,6 @@ export function TechnicalDock({ symbol, timeframe, quotes, lines, onChangeLines,
         </details>}
       </div>}
       {(!watchedSymbols.length || !hasTimeframes) && <p>Add a symbol and timeframe in Edit.</p>}
-      {showTable && recent && !editing && !visibleRows.length && <p>
-        {!connected ? 'Waiting for MT5…' : !available ? 'No watched symbols available' : !Object.keys(rows).length ? 'Loading candles…' :
-          !Object.keys(readings).length ? 'Candle history unavailable' : 'No confirmed crosses in the last 24 hours.'}
-      </p>}
       {showTable && <>
           <table aria-label="Moving-average status and distance in pips">
             <thead><tr>

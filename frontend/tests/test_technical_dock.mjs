@@ -43,7 +43,7 @@ globalThis.fetch = async (source, { signal }) => {
     source_generation: 1, observed_at: scannerFixture ? Date.now() : 1000 * (bars.at(-1).time + step / 2) }))
 }
 
-const button = label => [...host.querySelectorAll('button')].find(node =>
+const button = label => [...document.body.querySelectorAll('button')].find(node =>
   (node.getAttribute('aria-label') ?? node.textContent) === label)
 const click = label => React.act(async () => {
   const node = button(label)
@@ -51,7 +51,7 @@ const click = label => React.act(async () => {
   node.click()
 })
 const select = (label, value) => React.act(async () => {
-  const node = host.querySelector(`select[aria-label="${label}"]`)
+  const node = document.body.querySelector(`select[aria-label="${label}"]`)
   node.value = value
   node.dispatchEvent(new dom.Event('change', { bubbles: true }))
 })
@@ -68,7 +68,7 @@ const tableRows = () => [...host.querySelectorAll('tbody tr')].map(row =>
 const maColumns = () => headers().slice(2).filter(name => !scannerColumns.includes(name))
 const rowSymbols = () => tableRows().map(([symbol]) => symbol)
 const changeCheckbox = label => React.act(async () => {
-  const control = [...host.querySelectorAll('label')].find(node => node.textContent.trim() === label)?.querySelector('input[type="checkbox"]')
+  const control = [...document.body.querySelectorAll('label')].find(node => node.textContent.trim() === label)?.querySelector('input[type="checkbox"]')
   assert.ok(control && !control.disabled, `Expected enabled checkbox ${label}`)
   control.click()
 })
@@ -244,14 +244,27 @@ try {
     createOscillator() { return { frequency: gain, connect() {}, start() { audioPlays++ }, stop() {} } }
     async close() {}
   }
+  const desktopNotices = []
+  class DesktopNotification {
+    static permission = 'denied'
+    static prompts = 0
+    static async requestPermission() { this.prompts++; return this.permission = 'granted' }
+    constructor(title, options) { desktopNotices.push({ title, ...options }) }
+    close() { this.onclose?.() }
+  }
+  Object.defineProperty(dom, 'Notification', { configurable: true, value: DesktopNotification })
+  Object.defineProperty(dom, 'isSecureContext', { configurable: true, value: true })
+  const crossoverNotices = () => desktopNotices.filter(notice => notice.tag !== 'fyodor-technical-test')
+  const alarmSetting = () => document.body.querySelector('.technical-alarm-popover')
   const falling = Array.from({ length: 210 }, (_, index) => candle(1.3 - index * 0.001, index))
   const surge = candle(4.03, falling.length)
   const retrace = candle(1.08, falling.length + 1)
+  const rebound = candle(5, falling.length + 2)
   let closed = false
-  let reversed = false
-  Date.now = () => ((reversed ? retrace.time : surge.time) + (closed ? 65 : 30)) * 1000
+  let newBars = [surge]
+  Date.now = () => (newBars.at(-1).time + (closed ? 65 : 30)) * 1000
   scannerFixture = symbol => {
-    const bars = reversed ? [...falling, surge, retrace] : [...falling, surge]
+    const bars = [...falling, ...newBars]
     return bars.map(bar => symbol === 'USDJPY.a'
       ? { time: bar.time, close: bar.close * 100, open: bar.open * 100, high: bar.high * 100, low: bar.low * 100 }
       : bar)
@@ -259,48 +272,81 @@ try {
   window.localStorage.setItem('fyodor.technical-watchlist.v1', JSON.stringify({ symbols: ['AUDUSD'], timeframes: ['M1'] }))
   await render({ key: 'scanner' })
   assert.match(host.querySelector('.technical-crossover').textContent, /No cross in historyGap \+/)
-  await click('Recent crosses')
-  assert.match(host.textContent, /No confirmed crosses in the last 24 hours/)
-  await click('Recent crosses')
+  assert.equal(button('Recent crosses'), undefined)
   await click('Edit')
   await changeCheckbox('FX majors & crosses')
   assert.match(host.textContent, /2 FX pairs visible in MT5 Market Watch/)
   await click('Done')
   await click('Alarm setting')
+  assert.equal(alarmSetting().getAttribute('role'), 'dialog')
+  assert.equal(host.querySelector('[aria-label="Crossover alert sound settings"]'), null, 'The alarm popover does not take up table space')
+  await React.act(async () => dom.dispatchEvent(new dom.KeyboardEvent('keydown', { key: 'Escape', cancelable: true })))
+  assert.equal(alarmSetting(), null)
+  assert.equal(document.activeElement, button('Alarm setting'))
+  await click('Alarm setting')
+  await React.act(async () => host.dispatchEvent(new dom.PointerEvent('pointerdown', { bubbles: true })))
+  assert.equal(alarmSetting(), null, 'Pointer presses outside the popover dismiss it')
+  await click('Alarm setting')
+  assert.equal(DesktopNotification.prompts, 0, 'Opening settings does not prompt for notification permission')
+  await changeCheckbox('Desktop notifications')
+  assert.match(alarmSetting().textContent, /Notifications are blocked/)
+  assert.equal(DesktopNotification.prompts, 0)
+  DesktopNotification.permission = 'default'
+  await changeCheckbox('Desktop notifications')
+  assert.equal(DesktopNotification.prompts, 1)
+  assert.equal(JSON.parse(window.localStorage.getItem('fyodor.technical-alarm.v1')).notifyOnCross, true)
+  await click('Test notification')
+  assert.equal(desktopNotices[0].tag, 'fyodor-technical-test')
   await changeCheckbox('Play sound')
   assert.equal(audioPlays, 0, 'A forming cross and loaded history are silent')
+  assert.equal(crossoverNotices().length, 0, 'Forming and historical crosses do not generate desktop notifications')
   await select('Crossover alert sound', 'soft-chime')
   assert.equal(JSON.parse(window.localStorage.getItem('fyodor.technical-alarm.v1')).soundId, 'soft-chime')
   await select('Crossover alert sound', 'pulse')
   await render({ key: 'scanner', visible: false })
+  assert.equal(alarmSetting(), null, 'Switching docks closes the alarm popover')
   closed = true
   await React.act(async () => nextPoll())
   assert.equal(audioPlays, 2, 'Two pairs confirming in one scan share one Pulse chime of two tones')
+  assert.equal(crossoverNotices().length, 1, 'Two pairs confirming in one scan share one desktop notification')
+  assert.match(crossoverNotices()[0].title, /2 confirmed crossovers/)
+  assert.match(crossoverNotices()[0].body, /AUDUSD M1 ↑.*\nUSDJPY.a M1 ↑/)
+  assert.equal(crossoverNotices()[0].silent, true)
   await React.act(async () => nextPoll())
   assert.equal(audioPlays, 2, 'Polling the same closed candle does not replay the chime')
+  assert.equal(crossoverNotices().length, 1, 'Polling the same cross does not notify again')
   await render({ key: 'scanner', symbol: 'USDJPY.a' })
   assert.match(host.querySelector('.technical-cross-event').textContent, /↑ Crossed up · just now · confirmed 12:44\s+AM/)
   assert.equal(host.querySelector('.technical-cross-event time').getAttribute('datetime'), '2026-09-21T17:44:20.000Z')
   assert.deepEqual([...host.querySelectorAll('.technical-gap')].map(gap => gap.textContent), ['Gap +1.7 pips', 'Gap +1.7 pips'])
   assert.equal(host.querySelector('[aria-label="Open USDJPY.a M1 chart"]').getAttribute('aria-current'), 'true')
-  await click('Recent crosses')
   assert.equal(host.querySelectorAll('.technical-cross-event[data-direction="up"]').length, 2)
   await render({ key: 'scanner', connected: false })
   await render({ key: 'scanner' })
   assert.equal(audioPlays, 2, 'Reconnecting quietly reloads existing crosses')
   await render({ key: 'scanner-reload', visible: false })
   assert.equal(audioPlays, 2, 'Reloading with sound armed keeps historic crosses silent')
+  assert.equal(crossoverNotices().length, 1, 'Startup and reconnect do not replay desktop notifications')
   await render({ key: 'scanner-reload' })
   await click('Alarm setting')
   await changeCheckbox('All watched')
   await changeCheckbox('M1')
-  reversed = true
+  assert.match(alarmSetting().textContent, /Select at least one alert timeframe/)
+  newBars = [surge, retrace]
   await React.act(async () => nextPoll())
   assert.equal(host.querySelectorAll('.technical-cross-event[data-direction="down"]').length, 2)
   assert.equal(audioPlays, 2, 'The timeframe filter mutes the chime while the table still shows the cross')
-  Date.now = () => (retrace.time + 65) * 1000 + 24 * 60 * 60_000
+  assert.equal(crossoverNotices().length, 1, 'Desktop notifications respect the same timeframe filter')
+  await changeCheckbox('All watched')
+  await changeCheckbox('Play sound')
+  await render({ key: 'scanner-reload', visible: false })
+  newBars = [surge, retrace, rebound]
+  await React.act(async () => nextPoll())
+  assert.equal(crossoverNotices().length, 2, 'Desktop notifications keep scanning in the background with sound off')
+  assert.equal(audioPlays, 2)
+  Date.now = () => (rebound.time + 65) * 1000 + 24 * 60 * 60_000
   await render({ key: 'older-cross', preference: { mode: 'utc', utcOffsetMinutes: 0, hour12: false } })
-  assert.equal(host.querySelector('.technical-cross-event').textContent, '↓ Crossed down · 1d ago · confirmed Sep 21, 2026, 17:45')
+  assert.equal(host.querySelector('.technical-cross-event').textContent, '↑ Crossed up · 1d ago · confirmed Sep 21, 2026, 17:46')
 
   quotes = [...quotes, quote('EURUSD', 5, 'Euro'), quote('USDCHF', 5, 'Swiss Franc')]
   const afterFall = prices => [...falling, ...prices.map((price, index) => candle(price, falling.length + index))]
@@ -327,9 +373,6 @@ try {
   await click('Crossover')
   assert.equal(sorted('Crossover'), 'ascending')
   assert.deepEqual(rowSymbols(), ['AUDUSD', 'USDJPY.a', 'EURUSD', 'USDCHF'], 'Rows without a cross stay at the bottom')
-  await click('Recent crosses')
-  assert.deepEqual(rowSymbols(), ['AUDUSD', 'USDJPY.a', 'EURUSD'], 'Recent crosses respects the selected sort')
-  await click('Recent crosses')
   for (const [labels, symbols] of [
     [['Gap Expanding', 'Gap Contracting', 'Consolidating', '—'], ['AUDUSD', 'USDJPY.a', 'EURUSD', 'USDCHF']],
     [['Gap Contracting', 'Consolidating', 'Gap Expanding', '—'], ['USDJPY.a', 'EURUSD', 'AUDUSD', 'USDCHF']],
@@ -340,7 +383,7 @@ try {
     assert.deepEqual(rowSymbols(), symbols)
     assert.deepEqual([...host.querySelectorAll('tbody tr td:last-child')].map(cell => cell.textContent), labels)
   }
-  console.log('✓ Technical dock watchlist, pinned columns, header sorting, crossover timestamps and background sound')
+  console.log('✓ Technical dock sorting, crossover timestamps, alarm popover, sound and opt-in desktop notifications')
 } finally {
   Date.now = originalNow
   await React.act(async () => root.unmount())

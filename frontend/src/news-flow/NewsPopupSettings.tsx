@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
-import { allowNewsPopups, popupPermission, testNewsPopup, useNewsPopupError } from './browser-notifications'
+import { allowBrowserPopups, popupPermission } from '../system-connectivity/browser-notifications'
+import { testNewsPopup, useNewsPopupError } from './browser-notifications'
 
 export function NewsPopupSettings({ enabled, onChange, disabled = false }: { enabled: boolean; onChange: (enabled: boolean) => void; disabled?: boolean }) {
   const deliveryError = useNewsPopupError()
@@ -16,7 +17,7 @@ export function NewsPopupSettings({ enabled, onChange, disabled = false }: { ena
     const token = ++attempt.current
     setBusy(true); setError(''); setMessage('')
     try {
-      await allowNewsPopups()
+      await allowBrowserPopups()
       if (mounted.current && token === attempt.current) onChange(true)
     } catch (cause) { if (mounted.current && token === attempt.current) setError(cause instanceof Error ? cause.message : 'Could not enable Windows popups.') }
     finally { if (mounted.current && token === attempt.current) { setPermission(popupPermission()); setBusy(false) } }

@@ -1,4 +1,5 @@
 import { useSyncExternalStore } from 'react'
+import { popupPermission } from '../system-connectivity/browser-notifications'
 import type { NewsItem } from './model'
 import { headlineLabel } from './model'
 
@@ -9,21 +10,6 @@ const remembered = new Set<string>()
 function report(message: string) { error = message; for (const listener of listeners) listener() }
 function subscribe(listener: () => void) { listeners.add(listener); return () => { listeners.delete(listener) } }
 export function useNewsPopupError() { return useSyncExternalStore(subscribe, () => error) }
-
-export function popupPermission(): NotificationPermission | 'unsupported' | 'insecure' {
-  if (typeof window.Notification !== 'function') return 'unsupported'
-  if (!window.isSecureContext) return 'insecure'
-  return window.Notification.permission
-}
-export async function allowNewsPopups() {
-  const permission = popupPermission()
-  if (permission === 'unsupported') throw Error('This browser does not support desktop popups.')
-  if (permission === 'insecure') throw Error('Open the terminal on http://localhost or HTTPS to enable popups.')
-  if (permission === 'denied') throw Error('Notifications are blocked. Allow them in this site’s browser settings, then try again.')
-  if (permission !== 'granted' && await window.Notification.requestPermission() !== 'granted') {
-    throw Error('Notifications were not allowed. You can enable popups again whenever you want.')
-  }
-}
 
 function identity(value: string) {
   // Compact stable URL identity: bounded browser-local deduplication journal.

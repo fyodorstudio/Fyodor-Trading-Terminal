@@ -20,8 +20,22 @@
 .technical-dock-header h2 { margin: 0; color: var(--text-strong); font-size: 14px; }
 .technical-dock-body { flex: 1; min-height: 0; padding: 10px 16px; overflow: auto; }
 .technical-dock-body p { margin: 0; color: var(--text-muted); }
-.technical-alarm-settings:not([hidden]) { display: flex; flex-wrap: wrap; align-items: start; gap: 8px; margin-bottom: 12px; }
-.technical-alarm-settings .price-alert-controls { margin: 0; }
+.technical-alarm-popover > header { border-bottom: 1px solid var(--border); }
+.technical-alarm-popover-body { display: grid; gap: 10px; padding: 10px 14px; }
+.technical-alarm-popover-body p { margin: 0; color: var(--text-muted); }
+.technical-notification-controls { display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 6px; }
+.technical-alarm-popover input[type="checkbox"] { accent-color: var(--accent); }
+.technical-alarm-popover > header button, .technical-notification-controls button {
+  border: 1px solid var(--border-strong);
+  border-radius: 4px;
+  background: var(--surface-raised);
+  color: var(--text-strong);
+  padding: 3px 7px;
+  font: inherit;
+}
+.technical-alarm-popover > header button, .technical-notification-controls button:not(:disabled) { cursor: pointer; }
+.technical-notification-controls button:disabled { opacity: 0.6; }
+.technical-alarm-popover :focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
 .technical-coverage { display: flex; flex-wrap: wrap; gap: 4px 12px; margin-bottom: 8px; color: var(--text-muted); }
 .technical-coverage summary { cursor: pointer; }
 .technical-editor { display: flex; flex-wrap: wrap; align-items: flex-start; gap: 8px; margin-bottom: 12px; }
@@ -48,7 +62,7 @@
 .technical-symbol-results button { display: flex; align-items: baseline; gap: 6px; text-align: left; }
 .technical-symbol-results button span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--text-muted); }
 
-.technical-dock table { border-collapse: collapse; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.technical-dock table { width: 100%; border-collapse: collapse; font-variant-numeric: tabular-nums; white-space: nowrap; }
 .technical-dock th, .technical-dock td { padding: 7px 12px; border: 1px solid var(--border); text-align: left; }
 .technical-dock th { background: var(--surface-raised); color: var(--text-strong); }
 .technical-dock thead th { padding: 0; }
@@ -72,7 +86,7 @@
 .technical-symbol-cell .technical-chart-link { border-color: transparent; background: transparent; color: var(--accent); font-weight: 600; }
 .technical-dock tr[data-chart-row] { cursor: pointer; }
 .technical-dock tr[data-active] > *, .technical-dock tr[data-chart-row]:hover > * { background: var(--surface-hover); }
-.technical-dock button[aria-pressed="true"] { border-color: var(--accent); color: var(--accent); }
+.technical-dock-header button[aria-haspopup="dialog"][aria-expanded="true"] { border-color: var(--accent); color: var(--accent); }
 .technical-gap, .technical-cross-event { display: block; }
 .technical-gap { color: var(--text-muted); }
 .technical-cross-event[data-direction="up"] { color: var(--positive); }
