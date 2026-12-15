@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useMemo, useState } from 'react'
 import { brokerClockProfile, utcToChartClock } from '../../appearance/time-display/chart-clock'
 import { bridgeRequest } from '../../system-connectivity/bridge-status/bridge-client'
 import { useBridgeConnection } from '../../system-connectivity/bridge-status/bridge-status-context'
@@ -11,26 +11,30 @@ type CandlePage = {
   symbol: string; timeframe: ChartTimeframe; bars: OhlcBar[]; has_older: boolean
   observed_at: number; source_generation: number
 }
-type CandleRows = Record<string, { bars: OhlcBar[]; closedCount: number } | null>
+type TechnicalCandles = { bars: OhlcBar[]; closedCount: number }
+type CandleRows = Record<string, TechnicalCandles | null>
 
 const noRows: CandleRows = {}
 const pageSize = 5000
 
 export function useTechnicalCandles(symbols: string, timeframes: readonly ChartTimeframe[], historyCount: number) {
-  const { connected, generation, brokerId, brokerOffsetSeconds } = useBridgeConnection()
-  const scope = JSON.stringify([connected, generation, brokerId, brokerOffsetSeconds, symbols, timeframes, historyCount])
-  const [result, setResult] = useState({ scope: '', rows: noRows })
+  const { connected, generation, brokerId, brokerOffsetSeconds, terminalId } = useBridgeConnection()
+  const clock = useMemo(() => ({ brokerId: brokerClockProfile(brokerId) ? brokerId : null, brokerOffsetSeconds }), [brokerId, brokerOffsetSeconds])
+  const scope = useMemo(() => ({ connected, terminalId, generation, clock, symbols, timeframes, historyCount }),
+    [connected, terminalId, generation, clock, symbols, timeframes, historyCount])
+  const [result, setResult] = useState({ scope, rows: noRows })
 
   useEffect(() => {
     if (!connected || !symbols || !timeframes.length || !historyCount) return
     const controller = new AbortController()
     const { signal } = controller
-    const clock = { brokerId: brokerClockProfile(brokerId) ? brokerId : null, brokerOffsetSeconds }
     const targets = symbols.split(' ').flatMap(symbol => timeframes.map(timeframe => ({ symbol, timeframe })))
     const cache = new Map<string, OhlcBar[]>()
+    let published = noRows
     let timer: number | undefined
 
     async function poll() {
+      const next: CandleRows = {}
       // One background read at a time leaves room for the chart, orders and alerts.
       for (const { symbol, timeframe } of targets) {
         if (signal.aborted) return
@@ -38,7 +42,7 @@ export function useTechnicalCandles(symbols: string, timeframes: readonly ChartT
         const query = `/technical/candles?symbol=${encodeURIComponent(symbol)}&timeframe=${timeframe}`
         async function request(count: number, before?: number) {
           const page = await bridgeRequest<CandlePage>(
-            `${query}&count=${count}${before === undefined ? '' : `&before=${before}`}`, signal)
+            `${query}&count=${count}${before === undefined ? '' : `&before=${before}`}`, signal, 'GET', { terminalId })
           signal.throwIfAborted()
           if (page.symbol !== symbol || page.timeframe !== timeframe || page.source_generation !== generation || !page.bars.length) {
             throw new Error('Technical candle history is unavailable')
@@ -71,20 +75,17 @@ export function useTechnicalCandles(symbols: string, timeframes: readonly ChartT
           const chartNow = utcToChartClock(latest.observed_at, clock)
           const lastBarEnd = bars[bars.length - 1].time + timeframeToSeconds(timeframe)
           const closedCount = chartNow !== null && chartNow / 1000 >= lastBarEnd ? bars.length : bars.length - 1
-          const row = { bars, closedCount }
-          setResult(current => {
-            const rows = current.scope === scope ? current.rows : noRows
-            const old = rows[key]
-            return old?.bars === bars && old.closedCount === closedCount ? current :
-              { scope, rows: { ...rows, [key]: row } }
-          })
+          const old = published[key]
+          next[key] = old?.bars === bars && old.closedCount === closedCount ? old : { bars, closedCount }
         } catch {
           if (signal.aborted) return
-          setResult(current => {
-            const rows = current.scope === scope ? current.rows : noRows
-            return rows[key] === null ? current : { scope, rows: { ...rows, [key]: null } }
-          })
+          next[key] = null
         }
+      }
+      if (signal.aborted) return
+      if (Object.keys(next).some(key => next[key] !== published[key])) {
+        published = next
+        setResult({ scope, rows: next })
       }
       timer = window.setTimeout(poll, 4_000)
     }
@@ -94,7 +95,7 @@ export function useTechnicalCandles(symbols: string, timeframes: readonly ChartT
       controller.abort()
       window.clearTimeout(timer)
     }
-  }, [brokerId, brokerOffsetSeconds, connected, generation, historyCount, scope, symbols, timeframes])
+  }, [clock, connected, generation, historyCount, scope, symbols, terminalId, timeframes])
 
-  return { connected, rows: result.scope === scope ? result.rows : noRows }
+  return { connected, scope, clock, rows: result.scope === scope ? result.rows : noRows }
 }

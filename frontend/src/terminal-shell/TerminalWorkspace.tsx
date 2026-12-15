@@ -713,11 +713,7 @@ function TerminalWorkspaceContent() {
         </section>
       </main>
 
-      {(bottomDockWindow || heatmapStarted) && (
-        <BottomDockPanel
-          resizeHandle={dockSize.resizeHandle}
-          hidden={!bottomDockWindow}
-        >
+      <BottomDockPanel resizeHandle={dockSize.resizeHandle} hidden={!bottomDockWindow}>
           {heatmapStarted && <div className="heatmap-slot" hidden={bottomDockWindow !== 'heatmap'}>
             <HeatmapDock symbols={marketData.symbols} broker={brokerId} generation={bridge.generation} active={bottomDockWindow === 'heatmap' || rankingOpen} dockActive={bottomDockWindow === 'heatmap'} rankingTarget={rankingTarget} onCloseRanking={closeRanking} onOpenNews={showHeatmapNews} onOpenRow={openHeatmapInstrument} connected={bridge.connected} />
           </div>}
@@ -744,8 +740,8 @@ function TerminalWorkspaceContent() {
           {bottomDockWindow === 'activity' && (
             <ActivityDock timeDisplay={timeDisplay} />
           )}
-          {bottomDockWindow === 'technical' && <TechnicalDock symbol={activeSymbol} timeframe={timeframe} quotes={marketData.brokerSymbols}
-            lines={ma.lines} onChangeLines={changeTechnicalMaLines} />}
+          <TechnicalDock visible={bottomDockWindow === 'technical'} symbol={activeSymbol} timeframe={timeframe} quotes={marketData.brokerSymbols}
+            lines={ma.lines} onChangeLines={changeTechnicalMaLines} onSelectChart={selectSymbol} />
           {bottomDockWindow === 'profile' && <ProfileDock brokerId={brokerId} generation={bridge.generation} connected={bridge.connected} quotes={marketData.symbols} />}
           {bottomDockWindow === 'alert' && <EventsDock brokerId={brokerId} focus={alertFocus} />}
           {bottomDockWindow === 'entry-trade' && <Mt5TradeDock key={`${viewportScope}:${bridge.accountLogin}:${chartTabs.focused}`} symbol={activeSymbol} timeframe={timeframe} synthetic={quote?.synthetic === true}
@@ -758,8 +754,7 @@ function TerminalWorkspaceContent() {
             timeDisplay={timeDisplay} onViewInAlert={viewReleaseInAlert}
             onReturnToLedger={returnToLedger}
             />}
-        </BottomDockPanel>
-      )}
+      </BottomDockPanel>
 
       <LiveTerminalStatusBar
         sourceState={sourceState}

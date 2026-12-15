@@ -293,6 +293,22 @@ and shared MA settings are saved across reloads.
 the MA. **CONSOLIDATING** means the last 12 completed candles changed sides at
 least three times and the latest price is within 0.25 ATR(14) of the MA.
 
+**Crossover** shows the live EMA 75 minus SMA 200 gap in pips and the last
+confirmed cross. A positive gap puts EMA 75 above SMA 200. A cross confirms when
+a candle closes on the opposite side, with equal values treated as a touch.
+Hover over the cross to see the close time. **Recent crosses** shows the last
+24 hours, newest first. Click a row to open its symbol and timeframe on the
+focused chart. The comparison includes EMA 75 and SMA 200 even if they are
+absent from the chart's indicator list.
+
+In **Edit**, enable **FX majors & crosses** to include eligible symbols visible
+in MT5 Market Watch. Your selected timeframes apply to the whole list. Use
+**Alarm setting** to turn on sound, choose or upload a tone, preview it, adjust
+volume, and select which watched timeframes ring. The terminal keeps scanning
+with another dock open when sound is enabled. Loading history after a reload
+or reconnect is silent. Crosses found within five minutes of confirmation share
+one chime per scan.
+
 ## ATR, RSI and Volume
 
 ATR, RSI and Volume can be shown independently and resized with their pane dividers.

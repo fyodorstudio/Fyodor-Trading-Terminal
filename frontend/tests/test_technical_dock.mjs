@@ -22,23 +22,25 @@ const line = (id, mode, length) => ({ id, mode, length, color: '#4079e2', lineWi
 const stepByTimeframe = { M1: 60, H1: 3600 }
 const requests = []
 let tick = false
+let scannerFixture
 let nextPoll
-dom.setTimeout = (run, delay) => {
-  assert.equal(delay, 4000)
+const { setTimeout: schedule, clearTimeout: unschedule } = dom
+dom.setTimeout = (run, delay, ...args) => {
+  if (delay !== 4000) return schedule(run, delay, ...args)
   nextPoll = run
-  return 1
+  return -1
 }
-dom.clearTimeout = () => { nextPoll = undefined }
+dom.clearTimeout = timer => { if (timer === -1) nextPoll = undefined; else unschedule(timer) }
 globalThis.fetch = async (source, { signal }) => {
   assert.equal(new URL(source, document.URL).pathname, '/api/v1/technical/candles')
   const params = new URL(source, document.URL).searchParams
   const { symbol, timeframe, count } = Object.fromEntries(params)
   const step = stepByTimeframe[timeframe]
-  const bars = symbol === 'USDJPY.a' ? fixture(150, 149.5, step) :
-    fixture(1.1, timeframe === 'H1' ? 1.095 : tick ? 1.106 : 1.105, step)
+  const bars = scannerFixture?.(symbol, timeframe) ?? (symbol === 'USDJPY.a' ? fixture(150, 149.5, step) :
+    fixture(1.1, timeframe === 'H1' ? 1.095 : tick ? 1.106 : 1.105, step))
   requests.push({ symbol, timeframe, count: Number(count), signal })
   return new Response(JSON.stringify({ symbol, timeframe, bars: bars.slice(-Number(count)),
-    source_generation: 1, observed_at: 1000 * (bars.at(-1).time + step / 2) }))
+    source_generation: 1, observed_at: scannerFixture ? Date.now() : 1000 * (bars.at(-1).time + step / 2) }))
 }
 
 const button = label => [...host.querySelectorAll('button')].find(node =>
@@ -59,33 +61,43 @@ const type = (label, value) => React.act(async () => {
   const reactProps = element[Object.getOwnPropertyNames(element).find(key => key.startsWith('__reactProps$'))]
   reactProps.onChange({ currentTarget: { value } })
 })
+const headers = () => [...host.querySelectorAll('thead th')].map(cell => cell.firstChild.textContent)
+const scannerColumns = ['EMA 75', 'Crossover', 'SMA 200', 'Context']
 const tableRows = () => [...host.querySelectorAll('tbody tr')].map(row =>
-  [...row.cells].map(cell => cell.textContent.replace(/×$/, '')))
-const maColumns = () => [...host.querySelectorAll('thead th')].slice(2).map(cell => cell.firstChild.textContent)
+  [...row.cells].filter((_, index) => !scannerColumns.includes(headers()[index])).map(cell => cell.textContent.replace(/×$/, '')))
+const maColumns = () => headers().slice(2).filter(name => !scannerColumns.includes(name))
+const changeCheckbox = label => React.act(async () => {
+  const control = [...host.querySelectorAll('label')].find(node => node.textContent.trim() === label)?.querySelector('input[type="checkbox"]')
+  assert.ok(control && !control.disabled, `Expected enabled checkbox ${label}`)
+  control.click()
+})
+const originalNow = Date.now
 
 try {
   const { TechnicalDock } = await server.ssrLoadModule('./src/market-data/technical/TechnicalDock.tsx')
   const { BridgeConnectionContext } = await server.ssrLoadModule('./src/system-connectivity/bridge-status/bridge-status-context.ts')
-  const { calculateTechnicalReadings } = await server.ssrLoadModule('./src/market-data/technical/technical-readings.ts')
+  const { calculateTechnicalSnapshot, technicalColumns } = await server.ssrLoadModule('./src/market-data/technical/technical-readings.ts')
+  const calculateTechnicalReadings = (bars, closedCount, lines) => calculateTechnicalSnapshot(bars, closedCount, lines).readings
   const { TerminalStatusBar } = await server.ssrLoadModule('./src/terminal-shell/TerminalStatusBar.tsx')
   const { readMaPreferences, saveMaPreferences } = await server.ssrLoadModule('./src/market-data/indicators/ma/ma-preferences.ts')
 
   const settings = [line(0, 'exponential', 3), line(1, 'simple', 2)]
   const quote = (symbol, precision, description) => ({ symbol, precision, description, bid: 1, ask: 1, dailyChange: null })
   const quotes = [quote('AUDUSD', 5, 'Australian Dollar'), quote('USDJPY.a', 3, 'US Dollar / Japanese Yen')]
+  const navigation = []
   saveMaPreferences({ enabled: false, lines: settings })
-  function Dock({ symbol }) {
+  function Dock({ symbol, visible }) {
     const [ma, setMa] = React.useState(readMaPreferences)
     React.useEffect(() => { saveMaPreferences(ma) }, [ma])
     return React.createElement(TechnicalDock, {
-      symbol, timeframe: 'M1', lines: ma.lines, quotes,
+      symbol, timeframe: 'M1', lines: ma.lines, quotes, visible, onSelectChart: (...selection) => navigation.push(selection),
       onChangeLines: update => setMa(current => ({ ...current, lines: update(current.lines) })),
     })
   }
-  const render = ({ key, connected = true, symbol = 'AUDUSD' } = {}) => React.act(async () => root.render(
+  const render = ({ key, connected = true, symbol = 'AUDUSD', visible = true, brokerId = null } = {}) => React.act(async () => root.render(
     React.createElement(BridgeConnectionContext.Provider, {
-      value: { connected, generation: 1, brokerId: null, brokerOffsetSeconds: 0 },
-    }, React.createElement(Dock, { key, symbol })),
+      value: { connected, generation: 1, brokerId, brokerOffsetSeconds: 0 },
+    }, React.createElement(Dock, { key, symbol, visible })),
   ))
 
   const docks = []
@@ -110,6 +122,10 @@ try {
   await render()
   assert.deepEqual(tableRows(), [['AUDUSD', 'M1', 'ABOVE (25)', 'ABOVE (25)']])
   assert.match(host.querySelector('thead').textContent, /EMA 3SMA 2/)
+  assert.deepEqual(headers().slice(-4), scannerColumns)
+  await click('Open AUDUSD M1 chart')
+  await React.act(async () => host.querySelector('tbody tr td').click())
+  assert.deepEqual(navigation, [['AUDUSD', 'M1'], ['AUDUSD', 'M1']], 'The chart link and row each navigate once')
   const [initial] = requests
   assert.equal(initial.count, 800)
   tick = true
@@ -151,6 +167,7 @@ try {
   assert.equal(button('Remove symbol AUDUSD').closest('th').textContent, 'AUDUSD×')
   assert.equal(host.querySelectorAll('tbody [aria-label="Remove symbol AUDUSD"]').length, 1)
   await click('Remove symbol AUDUSD')
+  assert.equal(navigation.length, 2, 'Remove controls do not open the chart')
   await type('Search symbols to add', 'audusd')
   await React.act(async () => input('Search symbols to add').dispatchEvent(new dom.KeyboardEvent('keydown', { key: 'Enter', bubbles: true })))
   assert.equal(tableRows().filter(row => row[0] === 'AUDUSD').length, 2, 'Enter adds the matched symbol across the selected timeframes')
@@ -180,8 +197,82 @@ try {
   assert.equal(calculateTechnicalReadings(forming, forming.length - 1, lengths)[0].status, 'BELOW')
   assert.equal(calculateTechnicalReadings(forming, forming.length, lengths)[0].status, 'CONSOLIDATING')
   assert.equal(calculateTechnicalReadings(wicks, wicks.length - 1, lengths)[2], null)
-  console.log('✓ Technical dock search, row removal, MA addition and column order, watchlist persistence, pip distances and consolidation')
+
+  const comparisonLines = [line(0, 'exponential', 1), line(1, 'simple', 2)]
+  const touching = [3, 2, 2, 4, 1].map((price, index) => candle(price, index))
+  const snapshot = count => calculateTechnicalSnapshot(touching, count, comparisonLines, { ema: 0, sma: 1 }).comparison
+  assert.equal(snapshot(3).cross, null, 'A touch does not count as a cross')
+  assert.equal(snapshot(3).gap, -1.5, 'The gap uses the two live MA values')
+  assert.deepEqual(snapshot(4).cross, { time: touching[3].time, direction: 'up' })
+  assert.deepEqual(snapshot(5).cross, { time: touching[4].time, direction: 'down' })
+  const reordered = technicalColumns([line(0, 'simple', 200), line(1, 'exponential', 75)])
+  assert.deepEqual(reordered.pair, { ema: 1, sma: 0 }, 'Column order does not change the EMA minus SMA comparison')
+
+  let audioPlays = 0
+  const gain = { setValueAtTime() {}, linearRampToValueAtTime() {}, exponentialRampToValueAtTime() {} }
+  globalThis.AudioContext = class {
+    state = 'running'
+    currentTime = 0
+    createGain() { return { gain, connect() {}, disconnect() {} } }
+    createOscillator() { return { frequency: gain, connect() {}, start() { audioPlays++ }, stop() {} } }
+    async close() {}
+  }
+  const falling = Array.from({ length: 210 }, (_, index) => candle(1.3 - index * 0.001, index))
+  const surge = candle(4.03, falling.length)
+  const retrace = candle(1.08, falling.length + 1)
+  let closed = false
+  let reversed = false
+  Date.now = () => ((reversed ? retrace.time : surge.time) + (closed ? 65 : 30)) * 1000
+  scannerFixture = symbol => {
+    const bars = reversed ? [...falling, surge, retrace] : [...falling, surge]
+    return bars.map(bar => symbol === 'USDJPY.a'
+      ? { time: bar.time, close: bar.close * 100, open: bar.open * 100, high: bar.high * 100, low: bar.low * 100 }
+      : bar)
+  }
+  window.localStorage.setItem('fyodor.technical-watchlist.v1', JSON.stringify({ symbols: ['AUDUSD'], timeframes: ['M1'] }))
+  await render({ key: 'scanner' })
+  assert.match(host.querySelector('.technical-crossover').textContent, /No cross in historyGap \+/)
+  await click('Recent crosses')
+  assert.match(host.textContent, /No confirmed crosses in the last 24 hours/)
+  await click('Recent crosses')
+  await click('Edit')
+  await changeCheckbox('FX majors & crosses')
+  assert.match(host.textContent, /2 FX pairs visible in MT5 Market Watch/)
+  await click('Done')
+  await click('Alarm setting')
+  await changeCheckbox('Play sound')
+  assert.equal(audioPlays, 0, 'A forming cross and loaded history are silent')
+  await select('Crossover alert sound', 'soft-chime')
+  assert.equal(JSON.parse(window.localStorage.getItem('fyodor.technical-alarm.v1')).soundId, 'soft-chime')
+  await select('Crossover alert sound', 'pulse')
+  await render({ key: 'scanner', visible: false })
+  closed = true
+  await React.act(async () => nextPoll())
+  assert.equal(audioPlays, 2, 'Two pairs confirming in one scan share one Pulse chime of two tones')
+  await React.act(async () => nextPoll())
+  assert.equal(audioPlays, 2, 'Polling the same closed candle does not replay the chime')
+  await render({ key: 'scanner', symbol: 'USDJPY.a' })
+  assert.match(host.querySelector('.technical-cross-event').textContent, /↑ Crossed up just now/)
+  assert.deepEqual([...host.querySelectorAll('.technical-gap')].map(gap => gap.textContent), ['Gap +1.7 pips', 'Gap +1.7 pips'])
+  assert.equal(host.querySelector('[aria-label="Open USDJPY.a M1 chart"]').getAttribute('aria-current'), 'true')
+  await click('Recent crosses')
+  assert.equal(host.querySelectorAll('.technical-cross-event[data-direction="up"]').length, 2)
+  await render({ key: 'scanner', connected: false })
+  await render({ key: 'scanner' })
+  assert.equal(audioPlays, 2, 'Reconnecting quietly reloads existing crosses')
+  await render({ key: 'scanner-reload', visible: false })
+  assert.equal(audioPlays, 2, 'Reloading with sound armed keeps historic crosses silent')
+  await render({ key: 'scanner-reload' })
+  await click('Alarm setting')
+  await changeCheckbox('All watched')
+  await changeCheckbox('M1')
+  reversed = true
+  await React.act(async () => nextPoll())
+  assert.equal(host.querySelectorAll('.technical-cross-event[data-direction="down"]').length, 2)
+  assert.equal(audioPlays, 2, 'The timeframe filter mutes the chime while the table still shows the cross')
+  console.log('✓ Technical dock watchlist, FX preset, MA gaps, confirmed crossover scan, chart navigation and background sound')
 } finally {
+  Date.now = originalNow
   await React.act(async () => root.unmount())
   await server.close()
   await dom.happyDOM.close()

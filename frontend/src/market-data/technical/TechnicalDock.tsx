@@ -1,30 +1,34 @@
-import { memo, useCallback, useEffect, useRef, useState } from 'react'
+import { Fragment, memo, useCallback, useEffect, useId, useMemo, useRef, useState } from 'react'
+import { useDisplayClock } from '../../appearance/time-display/useDisplayClock'
 import { getPipMultiplier } from '../../entry-trade/contracts/entry-trade-types'
+import { AlertSoundFields } from '../../price-alerts/AlertSoundControls'
+import { useBridgeConnection } from '../../system-connectivity/bridge-status/bridge-status-context'
 import { chartTimeframes, type ChartTimeframe } from '../contracts/ChartTimeframe'
-import type { OhlcBar } from '../contracts/OhlcBar'
 import type { SymbolQuote } from '../contracts/SymbolQuote'
 import { createMaLine, type MaLine } from '../indicators/ma/ma-preferences'
-import { calculateTechnicalReadings, technicalHistoryCount } from './technical-readings'
-import { useTechnicalCandles } from './use-technical-candles'
+import { forexMajorsAndCrosses } from '../market-watch/symbol-classification'
+import { useTechnicalMonitor, type TechnicalReading } from './use-technical-monitor'
 import './technical-dock.css'
 
 const storageKey = 'fyodor.technical-watchlist.v1'
 const pipFormat = new Intl.NumberFormat('en', { maximumFractionDigits: 1, useGrouping: false })
+const recentWindow = 24 * 60 * 60_000
 const consolidationRule = 'At least three side changes in the last 12 completed candles, with price within 0.25 ATR(14) of the moving average.'
-type Watchlist = { symbols: string[]; timeframes: ChartTimeframe[] }
+type Watchlist = { symbols: string[]; timeframes: ChartTimeframe[]; includeForex: boolean }
 type UpdateLines = (update: (current: MaLine[]) => MaLine[]) => void
+type SelectChart = (symbol: string, timeframe: ChartTimeframe) => void
 
-function readWatchlist(symbol: string, timeframe: ChartTimeframe): Watchlist {
-  const defaults = { symbols: symbol ? [symbol] : [], timeframes: [timeframe] }
+function readWatchlist(): Watchlist | null {
   try {
     const saved = JSON.parse(window.localStorage.getItem(storageKey) ?? 'null')
-    if (!Array.isArray(saved?.symbols) || !Array.isArray(saved?.timeframes)) return defaults
+    if (!Array.isArray(saved?.symbols) || !Array.isArray(saved?.timeframes)) return null
     return {
       symbols: [...new Set<string>(saved.symbols.filter((value: unknown) =>
         typeof value === 'string' && /^[A-Za-z0-9._#-]{1,64}$/.test(value)))],
       timeframes: [...new Set<ChartTimeframe>(saved.timeframes.filter((value: ChartTimeframe) => chartTimeframes.includes(value)))],
+      includeForex: saved.includeForex === true,
     }
-  } catch { return defaults }
+  } catch { return null }
 }
 
 function SymbolSearch({ quotes, selected, onAdd }: {
@@ -116,45 +120,104 @@ function AddMovingAverage({ onChangeLines }: { onChangeLines: UpdateLines }) {
   </form>
 }
 
-const TechnicalRow = memo(function TechnicalRow({ symbol, timeframe, lines, precision, data, message, onRemoveSymbol }: {
+function pips(value: number) {
+  return value !== 0 && Math.abs(value) < 0.05 ? '<0.1' : pipFormat.format(Math.abs(value))
+}
+
+function gapLabel(gap: number) {
+  const distance = pips(gap)
+  if (distance === '<0.1') return `${distance} pips ${gap > 0 ? 'above' : 'below'}`
+  return `${gap > 0 ? '+' : gap < 0 ? '−' : ''}${distance} pips`
+}
+
+function crossAge(crossedAt: number, now: number) {
+  const minutes = Math.max(0, Math.floor((now - crossedAt) / 60_000))
+  if (minutes < 1) return 'just now'
+  if (minutes < 60) return `${minutes} min ago`
+  const hours = Math.floor(minutes / 60)
+  return hours < 24 ? `${hours}h ago` : `${Math.floor(hours / 24)}d ago`
+}
+
+const TechnicalRow = memo(function TechnicalRow({ symbol, timeframe, lines, crossoverIndex, precision, data, message,
+  onRemoveSymbol, onSelectChart, active, now }: {
   symbol: string; timeframe: ChartTimeframe | null; lines: readonly MaLine[]; precision?: number
-  data: { bars: OhlcBar[]; closedCount: number } | null | undefined; message: string
-  onRemoveSymbol?: (symbol: string) => void
+  crossoverIndex: number; data: TechnicalReading | undefined; message: string; now: number
+  onRemoveSymbol?: (symbol: string) => void; onSelectChart?: SelectChart; active: boolean
 }) {
-  const readings = data && calculateTechnicalReadings(data.bars, data.closedCount, lines)
+  const displayClock = useDisplayClock()
   const pipMultiplier = getPipMultiplier(symbol, precision ?? 5)
-  return <tr>
+  const comparison = data?.comparison
+  const cross = comparison?.cross
+  const crossedAt = data?.crossedAt
+  const crossedLabel = crossedAt == null ? '' : crossAge(crossedAt, now)
+  const openChart = timeframe && onSelectChart ? () => onSelectChart(symbol, timeframe) : undefined
+  return <tr data-active={active || undefined} data-chart-row={Boolean(openChart) || undefined} onClick={openChart && (event => {
+    if (!(event.target as HTMLElement).closest('button')) openChart()
+  })}>
     <th scope="row"><span className="technical-symbol-cell">
-      {symbol}
+      {openChart ? <button type="button" className="technical-chart-link" aria-current={active || undefined}
+        aria-label={`Open ${symbol} ${timeframe} chart`} onClick={openChart}>{symbol}</button> : symbol}
       {onRemoveSymbol && <button type="button" aria-label={`Remove symbol ${symbol}`}
         title={`Remove ${symbol} across all timeframes`} onClick={() => onRemoveSymbol(symbol)}>×</button>}
     </span></th>
     <td>{timeframe ?? '—'}</td>
-    {readings ? readings.map((reading, index) => {
-      if (!reading) return <td key={lines[index].id}>Insufficient history</td>
-      const { status, distance } = reading
-      const pips = pipFormat.format(Math.abs(distance) * pipMultiplier)
-      const consolidating = status === 'CONSOLIDATING'
-      return <td key={lines[index].id} data-status={status} title={consolidating ? consolidationRule : 'Distance in pips'}>
-        {consolidating ? status : `${status} (${pips === '0' && distance !== 0 ? '<0.1' : pips})`}
-      </td>
-    }) : lines.length > 0 && <td colSpan={lines.length}>{message}</td>}
+    {data ? <>
+      {data.readings.map((reading, index) => <Fragment key={lines[index].id}>
+        {index === crossoverIndex && <td className="technical-crossover">
+          {comparison ? <>
+            <span className="technical-cross-event" data-direction={cross?.direction}
+              title={crossedAt == null ? undefined : `${displayClock.utc(crossedAt)} · ${displayClock.zone}`}>
+              {cross ? `${cross.direction === 'up' ? '↑ Crossed up' : '↓ Crossed down'}${crossedLabel ? ` ${crossedLabel}` : ''}` : 'No cross in history'}
+            </span>
+            <span className="technical-gap" title="EMA 75 minus SMA 200. Positive means EMA 75 is above SMA 200.">
+              Gap {gapLabel(comparison.gap * pipMultiplier)}
+            </span>
+          </> : 'Insufficient history'}
+        </td>}
+        {reading ? <td data-status={reading.status}
+          title={reading.status === 'CONSOLIDATING' ? consolidationRule : 'Price distance in pips'}>
+          {reading.status === 'CONSOLIDATING' ? reading.status : `${reading.status} (${pips(reading.distance * pipMultiplier)})`}
+        </td> : <td>Insufficient history</td>}
+      </Fragment>)}
+      <td>{comparison?.context || '—'}</td>
+    </> : <td colSpan={lines.length + 2}>{message}</td>}
   </tr>
 })
 
-export function TechnicalDock({ symbol, timeframe, quotes, lines, onChangeLines }: {
+export function TechnicalDock({ symbol, timeframe, quotes, lines, onChangeLines, onSelectChart, visible = true }: {
   symbol: string; timeframe: ChartTimeframe; quotes: SymbolQuote[]; lines: readonly MaLine[]; onChangeLines: UpdateLines
+  onSelectChart: SelectChart; visible?: boolean
 }) {
-  const [watchlist, setWatchlist] = useState(() => readWatchlist(symbol, timeframe))
+  const { brokerId } = useBridgeConnection()
+  const [saved, setSaved] = useState(readWatchlist)
+  const defaults: Watchlist = useMemo(() => ({ symbols: symbol ? [symbol] : [], timeframes: [timeframe], includeForex: false }), [symbol, timeframe])
+  if (visible && saved === null) setSaved(defaults)
+  const watchlist = saved ?? defaults
   const [editing, setEditing] = useState(false)
-  const bySymbol = new Map(quotes.map(quote => [quote.symbol, quote]))
-  const available = watchlist.symbols.filter(item => bySymbol.has(item)).join(' ')
-  const { connected, rows } = useTechnicalCandles(available, watchlist.timeframes, lines.length ? technicalHistoryCount(lines) : 0)
+  const [showAlarm, setShowAlarm] = useState(false)
+  const alarmId = useId()
+  const [recent, setRecent] = useState(false)
+  const [now, setNow] = useState(Date.now)
+  const bySymbol = useMemo(() => new Map(quotes.map(quote => [quote.symbol, quote])), [quotes])
+  const forex = useMemo(() => forexMajorsAndCrosses(quotes, brokerId), [quotes, brokerId])
+  const watchedSymbols = [...new Set([...watchlist.symbols, ...(watchlist.includeForex ? forex.symbols : [])])]
+  const available = watchedSymbols.filter(item => bySymbol.has(item)).join(' ')
+  const { columns, connected, rows, readings, alarm } = useTechnicalMonitor(visible, available, watchlist.timeframes, lines)
+  const crossoverIndex = Math.max(columns.pair.ema, columns.pair.sma)
   useEffect(() => {
-    try { window.localStorage.setItem(storageKey, JSON.stringify(watchlist)) }
+    if (!saved) return
+    try { window.localStorage.setItem(storageKey, JSON.stringify(saved)) }
     catch { /* The watchlist still works for this session. */ }
-  }, [watchlist])
-  const removeSymbol = useCallback((symbol: string) => setWatchlist(current =>
+  }, [saved])
+  useEffect(() => {
+    if (!visible) return
+    const update = () => setNow(Date.now())
+    const initial = window.setTimeout(update, 0)
+    const timer = window.setInterval(update, 15_000)
+    return () => { window.clearTimeout(initial); window.clearInterval(timer) }
+  }, [visible])
+  const setWatchlist = (update: (current: Watchlist) => Watchlist) => setSaved(current => update(current ?? defaults))
+  const removeSymbol = useCallback((symbol: string) => setSaved(current => current &&
     ({ ...current, symbols: current.symbols.filter(item => item !== symbol) })), [])
   function moveLine(id: number, step: -1 | 1) {
     onChangeLines(current => {
@@ -169,55 +232,105 @@ export function TechnicalDock({ symbol, timeframe, quotes, lines, onChangeLines 
   }
   const hasTimeframes = watchlist.timeframes.length > 0
   const intervals = hasTimeframes ? watchlist.timeframes : [null]
-  const showTable = editing || (watchlist.symbols.length > 0 && hasTimeframes)
+  const showTable = editing || (watchedSymbols.length > 0 && hasTimeframes)
+  const allRows = watchedSymbols.flatMap(item => intervals.map((interval, index) => ({ item, interval, index, key: `${item}:${interval}` })))
+  const visibleRows = recent && !editing ? allRows.filter(({ key }) => {
+    const crossedAt = readings[key]?.crossedAt
+    return crossedAt != null && now - crossedAt < recentWindow
+  }).sort((a, b) => readings[b.key].crossedAt! - readings[a.key].crossedAt!) : allRows
 
-  return <section className="technical-dock" aria-label="Technical">
+  return <section className="technical-dock" aria-label="Technical" hidden={!visible}>
     <header className="technical-dock-header">
       <h2>Technical</h2>
-      <button type="button" aria-expanded={editing} onClick={() => setEditing(current => !current)}>{editing ? 'Done' : 'Edit'}</button>
+      <div className="technical-watchlist-controls">
+        <button type="button" aria-expanded={editing} onClick={() => setEditing(current => !current)}>{editing ? 'Done' : 'Edit'}</button>
+        <button type="button" aria-pressed={recent} disabled={editing} title="Confirmed crosses from the last 24 hours"
+          onClick={() => { setNow(Date.now()); setRecent(current => !current) }}>Recent crosses</button>
+        <button type="button" aria-expanded={showAlarm} aria-controls={alarmId} onClick={() => setShowAlarm(current => !current)}>Alarm setting</button>
+      </div>
     </header>
-    <div className="technical-dock-body">
+    {visible && <div className="technical-dock-body">
+      <div id={alarmId} hidden={!showAlarm} className="technical-alarm-settings">
+        {showAlarm && <>
+          <AlertSoundFields name="Crossover alert" controller={alarm} storageError={alarm.storageError} />
+          <fieldset className="technical-watchlist">
+            <legend>Alert timeframes</legend>
+            <div className="technical-watchlist-controls">
+              <label><input type="checkbox" checked={alarm.timeframes === null} onChange={event =>
+                alarm.setTimeframes(event.currentTarget.checked ? null : [...watchlist.timeframes])} /> All watched</label>
+              {watchlist.timeframes.map(frame => <label key={frame}>
+                <input type="checkbox" checked={alarm.timeframes === null || alarm.timeframes.includes(frame)}
+                  disabled={alarm.timeframes === null} onChange={event => {
+                    const frames = alarm.timeframes ?? []
+                    alarm.setTimeframes(event.currentTarget.checked ? [...frames, frame] : frames.filter(value => value !== frame))
+                  }} /> {frame}
+              </label>)}
+            </div>
+          </fieldset>
+        </>}
+      </div>
       {editing && <div className="technical-editor">
-        <SymbolSearch quotes={quotes} selected={watchlist.symbols} onAdd={symbol => setWatchlist(current =>
+        <fieldset className="technical-watchlist">
+          <legend>Forex preset</legend>
+          <label><input type="checkbox" checked={watchlist.includeForex} onChange={event => {
+            const includeForex = event.currentTarget.checked
+            setWatchlist(current => ({ ...current, includeForex,
+              timeframes: includeForex && !current.timeframes.length ? ['H1'] : current.timeframes }))
+          }} /> FX majors &amp; crosses</label>
+        </fieldset>
+        <SymbolSearch quotes={quotes} selected={watchedSymbols} onAdd={symbol => setWatchlist(current =>
           current.symbols.includes(symbol) ? current : { ...current, symbols: [...current.symbols, symbol] })} />
         <TimeframeEditor selected={watchlist.timeframes}
           onChange={timeframes => setWatchlist(current => ({ ...current, timeframes }))} />
         <AddMovingAverage onChangeLines={onChangeLines} />
       </div>}
-      {(!watchlist.symbols.length || !hasTimeframes) && <p>Add a symbol and timeframe in Edit.</p>}
+      {watchlist.includeForex && <div className="technical-coverage">
+        <span>{forex.symbols.length} FX pairs visible in MT5 Market Watch</span>
+        {forex.missing.length > 0 && <details>
+          <summary>{forex.missing.length} missing from Market Watch</summary>
+          <p>{forex.missing.join(', ')}</p>
+        </details>}
+      </div>}
+      {(!watchedSymbols.length || !hasTimeframes) && <p>Add a symbol and timeframe in Edit.</p>}
+      {showTable && recent && !editing && !visibleRows.length && <p>
+        {!connected ? 'Waiting for MT5…' : !available ? 'No watched symbols available' : !Object.keys(rows).length ? 'Loading candles…' :
+          !Object.keys(readings).length ? 'Candle history unavailable' : 'No confirmed crosses in the last 24 hours.'}
+      </p>}
       {showTable && <>
-          {!lines.length && <p>Add a moving average in Edit.</p>}
           <table aria-label="Moving-average status and distance in pips">
             <thead><tr>
               <th scope="col">Symbol</th>
               <th scope="col">TF</th>
-              {lines.map((line, index) => {
+              {columns.lines.map((line, index) => {
                 const name = `${line.mode === 'exponential' ? 'EMA' : 'SMA'} ${line.length}`
-                return <th key={line.id} scope="col">
-                  {name}
-                  {editing && <span className="technical-column-actions">
-                    <button type="button" disabled={index === 0} aria-label={`Move ${name} left`} title={`Move ${name} left`}
-                      onClick={() => moveLine(line.id, -1)}>←</button>
-                    <button type="button" disabled={index === lines.length - 1} aria-label={`Move ${name} right`} title={`Move ${name} right`}
-                      onClick={() => moveLine(line.id, 1)}>→</button>
-                  </span>}
-                </th>
+                return <Fragment key={line.id}>
+                  {index === crossoverIndex && <th scope="col" title="EMA 75 versus SMA 200">Crossover</th>}
+                  <th scope="col">
+                    {name}
+                    {editing && index < lines.length && <span className="technical-column-actions">
+                      <button type="button" disabled={index === 0} aria-label={`Move ${name} left`} title={`Move ${name} left`}
+                        onClick={() => moveLine(line.id, -1)}>←</button>
+                      <button type="button" disabled={index === lines.length - 1} aria-label={`Move ${name} right`} title={`Move ${name} right`}
+                        onClick={() => moveLine(line.id, 1)}>→</button>
+                    </span>}
+                  </th>
+                </Fragment>
               })}
+              <th scope="col">Context</th>
             </tr></thead>
             <tbody>
-              {watchlist.symbols.flatMap(item => intervals.map((interval, index) => {
-                const key = `${item}:${interval}`
+              {visibleRows.map(({ item, interval, index, key }) => {
                 const quote = bySymbol.get(item)
-                const data = quote ? rows[key] : undefined
                 const message = !interval ? 'No timeframe selected' : !connected ? 'Waiting for MT5…' : !quote ? 'Symbol unavailable' :
-                  data === null ? 'Candle history unavailable' : 'Loading candles…'
-                return <TechnicalRow key={key} symbol={item} timeframe={interval} lines={lines}
-                  precision={quote?.precision} data={data} message={message}
-                  onRemoveSymbol={editing && index === 0 ? removeSymbol : undefined} />
-              }))}
+                  rows[key] === null ? 'Candle history unavailable' : 'Loading candles…'
+                return <TechnicalRow key={key} symbol={item} timeframe={interval} lines={columns.lines} crossoverIndex={crossoverIndex}
+                  precision={quote?.precision} data={readings[key]} message={message} now={now}
+                  active={item === symbol && interval === timeframe} onSelectChart={quote ? onSelectChart : undefined}
+                  onRemoveSymbol={editing && index === 0 && watchlist.symbols.includes(item) ? removeSymbol : undefined} />
+              })}
             </tbody>
           </table>
       </>}
-    </div>
+    </div>}
   </section>
 }

@@ -4,24 +4,29 @@ import type { useAlertSound } from './useAlertSound'
 import './price-alerts.css'
 
 type Controls = Omit<ReturnType<typeof useAlertSound>, 'playAlert'> & AlertSoundSettings
+type Props = { controller: Controls; name: 'Price alert' | 'VP alert' | 'Crossover alert'; storageError?: boolean }
 
-export function AlertSoundControls({ controller, name, storageError }: {
-  controller: Controls; name: 'Price alert' | 'VP alert'; storageError?: boolean
-}) {
-  const soundFileInput = useRef<HTMLInputElement>(null)
+export function AlertSoundControls(props: Props) {
   return <details className="alert-sound-settings">
     <summary>Sound settings</summary>
-    <div className="price-alert-controls" role="group" aria-label={name + ' sound settings'}>
+    <AlertSoundFields {...props} />
+  </details>
+}
+
+export function AlertSoundFields({ controller, name, storageError }: Props) {
+  const soundFileInput = useRef<HTMLInputElement>(null)
+  const uploadLabel = name === 'Price alert' ? 'alert' : name
+  return <div className="price-alert-controls" role="group" aria-label={name + ' sound settings'}>
       <div className="alert-sound-options">
         <label><input type="checkbox" checked={controller.playSound} onChange={event => controller.setSound(event.target.checked, controller.duration)} /> Play sound</label>
-        <button type="button" className="price-alert-upload" aria-label={name === 'Price alert' ? 'Upload custom alert sound' : 'Upload custom VP alert sound'} disabled={controller.customSoundLoading}
+        <button type="button" className="price-alert-upload" aria-label={`Upload custom ${uploadLabel} sound`} disabled={controller.customSoundLoading}
           title={controller.customSoundLoading ? 'Loading audio…' : 'Upload custom sound · MP3, WAV or OGG · up to 2 MB / 60 seconds'}
           onClick={() => soundFileInput.current?.click()}>
           <svg aria-hidden="true" width="14" height="14" viewBox="0 0 20 20" fill="none" stroke="currentColor" strokeWidth="1.5">
             <path d="M10 13V2m-4 4 4-4 4 4M3 12v5h14v-5" />
           </svg>
         </button>
-        <input ref={soundFileInput} type="file" hidden aria-label={name === 'Price alert' ? 'Custom alert audio file' : 'Custom VP alert audio file'} accept=".mp3,.wav,.ogg,audio/mpeg,audio/wav,audio/ogg"
+        <input ref={soundFileInput} type="file" hidden aria-label={`Custom ${uploadLabel} audio file`} accept=".mp3,.wav,.ogg,audio/mpeg,audio/wav,audio/ogg"
           onChange={event => {
             const file = event.currentTarget.files?.[0]
             event.currentTarget.value = ''
@@ -42,6 +47,5 @@ export function AlertSoundControls({ controller, name, storageError }: {
       {storageError && <p role="alert">Browser storage unavailable. Changes are kept for this session only.</p>}
       {controller.soundBlocked && <p role="alert">Sound is blocked. <button type="button" onClick={() => void controller.enableSound()}>Enable sound</button></p>}
       {controller.playSound && controller.volume === 0 && <p role="alert">{name} volume is 0. Alerts will be silent.</p>}
-    </div>
-  </details>
+  </div>
 }
