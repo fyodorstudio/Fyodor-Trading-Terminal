@@ -134,6 +134,52 @@ try {
   await React.act(async () => root.render(null)); await paint()
   assert.equal(overlayHost.querySelector('svg'), null)
   assert.equal(chart.priceScale('right').options().autoScale, true, 'Closing the editor restores the price scale it temporarily widened')
+
+  const { BacktestChartLayer } = await server.ssrLoadModule('./src/backtest/BacktestChartLayer.tsx')
+  const { applyPaperLevelEdit, paperLadderEdit } = await server.ssrLoadModule('./src/market-data/candlestick-chart/manual-replay-trades.ts')
+  const entryTime = bars[2].time, through = bars[8].time
+  const milestone = { kind: 'milestone', index: 0 }
+  const trade = { id: 1, side: 'long', lots: .1, entry: { time: entryTime, price: 10 }, stop: 9, maxStop: 9, takeProfit: 11.8,
+    trail: { milestones: [{ trigger: 1, lock: .4 }] }, favorableMove: 1.1,
+    stopSteps: [{ time: bars[4].time, price: 10.4, rule: milestone }], lockedStop: { price: 10.4, rule: milestone } }
+  const edits = []
+  const edit = { step: .1, start: () => {}, commit: (_, field, value) => edits.push([field, value]), preview: (source, field, value) => {
+    const change = paperLadderEdit(source, field, value, 11.1, through, Infinity)
+    if (!change) return
+    const copy = { ...source }
+    applyPaperLevelEdit(copy, change)
+    return copy
+  } }
+  const renderLadder = async source => {
+    await React.act(async () => root.render(React.createElement(BacktestChartLayer, { chartApi: chart, seriesApi: price, trades: [source],
+      bars, through, precision: 2, expanded: new Set([1]), onToggle: () => {}, label: 'Replay', replaying: true, edit })))
+    await paint()
+  }
+  const hit = label => overlayHost.querySelector(`[aria-label="Drag ${label}"]`)
+  const fill = () => overlayHost.querySelector('.risk-ladder-target-fill')
+  const ladder = () => overlayHost.querySelector('[data-risk-ladder]')
+  await renderLadder(trade)
+  const startWidth = fill().getAttribute('width')
+  for (const [label, field, target] of [['MAX SL', 'max-stop', 8.7], ['MAX TP', 'max-target', 11.5], ['SL+ milestone 1', milestone, 10.7]]) {
+    const grip = hit(label)
+    assert.ok(grip, `${label} has a drag handle`)
+    const from = Number(grip.getAttribute('y1'))
+    await pointer(grip, 'pointerdown', 50, from)
+    await pointer(ladder(), 'pointermove', 190, from)
+    await pointer(ladder(), 'pointerup', 190, from)
+    assert.equal(edits.length, field === 'max-stop' ? 0 : field === 'max-target' ? 1 : 2, 'A purely horizontal drag has no effect')
+    await pointer(grip, 'pointerdown', 50, from)
+    await pointer(ladder(), 'pointermove', 190, price.priceToCoordinate(target)); await paint()
+    const preview = field === 'max-stop' ? overlayHost.querySelector('.backtest-stop-label')
+      : field === 'max-target' ? overlayHost.querySelector('.paper-trade-target text') : overlayHost.querySelector('.risk-ladder-preview text')
+    assert.match(preview?.textContent ?? '', new RegExp(target.toFixed(2)))
+    assert.equal(fill().getAttribute('width'), startWidth)
+    await pointer(ladder(), 'pointerup', 260, price.priceToCoordinate(target)); await paint()
+    assert.deepEqual(edits.at(-1), [field, target])
+  }
+  await renderLadder({ ...trade, exit: { time: bars[6].time, price: 11 } })
+  assert.ok(Number(fill().getAttribute('width')) < Number(startWidth), 'The ladder ends at the exit candle')
+  assert.equal(hit('MAX TP'), null, 'Closed trade levels are historical')
   console.log('Trade levels: tick-aligned drag previews reach the dock before release, with cancellation and cleanup.')
 } finally {
   await React.act(async () => root.unmount()); chart?.remove(); await server.close(); await dom.happyDOM.close()

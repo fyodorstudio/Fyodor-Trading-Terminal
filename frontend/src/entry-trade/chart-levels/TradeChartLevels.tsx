@@ -1,9 +1,10 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type PointerEvent } from 'react'
-import { LineStyle, type IChartApi, type IPriceLine, type IRange, type ISeriesApi, type Time } from 'lightweight-charts'
+import { LineStyle, type IChartApi, type IPriceLine, type ISeriesApi, type Time } from 'lightweight-charts'
 import { useDrawingCrosshair } from '../../market-data/chart-drawings/useDrawingCrosshair'
 import { useDrawingViewport } from '../../market-data/chart-drawings/useDrawingViewport'
 import type { TradeChartDraft, TradePriceField, TradePricePreview } from '../contracts/entry-trade-types'
 import { stopCashLabel } from '../dock/trade-stop-units'
+import { useRevealTradePrices } from './use-reveal-trade-prices'
 import './trade-level-handles.css'
 
 const fields = [
@@ -12,17 +13,14 @@ const fields = [
   { field: 'slPrice', label: 'Stop Loss', color: '#e11d48', style: LineStyle.Dashed },
 ] as const
 
-const sameRange = (left: IRange<number>, right: IRange<number> | null) => left.from === right?.from && left.to === right.to
-
 export function TradeChartLevels({ chartApi, seriesApi, draft, dragEnabled }: {
   chartApi: IChartApi; seriesApi: ISeriesApi<'Candlestick', Time>; draft: TradeChartDraft; dragEnabled: boolean
 }) {
   const { entryPrice = 0, slPrice, tpPrice, side, ticket, priceStep, precision, draggable, onPriceChange, onPreview, reveal, cash } = draft
   const lines = useRef<Partial<Record<TradePriceField, IPriceLine>>>({})
-  const revealed = useRef<number | undefined>(undefined)
-  const fit = useRef<{ applied: IRange<number>; previous: IRange<number>; auto: boolean } | null>(null)
   const overlay = useRef<SVGSVGElement>(null)
   const viewport = useDrawingViewport(chartApi, seriesApi, overlay)
+  useRevealTradePrices(chartApi, seriesApi, [entryPrice, slPrice, tpPrice], reveal, viewport.height, viewport.revision)
   const crosshair = useDrawingCrosshair(chartApi)
   const [preview, setPreview] = useState<TradePricePreview | null>(null)
   const frame = useRef<number | null>(null)
@@ -86,41 +84,6 @@ export function TradeChartLevels({ chartApi, seriesApi, draft, dragEnabled }: {
       for (const { field } of fields) delete currentLines[field]
     }
   }, [seriesApi])
-
-  useLayoutEffect(() => () => {
-    const fitted = fit.current
-    fit.current = null
-    revealed.current = undefined
-    if (!fitted || !chartApi.chartElement().isConnected) return
-    const scale = chartApi.priceScale('right')
-    if (scale.options().autoScale || !sameRange(fitted.applied, scale.getVisibleRange())) return
-    if (fitted.auto) scale.setAutoScale(true)
-    else scale.setVisibleRange(fitted.previous)
-  }, [chartApi, seriesApi])
-
-  useEffect(() => {
-    if (!reveal || revealed.current === reveal || viewport.height <= 0) return
-    const prices = [entryPrice, slPrice, tpPrice].filter(price => Number.isFinite(price) && price > 0)
-    if (!prices.length) return
-    const id = window.requestAnimationFrame(() => {
-      const scale = chartApi.priceScale('right')
-      const range = scale.getVisibleRange()
-      const coords = prices.map(price => seriesApi.priceToCoordinate(price))
-      if (!range || coords.some(y => y === null)) return
-      revealed.current = reveal
-      if (coords.every(y => y !== null && y >= 12 && y <= viewport.height - 12)) return
-      const from = Math.min(range.from, ...prices), to = Math.max(range.to, ...prices)
-      const padding = (to - from) * 0.08
-      if (padding <= 0) return
-      const applied = { from: from - padding, to: to + padding }
-      if (!Number.isFinite(applied.from) || !Number.isFinite(applied.to)) return
-      const auto = scale.options().autoScale
-      const existing = fit.current
-      fit.current = !auto && existing && sameRange(existing.applied, range) ? { ...existing, applied } : { applied, previous: range, auto }
-      scale.setVisibleRange(applied)
-    })
-    return () => window.cancelAnimationFrame(id)
-  }, [reveal, viewport.height, viewport.revision, chartApi, seriesApi, entryPrice, slPrice, tpPrice])
 
   const round = (value: number) => Number((Math.round(value / priceStep) * priceStep).toFixed(precision))
   const priceAt = () => {

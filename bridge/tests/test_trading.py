@@ -431,7 +431,10 @@ with manager._account_write(('Demo', '123')) as held:
         self._quote(1.1007)
         manager.tick(self.mt5)
         self.assertEqual((a.sl, b.sl), (1.1002, 1.1002))
+        self.assertNotIn('strategy_stop_steps', manager.snapshot(self.mt5, 'USDJPY')['positions'][0])
         manager.tick(self.mt5)
+        first_step = dict(price=1.1002, time=self.tick.time_msc / 1000)
+        self.assertEqual(manager.snapshot(self.mt5, 'USDJPY')['positions'][0]['strategy_stop_steps'], [first_step])
         before = dict(self._strategy_edit(a, strategy, 1), sl=1.1003)
         before.pop('strategy_revision')
         before.pop('strategy')
@@ -441,7 +444,11 @@ with manager._account_write(('Demo', '123')) as held:
                                                        dtype=[('time_msc', 'i8'), ('bid', 'f8'), ('ask', 'f8')])
         manager.tick(self.mt5)
         self.assertEqual((a.sl, b.sl), (1.1003, 1.10085))
-        self.assertEqual([row['strategy']['slPaused'] for row in manager.snapshot(self.mt5, 'USDJPY')['positions']], [True, False])
+        manager.tick(self.mt5)
+        rows = self._restart_strategies(manager).snapshot(self.mt5, 'USDJPY')['positions']
+        self.assertEqual([row['strategy']['slPaused'] for row in rows], [True, False])
+        self.assertEqual(rows[0]['strategy_stop_steps'], [first_step], 'The manual stop is not an automatic step')
+        self.assertEqual(rows[1]['strategy_stop_steps'], [first_step, dict(price=1.10085, time=self.tick.time_msc / 1000)])
 
     def test_fixed_live_ma_exit_uses_closed_selected_frame_and_broker_fill_after_restart(self):
         manager = self._strategies()

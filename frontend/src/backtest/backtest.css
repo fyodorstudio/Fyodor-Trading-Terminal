@@ -94,5 +94,12 @@
 .backtest-stop[data-trailing] { stroke: var(--accent); stroke-width: 1.5; }
 .backtest-stop-initial { stroke: var(--negative); stroke-dasharray: 4 4; }
 .backtest-stop-label { fill: var(--negative); font-size: 11px; }
-.paper-trade-target line { stroke: var(--positive); stroke-width: 1.5; stroke-dasharray: 4 4; }
+.risk-ladder-target-fill { fill: var(--positive); fill-opacity: 0.08; }
+.paper-trade-target line:not(.risk-ladder-handle) { stroke: var(--positive); stroke-width: 1.5; stroke-dasharray: 4 4; }
 .paper-trade-target text { fill: var(--positive); font-size: 11px; }
+.risk-ladder-handle { stroke: transparent; stroke-width: 12; pointer-events: stroke; cursor: ns-resize; touch-action: none; }
+.risk-ladder-handle:focus-visible { stroke: var(--text-strong); stroke-width: 2; }
+.risk-ladder-preview, .risk-ladder-current-stop { color: var(--accent); }
+.risk-ladder-preview[data-invalid] { color: var(--negative); }
+.risk-ladder-preview line, .risk-ladder-current-stop line { stroke: currentColor; stroke-width: 1.5; stroke-dasharray: 4 4; }
+.risk-ladder-preview text, .risk-ladder-current-stop text { fill: currentColor; font-size: 11px; }

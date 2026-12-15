@@ -232,7 +232,7 @@ const health = () => ({ api_version: '1', bridge: { status: 'running', started_a
 let wildcardFixture = { schema: 1, revision: 0, items: [] }
 let holdProfileRange = false, finishProfileRange, profileLivePeak = 111000
 let replayTickStart, retryReplayTicks = false
-let mt5Positions = []
+let mt5Positions = [], mt5Closed = []
 let paperMaCandles = []
 let replayProfileChangeAt = null
 let preloadJob = null
@@ -261,6 +261,9 @@ globalThis.fetch = (url, options = {}) => {
         tick_profit: 1, tick_loss: 1,
         stop_distance: 0.0001, volume_min: 0.01, volume_max: 10, volume_step: 0.01, buy: true, sell: true, fresh: true, limit_time: 'gtc' } : null }) })
   }
+  if (u.startsWith('/api/v1/trading/history?')) return Promise.resolve({ ok: true, json: async () => ({
+    login: '123', server: 'Pepperstone-Demo', currency: 'USD', rows: mt5Closed, next_before: null,
+  }) })
   if (u.startsWith('/api/v1/volume-profile/preload')) {
     if (options.method === 'POST') {
       const parsed = new URL(u, 'http://localhost')
@@ -1803,11 +1806,12 @@ try {
   await strategyNumber('Maximum loss', 25)
   const editedStop = (originalEntry - .0025).toFixed(5)
   assert.equal(paperCell(5), editedStop, 'An SL edit applies to the existing trade while Strategy is open')
-  assert.equal(riskLadder().querySelector('.backtest-stop-label').textContent.trim(), `SL ${editedStop} · -25 pips`)
+  assert.equal(riskLadder().querySelector('.backtest-stop-label').textContent.trim(), `MAX SL ${editedStop} · -25 pips`)
   await strategyNumber('Maximum profit (pips)', 80)
   const editedTarget = (originalEntry + .008).toFixed(5)
   assert.equal(paperCell(6), editedTarget)
-  assert.equal(riskLadder().querySelector('.paper-trade-target text').textContent, `TP ${editedTarget} · +80 pips`)
+  assert.equal(riskLadder().querySelector('.paper-trade-target text').textContent, `MAX TP ${editedTarget} · +80 pips`)
+  assert.ok(riskLadder().querySelector('.risk-ladder-target-fill'), 'The target area is shaded even before it is reached')
   assert.equal(container.querySelector('[aria-label="Replay chart trades"] .backtest-entry-arrow'), manualArrow)
   await strategyNumber('Maximum loss', NaN)
   assert.equal(paperCell(5), editedStop, 'An empty input keeps the last valid levels')
@@ -2975,10 +2979,12 @@ try {
   const tradeEntryTime = plotted[tradeEntryIndex].time
   mt5Positions = [{ symbol: 'EURUSD', side: 'buy', ticket: '846', identifier: '825', time: tradeEntryTime + 45,
     entry: 1.15, current: 1.16, sl: 1.13, tp: 0, volume: 0.01, digits: 5, price_step: 0.00001,
-    tick_profit: 1, tick_loss: 1, profit: 1, comment: '' }]
+    tick_profit: 1, tick_loss: 1, profit: 1, comment: '', strategy_initial_sl: 1.12,
+    strategy_stop_steps: [{ time: plotted[tradeEntryIndex + 1].time + 1050, price: 1.13 }] }]
   await click(button('Paper Trade'))
   await React.act(async () => props(container.querySelector('[aria-label="Replay playhead"]')).onChange({ target: { valueAsNumber: tradeEntryIndex } }))
   assert.equal(plotted.at(-1).time, tradeEntryTime)
+  const beforeTradePoll = new Set(timers.keys())
   await click(button('Live Trade'))
   await flush()
   assert.equal(plotted.at(-1).time, tradeLiveBar.time, 'Opening live trading exits replay')
@@ -2986,6 +2992,17 @@ try {
   assert.ok(entryPanel().querySelector('#mt5-volume'), 'Live Trade opens on the MT5 ticket')
   assert.ok(entryPanel().querySelector('.mt5-ticket-primary .mt5-trade-account'), 'Account sits on the order row')
   assert.ok([...tradeMarkers].flat().some(marker => marker.id === '846' && marker.time === tradeEntryTime && marker.shape === 'arrowUp'))
+  const clickLiveEntry = () => React.act(async () => {
+    for (const listener of [...clickListeners]) listener({ hoveredInfo: { objectId: '846' }, paneIndex: 0, time: tradeEntryTime })
+  })
+  await clickLiveEntry()
+  const liveLadder = () => container.querySelector('[aria-label="Live Trade risk ladder"]')
+  assert.match(liveLadder()?.textContent, /MAX SL 1\.12000/)
+  assert.match(liveLadder()?.textContent, /SL 1\.13000/)
+  assert.ok(liveLadder().querySelector('.backtest-stop[data-trailing]'), 'The live arrow reveals bridge-confirmed stop steps')
+  assert.equal(liveLadder().querySelector('[role="slider"]'), null, 'Live chart levels are for viewing')
+  await clickLiveEntry()
+  assert.equal(liveLadder(), null)
   const beforeStopEdit = { ...logicalRange }
   await click(entryPanel().querySelector('[aria-label^="Edit stops for"]'))
   await flush()
@@ -3006,6 +3023,17 @@ try {
   assert.ok(logicalRange.to - logicalRange.from >= 12, 'Show entry restores the default candle density after a tight zoom')
   assert.equal(priceScale.options().autoScale, true, 'Show entry scales prices to the entry window')
   await click(button('Cancel'))
+  await clickLiveEntry()
+  const liveWidth = Number(liveLadder().querySelector('.backtest-risk').getAttribute('width'))
+  mt5Closed = [{ ticket: '825', symbol: 'EURUSD', side: 'buy', time: tradeEntryTime + 45,
+    close_time: plotted[tradeEntryIndex + 2].time + 5, exit: 1.13, exit_deal: '932' }]
+  mt5Positions = []
+  const [tradePollId, tradePoll] = [...timers].find(([id, timer]) => !beforeTradePoll.has(id) && timer.ms === 2000 && timer.fn.name === 'poll')
+  timers.delete(tradePollId)
+  await React.act(async () => tradePoll.fn())
+  await flush()
+  assert.ok(Number(liveLadder()?.querySelector('.backtest-risk')?.getAttribute('width')) < liveWidth,
+    'An expanded live position retains its ladder through the confirmed closing fill')
   await change(entryPanel().querySelector('#mt5-order-mode'), 'buy-limit')
   assert.ok([...tradeLines].some(line => line.options.title.startsWith('BUY LIMIT DRAFT')), 'Selecting Buy Limit draws a line on the current chart')
   assert.ok(container.querySelector('[aria-label="Drag Limit entry price"]'))

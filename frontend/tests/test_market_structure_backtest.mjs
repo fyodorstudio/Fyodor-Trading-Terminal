@@ -15,7 +15,7 @@ try {
   const { visibleBacktestResult } = await server.ssrLoadModule('/src/backtest/backtest-replay-candles.ts')
   const { matchingCandleFrames } = await server.ssrLoadModule('/src/market-data/candlestick-chart/replay-candle-frames.ts')
   const { createAtrCalculator } = await server.ssrLoadModule('/src/market-data/indicators/atr/atr-calculation.ts')
-  const { completedCandle, paperActiveStop, projectManualTick, projectManualTrade } =
+  const { completedCandle, paperActiveStop, paperLadderEdit, projectManualTick, projectManualTrade } =
     await server.ssrLoadModule('/src/market-data/candlestick-chart/manual-replay-trades.ts')
   const { alignPaperMaCrosses, defaultPaperStrategy, paperMaCrosses, paperStrategyUsesCash, resolvePaperStrategy } =
     await server.ssrLoadModule('/src/market-data/candlestick-chart/paper-strategy.ts')
@@ -52,7 +52,8 @@ try {
   assert.deepEqual(projectManualTrade({ ...manualOrder, observedExit: { ...rolloverFill, frame: 2, at: 2.6 } },
     [manualBars[0], cutoffBar], 2, undefined, 2.5).exit, rolloverFill, 'The recorded tick fill survives candle completion')
   const beforeGap = projectManualTrade(manualOrder, manualBars.slice(0, 3))
-  assert.deepEqual(beforeGap.stopSteps, [{ time: 2, price: 100 }, { time: 3, price: 110 }])
+  assert.deepEqual(beforeGap.stopSteps, [{ time: 2, price: 100, rule: { kind: 'milestone', index: 0 } },
+    { time: 3, price: 110, rule: { kind: 'repeat', count: 1 } }])
   assert.equal(beforeGap.exit, undefined)
   assert.deepEqual(projectManualTrade(manualOrder, manualBars).exit, { time: 4, price: 107, reason: 'trailing-stop' },
     'A stop through a gap fills at the next available open')
@@ -60,6 +61,24 @@ try {
   const shortBars = manualBars.map(({ time, open, high, low, close }) => ({ time, open: 200 - open, high: 200 - low,
     low: 200 - high, close: 200 - close }))
   assert.deepEqual(projectManualTrade(shortOrder, shortBars).exit, { time: 4, price: 93, reason: 'trailing-stop' })
+  const firstMilestone = projectManualTrade(manualOrder, manualBars.slice(0, 2))
+  const raiseLock = paperLadderEdit(firstMilestone, firstMilestone.stopSteps[0].rule, 105, 110, 2, completedCandle)
+  const editOrder = { ...manualOrder, levelEdits: [raiseLock] }
+  assert.equal(paperActiveStop(projectManualTrade(editOrder, manualBars.slice(0, 1))), 90, 'Rewinding hides edits')
+  assert.deepEqual(projectManualTrade(editOrder, manualBars).exit, { time: 3, price: 105, reason: 'trailing-stop' })
+  assert.equal(paperLadderEdit(firstMilestone, firstMilestone.stopSteps[0].rule, 111, 110, 2, completedCandle), undefined)
+  const loosenBase = paperLadderEdit(firstMilestone, 'max-stop', 87, 110, 2, completedCandle)
+  const adjustedBase = projectManualTrade({ ...manualOrder, levelEdits: [loosenBase] }, manualBars.slice(0, 2))
+  assert.equal(adjustedBase.maxStop, 87)
+  assert.equal(paperActiveStop(adjustedBase), 100, 'A base edit preserves a tighter SL+ stop')
+  const raiseRepeat = paperLadderEdit(beforeGap, beforeGap.stopSteps[1].rule, 114, 121, 3, completedCandle)
+  assert.equal(raiseRepeat.strategy.trail.repeat.move, 14)
+  assert.equal(raiseRepeat.strategy.trail.repeat.interval, 10)
+  assert.equal(paperActiveStop(projectManualTrade({ ...manualOrder, levelEdits: [raiseRepeat] }, manualBars.slice(0, 3))), 114)
+  const firstShortMilestone = projectManualTrade(shortOrder, shortBars.slice(0, 2))
+  const lowerLock = paperLadderEdit(firstShortMilestone, firstShortMilestone.stopSteps[0].rule, 95, 90, 2, completedCandle)
+  assert.deepEqual(projectManualTrade({ ...shortOrder, levelEdits: [lowerLock] }, shortBars).exit,
+    { time: 3, price: 95, reason: 'trailing-stop' })
   const tickBar = { ...manualBars[1], high: 104, low: 96, close: 104 }
   const exitedOrder = { ...manualOrder, manualExit: { time: 2, price: 104, frame: 1, bar: tickBar } }
   assert.equal(projectManualTrade(exitedOrder, manualBars.slice(0, 1)).exit, undefined, 'A rewind hides a recorded manual exit')
@@ -78,6 +97,14 @@ try {
   assert.equal(projectManualTick(tickOrder, { bar: manualBars[0], frame: 1 }).exit, undefined)
   assert.deepEqual(projectManualTick(tickOrder, { bar: manualBars[0], frame: 2 }).exit,
     { time: 1, price: 90, reason: 'stop-loss' }, 'Interval extrema catch a post-entry stop within the earlier candle range')
+  const editedTickBar = { time: 2, open: 100, high: 116, low: 100, close: 113 }
+  const framesAfterEntry = [[100, 116, 100, 106, 1, 116, 100], [200, 116, 100, 108, 2, 110, 106], [300, 116, 100, 113, 3, 113, 108]]
+  const targetEdit = { ...paperLadderEdit(atEntry, 'max-target', 112, 106, 2, 1), frames: framesAfterEntry }
+  const editedTicks = { ...manualOrder, takeProfit: 125, levelEdits: [targetEdit] }
+  assert.equal(projectManualTick(editedTicks, { bar: editedTickBar, frame: 2, frames: framesAfterEntry }, atEntry).exit, undefined,
+    'A wick before the edit cannot trigger the newly dragged target')
+  assert.deepEqual(projectManualTrade(editedTicks, [manualBars[0], editedTickBar]).exit,
+    { time: 2, price: 112, reason: 'take-profit' }, 'Later ticks can fill the new target, even after the candle completes')
 
   const userStrategy = { ...defaultPaperStrategy, stop: { unit: 'pips', amount: 20 }, target: { unit: 'pips', amount: 100 },
     trail: { ...defaultPaperStrategy.trail, milestones: { enabled: true, levels: [{ trigger: 40, lock: 20 }] } } }
@@ -147,7 +174,7 @@ try {
   } }
   const noInitialOrder = { ...manualOrder, ...resolvePaperStrategy(noInitialStop, 'long', 100, 1, .5, cashTrailRates) }
   assert.equal(noInitialOrder.stop, undefined)
-  assert.deepEqual(projectManualTrade(noInitialOrder, simpleBars).stopSteps, [{ time: 2, price: 100 }],
+  assert.deepEqual(projectManualTrade(noInitialOrder, simpleBars).stopSteps.map(step => step.price), [100],
     'SL+ installs breakeven with no initial stop, and a zero repeat amount keeps it there')
   const zeroTrigger = { ...noInitialStop, trail: { ...noInitialStop.trail, milestones: { enabled: true, levels: [{ trigger: 0, lock: 0 }] } } }
   assert.equal(resolvePaperStrategy(zeroTrigger, 'long', 100, 1, .5).trail, undefined)

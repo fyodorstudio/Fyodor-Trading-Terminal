@@ -8,7 +8,8 @@ import { timeframeToSeconds } from '../chart-drawings/position-drawing-geometry'
 import type { ChartTimeframe } from '../contracts/ChartTimeframe'
 import type { SymbolQuote } from '../contracts/SymbolQuote'
 import { nextNewYorkRolloverCutoff } from '../market-watch/forex-sessions'
-import { completedCandle, projectManualTick, projectManualTrade, type ManualReplayOrder, type PaperLevels, type PaperPartialBar } from './manual-replay-trades'
+import { applyPaperLevelEdit, completedCandle, paperLadderEdit, projectManualTick, projectManualTrade,
+  type ManualReplayOrder, type ManualReplayTrade, type PaperLadderField, type PaperLevels, type PaperPartialBar } from './manual-replay-trades'
 import { findPaperLimitFill, limitTermsAt, type PaperLimit, type WorkingPaperLimit } from './paper-limit-orders'
 import { alignPaperMaCrosses, defaultPaperStrategy, paperStrategyError, paperStrategyUsesCash, paperMaCrosses,
   resolvePaperStrategy, type PaperStrategy, type PaperMaCrosses, type PaperMaRule } from './paper-strategy'
@@ -26,6 +27,13 @@ type Session = { scope: string } & Record<Mode, Book>
 const maWarmup = ({ first, second }: PaperMaRule) => {
   const period = Math.max(first.length, second.length)
   return Math.max(period + 1, Math.min(5000, period * 3))
+}
+
+function updateOrder(current: Book, id: number, update: (order: ManualReplayOrder) => ManualReplayOrder): Book {
+  return {
+    orders: current.orders.map(order => order.id === id ? update(order) : order),
+    limits: current.limits.map(limit => limit.id === id && limit.filled ? { ...limit, filled: update(limit.filled) } : limit),
+  }
 }
 
 export function validPaperLevels(side: TradeRisk['side'], reference: number, levels: PaperLevels, step: number) {
@@ -146,20 +154,13 @@ export function useManualReplayTrades(open: boolean, scope: string, replay: Retu
     return [row]
   }), [book.limits, mark, trades])
 
-  function changeBook(update: (current: Book) => Book) {
+  const changeBook = useCallback((update: (current: Book) => Book) => {
     setSession(current => {
       const scoped = current?.scope === scope ? current : { scope, live: emptyBook, replay: emptyBook }
       const next = update(scoped[mode])
       return next === scoped[mode] ? current : { ...scoped, [mode]: next }
     })
-  }
-
-  function updateOrder(current: Book, id: number, update: (order: ManualReplayOrder) => ManualReplayOrder) {
-    return {
-      orders: current.orders.map(order => order.id === id ? update(order) : order),
-      limits: current.limits.map(limit => limit.id === id && limit.filled ? { ...limit, filled: update(limit.filled) } : limit),
-    }
-  }
+  }, [scope, mode])
 
   if (book.limits.some(limit => !limit.filled && limitFills.some(order => order.id === limit.id))) {
     changeBook(current => ({ ...current, limits: current.limits.map(limit => limit.filled ? limit : {
@@ -230,6 +231,27 @@ export function useManualReplayTrades(open: boolean, scope: string, replay: Retu
     return { ...previous, [mode]: next }
   }), [mode])
 
+  const ladderEdit = useCallback((trade: ManualReplayTrade, field: PaperLadderField, price: number) => mark && isTradePriceAligned(price, priceStep)
+    ? paperLadderEdit(trade, field, price, mark.close, mark.time, partial?.frame ?? completedCandle) : undefined, [mark, priceStep, partial?.frame])
+
+  const previewLadder = useCallback((trade: ManualReplayTrade, field: PaperLadderField, price: number) => {
+    const edit = ladderEdit(trade, field, price)
+    if (!edit) return
+    const preview = { ...trade }
+    applyPaperLevelEdit(preview, edit)
+    return preview
+  }, [ladderEdit])
+
+  const editLadder = useCallback((trade: ManualReplayTrade, field: PaperLadderField, price: number) => {
+    const current = trades.find(item => item.id === trade.id)
+    const edit = current && ladderEdit(current, field, price)
+    if (!edit) return
+    changeBook(book => updateOrder(book, trade.id, order => ({ ...order,
+      levelEdits: [...(order.levelEdits ?? []).filter(prior => prior.time < edit.time ||
+        (prior.time === edit.time && (prior.frame ?? 0) <= (edit.frame ?? 0))), { ...edit, frames: partial?.frames }],
+    })))
+  }, [changeBook, ladderEdit, partial?.frames, trades])
+
   function updateStrategy(next: PaperStrategy) {
     if (paperStrategyError(next)) return
     setSettings(next)
@@ -237,7 +259,7 @@ export function useManualReplayTrades(open: boolean, scope: string, replay: Retu
       if (!current.orders.length && !current.limits.some(limit => limit.filled)) return current
       const reprice = (order: ManualReplayOrder): ManualReplayOrder => {
         const resolved = resolvePaperStrategy(next, order.side, order.entry.price, pip, order.lots, order.usd)
-        const keepStop = order.limitLevels?.sl !== undefined || order.levelEdits?.some(edit => edit.levels.sl !== undefined)
+        const keepStop = order.limitLevels?.sl !== undefined || order.levelEdits?.some(edit => edit.levels.sl !== undefined || edit.strategy)
         const keepTarget = order.limitLevels?.tp !== undefined || order.levelEdits?.some(edit => edit.levels.tp !== undefined)
         const levels = resolved && { ...resolved, stop: keepStop ? order.stop : resolved.stop,
           takeProfit: keepTarget ? order.takeProfit : resolved.takeProfit, trail: keepStop ? order.trail : resolved.trail }
@@ -267,6 +289,7 @@ export function useManualReplayTrades(open: boolean, scope: string, replay: Retu
   return {
     ...volume, mode, settings, updateStrategy, timeframe, maHistoryStatus,
     trades, workingLimits, symbol, priceStep, limitValid, expanded: expanded[mode], toggleTrade,
+    previewLadder, editLadder, startLadderEdit: pause,
     strategyEntriesUnavailable: orders.some(order => order.strategyUnavailable),
     markPrice: mark?.close, markTime: mark?.time, picking, canEnter, error,
     cancelPicking, pickEntry,

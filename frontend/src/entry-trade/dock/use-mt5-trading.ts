@@ -16,6 +16,7 @@ export type LimitRow = {
 export type Position = LimitRow & PriceFormat & {
   identifier: string; profit: number
   strategy?: LiveStrategy; strategy_revision?: number; strategy_status?: string | null
+  strategy_initial_sl?: number; strategy_stop_steps?: { time: number; price: number }[]
 }
 export type LiveStrategy = { settings: LiveStrategySettings; chartTimeframe: ChartTimeframe; slPaused: boolean }
 export type TradeSnapshot = Account & {

@@ -113,6 +113,7 @@ class LiveStrategies:
             return None
         state = dict(strategy=pending['strategy'], symbol=position.symbol, side=pending['side'], revision=1,
                      since=position.time, sl=position.sl, baseline=position.sl, best=0,
+                     chart_initial_sl=position.sl,
                      trail_since=getattr(position, 'time_msc', position.time * 1000),
                      ticket=str(position.ticket), entry_magic=str(position.magic))
         state['trail_basis'] = self._trail_basis(position, state)
@@ -130,6 +131,10 @@ class LiveStrategies:
             position['strategy'] = state['strategy']
             position['strategy_revision'] = state['revision']
             position['strategy_status'] = state.get('status') or data.get('trade_block')
+            if 'chart_initial_sl' in state:
+                position['strategy_initial_sl'] = state['chart_initial_sl']
+            if state.get('chart_stop_steps'):
+                position['strategy_stop_steps'] = state['chart_stop_steps']
         data['strategy_exit'] = self._get(scope, 'exit', 'latest')
         return data
 
@@ -197,6 +202,8 @@ class LiveStrategies:
             return submit_trade(mt5, request, created_at)
         if state.get('pending_stops') or state.get('close_attempt'):
             return outcome('rejected', 'A previous strategy request for this position is still awaiting verification.')
+        if self._confirm_auto_stop(state, position.sl):
+            self._put(scope, 'position', request['identifier'], state)
         if request['sl'] == request['previous_sl']:
             return submit_trade(mt5, request, created_at)
         state.pop('auto_sl', None)
@@ -218,6 +225,8 @@ class LiveStrategies:
             return outcome('rejected', 'This position’s strategy changed. Reopen Strategy to review it.')
         if (state and (state.get('close_attempt') or state.get('pending_stops'))) or self._get(scope, 'manual_close', request['identifier']):
             return outcome('rejected', 'A previous strategy request for this position is still awaiting verification.')
+        if state and self._confirm_auto_stop(state, position.sl):
+            self._put(scope, 'position', request['identifier'], state)
         strategy = request['strategy']
         old = state['strategy']['settings'] if state else {}
         new = strategy['settings']
@@ -251,6 +260,9 @@ class LiveStrategies:
             else:
                 next_state['rollover_since'] = now
         if state:
+            for field in ('chart_initial_sl', 'chart_stop_steps'):
+                if field in state:
+                    next_state[field] = state[field]
             if new['maExit'] == old['maExit'] and strategy['chartTimeframe'] == state['strategy']['chartTimeframe']:
                 next_state['since'] = state['since']
                 for field in ('signal', 'exit_fills', 'ma_retry_at'):
@@ -363,9 +375,7 @@ class LiveStrategies:
                         self._status(scope, key, state, 'MT5 has not verified the requested stop edit. Review the position in MT5.')
                     if pending.get('strategy_edit', pending['next_state'].get('edit_id') == pending['request_id']):
                         continue
-            elif 'auto_sl' in state and position.sl == self._auto_stop(state)['price']:
-                state.pop('auto_sl')
-                state.update(sl=position.sl, status=None)
+            elif self._confirm_auto_stop(state, position.sl):
                 self._put(scope, 'position', key, state)
             elif position.sl != state['sl']:
                 state.pop('auto_sl', None)
@@ -423,6 +433,16 @@ class LiveStrategies:
     def _auto_stop(state):
         stop = state['auto_sl']
         return stop if isinstance(stop, dict) else dict(price=stop, submitted_at=0)
+
+    def _confirm_auto_stop(self, state, sl):
+        if 'auto_sl' not in state or (confirmed := self._auto_stop(state))['price'] != sl:
+            return False
+        state.pop('auto_sl')
+        if 'chart_time' in confirmed:
+            steps = state.get('chart_stop_steps', [])
+            state['chart_stop_steps'] = [*steps[-999:], dict(time=confirmed['chart_time'], price=sl)]
+        state.update(sl=sl, status=None)
+        return True
 
     def _capture_trail(self, mt5, scope, key, state, position, quote, tick_windows, direction):
         through = quote.time_msc
@@ -544,7 +564,7 @@ class LiveStrategies:
                        stop_basis=[position.price_open, position.volume, position.type])
 
         def remember(*_):
-            self._put(scope, 'position', key, dict(state, auto_sl=dict(price=stop, submitted_at=time()),
+            self._put(scope, 'position', key, dict(state, auto_sl=dict(price=stop, submitted_at=time(), chart_time=quote.time_msc / 1000),
                                                     status='Verifying the SL+ update in MT5.'))
 
         result = submit_trade(mt5, request, time(), remember)
