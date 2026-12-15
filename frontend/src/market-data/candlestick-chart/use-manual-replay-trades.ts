@@ -8,7 +8,7 @@ import { timeframeToSeconds } from '../chart-drawings/position-drawing-geometry'
 import type { ChartTimeframe } from '../contracts/ChartTimeframe'
 import type { SymbolQuote } from '../contracts/SymbolQuote'
 import { nextNewYorkRolloverCutoff } from '../market-watch/forex-sessions'
-import { applyPaperLevelEdit, completedCandle, paperLadderEdit, projectManualTick, projectManualTrade,
+import { applyPaperLevelEdit, completedCandle, paperLadderEdit, paperMilestoneGuides, projectManualTick, projectManualTrade,
   type ManualReplayOrder, type ManualReplayTrade, type PaperLadderField, type PaperLevels, type PaperPartialBar } from './manual-replay-trades'
 import { findPaperLimitFill, limitTermsAt, type PaperLimit, type WorkingPaperLimit } from './paper-limit-orders'
 import { alignPaperMaCrosses, defaultPaperStrategy, paperStrategyError, paperStrategyUsesCash, paperMaCrosses,
@@ -145,7 +145,7 @@ export function useManualReplayTrades(open: boolean, scope: string, replay: Retu
   const trades = useMemo(() => orders.flatMap((order, index) => {
     if (!closedTrades[index] && (!partial || order.entry.frame > partial.frame)) return []
     const trade = partial ? projectManualTick(order, partial, closedTrades[index], maCrosses[index], rollovers[index]) : closedTrades[index]
-    return trade ? [trade] : []
+    return trade ? [{ ...trade, pendingMilestones: paperMilestoneGuides(trade) }] : []
   }), [orders, closedTrades, partial, maCrosses, rollovers])
   const workingLimits = useMemo(() => book.limits.flatMap(limit => {
     const terms = mark && limitTermsAt(limit, mark.time)
@@ -239,6 +239,7 @@ export function useManualReplayTrades(open: boolean, scope: string, replay: Retu
     if (!edit) return
     const preview = { ...trade }
     applyPaperLevelEdit(preview, edit)
+    preview.pendingMilestones = paperMilestoneGuides(preview)
     return preview
   }, [ladderEdit])
 

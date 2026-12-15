@@ -3,6 +3,7 @@ import type { BacktestRun } from '../../backtest/backtest-run'
 import type { OhlcBar } from '../contracts/OhlcBar'
 import type { PaperMaCrosses, PaperMaExit, PaperMaRule, PaperMeasurement, PaperTrail, PaperTrailRepeat } from './paper-strategy'
 import type { CandleFrame } from './replay-candle-frames'
+import type { TradeMilestone } from '../../entry-trade/contracts/entry-trade-types'
 
 export type ReplayTradeMoment = { time: number; price: number; frame: number }
 export const completedCandle = Infinity
@@ -13,7 +14,7 @@ export type PaperLevels = { sl?: number; tp?: number }
 export type PaperTrailStep = { kind: 'milestone'; index: number } | { kind: 'repeat'; count: number }
 export type PaperLadderField = 'max-stop' | 'max-target' | PaperTrailStep
 export type PaperLevelEdit = { time: number; frame?: number; frames?: CandleFrame[]; levels: PaperLevels;
-  strategy?: { maxStop?: number; trail?: PaperTrail; mark: number } }
+  strategy?: { maxStop?: number; activeStop?: number; trail?: PaperTrail; mark: number } }
 
 export type ManualReplayOrder = {
   id: number
@@ -52,6 +53,8 @@ export type ManualReplayTrade = Omit<TradeRisk, 'stopSteps'> & {
   trail?: PaperTrail
   stopSteps?: (NonNullable<TradeRisk['stopSteps']>[number] & { rule?: PaperTrailStep; base?: true })[]
   lockedStop?: { price: number; rule: PaperTrailStep }
+  trailAfter?: number
+  pendingMilestones?: TradeMilestone[]
   exit?: PaperExit
 }
 
@@ -84,6 +87,20 @@ export function paperActiveStop(trade: ManualReplayTrade) {
   return trade.manualStop === undefined ? activeTradeStop(trade) : trade.manualStop || undefined
 }
 
+export function paperMilestoneGuides(trade: ManualReplayTrade): TradeMilestone[] {
+  if (trade.exit || !trade.trail) return []
+  const direction = trade.side === 'long' ? 1 : -1
+  let start = trade.entry.price
+  return trade.trail.milestones.map((rule, index) => {
+    const trigger = trade.entry.price + direction * rule.trigger
+    const stop = trade.entry.price + direction * rule.lock
+    const guide = { index: index + 1, trigger, stop, start,
+      pending: rule.trigger > (trade.favorableMove ?? 0) + Math.abs(trade.entry.price) * 2e-15 }
+    start = trigger
+    return guide
+  }).filter(level => level.trigger > 0 && level.stop > 0)
+}
+
 function openTrade({ id, side, entry, stop, takeProfit, lots, usd, measurement, kind, comment, limitLevels, trail }: ManualReplayOrder): ManualReplayTrade {
   return { id, side, entry, stop, maxStop: stop, takeProfit, lots, usd, measurement, kind, comment, trail, favorableR: 0,
     manualStop: limitLevels?.sl === 0 ? 0 : undefined }
@@ -98,19 +115,24 @@ function repeatedStopLock({ interval, move, lossMove }: PaperTrailRepeat, trigge
   return Math.min(trigger + steps * interval, lock)
 }
 
-function milestoneStopLock(trail: PaperTrail, initialLock: number, best: number, epsilon: number) {
+function milestoneStopLock(trail: PaperTrail, initialLock: number, best: number, epsilon: number, after = -Infinity) {
   let lock = initialLock, rule: PaperTrailStep | undefined
   for (const [index, level] of trail.milestones.entries()) {
     if (level.trigger > best + epsilon) break
-    if (level.lock > lock) {
+    if (level.trigger > after + epsilon && level.lock > lock) {
       lock = level.lock
       rule = { kind: 'milestone', index }
     }
   }
   const last = trail.milestones.at(-1)
-  if (trail.repeat && last && Number.isFinite(lock) && best - last.trigger + epsilon >= trail.repeat.interval) {
+  if (trail.repeat && last && best - last.trigger + epsilon >= trail.repeat.interval) {
     const count = Math.floor((best - last.trigger + epsilon) / trail.repeat.interval)
-    return { lock: repeatedStopLock(trail.repeat, last.trigger, lock, count), rule: { kind: 'repeat', count } as const }
+    if (last.trigger + count * trail.repeat.interval > after + epsilon) {
+      // Preserve the configured repeat progression even if a manual stop supersedes earlier steps.
+      const repeatBase = after === -Infinity ? lock : milestoneStopLock({ milestones: trail.milestones }, -Infinity, last.trigger, epsilon).lock
+      const repeatLock = repeatedStopLock(trail.repeat, last.trigger, repeatBase, count)
+      if (repeatLock > lock) return { lock: repeatLock, rule: { kind: 'repeat', count } as const }
+    }
   }
   return { lock, rule }
 }
@@ -125,7 +147,7 @@ function trailCandidate(trade: ManualReplayTrade, best: number, epsilon: number)
   if (!trade.trail || trade.manualStop !== undefined) return
   const { entry, side, maxStop } = trade
   const baseline = maxStop === undefined ? -Infinity : tradePriceMove(trade, maxStop)
-  const { lock, rule } = milestoneStopLock(trade.trail, baseline, best, epsilon)
+  const { lock, rule } = milestoneStopLock(trade.trail, baseline, best, epsilon, trade.trailAfter)
   const price = entry.price + (side === 'long' ? lock : -lock)
   const previous = paperActiveStop(trade)
   if (Number.isFinite(price) && price > 0 && (previous === undefined || lock > tradePriceMove(trade, previous) + epsilon))
@@ -149,6 +171,14 @@ export function applyPaperLevelEdit(trade: ManualReplayTrade, { time, levels, st
   }
   if (levels.tp !== undefined) trade.takeProfit = levels.tp || undefined
   if (!strategy) return
+  if (strategy.activeStop !== undefined) {
+    trade.maxStop = strategy.activeStop
+    trade.manualStop = undefined
+    trade.manualStopTime = undefined
+    trade.lockedStop = undefined
+    trade.trailAfter = trade.favorableMove ?? 0
+    appendStop(trade, { time, price: strategy.activeStop, base: true })
+  }
   if (strategy.maxStop !== undefined) {
     const previous = activeTradeStop(trade)
     trade.maxStop = strategy.maxStop
@@ -170,7 +200,7 @@ export function paperLadderEdit(trade: ManualReplayTrade, field: PaperLadderFiel
   const tolerance = Number.EPSILON * Math.max(price, trade.entry.price) * 8
   const edit: PaperLevelEdit = { time, frame, levels: {} }
   if (field === 'max-target') return move > markMove ? { ...edit, levels: { tp: price } } : undefined
-  if (field === 'max-stop') return move < markMove && move < 0 ? { ...edit, strategy: { maxStop: price, mark } } : undefined
+  if (field === 'max-stop') return move < markMove ? { ...edit, strategy: { activeStop: price, mark } } : undefined
   const trail = trade.trail
   if (!trail) return
   if (field.kind === 'milestone') {

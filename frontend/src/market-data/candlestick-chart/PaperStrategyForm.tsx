@@ -2,10 +2,10 @@ import { useState } from 'react'
 import { chartTimeframes, type ChartTimeframe } from '../contracts/ChartTimeframe'
 import { hasPaperMilestones, paperStrategyError, paperStrategyUsesCash, type PaperStrategy, type PaperMaRule, type PaperTrailMilestone } from './paper-strategy'
 
-function Amount({ label, value, change, signed = false, disabled }: {
-  label: string; value: number; change: (value: number) => void; signed?: boolean; disabled?: boolean
+function Amount({ label, value, change, signed = false, disabled, max }: {
+  label: string; value: number; change: (value: number) => void; signed?: boolean; disabled?: boolean; max?: number
 }) {
-  return <label>{label}<input type="number" min={signed ? undefined : 0} step="any" disabled={disabled}
+  return <label>{label}<input type="number" min={signed ? undefined : 0} max={max} step="any" disabled={disabled}
     value={Number.isNaN(value) ? '' : value} onChange={event => change(event.currentTarget.valueAsNumber)} /></label>
 }
 
@@ -21,14 +21,16 @@ function Average({ label, value, change }: {
   </div>
 }
 
-export function PaperStrategyForm({ settings, onChange, save, entriesUnavailable, cashAvailable, close, chartTimeframe, levelsInPosition, saveDisabled }: {
+export function PaperStrategyForm({ settings, onChange, onDraftChange, save, entriesUnavailable, cashAvailable, close, chartTimeframe, levelsInPosition, saveDisabled }: {
   settings: PaperStrategy; onChange?: (settings: PaperStrategy) => void
   save?: (settings: PaperStrategy) => Promise<string | undefined>
   entriesUnavailable: boolean; cashAvailable: boolean; close: () => void; chartTimeframe: ChartTimeframe
   levelsInPosition?: boolean
   saveDisabled?: boolean
+  onDraftChange?: (settings: PaperStrategy) => void
 }) {
-  const [draft, setDraft] = useState(settings)
+  const [localDraft, setDraft] = useState(settings)
+  const draft = onDraftChange ? settings : localDraft
   const [saving, setSaving] = useState(false)
   const [saveError, setSaveError] = useState<string>()
   const { stop, target, trail, maExit } = draft
@@ -46,7 +48,8 @@ export function PaperStrategyForm({ settings, onChange, save, entriesUnavailable
     {!save && <option value="cnt" disabled={!cashAvailable}>CNT</option>}<option value="pips">Pips</option></>
 
   function update(next: PaperStrategy) {
-    setDraft(next)
+    if (onDraftChange) onDraftChange(next)
+    else setDraft(next)
     setSaveError(undefined)
     if (!paperStrategyError(next) && (cashAvailable || !paperStrategyUsesCash(next))) onChange?.(next)
   }
@@ -91,7 +94,8 @@ export function PaperStrategyForm({ settings, onChange, save, entriesUnavailable
         {!levelsInPosition && <fieldset className="replay-strategy-group">
           <legend>SL (Maximum Loss)</legend>
           <div className="paper-strategy-fields">
-            <Amount label="Maximum loss" value={stop.amount} change={amount => update({ ...draft, stop: { ...stop, amount } })} />
+            <Amount label="Maximum loss" signed max={0} value={stop.amount === 0 ? 0 : -stop.amount}
+              change={amount => update({ ...draft, stop: { ...stop, amount: -amount } })} />
             <label>{sharedUnits ? 'SL, TP and SL+ units' : 'SL and SL+ units'}<select
               value={sharedUnits && stop.unit !== target.unit ? 'mixed' : stop.unit}
               onChange={event => changeStopUnit(event.currentTarget.value as typeof stop.unit)}>

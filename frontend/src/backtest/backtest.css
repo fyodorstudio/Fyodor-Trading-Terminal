@@ -98,11 +98,14 @@
 .risk-ladder-pending-milestone line { stroke: var(--text-muted); stroke-dasharray: 5 4; }
 .risk-ladder-pending-milestone text { fill: var(--text-muted); font-size: 11px; }
 .risk-ladder-pending-fill { fill: var(--positive); fill-opacity: .08; }
+.risk-ladder-milestone-lock line:not(.risk-ladder-handle) { stroke: #3b82f6; stroke-dasharray: 5 4; }
+.risk-ladder-milestone-lock text { fill: #3b82f6; font-size: 11px; }
 .paper-trade-target line:not(.risk-ladder-handle) { stroke: var(--positive); stroke-width: 1.5; stroke-dasharray: 4 4; }
 .paper-trade-target text { fill: var(--positive); font-size: 11px; }
 .risk-ladder-handle { stroke: transparent; stroke-width: 12; pointer-events: stroke; cursor: ns-resize; touch-action: none; }
 .risk-ladder-handle:focus-visible { stroke: var(--text-strong); stroke-width: 2; }
 .risk-ladder-preview, .risk-ladder-current-stop { color: var(--accent); }
+.risk-ladder-current-stop[data-editable] { color: var(--negative); }
 .risk-ladder-preview[data-invalid] { color: var(--negative); }
-.risk-ladder-preview line, .risk-ladder-current-stop line { stroke: currentColor; stroke-width: 1.5; stroke-dasharray: 4 4; }
+.risk-ladder-preview line, .risk-ladder-current-stop line:not(.risk-ladder-handle) { stroke: currentColor; stroke-width: 1.5; stroke-dasharray: 4 4; }
 .risk-ladder-preview text, .risk-ladder-current-stop text { fill: currentColor; font-size: 11px; }

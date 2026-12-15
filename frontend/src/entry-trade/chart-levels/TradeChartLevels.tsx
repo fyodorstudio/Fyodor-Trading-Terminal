@@ -1,8 +1,8 @@
-import { useCallback, useEffect, useLayoutEffect, useRef, useState, type PointerEvent } from 'react'
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type PointerEvent } from 'react'
 import { LineStyle, type IChartApi, type IPriceLine, type ISeriesApi, type Time } from 'lightweight-charts'
 import { useDrawingCrosshair } from '../../market-data/chart-drawings/useDrawingCrosshair'
 import { useDrawingViewport } from '../../market-data/chart-drawings/useDrawingViewport'
-import type { TradeChartDraft, TradePriceField, TradePricePreview } from '../contracts/entry-trade-types'
+import type { TradeChartDraft, TradePriceField } from '../contracts/entry-trade-types'
 import { stopCashLabel } from '../dock/trade-stop-units'
 import { useRevealTradePrices } from './use-reveal-trade-prices'
 import './trade-level-handles.css'
@@ -12,29 +12,38 @@ const fields = [
   { field: 'tpPrice', label: 'Take Profit', color: '#10b981', style: LineStyle.Dashed },
   { field: 'slPrice', label: 'Stop Loss', color: '#e11d48', style: LineStyle.Dashed },
 ] as const
+type LevelField = TradePriceField | number
 
 export function TradeChartLevels({ chartApi, seriesApi, draft, dragEnabled }: {
   chartApi: IChartApi; seriesApi: ISeriesApi<'Candlestick', Time>; draft: TradeChartDraft; dragEnabled: boolean
 }) {
-  const { entryPrice = 0, slPrice, tpPrice, side, ticket, priceStep, precision, draggable, onPriceChange, onPreview, reveal, cash } = draft
-  const lines = useRef<Partial<Record<TradePriceField, IPriceLine>>>({})
+  const { entryPrice = 0, slPrice, tpPrice, side, ticket, priceStep, precision, draggable, onPriceChange, onPreview, reveal, cash,
+    milestones, onMilestoneChange } = draft
+  const lines = useRef(new Map<LevelField, IPriceLine>())
+  const levels = useMemo(() => {
+    const prices = { entryPrice, slPrice, tpPrice }
+    return [...fields.map(level => ({ ...level, price: prices[level.field] })),
+      ...milestones?.map(level => ({ field: level.index, label: `SL+ milestone ${level.index} lock`, price: level.stop,
+        color: '#3b82f6', style: LineStyle.Dashed })) ?? []]
+  }, [entryPrice, slPrice, tpPrice, milestones])
   const overlay = useRef<SVGSVGElement>(null)
   const viewport = useDrawingViewport(chartApi, seriesApi, overlay)
-  useRevealTradePrices(chartApi, seriesApi, [entryPrice, slPrice, tpPrice], reveal, viewport.height, viewport.revision)
+  useRevealTradePrices(chartApi, seriesApi, [...levels.map(level => level.price), ...milestones?.map(level => level.trigger) ?? []],
+    reveal, viewport.height, viewport.revision)
   const crosshair = useDrawingCrosshair(chartApi)
-  const [preview, setPreview] = useState<TradePricePreview | null>(null)
+  const [preview, setPreview] = useState<{ field: LevelField; price: number } | null>(null)
   const frame = useRef<number | null>(null)
-  const drag = useRef<{ element: SVGSVGElement; pointerId: number; field: TradePriceField; original: number;
+  const drag = useRef<{ element: SVGSVGElement; pointerId: number; field: LevelField; original: number;
     startY: number; startClientY: number; clientY: number } | null>(null)
   const enabled = draggable && dragEnabled && Number.isFinite(priceStep) && priceStep > 0
-  const title = useCallback((field: TradePriceField, value: number) => {
+  const title = useCallback((field: LevelField, value: number) => {
     const name = field === 'entryPrice' ? `${side.toUpperCase()} LIMIT ${ticket ? '#' + ticket : 'DRAFT'}`
-      : field === 'slPrice' ? 'SL' : 'TP'
+      : field === 'slPrice' ? 'SL' : field === 'tpPrice' ? 'TP' : `SL+ ${field} lock`
     const estimate = field === 'entryPrice' ? undefined : stopCashLabel(value, side, priceStep, cash)
     return `${name}: ${value.toFixed(precision)}${estimate ? ` · ${estimate}` : ''}`
   }, [side, ticket, precision, priceStep, cash])
-  const setLevel = useCallback((field: TradePriceField, price: number) =>
-    lines.current[field]?.applyOptions({ price, title: title(field, price) }), [title])
+  const setLevel = useCallback((field: LevelField, price: number) =>
+    lines.current.get(field)?.applyOptions({ price, title: title(field, price) }), [title])
 
   const cancel = useCallback((render = true) => {
     if (frame.current !== null) window.cancelAnimationFrame(frame.current)
@@ -64,24 +73,25 @@ export function TradeChartLevels({ chartApi, seriesApi, draft, dragEnabled }: {
   }, [cancel])
 
   useEffect(() => {
-    const levels = { entryPrice, slPrice, tpPrice }
-    for (const { field, color, style } of fields) {
-      const price = levels[field], existing = lines.current[field]
-      if (Number.isFinite(price) && price > 0) {
-        if (existing) setLevel(field, price)
-        else lines.current[field] = seriesApi.createPriceLine({ price, color, lineWidth: field === 'entryPrice' ? 1 : 2,
-          lineStyle: style, axisLabelVisible: true, lineVisible: true, title: title(field, price) })
-      } else if (existing) {
-        seriesApi.removePriceLine(existing)
-        delete lines.current[field]
-      }
+    const visible = levels.filter(({ price }) => Number.isFinite(price) && price > 0)
+    for (const [field, line] of lines.current) {
+      if (visible.some(level => level.field === field)) continue
+      seriesApi.removePriceLine(line)
+      lines.current.delete(field)
     }
-  }, [entryPrice, slPrice, tpPrice, seriesApi, setLevel, title])
+    for (const { field, price, color, style } of visible) {
+      if (lines.current.has(field)) {
+        if (field !== drag.current?.field) setLevel(field, price)
+      }
+      else lines.current.set(field, seriesApi.createPriceLine({ price, color, lineWidth: field === 'entryPrice' ? 1 : 2,
+        lineStyle: style, axisLabelVisible: true, lineVisible: true, title: title(field, price) }))
+    }
+  }, [levels, seriesApi, setLevel, title])
   useEffect(() => {
     const currentLines = lines.current
     return () => {
-      for (const line of Object.values(currentLines)) seriesApi.removePriceLine(line)
-      for (const { field } of fields) delete currentLines[field]
+      for (const line of currentLines.values()) seriesApi.removePriceLine(line)
+      currentLines.clear()
     }
   }, [seriesApi])
 
@@ -110,7 +120,7 @@ export function TradeChartLevels({ chartApi, seriesApi, draft, dragEnabled }: {
       const value = { field: current.field, price }
       setLevel(value.field, price)
       setPreview(value)
-      onPreview(value)
+      if (typeof current.field !== 'number') onPreview({ field: current.field, price })
     })
   }
   const finish = (event: PointerEvent<SVGSVGElement>) => {
@@ -121,12 +131,17 @@ export function TradeChartLevels({ chartApi, seriesApi, draft, dragEnabled }: {
     current.clientY = event.clientY
     const price = priceAt()
     cancel()
-    if (price !== null && price !== current.original && current.clientY !== current.startClientY) onPriceChange(current.field, price)
+    if (price !== null && price !== current.original && current.clientY !== current.startClientY) commit(current.field, price)
   }
 
-  const handles = enabled ? fields.flatMap(({ field, label, color }) => {
-    if (draft.draggableFields && !draft.draggableFields.includes(field)) return []
-    const value = preview?.field === field ? preview.price : draft[field] ?? 0
+  function commit(field: LevelField, price: number) {
+    if (typeof field === 'number') onMilestoneChange?.(field, price)
+    else onPriceChange(field, price)
+  }
+
+  const handles = enabled ? levels.flatMap(({ field, label, color, price }) => {
+    if (typeof field === 'number' ? !onMilestoneChange : draft.draggableFields && !draft.draggableFields.includes(field)) return []
+    const value = preview?.field === field ? preview.price : price
     const y = value > 0 ? seriesApi.priceToCoordinate(value) : null
     return y !== null && y >= 0 && y <= viewport.height ? [{ field, label, color, value, y }] : []
   }) : []
@@ -154,7 +169,7 @@ export function TradeChartLevels({ chartApi, seriesApi, draft, dragEnabled }: {
           event.preventDefault()
           event.stopPropagation()
           const price = round(value + (event.key === 'ArrowUp' ? priceStep : -priceStep))
-          if (price > 0) onPriceChange(field, price)
+          if (price > 0) commit(field, price)
         }} />
     })}
   </svg>

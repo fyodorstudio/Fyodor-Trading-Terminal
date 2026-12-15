@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
+import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
 import { useDisplayClock } from '../../appearance/time-display/useDisplayClock'
 import { defaultPaperStrategy, isLiveStrategySettings, paperStrategyError, type PaperStrategy } from '../../market-data/candlestick-chart/paper-strategy'
 import { ReplayPopover } from '../../market-data/candlestick-chart/ReplayPopover'
@@ -85,6 +85,7 @@ function PositionsTable({ snapshot, blocked, editLimit, showEntry, expandedTicke
   const { columns, header, picker } = useTradeColumns(liveColumns.map(([id, label]) =>
     [id, id === 'profit' && snapshot?.currency ? `${label} ${snapshot.currency}` : label] as const), 'fyodor.live-trade.hidden-columns.v1')
   const span = columns.length + 1
+  const showStrategyColumn = columns.some(([id]) => id === 'strategy')
 
   function stopCell(row: LimitRow, field: StopField, position?: Position) {
     const name = field === 'sl' ? 'S/L' : 'T/P'
@@ -134,6 +135,7 @@ function PositionsTable({ snapshot, blocked, editLimit, showEntry, expandedTicke
             data-selected={selectedPosition === position.ticket || undefined} data-viewing-levels={expanded || undefined}>
             {cells(position, position)}
             <td><div className="mt5-position-actions">
+              {!showStrategyColumn && strategyEditor(position)}
               {showEntry && <button type="button" disabled={!hasEntryTime} aria-label={`Show entry for ${position.symbol} #${position.ticket}`}
                 onClick={event => { event.stopPropagation(); showEntry(position) }}>Show entry</button>}
             </div></td>
@@ -154,29 +156,54 @@ function PositionsTable({ snapshot, blocked, editLimit, showEntry, expandedTicke
 }
 
 export function Mt5TradeDock({ symbol, timeframe = 'M1', generation, synthetic, terminalId, accountScope, onChartDraft, onPositionsChange,
-  onSelectSymbol, onShowEntry, expandedTickets, entryNotice, onCancelEntry }: {
+  onSelectSymbol, onShowEntry, expandedTickets, chartSelection, entryNotice, onCancelEntry }: {
   symbol: string; timeframe?: ChartTimeframe; generation?: number; synthetic: boolean; onChartDraft?: (draft: TradeChartDraft | null) => void
   terminalId?: string | null; accountScope?: string
   onPositionsChange?: (positions: readonly Position[] | null, account?: Pick<TradeSnapshot, 'login' | 'server'>) => void
   onSelectSymbol?: (symbol: string) => void
   onShowEntry?: (position: Position) => void; entryNotice?: string | null; onCancelEntry?: () => void
   expandedTickets?: ReadonlySet<string>
+  chartSelection?: { position: Position }
 }) {
   const { snapshot, error, refresh } = useTradingSnapshot(symbol, generation, terminalId)
   const clock = useDisplayClock()
   const submission = useTradeSubmission(refresh, terminalId, accountScope)
-  const [editing, setEditing] = useState<{ account: string; position: Position } | null>(null)
+  const dockId = useId()
+  const [editing, setEditing] = useState<{ account: string; position: Position; fromChart?: boolean } | null>(null)
+  const dismissStrategy = useCallback(() => setEditing(null), [])
   const [selectedLimit, setSelectedLimit] = useState<{ account: string; order: LimitRow; seed?: StopSeed } | null>(null)
   const [showClosed, setShowClosed] = useState(false)
   const [draft, setDraft] = useState<TradeChartDraft | null>(null)
   const [preview, setPreview] = useState<TradePricePreview | null>(null)
+  const draftRef = useRef<TradeChartDraft | null>(null)
+  const publishPreview = useCallback((value: TradePricePreview | null) => {
+    setPreview(value)
+    draftRef.current?.onPreview(value)
+  }, [])
   const publishDraft = useCallback((next: TradeChartDraft | null) => {
+    draftRef.current = next
     setDraft(next)
     if (!next) setPreview(null)
-    onChartDraft?.(next && { ...next, onPreview: value => { setPreview(value); next.onPreview(value) } })
-  }, [onChartDraft])
+    onChartDraft?.(next && { ...next, onPreview: publishPreview })
+  }, [onChartDraft, publishPreview])
   const [strategy, setStrategy] = useState(readLiveStrategyDefaults)
   const accountKey = snapshot ? `${snapshot.server}:${snapshot.login}` : ''
+  const [lastChartSelection, setLastChartSelection] = useState(chartSelection)
+  if (chartSelection !== lastChartSelection) {
+    setLastChartSelection(chartSelection)
+    const requested = chartSelection?.position
+    const position = requested && snapshot?.positions.find(row => row.ticket === requested.ticket &&
+      row.identifier === requested.identifier && row.symbol === symbol)
+    if (position && !submission.pending) {
+      if (!editing) {
+        setEditing({ account: accountKey, position, fromChart: true })
+        setSelectedLimit(null)
+        setShowClosed(false)
+      } else if (draft?.onDismiss) {
+        setEditing(editing.position.ticket === position.ticket ? null : { account: accountKey, position, fromChart: true })
+      }
+    }
+  }
   const [oneClickSetting, setOneClick] = useState({ account: accountKey, enabled: readOneClick(accountKey) })
   const oneClick = oneClickSetting.account === accountKey && oneClickSetting.enabled
   if (oneClickSetting.account !== accountKey) setOneClick({ account: accountKey, enabled: readOneClick(accountKey) })
@@ -230,7 +257,7 @@ export function Mt5TradeDock({ symbol, timeframe = 'M1', generation, synthetic, 
         }} /> One-click trading</label>
     </>}</ReplayPopover>
   </div>
-  return <section className="mt5-trade-dock" aria-label="Live Trade">
+  return <section id={dockId} className="mt5-trade-dock" aria-label="Live Trade">
     <OrderTicket key={limit ? `${selectedLimit?.account}:${limit.ticket}:${limit.entry}:${limit.sl}:${limit.tp}` : `${symbol}:${accountKey}`} symbol={symbol} snapshot={snapshot} synthetic={synthetic}
         oneClick={oneClick} blocked={!!submission.pending} onChartDraft={editing ? undefined : publishDraft}
         headerStrategy={headerStrategy} accountControls={accountControls} strategy={strategy} timeframe={timeframe}
@@ -267,7 +294,7 @@ export function Mt5TradeDock({ symbol, timeframe = 'M1', generation, synthetic, 
       expandedTickets={expandedTickets} draft={draft} preview={preview}
       closeTrade={closeTrade}
       strategyEditor={position => <ReplayPopover label={`Strategy for ${position.symbol} #${position.ticket}`} buttonText="Strategy"
-        expanded={currentPosition === position} width={660} keepOpen onOpenChange={open => {
+        expanded={currentPosition === position} width={660} keepOpen anchorId={editing?.fromChart ? dockId : undefined} onOpenChange={open => {
           if (!open) {
             setEditing(previous => previous?.position.ticket === position.ticket ? null : previous)
             return
@@ -276,7 +303,7 @@ export function Mt5TradeDock({ symbol, timeframe = 'M1', generation, synthetic, 
           setEditing({ account: accountKey, position })
           onSelectSymbol?.(position.symbol)
         }}>{close => <PositionStrategyForm position={position} account={snapshot} timeframe={timeframe}
-          blocked={!!submission.pending} close={close} onChartDraft={publishDraft}
+          blocked={!!submission.pending} close={close} dismiss={dismissStrategy} onChartDraft={publishDraft}
           save={async request => {
             const result = await submission.submit(request)
             if (result?.status === 'done') return undefined

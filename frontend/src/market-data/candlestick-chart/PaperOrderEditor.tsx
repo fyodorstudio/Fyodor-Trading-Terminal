@@ -32,6 +32,7 @@ export function PaperOrderEditor({ symbol, side, ticket, initial, limit, unavail
   const changed = !ticket || changedSl !== undefined || changedTp !== undefined || prices.entryPrice !== initial.entryPrice
   const valid = validate(changes)
   const draggable = !unavailable && !review
+  const amountField = (field: StopField) => !limit && unit !== 'price' && field === 'sl' ? 'tp' : field
   const movePrice = useCallback((field: TradePriceField, price: number) => {
     const key = field === 'entryPrice' ? 'entryPrice' : field === 'slPrice' ? 'sl' : 'tp'
     setPrices(current => ({ ...current, [key]: price }))
@@ -56,7 +57,7 @@ export function PaperOrderEditor({ symbol, side, ticket, initial, limit, unavail
     if (!preview && inputs[field] !== undefined) return inputs[field]
     if (value === 0 && limit) return '0'
     if (value === undefined || !Number.isFinite(value)) return ''
-    return unit === 'price' ? String(value) : basis ? stopInput(value, unit, field, basis) : ''
+    return unit === 'price' ? String(value) : basis ? stopInput(value, unit, amountField(field), basis) : ''
   }
   const add = (field: 'sl' | 'tp') => {
     const anchor = limit ? prices.entryPrice : reference
@@ -88,8 +89,9 @@ export function PaperOrderEditor({ symbol, side, ticket, initial, limit, unavail
             tp: Number.isNaN(current.tp) ? initial.tp : current.tp }))
         }} update={(field, value) => {
           setInputs(current => ({ ...current, [field]: value }))
+          const priceField = amountField(field)
           const price = value === '' ? undefined : limit && Number(value) === 0 ? 0
-            : stopPrice({ ...emptyStops, unit, [field]: value }, field, basis)
+            : stopPrice({ ...emptyStops, unit, [priceField]: value }, priceField, basis)
           setPrices(current => ({ ...current, [field]: price }))
         }} />
     </div>

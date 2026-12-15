@@ -144,7 +144,7 @@ try {
 
   await click(dockStrategy())
   assert.equal(field('Force close one hour before New York rollover').checked, true)
-  await editNumber('Maximum loss', 10)
+  await editNumber('Maximum loss', -10)
   await editNumber('Maximum profit', 20)
   await click(field('Exit on MA crossover'))
   await click(field('Fixed timeframe'))
@@ -184,11 +184,20 @@ try {
   await React.act(async () => draft.onPriceChange('slPrice', position.sl))
   const movedSl = 46008.86
   await React.act(async () => draft.onPreview({ field: 'slPrice', price: movedSl }))
-  assert.match(popover().textContent, /Locks in profit46008\.86\+\$200\.00/)
+  assert.match(popover().textContent, /Locks in profit/)
+  assert.equal(popover().querySelector('[aria-label="S/L amount"]').value, '100')
   assert.match(container.querySelector('.mt5-positions tbody').textContent, /\+\$200\.00.*Draft/)
   assert.equal(draft.slPrice, position.sl)
   assert.equal(popupButton('Save strategy').disabled, true)
   await React.act(async () => draft.onPreview(null))
+  const enterStop = value => React.act(async () => {
+    const input = popover().querySelector('[aria-label="S/L amount"]')
+    input[Object.getOwnPropertyNames(input).find(key => key.startsWith('__reactProps$'))].onChange({ currentTarget: { value } })
+  })
+  for (const [amount, price] of [['-5', 45903.86], ['0', 45908.86], ['5', 45913.86]]) {
+    await enterStop(amount)
+    assert.equal(draft.slPrice, price)
+  }
   await React.act(async () => draft.onPriceChange('slPrice', movedSl))
   await click(popupButton('Remove TP'))
   assert.equal(draft.tpPrice, 0)
@@ -198,6 +207,9 @@ try {
   assert.equal(submits.length, 1, 'Chart and popover changes remain a draft before Save strategy')
   await click(field('Milestones'))
   await editNumber('When profit reaches', 40)
+  assert.equal(draft.milestones[0].stop, position.entry)
+  await React.act(async () => draft.onMilestoneChange(1, position.entry + 5))
+  assert.equal(draft.milestones[0].stop, position.entry + 5)
   await saveStrategy()
   const positionEdit = submits[1]
   assert.equal(positionEdit.url, '/api/v1/trading/strategy')
@@ -205,6 +217,7 @@ try {
   assert.deepEqual([positionEdit.payload.sl, positionEdit.payload.tp], [movedSl, 0])
   assert.deepEqual([positionEdit.payload.previous_sl, positionEdit.payload.previous_tp], [position.sl, position.tp])
   assert.equal(positionEdit.payload.strategy.settings.trail.milestones.levels[0].trigger, 40)
+  assert.equal(positionEdit.payload.strategy.settings.trail.milestones.levels[0].lock, 5)
   assert.equal(draft, null)
 
   await click(rowStrategy())
@@ -317,7 +330,7 @@ try {
   await click(dockStrategy())
   assert.match(popover().textContent, /Each \$1 in the strategy is 100 CNT/)
   await selectField('SL, TP and SL+ units', 'usd')
-  await editNumber('Maximum loss', 3)
+  await editNumber('Maximum loss', -3)
   await saveStrategy()
   await click(button('LONG · ASK 1.10011'))
   await click(button('Send market order'))

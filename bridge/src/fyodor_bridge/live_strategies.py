@@ -169,6 +169,7 @@ class LiveStrategies:
                     infos[symbol] = mt5.symbol_info(symbol)
                 basis = [position['entry'], position['volume'] if settings['stop']['unit'] == 'usd' else None]
                 best = state['best'] if state.get('trail_basis', basis) == basis else 0
+                position['strategy_favorable_move'] = best
                 try:
                     if infos[symbol] is not None and (guides := pending_milestone_levels(infos[symbol], position, settings, best, units_per_usd)):
                         position['strategy_pending_milestones'] = guides
@@ -301,8 +302,6 @@ class LiveStrategies:
                     sl, tp = request['sl'], request['tp']
                     if sl != position.sl:
                         fixed_sl = sl if sl and (sl - position.price_open) * direction < 0 else 0
-                        if not fixed_sl or (state and (state.get('auto_sl') or state.get('chart_stop_steps'))):
-                            strategy = dict(strategy, slPaused=True)
                 strategy = self._priced_strategy(strategy, info, position, direction, units_per_usd, sl=fixed_sl, tp=tp)
                 new = strategy['settings']
             else:
@@ -318,6 +317,7 @@ class LiveStrategies:
                           since=broker_now, trail_since=int(broker_now * 1000), sl=sl, baseline=sl, best=0,
                           ticket=str(position.ticket), edit_id=request['request_id'], chart_initial_sl=sl, chart_fixed_sl=fixed_sl)
         next_state['trail_basis'] = self._trail_basis(position, next_state)
+        same_trail = bool(state and new['stop']['unit'] == old['stop']['unit'] and new['trail'] == old['trail'])
         if new.get('closeBeforeRollover'):
             if old.get('closeBeforeRollover'):
                 for field in ('rollover_since', 'rollover_retry_at'):
@@ -334,13 +334,19 @@ class LiveStrategies:
                 for field in ('signal', 'exit_fills', 'ma_retry_at'):
                     if field in state:
                         next_state[field] = state[field]
-            if (sl == position.sl and new['stop'] == old['stop'] and new['trail'] == old['trail'] and
-                    strategy['slPaused'] == state['strategy']['slPaused']):
-                for field in ('baseline', 'best', 'trail_since', 'trail_cursor', 'trail_basis', 'sl_retry_at'):
+            if same_trail and sl == position.sl and strategy['slPaused'] == state['strategy']['slPaused']:
+                for field in ('baseline', 'best', 'trail_since', 'trail_cursor', 'trail_basis', 'sl_retry_at', 'trail_after'):
                     if field in state:
                         next_state[field] = state[field]
             if 'entry_magic' in state:
                 next_state['entry_magic'] = state['entry_magic']
+        if basis is not None and sl != position.sl:
+            reached = state['best'] if state and same_trail and state.get('trail_basis') == next_state['trail_basis'] else 0
+            quote = mt5.symbol_info_tick(position.symbol)
+            if quote is not None:
+                executable = quote.bid if direction == 1 else quote.ask
+                reached = max(0, reached, (executable - position.price_open) * direction)
+            next_state.update(best=reached, trail_after=reached)
         if (sl, tp) == (position.sl, position.tp):
             self._put(scope, 'position', request['identifier'], next_state)
             return outcome('done', 'Position strategy saved.')
@@ -521,6 +527,7 @@ class LiveStrategies:
         if changed and (previous_basis is not None or updated > state['trail_since']):
             since = min(through, max(state['trail_since'], updated or through))
             state.update(trail_since=since, trail_cursor=since, best=0, baseline=position.sl)
+            state.pop('trail_after', None)
             if 'auto_sl' in state:
                 state['auto_sl'] = dict(self._auto_stop(state), obsolete=True)
         state['trail_basis'] = basis
@@ -612,7 +619,7 @@ class LiveStrategies:
         try:
             # An uncertain modification is retried at the same price after comparing with the current broker SL.
             stop = pending['price'] if pending else milestone_stop(
-                info, position, settings, direction, state['best'], state['baseline'], units_per_usd)
+                info, position, settings, direction, state['best'], state['baseline'], units_per_usd, state.get('trail_after'))
         except (ValueError, ArithmeticError):
             self._status(scope, key, state, 'SL+ could not price the stop with the current symbol data.')
             return

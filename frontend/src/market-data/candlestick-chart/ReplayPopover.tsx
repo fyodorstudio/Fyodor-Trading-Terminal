@@ -1,7 +1,7 @@
-import { useCallback, useEffect, useId, useRef, useState, type CSSProperties, type ReactNode } from 'react'
+import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState, type CSSProperties, type ReactNode } from 'react'
 import { createPortal } from 'react-dom'
 
-export function ReplayPopover({ label, buttonText = label, width = 440, doneOnly = false, expanded, onOpenChange, keepOpen = false, children }: {
+export function ReplayPopover({ label, buttonText = label, width = 440, doneOnly = false, expanded, onOpenChange, keepOpen = false, anchorId, children }: {
   label: string
   buttonText?: string
   width?: number
@@ -9,6 +9,7 @@ export function ReplayPopover({ label, buttonText = label, width = 440, doneOnly
   expanded?: boolean
   onOpenChange?: (open: boolean) => void
   keepOpen?: boolean
+  anchorId?: string
   children: (close: () => void) => ReactNode
 }) {
   const id = useId()
@@ -23,15 +24,20 @@ export function ReplayPopover({ label, buttonText = label, width = 440, doneOnly
     document.getElementById(triggerId)?.focus()
   }, [onOpenChange, triggerId])
   const place = useCallback(() => {
-    if (!trigger.current) return
-    const box = trigger.current.getBoundingClientRect()
+    const element = (anchorId && document.getElementById(anchorId)) || trigger.current
+    if (!element) return
+    const box = element.getBoundingClientRect()
     const above = box.top - 14
     const below = window.innerHeight - box.bottom - 14
     const panelWidth = Math.min(width, window.innerWidth - 16)
     const left = Math.max(8, Math.min(box.left, window.innerWidth - panelWidth - 8))
     setPosition(above >= below ? { left, width: panelWidth, bottom: window.innerHeight - box.top + 6, maxHeight: above } :
       { left, width: panelWidth, top: box.bottom + 6, maxHeight: below })
-  }, [width])
+  }, [anchorId, width])
+
+  useLayoutEffect(() => {
+    if (expanded === true) place()
+  }, [expanded, place])
 
   useEffect(() => {
     if (!open) return

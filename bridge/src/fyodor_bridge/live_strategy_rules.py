@@ -183,7 +183,7 @@ def pending_milestone_levels(info, position, settings, best, units_per_usd):
     return guides
 
 
-def milestone_stop(info, position, settings, direction, best, baseline, units_per_usd):
+def milestone_stop(info, position, settings, direction, best, baseline, units_per_usd, after=None):
     trail = settings['trail']
     if not trail['milestones']['enabled']:
         return None
@@ -192,22 +192,33 @@ def milestone_stop(info, position, settings, direction, best, baseline, units_pe
         return None
     gain, loss = _rates(info, position.symbol, position.volume, settings['stop']['unit'], units_per_usd)
     best /= gain
+    after = after / gain if after is not None else -float('inf')
     epsilon = max(abs(position.price_open), abs(position.price_open + direction * best * gain)) * 2e-15 / gain
     lock = None
     if baseline:
         offset = (baseline - position.price_open) * direction
         lock = offset / (gain if offset >= 0 else loss)
+    configured_lock = None
+    reached_new = False
     for level in levels:
         if level['trigger'] > best + epsilon:
             break
-        lock = level['lock'] if lock is None else max(lock, level['lock'])
-    if lock is None or best + epsilon < levels[0]['trigger']:
-        return None
+        configured_lock = level['lock'] if configured_lock is None else max(configured_lock, level['lock'])
+        if level['trigger'] > after + epsilon:
+            lock = level['lock'] if lock is None else max(lock, level['lock'])
+            reached_new = True
     repeat = trail['repeat']
     anchor = levels[-1]['trigger']
     if repeat['enabled'] and repeat['interval'] > 0 and repeat['move'] > 0 and best - anchor + epsilon >= repeat['interval']:
         steps = int((best - anchor + epsilon) / repeat['interval'])
-        lock = min(anchor + steps * repeat['interval'], lock + steps * repeat['move'])
+        threshold = anchor + steps * repeat['interval']
+        if threshold > after + epsilon and configured_lock is not None:
+            origin = lock if after == -float('inf') else configured_lock
+            repeated = min(threshold, origin + steps * repeat['move'])
+            lock = repeated if lock is None or after == -float('inf') else max(lock, repeated)
+            reached_new = True
+    if lock is None or not reached_new:
+        return None
     return _snap(info, position.price_open + direction * lock * (gain if lock >= 0 else loss))
 
 

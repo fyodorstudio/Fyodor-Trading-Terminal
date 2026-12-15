@@ -66,7 +66,7 @@ try {
     { ticket: '43', time: bars[4].time, side: 'sell', entry: 11, sl: 15, tp: 6 },
     { ticket: '44', time: bars[4].time + 5, side: 'sell', entry: 11.1, sl: 16, tp: 6.5 },
     { ticket: '42', time: bars[2].time + 59, side: 'buy', entry: 10, sl: 5, tp: 16, strategy_initial_sl: 4, strategy_fixed_sl: 5,
-      strategy_pending_milestones: [{ index: 2, trigger: 17, stop: 10.5 }] },
+      strategy_pending_milestones: [{ index: 2, trigger: 11.5, stop: 10.5 }] },
     { ticket: '41', time: bars[0].time - 1, side: 'buy', entry: 7, sl: 6, tp: 10 },
   ].map(position => ({ ...position, symbol: 'EURUSD', digits: 2 }))
   assert.equal(positionEntryCandle(bars.filter((_, i) => i !== 2), positions[2].time, 60), undefined)
@@ -74,8 +74,14 @@ try {
   assert.equal(positionEntryCandle([{ ...bars[0], closeOnly: true }], bars[0].time, 60), undefined)
   const markerRange = chart.priceScale('right').getVisibleRange()
   const markerTimeRange = chart.timeScale().getVisibleLogicalRange()
-  await React.act(async () => root.render(React.createElement(LivePositionLadders, { chart, series: price, positions, bars, step: 60, interactive: true })))
-  await paint()
+  let selectedPosition
+  const onSelect = position => { selectedPosition = selectedPosition === position ? undefined : position }
+  const renderMarkers = async () => {
+    await React.act(async () => root.render(React.createElement(LivePositionLadders, { chart, series: price, positions, bars, step: 60,
+      interactive: true, onSelect, editing: selectedPosition && { ticket: selectedPosition.ticket } })))
+    await paint()
+  }
+  await renderMarkers()
   const liveMarker = ticket => overlayHost.querySelector(`.live-position-entry[aria-label$="#${ticket}"]`)
   assert.equal(liveMarker('42').textContent, 'Long 10.00')
   assert.equal(liveMarker('43').textContent, 'Short 11.00')
@@ -85,29 +91,21 @@ try {
   const liveLevels = () => overlayHost.querySelector('[aria-label="Live Trade risk ladder"]')
   const clickMarker = async ticket => {
     await React.act(async () => liveMarker(ticket).querySelector('path').dispatchEvent(new dom.MouseEvent('click', { bubbles: true })))
-    await paint()
+    await renderMarkers()
   }
   await clickMarker('43')
-  assert.match(liveLevels().textContent, /MAX SL 15\.00/)
-  assert.match(liveLevels().textContent, /MAX TP 6\.00/)
+  assert.doesNotMatch(liveLevels().textContent, /MAX SL|MAX TP/, 'The broker overlay leaves the current pair to the editor')
   assert.equal(liveMarker('43').getAttribute('aria-pressed'), 'true')
   assert.equal(liveMarker('44').getAttribute('aria-pressed'), 'false')
   assert.deepEqual(chart.timeScale().getVisibleLogicalRange(), markerTimeRange, 'Clicking a live arrow preserves the time window')
   await React.act(async () => liveMarker('43').dispatchEvent(new dom.KeyboardEvent('keydown', { key: ' ', bubbles: true, cancelable: true })))
-  await paint()
+  await renderMarkers()
   assert.equal(liveLevels(), null, 'Space collapses the open ladder')
   await clickMarker('42')
-  assert.match(liveLevels().textContent, /MAX SL 5\.00/)
-  assert.match(liveLevels().textContent, /MAX TP 16\.00/)
   const pendingMilestone = () => liveLevels()?.querySelector('.risk-ladder-pending-milestone')
-  assert.match(pendingMilestone().textContent, /SL\+ 2 pending · 17\.00 → SL 10\.50/)
-  assert.ok(Number(pendingMilestone().querySelector('line').getAttribute('y1')) >= 0, 'Showing levels fits future triggers even above TP')
+  assert.match(pendingMilestone().textContent, /SL\+ 2 pending · 11\.50 → SL 10\.50/)
   await clickMarker('42')
   assert.equal(liveLevels(), null, 'Clicking the long arrow twice hides its levels')
-  await React.act(async () => root.render(React.createElement(LivePositionLadders,
-    { chart, series: price, positions, bars, step: 60, interactive: true, editingTicket: '42' })))
-  await paint()
-  assert.doesNotMatch(liveLevels().textContent, /MAX SL|MAX TP/, 'Editing exposes the draft pair without duplicate broker lines')
   paintedText.length = 0
   const handle = label => overlayHost.querySelector(`[aria-label="Drag ${label} price"]`)
   await render()
@@ -166,11 +164,11 @@ try {
   assert.equal(chart.priceScale('right').options().autoScale, true, 'Closing the editor restores the price scale it temporarily widened')
 
   const { BacktestChartLayer } = await server.ssrLoadModule('./src/backtest/BacktestChartLayer.tsx')
-  const { applyPaperLevelEdit, paperLadderEdit } = await server.ssrLoadModule('./src/market-data/candlestick-chart/manual-replay-trades.ts')
+  const { applyPaperLevelEdit, paperLadderEdit, paperMilestoneGuides } = await server.ssrLoadModule('./src/market-data/candlestick-chart/manual-replay-trades.ts')
   const entryTime = bars[2].time, through = bars[8].time
   const milestone = { kind: 'milestone', index: 0 }
   const trade = { id: 1, side: 'long', lots: .1, entry: { time: entryTime, price: 10 }, stop: 9, maxStop: 9, takeProfit: 11.8,
-    trail: { milestones: [{ trigger: 1, lock: .4 }] }, favorableMove: 1.1,
+    trail: { milestones: [{ trigger: 1, lock: .4 }, { trigger: 1.2, lock: .5 }] }, favorableMove: 1.1,
     stopSteps: [{ time: bars[4].time, price: 10.4, rule: milestone }], lockedStop: { price: 10.4, rule: milestone } }
   const edits = []
   const edit = { step: .1, start: () => {}, commit: (_, field, value) => edits.push([field, value]), preview: (source, field, value) => {
@@ -178,10 +176,12 @@ try {
     if (!change) return
     const copy = { ...source }
     applyPaperLevelEdit(copy, change)
+    copy.pendingMilestones = paperMilestoneGuides(copy)
     return copy
   } }
   const renderLadder = async source => {
-    await React.act(async () => root.render(React.createElement(BacktestChartLayer, { chartApi: chart, seriesApi: price, trades: [source],
+    await React.act(async () => root.render(React.createElement(BacktestChartLayer, { chartApi: chart, seriesApi: price,
+      trades: [{ ...source, pendingMilestones: paperMilestoneGuides(source) }],
       bars, through, precision: 2, expanded: new Set([1]), onToggle: () => {}, label: 'Replay', replaying: true, edit })))
     await paint()
   }
@@ -190,7 +190,8 @@ try {
   const ladder = () => overlayHost.querySelector('[data-risk-ladder]')
   await renderLadder(trade)
   const startWidth = fill().getAttribute('width')
-  for (const [label, field, target] of [['MAX SL', 'max-stop', 8.7], ['MAX TP', 'max-target', 11.5], ['SL+ milestone 1', milestone, 10.7]]) {
+  for (const [label, field, target] of [['Stop Loss price', 'max-stop', 10.6], ['MAX TP', 'max-target', 11.5],
+    ['SL+ milestone 2 lock', { kind: 'milestone', index: 1 }, 10.7]]) {
     const grip = hit(label)
     assert.ok(grip, `${label} has a drag handle`)
     const from = Number(grip.getAttribute('y1'))
@@ -200,8 +201,8 @@ try {
     assert.equal(edits.length, field === 'max-stop' ? 0 : field === 'max-target' ? 1 : 2, 'A purely horizontal drag has no effect')
     await pointer(grip, 'pointerdown', 50, from)
     await pointer(ladder(), 'pointermove', 190, price.priceToCoordinate(target)); await paint()
-    const preview = field === 'max-stop' ? overlayHost.querySelector('.backtest-stop-label')
-      : field === 'max-target' ? overlayHost.querySelector('.paper-trade-target text') : overlayHost.querySelector('.risk-ladder-preview text')
+    const preview = field === 'max-stop' ? overlayHost.querySelector('.risk-ladder-current-stop text')
+      : field === 'max-target' ? overlayHost.querySelector('.paper-trade-target text') : [...overlayHost.querySelectorAll('.risk-ladder-milestone-lock text')].at(-1)
     assert.match(preview?.textContent ?? '', new RegExp(target.toFixed(2)))
     assert.equal(fill().getAttribute('width'), startWidth)
     await pointer(ladder(), 'pointerup', 260, price.priceToCoordinate(target)); await paint()

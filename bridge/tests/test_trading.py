@@ -466,6 +466,30 @@ with manager._account_write(('Demo', '123')) as held:
         self.assertEqual((row['sl'], row['tp']), (1.1002, 1.1022))
         self.assertEqual(row['strategy']['settings']['stop'], dict(unit='usd', amount=3))
 
+    def test_manual_profit_lock_keeps_later_chart_milestones_active(self):
+        manager = self._strategies()
+        position, strategy = self._arm_trail(manager)
+        strategy['settings']['trail']['milestones']['levels'] = [dict(trigger=5, lock=3), dict(trigger=12, lock=6)]
+        self.assertEqual(manager.submit(self.mt5, self._strategy_edit(position, strategy, 1), time())['status'], 'done')
+
+        def apply_stop(request):
+            position.sl, position.tp = request['sl'], request['tp']
+            return self.mt5.order_send.return_value
+
+        self.mt5.order_send.side_effect = apply_stop
+        self._quote(1.101)
+        manager.tick(self.mt5)
+        self.assertEqual(position.sl, 1.1005)
+        request = dict(self._strategy_edit(position, strategy, 2), sl=1.1004,
+                       position_basis=dict(entry=position.price_open, volume=position.volume, side='buy'))
+        self.assertEqual(manager.submit(self.mt5, request, time())['status'], 'done')
+        self.assertFalse(manager.snapshot(self.mt5, 'EURUSD')['positions'][0]['strategy']['slPaused'])
+        manager.tick(self.mt5)
+        self.assertEqual(position.sl, 1.1004, 'An already reached milestone does not undo the manual lock')
+        self._quote(1.1016)
+        manager.tick(self.mt5)
+        self.assertEqual(position.sl, 1.1008, 'A later milestone tightens the manual lock')
+
     def test_live_stop_milestones_repeat_then_manual_sl_pauses_only_its_position(self):
         manager = self._strategies()
         strategy = self._strategy()

@@ -25,8 +25,9 @@ function normalizeSettings(settings: LiveStrategySettings): LiveStrategySettings
 type Props = { label: string; buttonText?: string; position?: boolean; cashAvailable: boolean; settings: LiveStrategySettings; timeframe: ChartTimeframe;
   paused?: boolean; centAccount?: boolean; status?: string | null; save: (strategy: LiveStrategy) => Promise<string | undefined> }
 
-export function LiveStrategyForm({ position, cashAvailable, settings, timeframe, paused, centAccount, status, save, close, saveDisabled }: Omit<Props, 'label' | 'buttonText'> & {
+export function LiveStrategyForm({ position, cashAvailable, settings, timeframe, paused, centAccount, status, save, close, saveDisabled, onDraftChange }: Omit<Props, 'label' | 'buttonText'> & {
   close: () => void; saveDisabled?: boolean
+  onDraftChange?: (next: LiveStrategySettings) => void
 }) {
   const [resume, setResume] = useState(false)
   return <>
@@ -36,6 +37,7 @@ export function LiveStrategyForm({ position, cashAvailable, settings, timeframe,
     {paused && <label><input type="checkbox" checked={resume} onChange={event => setResume(event.currentTarget.checked)} /> Resume SL+ when saved</label>}
     <PaperStrategyForm settings={settings} cashAvailable={cashAvailable} entriesUnavailable={false} close={close} chartTimeframe={timeframe}
       levelsInPosition={position} saveDisabled={saveDisabled}
+      onDraftChange={onDraftChange && (next => { if (isLiveStrategySettings(next)) onDraftChange(next) })}
       save={async next => isLiveStrategySettings(next)
         ? save({ settings: normalizeSettings(next), chartTimeframe: timeframe, slPaused: !!paused && !resume })
         : 'Choose dollars or pips for Live Trade.'} />
