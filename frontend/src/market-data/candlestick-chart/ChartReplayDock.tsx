@@ -26,11 +26,12 @@ type Props = {
   onPickTrade: (side: 'long' | 'short', comment: string) => void
   onChartDraft: (draft: TradeChartDraft | null) => void
   onShowEntry: (trade: ManualReplayTrade) => boolean
+  onSelectLevels: (id: number, show: boolean) => void
   onEditStart: () => void
 }
 
 export function ChartReplayDock({ scope, source, replay, manual, precision, historyLoading, hasEarlier, loadEarlier,
-  onPickStart, onPickTrade, onChartDraft, onShowEntry, onEditStart }: Props) {
+  onPickStart, onPickTrade, onChartDraft, onShowEntry, onSelectLevels, onEditStart }: Props) {
   const clock = useDisplayClock()
   const timelineId = useId()
   const current = replay.index < 0 ? null : source[replay.index]
@@ -83,7 +84,7 @@ export function ChartReplayDock({ scope, source, replay, manual, precision, hist
       {replay.latest >= 0 && <div className="chart-replay-endpoints"><span>{label(source[0])}</span><span>{label(source[replay.latest])}</span></div>}
     </div>
     <PaperTradeControls key={`${scope}:${manual.mode}`} manual={manual} precision={precision} onChartDraft={onChartDraft}
-      onShowEntry={onShowEntry} onEditStart={onEditStart} onPickTrade={onPickTrade}
+      onShowEntry={onShowEntry} onSelectLevels={onSelectLevels} onEditStart={onEditStart} onPickTrade={onPickTrade}
       formatTime={time => formatChartCrosshairTime(time as UTCTimestamp, clock.preference, clock.scope)} />
   </section>
 }

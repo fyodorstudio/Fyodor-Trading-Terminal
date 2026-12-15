@@ -1,6 +1,6 @@
 import { useRef, useState } from 'react'
 import type { TradeChartDraft } from '../../entry-trade/contracts/entry-trade-types'
-import { snapTradePrice } from '../../entry-trade/dock/trade-stop-units'
+import { seedTradeStop, snapTradePrice, type StopField } from '../../entry-trade/dock/trade-stop-units'
 import { ManualReplayTradeTable } from './ManualReplayTradeTable'
 import { PaperOrderEditor } from './PaperOrderEditor'
 import { paperActiveStop, type ManualReplayTrade } from './manual-replay-trades'
@@ -11,10 +11,11 @@ const oneClickKey = 'fyodor.paper-trade.one-click.v1'
 type Edit = { kind: 'position'; trade: ManualReplayTrade } | { kind: 'limit'; limit: WorkingPaperLimit }
 type OrderType = 'market' | 'buy-limit' | 'sell-limit'
 
-export function PaperTradeControls({ manual, precision, formatTime, onPickTrade, onShowEntry, onChartDraft, onEditStart }: {
+export function PaperTradeControls({ manual, precision, formatTime, onPickTrade, onShowEntry, onSelectLevels, onChartDraft, onEditStart }: {
   manual: ReturnType<typeof useManualReplayTrades>; precision: number; formatTime: (time: number) => string
   onPickTrade: (side: ManualReplayTrade['side'], comment: string) => void
   onShowEntry: (trade: ManualReplayTrade) => boolean
+  onSelectLevels: (id: number, show: boolean) => void
   onChartDraft: (draft: TradeChartDraft | null) => void
   onEditStart: () => void
 }) {
@@ -24,6 +25,15 @@ export function PaperTradeControls({ manual, precision, formatTime, onPickTrade,
   const editTrigger = useRef<HTMLButtonElement>(null)
   const [marketReview, setMarketReview] = useState<ManualReplayTrade['side']>()
   const [notice, setNotice] = useState('')
+  const [lastChartLevels, setLastChartLevels] = useState(manual.expanded)
+  if (lastChartLevels !== manual.expanded) {
+    setLastChartLevels(manual.expanded)
+    if (manual.expanded?.size) {
+      setEditing(undefined)
+      setOrderType('market')
+      setMarketReview(undefined)
+    }
+  }
   const [oneClick, setOneClick] = useState(() => {
     try { return localStorage.getItem(oneClickKey) === 'true' } catch { return false }
   })
@@ -63,6 +73,25 @@ export function PaperTradeControls({ manual, precision, formatTime, onPickTrade,
   }
   const seeded = manual.markPrice === undefined ? undefined : snapTradePrice(
     manual.markPrice + manual.priceStep * (limitSide === 'long' ? -10 : 10), manual.priceStep, precision)
+  const chartLevelsId = !editing && orderType === 'market' ? manual.expanded?.values().next().value : undefined
+
+  function selectLevels(trade: ManualReplayTrade) {
+    const open = chartLevelsId !== trade.id
+    if (open) {
+      onEditStart()
+      setNotice(onShowEntry(trade) ? '' : 'The entry candle is unavailable in this chart.')
+    }
+    onSelectLevels(trade.id, open)
+  }
+
+  function addLevel(trade: ManualReplayTrade, field: StopField) {
+    if (!manual.markPrice || manual.priceStep <= 0) return
+    const price = seedTradeStop(field, trade.side === 'long' ? 'buy' : 'sell', manual.markPrice, manual.symbol, manual.priceStep, precision, 0)
+    if (price <= 0) return
+    manual.startLadderEdit()
+    manual.editLadder(trade, field === 'sl' ? 'max-stop' : 'max-target', price)
+    onSelectLevels(trade.id, true)
+  }
 
   const rowEditor = activePosition ? <PaperOrderEditor key={'trade-' + activePosition.id} {...editorProps} side={activePosition.side}
     ticket={activePosition.id} basePrice={activePosition.entry.price} lots={activePosition.lots} usd={activePosition.usd}
@@ -124,6 +153,7 @@ export function PaperTradeControls({ manual, precision, formatTime, onPickTrade,
     {notice && <small role="status">{notice}</small>}
     {(manual.trades.length > 0 || manual.workingLimits.length > 0) && <ManualReplayTradeTable {...manual} precision={precision} formatTime={formatTime}
       editor={editing && { kind: editing.kind, id: editing.kind === 'position' ? editing.trade.id : editing.limit.id, content: rowEditor }}
+      chartLevelsId={chartLevelsId} onChartLevels={selectLevels} onAddLevel={addLevel}
       onEditTrade={(trade, trigger) => edit({ kind: 'position', trade }, trigger)}
       onEditLimit={(limit, trigger) => edit({ kind: 'limit', limit }, trigger)}
       onShowEntry={trade => setNotice(onShowEntry(trade) ? '' : 'The entry candle is unavailable in this chart.')} />}

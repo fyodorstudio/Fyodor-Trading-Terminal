@@ -274,7 +274,7 @@ function TerminalWorkspaceContent() {
   [marketStructure, backtestStructureSettings])
   const chartAnchor = backtestOpen ? backtest : replay
   const chartPicking = chartAnchor.picking || !!manual.picking
-  const { mode: manualMode, markTime: manualThrough, trades: manualTrades, expanded: manualExpanded, toggleTrade: toggleManualTrade } = manual
+  const { mode: manualMode, markTime: manualThrough, trades: manualTrades, expanded: manualExpanded, showTradeLevels: showPaperTradeLevels } = manual
   const replayClosedBars = replay.closedBars
   const paneBars = visiblePanes.map(id => id === chartTabs.focused ? chartBars : marketData.chartFeeds[id].bars)
   const matchStep = timeframeToSeconds(matchedRequest?.timeframe)
@@ -388,10 +388,11 @@ function TerminalWorkspaceContent() {
   const [chartTradeSelection, setChartTradeSelection] = useState<{ position: Position; scope: string }>()
   const [paperDraft, setPaperDraft] = useState<TradeChartDraft | null>(null)
   const [paperLadderReveal, setPaperLadderReveal] = useState(0)
-  const selectPaperLadder = useCallback((id: number) => {
-    toggleManualTrade(id)
-    if (!manualExpanded?.has(id)) setPaperLadderReveal(value => value + 1)
-  }, [manualExpanded, toggleManualTrade])
+  const selectPaperLadder = useCallback((id: number, show?: boolean) => {
+    const open = show ?? (!!paperDraft || !manualExpanded?.has(id))
+    showPaperTradeLevels(id, open)
+    if (open) setPaperLadderReveal(value => value + 1)
+  }, [manualExpanded, paperDraft, showPaperTradeLevels])
   const [tradeAccount, setTradeAccount] = useState<{ positions: readonly Position[]; account?: Pick<TradeSnapshot, 'login' | 'server'> } | null>(null)
   const [tradeLevels, setTradeLevels] = useState<{ scope: string; tickets: ReadonlySet<string> } | null>(null)
   const publishTradePositions = useCallback((positions: readonly Position[] | null, account?: Pick<TradeSnapshot, 'login' | 'server'>) => {
@@ -736,7 +737,7 @@ function TerminalWorkspaceContent() {
           {bottomDockWindow === 'wildcards' && <WildcardsDock />}
           {replayOpen && <ChartReplayDock scope={chartScope} source={bars} replay={replay} manual={manual} precision={replayInstrument.precision}
             historyLoading={marketData.chartHistoryLoading} hasEarlier={!marketData.chartHistoryComplete}
-            onChartDraft={setPaperDraft} onEditStart={() => {
+            onChartDraft={setPaperDraft} onSelectLevels={selectPaperLadder} onEditStart={() => {
               replay.pause(); selectCrosshair(); wildcards.setPlacing(false); replay.cancelPicking(); manual.cancelPicking()
             }} onShowEntry={trade => {
               replay.pause()

@@ -50,7 +50,8 @@ export function BacktestChartLayer<T extends ChartTrade>({ chartApi, seriesApi, 
       const y = seriesApi.priceToCoordinate(entry.price)
       if (x === null || y === null || entry.time > through) return null
       const id = trade.id ?? entry.time
-      const toggle = typeof id === 'number' && onToggle && (stop !== undefined || (label !== 'Backtest' &&
+      const paperPosition = !exit && (label === 'Replay' || label === 'Live paper')
+      const toggle = typeof id === 'number' && onToggle && (paperPosition || stop !== undefined || (label !== 'Backtest' &&
         (trade.takeProfit !== undefined || Boolean(trade.manualStop || trade.stopSteps?.length || trade.pendingMilestones?.length)))) ? () => onToggle(id) : undefined
       const open = externalEntryMarkers || (toggle && typeof id === 'number' && expanded?.has(id))
       const end = open ? exit ? eventX(exit.chartTime ?? exit.time) : xAt(through) : null
@@ -131,6 +132,15 @@ function RiskLadder<T extends ChartTrade>({ trade, stop, bars, seriesApi, xAt, x
   const active = drag.change ?? trade
   const currentStop = paperEditable ? active.manualStop ?? activeTradeStop(active) : trade.liveStop ?? trade.manualStop
   const currentStopY = currentStop ? seriesApi.priceToCoordinate(currentStop) : null
+  const milestones = active.pendingMilestones ?? []
+  const paperHandles = paperEditable ? [{ id: 'sl', y: currentStopY }, { id: 'tp', y: targetY },
+    ...milestones.map(level => ({ id: String(level.index), y: seriesApi.priceToCoordinate(level.stop) }))] : []
+  function paperHandleSpan(id: string, y: number) {
+    const nearby = paperHandles.filter(handle => handle.y !== null && handle.y >= 0 && handle.y <= height && Math.abs(handle.y - y) < 10)
+    const lane = nearby.findIndex(handle => handle.id === id)
+    const span = width / Math.max(1, nearby.length)
+    return { x1: Math.max(0, lane) * span, x2: (Math.max(0, lane) + 1) * span }
+  }
   const previewStop = drag.change?.stopSteps?.at(-1)
   const revisedStop = previewStop && previewStop !== trade.stopSteps?.at(-1) && drag.draft?.field !== 'max-stop' ? previewStop.price : undefined
   const guide = drag.draft && (!drag.change || (typeof drag.draft.field === 'object' && drag.draft.field.kind === 'repeat')) ? drag.draft.price : undefined
@@ -177,7 +187,7 @@ function RiskLadder<T extends ChartTrade>({ trade, stop, bars, seriesApi, xAt, x
       <text className="backtest-risk-label" x={labelX} y={nextTo - 4}>{rungLabel(reached + 1)}</text>}
     <line className="backtest-risk-rung" x1={x} x2={right} y1={y} y2={y} />
     {y >= 12 && y <= height && <text className="backtest-risk-label" x={labelX} y={y - 4}>BE</text>}
-    {(drag.change?.pendingMilestones ?? trade.pendingMilestones)?.map((level, index, levels) => {
+    {milestones.map((level, index, levels) => {
       const triggerY = seriesApi.priceToCoordinate(level.trigger)
       const fromY = seriesApi.priceToCoordinate(level.start ?? levels[index - 1]?.trigger ?? entry.price)
       if (triggerY === null || fromY === null) return null
@@ -186,13 +196,10 @@ function RiskLadder<T extends ChartTrade>({ trade, stop, bars, seriesApi, xAt, x
       const visible = triggerY >= 0 && triggerY <= height
       const alignRight = labelX > width - 250
       const lockY = paperEditable ? seriesApi.priceToCoordinate(level.stop) : null
-      const nearby = lockY === null ? [] : levels.filter(other => {
+      const lockIndex = levels.slice(0, index).filter(other => {
         const y = seriesApi.priceToCoordinate(other.stop)
-        return y !== null && Math.abs(y - lockY) < 10
-      })
-      const lockIndex = nearby.indexOf(level)
-      const lockStart = Math.min(width - 24, Math.max(width * .55, x))
-      const handleWidth = (width - lockStart) / Math.max(1, nearby.length)
+        return y !== null && lockY !== null && Math.abs(y - lockY) < 10
+      }).length
       return <g key={level.index}>
         {level.pending !== false && <g className="risk-ladder-pending-milestone">
         {bottom > top && <rect className="risk-ladder-pending-fill" x={Math.max(0, x)} y={top}
@@ -203,11 +210,11 @@ function RiskLadder<T extends ChartTrade>({ trade, stop, bars, seriesApi, xAt, x
           </text></>}
         </g>}
         {lockY !== null && lockY >= 0 && lockY <= height && <g className="risk-ladder-milestone-lock">
-          <line x1={Math.max(0, x)} x2={width} y1={lockY} y2={lockY} />
+          <line x1={0} x2={width} y1={lockY} y2={lockY} />
           <text x={width - 4} textAnchor="end" y={stopLabelY(lockY - Math.max(0, lockIndex) * 12)}>
             {`SL+ ${level.index} lock · ${levelLabel(level.stop, 'stop')}`}
           </text>
-          <line x1={lockStart + handleWidth * lockIndex} x2={lockStart + handleWidth * (lockIndex + 1)} y1={lockY} y2={lockY}
+          <line {...paperHandleSpan(String(level.index), lockY)} y1={lockY} y2={lockY}
             {...drag.handle({ kind: 'milestone', index: level.index - 1 }, level.stop, lockY, `Drag SL+ milestone ${level.index} lock`)} />
         </g>}
       </g>
@@ -237,15 +244,15 @@ function RiskLadder<T extends ChartTrade>({ trade, stop, bars, seriesApi, xAt, x
     {!trade.draftLevels && currentStop !== undefined && (paperEditable || currentStop !== baseStop) &&
       <g className="risk-ladder-current-stop" data-editable={paperEditable || undefined}>
         {currentStopY !== null && (paperEditable || (trade.liveStop !== undefined && stops.at(-1)?.price !== currentStop)) &&
-          <line x1={x} x2={right} y1={currentStopY} y2={currentStopY} />}
+          <line x1={paperEditable ? 0 : x} x2={paperEditable ? width : right} y1={currentStopY} y2={currentStopY} />}
         <text x={labelX} y={stopLabelY(currentStopY ?? y)}>{currentStop === 0 ? 'SL off' : `SL ${levelLabel(currentStop, 'stop')}`}</text>
-        {paperEditable && currentStopY !== null && <line x1={x} x2={Math.min(right, Math.max(x + 12, width * .55))} y1={currentStopY} y2={currentStopY}
+        {paperEditable && currentStopY !== null && <line {...paperHandleSpan('sl', currentStopY)} y1={currentStopY} y2={currentStopY}
           {...drag.handle('max-stop', currentStop, currentStopY, 'Drag Stop Loss price')} />}
       </g>}
     {target !== undefined && targetY !== null && targetY >= 0 && targetY <= height && <g className="paper-trade-target">
-      <line x1={x} x2={right} y1={targetY} y2={targetY} />
+      <line x1={paperEditable ? 0 : x} x2={paperEditable ? width : right} y1={targetY} y2={targetY} />
       <text x={labelX} y={stopLabelY(targetY)}>MAX TP {levelLabel(target, 'target')}</text>
-      {edit && <line x1={x} x2={paperEditable ? Math.min(right, Math.max(x + 12, width * .55)) : right}
+      {edit && <line {...(paperEditable ? paperHandleSpan('tp', targetY) : { x1: x, x2: right })}
         y1={targetY} y2={targetY} {...drag.handle('max-target', target, targetY, 'Drag MAX TP')} />}
     </g>}
     {previewY !== null && previewPrice !== undefined && <g className="risk-ladder-preview" data-invalid={drag.draft && !drag.change || undefined}>

@@ -1860,6 +1860,35 @@ try {
   assert.equal(paperCell(6), overrideTarget.toFixed(5), 'A manual TP overrides subsequent strategy edits')
   await strategyNumber('Maximum profit (pips)', 80)
   await click([...strategyPanel().querySelectorAll('button')].find(node => node.textContent === 'Done'))
+  await click(strategyButton)
+  if (strategyCheck('Milestones').checked) await click(strategyCheck('Milestones'))
+  await click(doneStrategy())
+  await click(editStops)
+  await React.act(async () => manualArrow.dispatchEvent(new dom.MouseEvent('click', { bubbles: true })))
+  assert.equal(editStops.getAttribute('aria-expanded'), 'false', 'The entry arrow leaves the numeric stop editor')
+  const chartLevels = manualTable().querySelector('[aria-label^="Chart levels for paper trade"]')
+  await click(chartLevels)
+  assert.equal(chartLevels.getAttribute('aria-pressed'), 'false')
+  await click(chartLevels)
+  assert.equal(chartLevels.getAttribute('aria-pressed'), 'true')
+  const paperGrip = label => riskLadder().querySelector(`[aria-label="${label}"]`)
+  const nudgePaperLevel = (label, key) => React.act(async () => {
+    const handle = paperGrip(label)
+    assert.ok(handle, label)
+    handle.dispatchEvent(new dom.KeyboardEvent('keydown', { key, bubbles: true }))
+  })
+  await nudgePaperLevel('Drag Stop Loss price', 'ArrowDown')
+  assert.equal(paperCell(5), (Number(editedStop) - .00001).toFixed(5), 'Chart SL edits apply directly to Paper Trade')
+  await nudgePaperLevel('Drag MAX TP', 'ArrowUp')
+  assert.equal(paperCell(6), (overrideTarget + .00001).toFixed(5), 'Chart TP edits apply directly to Paper Trade')
+  await click(strategyButton)
+  await click(strategyCheck('Milestones'))
+  await click(doneStrategy())
+  const milestoneGrip = 'Drag SL+ milestone 1 lock'
+  const oldLock = Number(paperGrip(milestoneGrip).getAttribute('aria-valuenow'))
+  await nudgePaperLevel(milestoneGrip, 'ArrowDown')
+  assert.equal(Number(paperGrip(milestoneGrip).getAttribute('aria-valuenow')).toFixed(5), (oldLock - .00001).toFixed(5),
+    'Enabling SL+ after moving the stop exposes a working blue lock')
   await click(manualTable().querySelector('[aria-label^="Close position"]'))
   assert.match(manualTable().textContent, /Manual exit/)
   prePlayback = new Set(timers.keys())
@@ -1948,6 +1977,10 @@ try {
   assert.deepEqual([blankTradeRow.cells[5].textContent, blankTradeRow.cells[6].textContent], ['—', '—'],
     'Paper Trade can place a trade with both protective levels disabled')
   assert.equal(blankTradeRow.cells[2].textContent, '—', 'A trade without an initial SL has no R value')
+  await click(blankTradeRow.querySelector('[aria-label^="Chart levels for paper trade"]'))
+  assert.ok([...blankTradeRow.querySelectorAll('button')].some(button => button.textContent === 'Add SL'))
+  assert.ok([...blankTradeRow.querySelectorAll('button')].some(button => button.textContent === 'Add TP'))
+  await click(blankTradeRow.querySelector('[aria-label^="Chart levels for paper trade"]'))
   const crossStart = Math.floor(bars[replayIndex + 2].time / 1800) * 1800
   paperMaCandles = [1.10, 1.10, 1.10, 1.10, 1.14, 1.18, 1.14, 1.14].map((close, i) => ({
     time: crossStart + (i - 6) * 1800, open: close, high: close, low: close, close,
@@ -1966,6 +1999,18 @@ try {
   await click(button('Return to live'))
   paperMaCandles = []
   assert.equal(manualTable(), null, 'Returning to live clears the manual replay session')
+  await click(liveTable().querySelector('[aria-label^="Chart levels for paper trade"]'))
+  for (const label of ['Add SL', 'Add TP']) {
+    const add = [...liveTable().querySelectorAll('button')].find(button => button.textContent === label)
+    if (add) await click(add)
+  }
+  const livePaperLadder = container.querySelector('[aria-label="Live paper risk ladder"]')
+  assert.ok(livePaperLadder?.querySelector('[aria-label="Drag Stop Loss price"]'))
+  const livePaperTarget = livePaperLadder.querySelector('[aria-label="Drag MAX TP"]')
+  const beforePaperTarget = Number(livePaperTarget.getAttribute('aria-valuenow'))
+  await React.act(async () => livePaperTarget.dispatchEvent(new dom.KeyboardEvent('keydown', { key: 'ArrowUp', bubbles: true })))
+  assert.equal(liveTable().querySelector('tbody tr').cells[6].textContent, (beforePaperTarget + .00001).toFixed(5),
+    'Adding and moving a TP from Chart levels also works with a live paper position')
   const closePaper = liveTable().querySelector('[aria-label^="Close position"]')
   assert.equal(closePaper.textContent, 'Close position', 'The live paper position is still open after returning from replay')
   const liveExitPrice = plotted.at(-1).close.toFixed(5)

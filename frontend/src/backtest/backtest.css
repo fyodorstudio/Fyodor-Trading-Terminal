@@ -103,6 +103,7 @@
 .paper-trade-target line:not(.risk-ladder-handle) { stroke: var(--positive); stroke-width: 1.5; stroke-dasharray: 4 4; }
 .paper-trade-target text { fill: var(--positive); font-size: 11px; }
 .risk-ladder-handle { stroke: transparent; stroke-width: 12; pointer-events: stroke; cursor: ns-resize; touch-action: none; }
+.risk-ladder-handle:hover { stroke: color-mix(in srgb, var(--accent) 22%, transparent); }
 .risk-ladder-handle:focus-visible { stroke: var(--text-strong); stroke-width: 2; }
 .risk-ladder-preview, .risk-ladder-current-stop { color: var(--accent); }
 .risk-ladder-current-stop[data-editable] { color: var(--negative); }

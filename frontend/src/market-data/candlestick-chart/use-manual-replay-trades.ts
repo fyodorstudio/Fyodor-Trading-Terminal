@@ -9,7 +9,7 @@ import type { ChartTimeframe } from '../contracts/ChartTimeframe'
 import type { SymbolQuote } from '../contracts/SymbolQuote'
 import { nextNewYorkRolloverCutoff } from '../market-watch/forex-sessions'
 import { applyPaperLevelEdit, completedCandle, paperLadderEdit, paperMilestoneGuides, projectManualTick, projectManualTrade,
-  type ManualReplayOrder, type ManualReplayTrade, type PaperLadderField, type PaperLevels, type PaperPartialBar } from './manual-replay-trades'
+  type ManualReplayOrder, type ManualReplayTrade, type PaperLadderField, type PaperLevelEdit, type PaperLevels, type PaperPartialBar } from './manual-replay-trades'
 import { findPaperLimitFill, limitTermsAt, type PaperLimit, type WorkingPaperLimit } from './paper-limit-orders'
 import { alignPaperMaCrosses, defaultPaperStrategy, paperStrategyError, paperStrategyUsesCash, paperMaCrosses,
   resolvePaperStrategy, type PaperStrategy, type PaperMaCrosses, type PaperMaRule } from './paper-strategy'
@@ -224,12 +224,8 @@ export function useManualReplayTrades(open: boolean, scope: string, replay: Retu
     return true
   }, [picking, picker?.comment, canEnter, mode, replayPartial, closedBars, closedCount, pip, scope, lots, usd, settings, cancelPicking])
 
-  const toggleTrade = useCallback((id: number) => setExpanded(previous => {
-    const next = new Set(previous[mode])
-    if (next.has(id)) next.delete(id)
-    else next.add(id)
-    return { ...previous, [mode]: next }
-  }), [mode])
+  const showTradeLevels = useCallback((id: number, open: boolean) => setExpanded(previous =>
+    ({ ...previous, [mode]: open ? new Set([id]) : undefined })), [mode])
 
   const ladderEdit = useCallback((trade: ManualReplayTrade, field: PaperLadderField, price: number) => mark && isTradePriceAligned(price, priceStep)
     ? paperLadderEdit(trade, field, price, mark.close, mark.time, partial?.frame ?? completedCandle) : undefined, [mark, priceStep, partial?.frame])
@@ -243,15 +239,23 @@ export function useManualReplayTrades(open: boolean, scope: string, replay: Retu
     return preview
   }, [ladderEdit])
 
+  const recordLevelEdit = useCallback((id: number, edit: PaperLevelEdit) => {
+    const frames = partial?.frames
+    changeBook(book => updateOrder(book, id, order => {
+      const priorEdits = (order.levelEdits ?? []).filter(prior => prior.time < edit.time ||
+        (prior.time === edit.time && (prior.frame ?? 0) <= (edit.frame ?? 0)))
+      // A typed edit from the old editor has no frame. Keep it ahead of the new edit at this replay point.
+      const ordered = frames ? priorEdits.map(prior => prior.time === edit.time && prior.frame === undefined
+        ? { ...prior, frame: edit.frame, frames } : prior) : priorEdits
+      return { ...order, levelEdits: [...ordered, { ...edit, frames }] }
+    }))
+  }, [changeBook, partial?.frames])
+
   const editLadder = useCallback((trade: ManualReplayTrade, field: PaperLadderField, price: number) => {
     const current = trades.find(item => item.id === trade.id)
     const edit = current && ladderEdit(current, field, price)
-    if (!edit) return
-    changeBook(book => updateOrder(book, trade.id, order => ({ ...order,
-      levelEdits: [...(order.levelEdits ?? []).filter(prior => prior.time < edit.time ||
-        (prior.time === edit.time && (prior.frame ?? 0) <= (edit.frame ?? 0))), { ...edit, frames: partial?.frames }],
-    })))
-  }, [changeBook, ladderEdit, partial?.frames, trades])
+    if (edit) recordLevelEdit(trade.id, edit)
+  }, [recordLevelEdit, ladderEdit, trades])
 
   function updateStrategy(next: PaperStrategy) {
     if (paperStrategyError(next)) return
@@ -262,8 +266,9 @@ export function useManualReplayTrades(open: boolean, scope: string, replay: Retu
         const resolved = resolvePaperStrategy(next, order.side, order.entry.price, pip, order.lots, order.usd)
         const keepStop = order.limitLevels?.sl !== undefined || order.levelEdits?.some(edit => edit.levels.sl !== undefined || edit.strategy)
         const keepTarget = order.limitLevels?.tp !== undefined || order.levelEdits?.some(edit => edit.levels.tp !== undefined)
+        const keepTrail = order.limitLevels?.sl !== undefined || order.levelEdits?.some(edit => edit.strategy?.trail)
         const levels = resolved && { ...resolved, stop: keepStop ? order.stop : resolved.stop,
-          takeProfit: keepTarget ? order.takeProfit : resolved.takeProfit, trail: keepStop ? order.trail : resolved.trail }
+          takeProfit: keepTarget ? order.takeProfit : resolved.takeProfit, trail: keepTrail ? order.trail : resolved.trail }
         if (!levels) return order.strategyUnavailable ? order : { ...order, strategyUnavailable: true }
         const sameLevels = levels.stop === order.stop && levels.takeProfit === order.takeProfit &&
           JSON.stringify(levels.trail) === JSON.stringify(order.trail)
@@ -289,7 +294,7 @@ export function useManualReplayTrades(open: boolean, scope: string, replay: Retu
 
   return {
     ...volume, mode, settings, updateStrategy, timeframe, maHistoryStatus,
-    trades, workingLimits, symbol, priceStep, limitValid, expanded: expanded[mode], toggleTrade,
+    trades, workingLimits, symbol, priceStep, limitValid, expanded: expanded[mode], showTradeLevels,
     previewLadder, editLadder, startLadderEdit: pause,
     strategyEntriesUnavailable: orders.some(order => order.strategyUnavailable),
     markPrice: mark?.close, markTime: mark?.time, picking, canEnter, error,
@@ -329,9 +334,7 @@ export function useManualReplayTrades(open: boolean, scope: string, replay: Retu
       const trade = trades.find(item => item.id === id && !item.exit)
       if (!trade || !mark || !validPaperLevels(trade.side, mark.close, levels, priceStep)) return false
       pause()
-      changeBook(current => updateOrder(current, id, order => ({ ...order,
-        levelEdits: [...(order.levelEdits ?? []).filter(edit => edit.time <= mark.time), { time: mark.time, levels }],
-      })))
+      recordLevelEdit(id, { time: mark.time, frame: partial?.frame ?? completedCandle, levels })
       return true
     },
     reset() {
