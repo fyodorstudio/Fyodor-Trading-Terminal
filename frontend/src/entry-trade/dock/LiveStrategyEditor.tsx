@@ -45,6 +45,6 @@ export function LiveStrategyForm({ position, cashAvailable, settings, timeframe,
 }
 
 export function LiveStrategyEditor(props: Props) {
-  return <ReplayPopover label={props.label} buttonText={props.buttonText ?? 'Strategy'} width={760}>{close =>
+  return <ReplayPopover label={props.label} buttonText={props.buttonText ?? 'Strategy'} width={760} movable>{close =>
     <LiveStrategyForm {...props} close={close} />}</ReplayPopover>
 }

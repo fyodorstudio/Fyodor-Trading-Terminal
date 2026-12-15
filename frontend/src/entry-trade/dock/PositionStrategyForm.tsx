@@ -107,14 +107,15 @@ export function PositionStrategyForm({ position, account, timeframe, blocked, cl
   function level(field: StopField) {
     const name = field === 'sl' ? 'SL' : 'TP'
     const price = stale ? position[field] : preview?.field === chartFields[field] ? preview.price : levels[field]
+    const hasLevel = !!(stale ? position[field] : levels[field])
     const moveInFavor = (price - (stale ? position.entry : entry)) * (side === 'buy' ? 1 : -1)
     const estimate = stopCashLabel(price, stale ? position.side : side, priceStep,
       stale ? tradeCash(currency, position.entry, position.volume, position) : cash)
     return <div key={field} className="mt5-strategy-level">
-      <strong>{field === 'tp' ? 'Max profit' : 'S/L'}</strong>
-      <span aria-label={`${name} price`}>{price ? price.toFixed(digits) : '—'}</span>
-      {field === 'sl' && <label>{unit === 'cash' ? 'USD' : 'Pips'}
-        <input type="number" step="any" aria-label="S/L amount" aria-invalid={invalidInput || undefined} disabled={disabled || !!preview}
+      <strong className="mt5-strategy-level-name">{field === 'sl' ? 'S/L' : 'T/P'}</strong>
+      <span className="mt5-strategy-level-price" aria-label={`${name} price`}>{price ? price.toFixed(digits) : '—'}</span>
+      {field === 'sl' ? <label className="mt5-strategy-level-amount">
+        <input type="number" step="any" aria-label="S/L amount" data-popover-focus aria-invalid={invalidInput || undefined} disabled={disabled || !!preview}
           placeholder="Off" value={price && (stale || preview?.field === 'slPrice' || slInput === undefined)
             ? Number(signedAmount(price).toPrecision(8)) : slInput ?? ''}
           onChange={event => {
@@ -123,11 +124,14 @@ export function PositionStrategyForm({ position, account, timeframe, blocked, cl
             const price = value ? snapTradePrice(signedPrice(Number(value)), priceStep, digits) : 0
             if (value && Number.isFinite(price)) setLevels(previous => ({ ...previous, sl: Math.max(0, price) }))
           }} />
-      </label>}
-      {estimate && <span title="Estimated P/L at this price before trading costs">{estimate}</span>}
-      {field === 'sl' && !!price && moveInFavor >= 0 && <small>{moveInFavor > 0 ? 'Locks in profit' : 'Break-even'}</small>}
-      {price ? <button type="button" disabled={disabled || !!preview} onClick={() => move(chartFields[field], 0)}>Remove {name}</button>
-        : <button type="button" disabled={disabled || !quote?.fresh || !priceStep || !!preview} onClick={() => add(field)}>Add {name}</button>}
+        <span>{unit === 'cash' ? 'USD' : 'Pips'}</span>
+      </label> : <span className="mt5-strategy-level-amount" aria-hidden="true">—</span>}
+      <div className="mt5-strategy-level-estimate">
+        <span title={estimate && `${estimate} before trading costs`}>{estimate ?? '—'}</span>
+        <small>{field === 'sl' && !!price && moveInFavor >= 0 ? moveInFavor > 0 ? 'Locks in profit' : 'Break-even' : ''}</small>
+      </div>
+      <button className="mt5-strategy-level-action" type="button" disabled={disabled || !!preview || (!hasLevel && (!quote?.fresh || !priceStep))}
+        onClick={() => hasLevel ? move(chartFields[field], 0) : add(field)}>{hasLevel ? 'Remove' : 'Add'} {name}</button>
     </div>
   }
 
@@ -137,10 +141,17 @@ export function PositionStrategyForm({ position, account, timeframe, blocked, cl
       : changed && !quote?.fresh ? 'Waiting for a fresh MT5 quote.'
         : changed && !valid ? 'Move the level to a valid price outside the broker’s minimum distance.' : position.strategy_status
   return <>
-    <strong>{symbol} #{ticket} · {position.volume} lots</strong>
-    <div className="mt5-strategy-levels">{(['sl', 'tp'] as const).map(level)}</div>
-    {!!(levels.sl || levels.tp || milestones.length) && !stale && <button type="button" disabled={!!preview}
-      onClick={() => setReveal(value => value + 1)}>Fit levels on chart</button>}
+    <div className="mt5-strategy-summary">
+      <strong>{symbol} #{ticket} · {position.volume} lots</strong>
+      <button type="button" disabled={stale || !!preview || !(levels.sl || levels.tp || milestones.length)}
+        onClick={() => setReveal(value => value + 1)}>Fit levels on chart</button>
+    </div>
+    <div className="mt5-strategy-levels">
+      <div className="mt5-strategy-level-head" aria-hidden="true">
+        <span>Level</span><span>Price</span><span>S/L amount</span><span>Est. P/L</span><span />
+      </div>
+      {(['sl', 'tp'] as const).map(level)}
+    </div>
     <LiveStrategyForm position settings={settings} onDraftChange={setSettings} timeframe={strategy?.chartTimeframe ?? timeframe}
       paused={strategy?.slPaused} status={status} centAccount={units === 100} cashAvailable={!!units && !!cash}
       close={close} saveDisabled={disabled || !!preview || invalidInput || (changed && (!quote?.fresh || !valid))}

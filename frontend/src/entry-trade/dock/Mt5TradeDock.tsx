@@ -294,7 +294,7 @@ export function Mt5TradeDock({ symbol, timeframe = 'M1', generation, synthetic, 
       expandedTickets={expandedTickets} draft={draft} preview={preview}
       closeTrade={closeTrade}
       strategyEditor={position => <ReplayPopover label={`Strategy for ${position.symbol} #${position.ticket}`} buttonText="Strategy"
-        expanded={currentPosition === position} width={660} keepOpen anchorId={editing?.fromChart ? dockId : undefined} onOpenChange={open => {
+        expanded={currentPosition === position} width={660} keepOpen movable anchorId={editing?.fromChart ? dockId : undefined} onOpenChange={open => {
           if (!open) {
             setEditing(previous => previous?.position.ticket === position.ticket ? null : previous)
             return

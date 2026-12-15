@@ -64,7 +64,7 @@ export function ChartReplayDock({ scope, source, replay, manual, precision, hist
       <div className="replay-settings-actions">
         <button type="button" aria-expanded={!replay.timelineHidden} aria-controls={timelineId}
           onClick={() => replay.setTimelineHidden(!replay.timelineHidden)}>{replay.timelineHidden ? 'Show timeline' : 'Hide timeline'}</button>
-        <ReplayPopover label="Strategy" width={760} doneOnly>{close => <PaperStrategyForm settings={manual.settings}
+        <ReplayPopover label="Strategy" width={760} doneOnly movable>{close => <PaperStrategyForm settings={manual.settings}
           onChange={manual.updateStrategy} entriesUnavailable={manual.strategyEntriesUnavailable}
           cashAvailable={!!manual.usd} close={close} chartTimeframe={manual.timeframe} />}</ReplayPopover>
         <button type="button" disabled={replay.end === null} onClick={() => { manual.reset(); replay.returnToLive() }}>Return to live</button>

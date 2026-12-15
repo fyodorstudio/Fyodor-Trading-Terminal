@@ -1685,6 +1685,7 @@ try {
     props(input).onChange({ currentTarget: { valueAsNumber: value } })
   })
   assert.equal(strategyPanel().querySelector('[role="tablist"]'), null, 'Paper Trade opens directly to its strategy controls')
+  assert.ok(strategyPanel().querySelector('[aria-label="Move Strategy window"]'))
   assert.equal(strategyCheck('Force close one hour before New York rollover').checked, true)
   await React.act(async () => strategyPanel().querySelector('input').dispatchEvent(new dom.KeyboardEvent('keydown', { key: 'Escape', bubbles: true })))
   await React.act(async () => document.body.dispatchEvent(new dom.PointerEvent('pointerdown', { bubbles: true })))

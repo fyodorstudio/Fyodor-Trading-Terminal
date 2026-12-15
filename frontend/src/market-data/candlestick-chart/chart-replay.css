@@ -89,6 +89,19 @@
 .replay-popover button:hover:not(:disabled) { background: var(--surface-hover); }
 .replay-popover button:is([aria-pressed="true"], [aria-selected="true"]) { color: white; background: var(--accent); border-color: var(--accent); }
 .replay-popover :is(button, input, select):focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.replay-popover-movable { display: flex; flex-direction: column; gap: 0; padding: 0; overflow: hidden; }
+.replay-popover-movable > .replay-popover-grip {
+  display: flex; flex: none; align-items: center; gap: 8px; min-height: 34px; padding: 5px 12px;
+  border: 0; border-bottom: 1px solid var(--border); border-radius: 0;
+  background: var(--surface-raised); font-weight: 600; text-align: left; cursor: grab; touch-action: none; user-select: none;
+}
+.replay-popover-movable > .replay-popover-grip:active { cursor: grabbing; }
+.replay-popover-movable > .replay-popover-grip:focus-visible { outline-offset: -3px; }
+.replay-popover-grip span { color: var(--text-muted); }
+.replay-popover-body {
+  display: grid; align-content: start; gap: 10px; min-width: 0; min-height: 0; padding: 12px;
+  overflow: auto; overscroll-behavior: contain; scrollbar-gutter: stable;
+}
 .replay-popover-sections { display: flex; gap: 4px; padding: 4px; border-radius: 6px; background: var(--surface-inset); }
 .replay-popover-sections button { flex: 1; border-color: transparent; }
 .replay-speed-options { display: flex; flex-wrap: wrap; gap: 6px; }
