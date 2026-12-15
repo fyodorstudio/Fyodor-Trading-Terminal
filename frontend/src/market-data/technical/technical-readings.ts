@@ -7,6 +7,7 @@ const crossingWindow = 12
 const atrPeriod = 14
 const crossingsRequired = 3
 const proximityInAtr = 0.25
+export const technicalContexts = ['Gap Expanding', 'Gap Contracting', 'Consolidating'] as const
 
 function priceDistance(price: number, average: number) {
   const difference = price - average
@@ -21,16 +22,22 @@ export function technicalHistoryCount(lines: readonly MaLine[]) {
     mode === 'exponential' ? Math.min(5000, 4 * length + crossingWindow) : 0), 800)
 }
 
+export function isTechnicalComparisonAverage({ mode, length }: MaLine) {
+  return (mode === 'simple' && length === 200) || (mode === 'exponential' && length === 75)
+}
+
 export function technicalColumns(sharedLines: readonly MaLine[]) {
   const lines = [...sharedLines]
   function include(mode: MaLine['mode'], length: number) {
-    const index = lines.findIndex(line => line.mode === mode && line.length === length)
-    if (index !== -1) return index
-    lines.push({ ...createMaLine(lines), mode, length })
-    return lines.length - 1
+    const existing = lines.find(line => line.mode === mode && line.length === length)
+    if (existing) return existing
+    const line = { ...createMaLine(lines), mode, length }
+    lines.push(line)
+    return line
   }
-  const pair = { ema: include('exponential', 75), sma: include('simple', 200) }
-  return { lines, pair }
+  const sma = include('simple', 200)
+  const ema = include('exponential', 75)
+  return { lines: [sma, ema, ...sharedLines.filter(line => !isTechnicalComparisonAverage(line))], pair: { sma: 0, ema: 1 } }
 }
 
 export type TechnicalCross = { time: number; direction: 'up' | 'down' }
@@ -86,7 +93,7 @@ export function calculateTechnicalSnapshot(bars: OhlcBar[], closedCount: number,
   }
   const ema = readings[emaIndex], sma = readings[smaIndex]
   const closedGap = spread(closedCount - 1), earlierGap = spread(closedCount - 4)
-  let context = ''
+  let context: (typeof technicalContexts)[number] | '' = ''
   if (ema?.status === 'CONSOLIDATING' || sma?.status === 'CONSOLIDATING') context = 'Consolidating'
   else if (closedGap !== null && earlierGap !== null && Math.sign(closedGap) * Math.sign(earlierGap) > 0) {
     if (Math.abs(closedGap) > Math.abs(earlierGap)) context = 'Gap Expanding'

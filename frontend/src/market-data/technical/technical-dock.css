@@ -51,8 +51,23 @@
 .technical-dock table { border-collapse: collapse; font-variant-numeric: tabular-nums; white-space: nowrap; }
 .technical-dock th, .technical-dock td { padding: 7px 12px; border: 1px solid var(--border); text-align: left; }
 .technical-dock th { background: var(--surface-raised); color: var(--text-strong); }
+.technical-dock thead th { padding: 0; }
+.technical-dock .technical-sort-button {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  width: 100%;
+  padding: 7px 12px;
+  border: 0;
+  background: transparent;
+  font-weight: inherit;
+}
+.technical-dock .technical-sort-button:hover { background: var(--surface-hover); }
+.technical-sort-button span { color: var(--text-muted); }
+.technical-dock th[aria-sort] .technical-sort-button span { color: var(--accent); }
 .technical-symbol-cell { display: inline-flex; align-items: center; gap: 4px; }
-.technical-column-actions { display: flex; gap: 4px; margin-top: 4px; }
+.technical-column-actions { display: flex; gap: 4px; padding: 0 12px 7px; }
 .technical-symbol-cell button, .technical-column-actions button { min-width: 22px; padding: 1px 4px; }
 .technical-symbol-cell .technical-chart-link { border-color: transparent; background: transparent; color: var(--accent); font-weight: 600; }
 .technical-dock tr[data-chart-row] { cursor: pointer; }

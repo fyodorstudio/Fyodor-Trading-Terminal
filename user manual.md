@@ -286,8 +286,8 @@ chart overlay is hidden. In **Edit**, type a symbol or description to search bro
 Market Watch. Click a match to add it, or click **×** on a symbol row to remove it
 across all timeframes. Add or remove timeframes in the **Timeframes** controls.
 To add an MA, choose **EMA** or **SMA**, enter its period, and click **Add EMA** or **Add SMA**.
-Use the arrows in each MA column header to move it left or right. The watchlist
-and shared MA settings are saved across reloads.
+Use the arrows in additional MA column headers to move those columns within the
+MA section. The watchlist and shared MA settings are saved across reloads.
 
 **ABOVE** and **BELOW** show the distance in pips from the latest candle price to
 the MA. **CONSOLIDATING** means the last 12 completed candles changed sides at
@@ -297,10 +297,14 @@ least three times and the latest price is within 0.25 ATR(14) of the MA.
 confirmed cross. A positive gap puts EMA 75 above SMA 200. A cross confirms when
 a candle closes on the opposite side, with equal values treated as a touch.
 The cell shows the age and confirmation time in your selected time zone and
-includes the date for earlier days. **Recent crosses** shows the last 24 hours,
-newest first. Click a row to open its symbol and timeframe on the focused chart.
-The comparison includes EMA 75 and SMA 200 even if they are absent from the
-chart's indicator list.
+includes the date for earlier days. **Recent crosses** filters the table to the
+last 24 hours. Click a row to open its symbol and timeframe on the focused chart.
+
+**SMA 200** and **EMA 75** follow the symbol and timeframe. Any additional
+moving averages appear before **Crossover** and **Context** on the right.
+Click a header to sort. **Crossover** starts with the newest confirmed cross and
+reverses on the next click. Click **Context** to cycle which group comes first.
+Rows with no value for the selected column stay at the bottom.
 
 **Context** shows **Consolidating** if price is consolidating around either MA.
 **Gap Expanding** or **Gap Contracting** compares the absolute gap at the latest

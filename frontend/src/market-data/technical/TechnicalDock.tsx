@@ -1,4 +1,4 @@
-import { Fragment, memo, useCallback, useEffect, useId, useMemo, useRef, useState } from 'react'
+import { memo, useCallback, useEffect, useId, useMemo, useRef, useState, type ReactNode } from 'react'
 import { useDisplayClock } from '../../appearance/time-display/useDisplayClock'
 import { getPipMultiplier } from '../../entry-trade/contracts/entry-trade-types'
 import { AlertSoundFields } from '../../price-alerts/AlertSoundControls'
@@ -7,6 +7,7 @@ import { chartTimeframes, type ChartTimeframe } from '../contracts/ChartTimefram
 import type { SymbolQuote } from '../contracts/SymbolQuote'
 import { createMaLine, type MaLine } from '../indicators/ma/ma-preferences'
 import { forexMajorsAndCrosses } from '../market-watch/symbol-classification'
+import { isTechnicalComparisonAverage, technicalContexts } from './technical-readings'
 import { useTechnicalMonitor, type TechnicalReading } from './use-technical-monitor'
 import './technical-dock.css'
 
@@ -17,6 +18,34 @@ const consolidationRule = 'At least three side changes in the last 12 completed 
 type Watchlist = { symbols: string[]; timeframes: ChartTimeframe[]; includeForex: boolean }
 type UpdateLines = (update: (current: MaLine[]) => MaLine[]) => void
 type SelectChart = (symbol: string, timeframe: ChartTimeframe) => void
+type SortColumn = 'symbol' | 'timeframe' | 'sma200' | 'ema75' | 'crossover' | 'context' | number
+type DockSort = { column: Exclude<SortColumn, 'context'>; direction: 'ascending' | 'descending' } |
+  { column: 'context'; first: number }
+const recentSort: DockSort = { column: 'crossover', direction: 'descending' }
+
+function compareSortValues(a: string | number | undefined, b: string | number | undefined, descending: boolean) {
+  if (a === undefined) return b === undefined ? 0 : 1
+  if (b === undefined) return -1
+  const order = typeof a === 'string' && typeof b === 'string' ? a.localeCompare(b) : Number(a) - Number(b)
+  return descending ? -order : order
+}
+
+function SortHeader({ column, label, title, sort, onSort, children }: {
+  column: SortColumn; label: string; title?: string; sort: DockSort | null
+  onSort: (column: SortColumn) => void; children?: ReactNode
+}) {
+  const selected = sort?.column === column ? sort : null
+  const direction = selected?.column === 'context' ? 'other' : selected?.direction
+  const description = selected?.column === 'context' ? `${technicalContexts[selected.first]} first` : title
+  const indicator = direction === 'other' ? '↻' : direction === 'descending' ? '↓' : direction === 'ascending' ? '↑' : '↕'
+  return <th scope="col" aria-sort={direction}>
+    <button type="button" className="technical-sort-button" aria-label={label} title={description}
+      onClick={() => onSort(column)}>
+      {label}<span aria-hidden="true">{indicator}</span>
+    </button>
+    {children}
+  </th>
+}
 
 function readWatchlist(): Watchlist | null {
   try {
@@ -138,10 +167,10 @@ function crossAge(crossedAt: number, now: number) {
   return hours < 24 ? `${hours}h ago` : `${Math.floor(hours / 24)}d ago`
 }
 
-const TechnicalRow = memo(function TechnicalRow({ symbol, timeframe, lines, crossoverIndex, precision, data, message,
+const TechnicalRow = memo(function TechnicalRow({ symbol, timeframe, lines, precision, data, message,
   onRemoveSymbol, onSelectChart, active, now }: {
   symbol: string; timeframe: ChartTimeframe | null; lines: readonly MaLine[]; precision?: number
-  crossoverIndex: number; data: TechnicalReading | undefined; message: string; now: number
+  data: TechnicalReading | undefined; message: string; now: number
   onRemoveSymbol?: (symbol: string) => void; onSelectChart?: SelectChart; active: boolean
 }) {
   const displayClock = useDisplayClock()
@@ -161,29 +190,28 @@ const TechnicalRow = memo(function TechnicalRow({ symbol, timeframe, lines, cros
     </span></th>
     <td>{timeframe ?? '—'}</td>
     {data ? <>
-      {data.readings.map((reading, index) => <Fragment key={lines[index].id}>
-        {index === crossoverIndex && <td className="technical-crossover">
-          {comparison ? <>
-            <span className="technical-cross-event" data-direction={cross?.direction}
-              title={crossedAt == null ? undefined : `${displayClock.utc(crossedAt)} · ${displayClock.zone}`}>
-              {cross ? (cross.direction === 'up' ? '↑ Crossed up' : '↓ Crossed down') : 'No cross in history'}
-              {crossedAt != null && <>
-                {` · ${crossAge(crossedAt, now)} · confirmed `}
-                <time dateTime={new Date(crossedAt).toISOString()}>
-                  {displayClock.utc(crossedAt, displayClock.date(crossedAt) === displayClock.date(now) ? 'time-short' : 'date-time')}
-                </time>
-              </>}
-            </span>
-            <span className="technical-gap" title="EMA 75 minus SMA 200. Positive means EMA 75 is above SMA 200.">
-              Gap {gapLabel(comparison.gap * pipMultiplier)}
-            </span>
-          </> : 'Insufficient history'}
-        </td>}
-        {reading ? <td data-status={reading.status}
+      {data.readings.map((reading, index) => reading ?
+        <td key={lines[index].id} data-status={reading.status}
           title={reading.status === 'CONSOLIDATING' ? consolidationRule : 'Price distance in pips'}>
           {reading.status === 'CONSOLIDATING' ? reading.status : `${reading.status} (${pips(reading.distance * pipMultiplier)})`}
-        </td> : <td>Insufficient history</td>}
-      </Fragment>)}
+        </td> : <td key={lines[index].id}>Insufficient history</td>)}
+      <td className="technical-crossover">
+        {comparison ? <>
+          <span className="technical-cross-event" data-direction={cross?.direction}
+            title={crossedAt == null ? undefined : `${displayClock.utc(crossedAt)} · ${displayClock.zone}`}>
+            {cross ? (cross.direction === 'up' ? '↑ Crossed up' : '↓ Crossed down') : 'No cross in history'}
+            {crossedAt != null && <>
+              {` · ${crossAge(crossedAt, now)} · confirmed `}
+              <time dateTime={new Date(crossedAt).toISOString()}>
+                {displayClock.utc(crossedAt, displayClock.date(crossedAt) === displayClock.date(now) ? 'time-short' : 'date-time')}
+              </time>
+            </>}
+          </span>
+          <span className="technical-gap" title="EMA 75 minus SMA 200. Positive means EMA 75 is above SMA 200.">
+            Gap {gapLabel(comparison.gap * pipMultiplier)}
+          </span>
+        </> : 'Insufficient history'}
+      </td>
       <td>{comparison?.context || '—'}</td>
     </> : <td colSpan={lines.length + 2}>{message}</td>}
   </tr>
@@ -202,13 +230,13 @@ export function TechnicalDock({ symbol, timeframe, quotes, lines, onChangeLines,
   const [showAlarm, setShowAlarm] = useState(false)
   const alarmId = useId()
   const [recent, setRecent] = useState(false)
+  const [sort, setSort] = useState<DockSort | null>(null)
   const [now, setNow] = useState(Date.now)
   const bySymbol = useMemo(() => new Map(quotes.map(quote => [quote.symbol, quote])), [quotes])
   const forex = useMemo(() => forexMajorsAndCrosses(quotes, brokerId), [quotes, brokerId])
   const watchedSymbols = [...new Set([...watchlist.symbols, ...(watchlist.includeForex ? forex.symbols : [])])]
   const available = watchedSymbols.filter(item => bySymbol.has(item)).join(' ')
   const { columns, connected, rows, readings, alarm } = useTechnicalMonitor(visible, available, watchlist.timeframes, lines)
-  const crossoverIndex = Math.max(columns.pair.ema, columns.pair.sma)
   useEffect(() => {
     if (!saved) return
     try { window.localStorage.setItem(storageKey, JSON.stringify(saved)) }
@@ -226,9 +254,10 @@ export function TechnicalDock({ symbol, timeframe, quotes, lines, onChangeLines,
     ({ ...current, symbols: current.symbols.filter(item => item !== symbol) })), [])
   function moveLine(id: number, step: -1 | 1) {
     onChangeLines(current => {
-      const from = current.findIndex(line => line.id === id)
-      const to = from + step
-      if (from < 0 || to < 0 || to >= current.length) return current
+      const movable = current.flatMap((line, index) => isTechnicalComparisonAverage(line) ? [] : [index])
+      const position = movable.findIndex(index => current[index].id === id)
+      const from = movable[position], to = movable[position + step]
+      if (from === undefined || to === undefined) return current
       const next = [...current]
       next[from] = current[to]
       next[to] = current[from]
@@ -238,11 +267,49 @@ export function TechnicalDock({ symbol, timeframe, quotes, lines, onChangeLines,
   const hasTimeframes = watchlist.timeframes.length > 0
   const intervals = hasTimeframes ? watchlist.timeframes : [null]
   const showTable = editing || (watchedSymbols.length > 0 && hasTimeframes)
-  const allRows = watchedSymbols.flatMap(item => intervals.map((interval, index) => ({ item, interval, index, key: `${item}:${interval}` })))
-  const visibleRows = recent && !editing ? allRows.filter(({ key }) => {
-    const crossedAt = readings[key]?.crossedAt
-    return crossedAt != null && now - crossedAt < recentWindow
-  }).sort((a, b) => readings[b.key].crossedAt! - readings[a.key].crossedAt!) : allRows
+  const recentOnly = recent && !editing
+  const visibleRows = watchedSymbols.flatMap(item => intervals.map((interval, index) => ({ item, interval, index, key: `${item}:${interval}` })))
+    .filter(({ key }) => {
+      if (!recentOnly) return true
+      const crossedAt = readings[key]?.crossedAt
+      return crossedAt != null && now - crossedAt < recentWindow
+    })
+  const selectedSort = typeof sort?.column === 'number' && !columns.lines.slice(2).some(line => line.id === sort.column) ? null : sort
+  const activeSort = selectedSort ?? (recentOnly ? recentSort : null)
+  function sortBy(column: SortColumn) {
+    if (column === 'context') {
+      const first = activeSort?.column === column ? (activeSort.first + 1) % technicalContexts.length : 0
+      setSort({ column, first })
+    } else {
+      const direction = activeSort?.column === column
+        ? (activeSort.direction === 'ascending' ? 'descending' : 'ascending')
+        : column === 'crossover' ? 'descending' : 'ascending'
+      setSort({ column, direction })
+    }
+  }
+  if (activeSort) {
+    const maIndex = activeSort.column === 'sma200' ? columns.pair.sma : activeSort.column === 'ema75' ? columns.pair.ema :
+      columns.lines.findIndex(line => line.id === activeSort.column)
+    const sortValue = ({ item, interval, key }: typeof visibleRows[number]) => {
+      const reading = readings[key]
+      switch (activeSort.column) {
+        case 'symbol': return item
+        case 'timeframe': return interval ? chartTimeframes.indexOf(interval) : undefined
+        case 'crossover': return reading?.crossedAt ?? undefined
+        case 'context': {
+          const context = reading?.comparison?.context
+          return context ? (technicalContexts.indexOf(context) - activeSort.first + technicalContexts.length) % technicalContexts.length : undefined
+        }
+        default: {
+          const distance = reading?.readings[maIndex]?.distance
+          return distance === undefined ? undefined : distance * getPipMultiplier(item, bySymbol.get(item)?.precision ?? 5)
+        }
+      }
+    }
+    const descending = activeSort.column !== 'context' && activeSort.direction === 'descending'
+    const values = new Map(visibleRows.map(row => [row.key, sortValue(row)]))
+    visibleRows.sort((a, b) => compareSortValues(values.get(a.key), values.get(b.key), descending))
+  }
 
   return <section className="technical-dock" aria-label="Technical" hidden={!visible}>
     <header className="technical-dock-header">
@@ -304,31 +371,29 @@ export function TechnicalDock({ symbol, timeframe, quotes, lines, onChangeLines,
       {showTable && <>
           <table aria-label="Moving-average status and distance in pips">
             <thead><tr>
-              <th scope="col">Symbol</th>
-              <th scope="col">TF</th>
+              <SortHeader column="symbol" label="Symbol" sort={activeSort} onSort={sortBy} />
+              <SortHeader column="timeframe" label="TF" sort={activeSort} onSort={sortBy} />
               {columns.lines.map((line, index) => {
                 const name = `${line.mode === 'exponential' ? 'EMA' : 'SMA'} ${line.length}`
-                return <Fragment key={line.id}>
-                  {index === crossoverIndex && <th scope="col" title="EMA 75 versus SMA 200">Crossover</th>}
-                  <th scope="col">
-                    {name}
-                    {editing && index < lines.length && <span className="technical-column-actions">
-                      <button type="button" disabled={index === 0} aria-label={`Move ${name} left`} title={`Move ${name} left`}
-                        onClick={() => moveLine(line.id, -1)}>←</button>
-                      <button type="button" disabled={index === lines.length - 1} aria-label={`Move ${name} right`} title={`Move ${name} right`}
-                        onClick={() => moveLine(line.id, 1)}>→</button>
-                    </span>}
-                  </th>
-                </Fragment>
+                const column = index === columns.pair.sma ? 'sma200' : index === columns.pair.ema ? 'ema75' : line.id
+                return <SortHeader key={column} column={column} label={name} title="Sort by price distance in pips" sort={activeSort} onSort={sortBy}>
+                  {editing && typeof column === 'number' && <span className="technical-column-actions">
+                    <button type="button" disabled={index === 2} aria-label={`Move ${name} left`} title={`Move ${name} left`}
+                      onClick={() => moveLine(line.id, -1)}>←</button>
+                    <button type="button" disabled={index === columns.lines.length - 1} aria-label={`Move ${name} right`} title={`Move ${name} right`}
+                      onClick={() => moveLine(line.id, 1)}>→</button>
+                  </span>}
+                </SortHeader>
               })}
-              <th scope="col">Context</th>
+              <SortHeader column="crossover" label="Crossover" title="Sort by the last confirmed crossover" sort={activeSort} onSort={sortBy} />
+              <SortHeader column="context" label="Context" title="Group rows by market context" sort={activeSort} onSort={sortBy} />
             </tr></thead>
             <tbody>
               {visibleRows.map(({ item, interval, index, key }) => {
                 const quote = bySymbol.get(item)
                 const message = !interval ? 'No timeframe selected' : !connected ? 'Waiting for MT5…' : !quote ? 'Symbol unavailable' :
                   rows[key] === null ? 'Candle history unavailable' : 'Loading candles…'
-                return <TechnicalRow key={key} symbol={item} timeframe={interval} lines={columns.lines} crossoverIndex={crossoverIndex}
+                return <TechnicalRow key={key} symbol={item} timeframe={interval} lines={columns.lines}
                   precision={quote?.precision} data={readings[key]} message={message} now={now}
                   active={item === symbol && interval === timeframe} onSelectChart={quote ? onSelectChart : undefined}
                   onRemoveSymbol={editing && index === 0 && watchlist.symbols.includes(item) ? removeSymbol : undefined} />
