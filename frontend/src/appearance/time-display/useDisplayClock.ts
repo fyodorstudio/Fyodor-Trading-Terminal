@@ -12,7 +12,7 @@ export function useDisplayClock() {
       const utc = chartClockToUtc(at, scope)
       return utc === null ? 'Time unavailable' : formatAppTimestamp(utc, preference, format)
     },
-    utc: (at: number) => formatAppTimestamp(at, preference),
+    utc: (at: number, format?: AppTimestampFormat) => formatAppTimestamp(at, preference, format),
     date: (utc: number) => displayClockInput(utc, preference).slice(0, 10),
     input: (at: number) => { const utc = chartClockToUtc(at, scope); return utc === null ? '' : displayClockInput(utc, preference) },
     parse: (value: string) => { const utc = parseDisplayClockInput(value, preference); return utc === null ? null : utcToChartClock(utc, scope) },

@@ -87,13 +87,10 @@ export function calculateTechnicalSnapshot(bars: OhlcBar[], closedCount: number,
   const ema = readings[emaIndex], sma = readings[smaIndex]
   const closedGap = spread(closedCount - 1), earlierGap = spread(closedCount - 4)
   let context = ''
-  if (ema?.status === 'CONSOLIDATING' && sma?.status === 'CONSOLIDATING') context = 'Choppy near both MAs'
-  else if (ema?.status === 'CONSOLIDATING') context = 'Choppy near EMA 75'
-  else if (sma?.status === 'CONSOLIDATING') context = 'Choppy near SMA 200'
-  else if (ema && sma && Math.sign(ema.distance) * Math.sign(sma.distance) < 0) context = 'Price between MAs'
+  if (ema?.status === 'CONSOLIDATING' || sma?.status === 'CONSOLIDATING') context = 'Consolidating'
   else if (closedGap !== null && earlierGap !== null && Math.sign(closedGap) * Math.sign(earlierGap) > 0) {
-    if (Math.abs(closedGap) > Math.abs(earlierGap)) context = 'MAs widening'
-    else if (Math.abs(closedGap) < Math.abs(earlierGap)) context = 'MAs narrowing'
+    if (Math.abs(closedGap) > Math.abs(earlierGap)) context = 'Gap Expanding'
+    else if (Math.abs(closedGap) < Math.abs(earlierGap)) context = 'Gap Contracting'
   }
   return { readings, comparison: { gap, cross, context } }
 }

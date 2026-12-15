@@ -76,6 +76,8 @@ const originalNow = Date.now
 try {
   const { TechnicalDock } = await server.ssrLoadModule('./src/market-data/technical/TechnicalDock.tsx')
   const { BridgeConnectionContext } = await server.ssrLoadModule('./src/system-connectivity/bridge-status/bridge-status-context.ts')
+  const { DisplayClockProvider } = await server.ssrLoadModule('./src/appearance/time-display/DisplayClock.tsx')
+  const { defaultTimeDisplayPreference } = await server.ssrLoadModule('./src/appearance/time-display/time-display-preference.ts')
   const { calculateTechnicalSnapshot, technicalColumns } = await server.ssrLoadModule('./src/market-data/technical/technical-readings.ts')
   const calculateTechnicalReadings = (bars, closedCount, lines) => calculateTechnicalSnapshot(bars, closedCount, lines).readings
   const { TerminalStatusBar } = await server.ssrLoadModule('./src/terminal-shell/TerminalStatusBar.tsx')
@@ -94,10 +96,12 @@ try {
       onChangeLines: update => setMa(current => ({ ...current, lines: update(current.lines) })),
     })
   }
-  const render = ({ key, connected = true, symbol = 'AUDUSD', visible = true, brokerId = null } = {}) => React.act(async () => root.render(
+  const render = ({ key, connected = true, symbol = 'AUDUSD', visible = true, brokerId = null,
+    preference = defaultTimeDisplayPreference } = {}) => React.act(async () => root.render(
     React.createElement(BridgeConnectionContext.Provider, {
       value: { connected, generation: 1, brokerId, brokerOffsetSeconds: 0 },
-    }, React.createElement(Dock, { key, symbol, visible })),
+    }, React.createElement(DisplayClockProvider, { brokerId, brokerOffsetSeconds: 0, preference },
+      React.createElement(Dock, { key, symbol, visible }))),
   ))
 
   const docks = []
@@ -203,8 +207,19 @@ try {
   const snapshot = count => calculateTechnicalSnapshot(touching, count, comparisonLines, { ema: 0, sma: 1 }).comparison
   assert.equal(snapshot(3).cross, null, 'A touch does not count as a cross')
   assert.equal(snapshot(3).gap, -1.5, 'The gap uses the two live MA values')
+  assert.equal(snapshot(3).context, '', 'A touch with no usable lookback has no context label')
   assert.deepEqual(snapshot(4).cross, { time: touching[3].time, direction: 'up' })
   assert.deepEqual(snapshot(5).cross, { time: touching[4].time, direction: 'down' })
+  const between = [20, 18, 16, 14, 12, 8, 4, 5.95].map((price, index) => candle(price, index))
+  const gapContext = closedCount => calculateTechnicalSnapshot(between, closedCount,
+    [line(0, 'exponential', 2), line(1, 'simple', 3)], { ema: 0, sma: 1 })
+  const expanding = gapContext(7)
+  assert.ok(expanding.readings[0].distance > 0 && expanding.readings[1].distance < 0)
+  assert.equal(expanding.comparison.context, 'Gap Expanding', 'Price between the MAs does not override the closed gap')
+  assert.equal(gapContext(8).comparison.context, 'Gap Contracting', 'The live contraction is labeled after its candle closes')
+  const chopContext = bars => calculateTechnicalSnapshot(bars, bars.length - 1, lengths, { ema: 1, sma: 0 }).comparison.context
+  assert.equal(chopContext(breakout), 'Gap Contracting')
+  assert.equal(chopContext(choppy), 'Consolidating', 'Chop around the comparison averages wins over the same contracting gap')
   const reordered = technicalColumns([line(0, 'simple', 200), line(1, 'exponential', 75)])
   assert.deepEqual(reordered.pair, { ema: 1, sma: 0 }, 'Column order does not change the EMA minus SMA comparison')
 
@@ -252,7 +267,8 @@ try {
   await React.act(async () => nextPoll())
   assert.equal(audioPlays, 2, 'Polling the same closed candle does not replay the chime')
   await render({ key: 'scanner', symbol: 'USDJPY.a' })
-  assert.match(host.querySelector('.technical-cross-event').textContent, /↑ Crossed up just now/)
+  assert.match(host.querySelector('.technical-cross-event').textContent, /↑ Crossed up · just now · confirmed 12:44\s+AM/)
+  assert.equal(host.querySelector('.technical-cross-event time').getAttribute('datetime'), '2026-09-21T17:44:20.000Z')
   assert.deepEqual([...host.querySelectorAll('.technical-gap')].map(gap => gap.textContent), ['Gap +1.7 pips', 'Gap +1.7 pips'])
   assert.equal(host.querySelector('[aria-label="Open USDJPY.a M1 chart"]').getAttribute('aria-current'), 'true')
   await click('Recent crosses')
@@ -270,7 +286,10 @@ try {
   await React.act(async () => nextPoll())
   assert.equal(host.querySelectorAll('.technical-cross-event[data-direction="down"]').length, 2)
   assert.equal(audioPlays, 2, 'The timeframe filter mutes the chime while the table still shows the cross')
-  console.log('✓ Technical dock watchlist, FX preset, MA gaps, confirmed crossover scan, chart navigation and background sound')
+  Date.now = () => (retrace.time + 65) * 1000 + 24 * 60 * 60_000
+  await render({ key: 'older-cross', preference: { mode: 'utc', utcOffsetMinutes: 0, hour12: false } })
+  assert.equal(host.querySelector('.technical-cross-event').textContent, '↓ Crossed down · 1d ago · confirmed Sep 21, 2026, 17:45')
+  console.log('✓ Technical dock watchlist, MA gap context, crossover timestamps, chart navigation and background sound')
 } finally {
   Date.now = originalNow
   await React.act(async () => root.unmount())

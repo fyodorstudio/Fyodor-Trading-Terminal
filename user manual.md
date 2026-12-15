@@ -296,10 +296,16 @@ least three times and the latest price is within 0.25 ATR(14) of the MA.
 **Crossover** shows the live EMA 75 minus SMA 200 gap in pips and the last
 confirmed cross. A positive gap puts EMA 75 above SMA 200. A cross confirms when
 a candle closes on the opposite side, with equal values treated as a touch.
-Hover over the cross to see the close time. **Recent crosses** shows the last
-24 hours, newest first. Click a row to open its symbol and timeframe on the
-focused chart. The comparison includes EMA 75 and SMA 200 even if they are
-absent from the chart's indicator list.
+The cell shows the age and confirmation time in your selected time zone and
+includes the date for earlier days. **Recent crosses** shows the last 24 hours,
+newest first. Click a row to open its symbol and timeframe on the focused chart.
+The comparison includes EMA 75 and SMA 200 even if they are absent from the
+chart's indicator list.
+
+**Context** shows **Consolidating** if price is consolidating around either MA.
+**Gap Expanding** or **Gap Contracting** compares the absolute gap at the latest
+close with the gap three closed candles earlier, when both gaps put the averages
+in the same order. A dash means none of these conditions applies.
 
 In **Edit**, enable **FX majors & crosses** to include eligible symbols visible
 in MT5 Market Watch. Your selected timeframes apply to the whole list. Use

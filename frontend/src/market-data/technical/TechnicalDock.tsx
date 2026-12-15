@@ -149,7 +149,6 @@ const TechnicalRow = memo(function TechnicalRow({ symbol, timeframe, lines, cros
   const comparison = data?.comparison
   const cross = comparison?.cross
   const crossedAt = data?.crossedAt
-  const crossedLabel = crossedAt == null ? '' : crossAge(crossedAt, now)
   const openChart = timeframe && onSelectChart ? () => onSelectChart(symbol, timeframe) : undefined
   return <tr data-active={active || undefined} data-chart-row={Boolean(openChart) || undefined} onClick={openChart && (event => {
     if (!(event.target as HTMLElement).closest('button')) openChart()
@@ -167,7 +166,13 @@ const TechnicalRow = memo(function TechnicalRow({ symbol, timeframe, lines, cros
           {comparison ? <>
             <span className="technical-cross-event" data-direction={cross?.direction}
               title={crossedAt == null ? undefined : `${displayClock.utc(crossedAt)} · ${displayClock.zone}`}>
-              {cross ? `${cross.direction === 'up' ? '↑ Crossed up' : '↓ Crossed down'}${crossedLabel ? ` ${crossedLabel}` : ''}` : 'No cross in history'}
+              {cross ? (cross.direction === 'up' ? '↑ Crossed up' : '↓ Crossed down') : 'No cross in history'}
+              {crossedAt != null && <>
+                {` · ${crossAge(crossedAt, now)} · confirmed `}
+                <time dateTime={new Date(crossedAt).toISOString()}>
+                  {displayClock.utc(crossedAt, displayClock.date(crossedAt) === displayClock.date(now) ? 'time-short' : 'date-time')}
+                </time>
+              </>}
             </span>
             <span className="technical-gap" title="EMA 75 minus SMA 200. Positive means EMA 75 is above SMA 200.">
               Gap {gapLabel(comparison.gap * pipMultiplier)}
