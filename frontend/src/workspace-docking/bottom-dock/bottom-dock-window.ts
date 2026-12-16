@@ -7,6 +7,7 @@ export const bottomDockWindowLabels = {
   heatmap: 'Heatmap',
   inspector: 'Inspector',
   'entry-trade': 'Live Trade',
+  'trade-entry': 'Trade Entry',
   activity: 'Activity',
   replay: 'Paper Trade',
   backtest: 'MS Backtest',

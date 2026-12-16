@@ -2610,7 +2610,7 @@ try {
   const dockButtons = () => [...container.querySelectorAll('[aria-label="App features"] button')]
     .map(node => node.textContent.trim().replace(/\s+\d+$/, ''))
   const defaultDockButtons = ['Technical', 'Profile', 'Alert', 'Wildcards', 'Ledger', 'Heatmap', 'Inspector', 'Live Trade',
-    'Activity', 'Paper Trade', 'MS Backtest', '⚙ Settings']
+    'Trade Entry', 'Activity', 'Paper Trade', 'MS Backtest', '⚙ Settings']
   assert.deepEqual(dockButtons(), defaultDockButtons)
   await click(button('Settings'))
   const dockSettings = () => container.querySelector('.chart-settings-content > :last-child')
@@ -2643,9 +2643,9 @@ try {
   await click(button('Reset dock buttons'))
   assert.ok(!chartSettingsGear())
   assert.deepEqual(dockButtons(), defaultDockButtons)
-  await changeDockPosition('Paper Trade', 9)
-  await changeDockPosition('Activity', 11)
-  const customDockButtons = [...defaultDockButtons.slice(0, 8), 'Paper Trade', 'MS Backtest', 'Activity', '⚙ Settings']
+  await changeDockPosition('Paper Trade', 10)
+  await changeDockPosition('Activity', 12)
+  const customDockButtons = [...defaultDockButtons.slice(0, 9), 'Paper Trade', 'MS Backtest', 'Activity', '⚙ Settings']
   assert.deepEqual(dockButtons(), customDockButtons, 'Dock positions update immediately')
   assert.ok(button('Activity').querySelector('.activity-count'))
   const sessionSetting = title => [...container.querySelectorAll('.chart-settings-popover label')]
@@ -3111,6 +3111,7 @@ try {
     entry: 1.15, current: 1.16, sl: 1.13, tp: 0, volume: 0.01, digits: 5, price_step: 0.00001,
     tick_profit: 1, tick_loss: 1, profit: 1, comment: '', strategy_initial_sl: 1.12,
     strategy_stop_steps: [{ time: plotted[tradeEntryIndex + 1].time + 1050, price: 1.13 }] }]
+  const openTradeFixture = mt5Positions[0]
   await click(button('Paper Trade'))
   await React.act(async () => props(container.querySelector('[aria-label="Replay playhead"]')).onChange({ target: { valueAsNumber: tradeEntryIndex } }))
   assert.equal(plotted.at(-1).time, tradeEntryTime)
@@ -3217,6 +3218,21 @@ try {
   await click(button('Alert'))
   assert.ok(![...tradeLines].some(line => line.options.title.startsWith('BUY LIMIT DRAFT')), 'Closing Live Trade removes the draft line')
   assert.equal(liveMarker(), null, 'Closing the dock removes the live entry markers')
+  mt5Positions = [openTradeFixture]
+  await click(button('Trade Entry'))
+  await flush()
+  assert.ok(container.querySelector('section[aria-label="Trade Entry"]'))
+  const beforeEntryArrow = { ...priceRange }
+  await clickLiveEntry()
+  const entryStrategy = document.querySelector('[role="dialog"][aria-label="Strategy · EURUSD #846"]')
+  assert.ok(entryStrategy, 'The chart arrow opens Trade Entry’s row Strategy')
+  assert.deepEqual(priceRange, beforeEntryArrow, 'The Trade Entry arrow preserves chart zoom')
+  assert.equal(entryStrategy.querySelectorAll('.trade-entry-protection').length, 2)
+  assert.ok([...tradeLines].some(line => line.options.title.startsWith('Maximum Loss (SL):')))
+  assert.equal(liveLadder(), null, 'Trade Entry uses the simple chart lines without the legacy ladder')
+  await click(button('Alert'))
+  assert.equal(entryStrategy.isConnected, false)
+  assert.equal(liveMarker(), null)
   mt5Positions = []
   await React.act(async () => {
     priceRange = beforeLiveTradePriceScale.range

@@ -690,6 +690,25 @@ opens the editor; deleting removes the entry from every view. Archived entries
 remain accessible through **Include archived**. **All dates** and Search help browse
 older entries. Existing manual News and wildcard notes migrate automatically.
 
+## Trade Entry
+
+Trade Entry places MT5 market and limit orders and shows the selected account’s trades.
+Use **Columns** to choose table columns, **Open Trade / Closed Trade** to change views,
+or the gear to enable one-click market orders for that account.
+
+**Long** and **Short** place market orders. The clock opens a limit draft.
+Drag or type the entry below Bid for a Buy Limit or above Ask for a Sell Limit, then review
+the entry and protection before placing it. Netting limit orders require both SL and TP.
+
+The header’s **Strategy** saves separate SL and TP defaults for new orders on that
+MT5 account. The account currency sets the initial unit. USD accounts start in dollars and
+CNT accounts start in cents. Each amount has its own dollar, CNT and pip selector.
+
+Use a row’s **Strategy** or click an open position’s chart arrow to edit that trade.
+Changing an amount moves its draft line, and dragging a line updates the amount.
+Opening Strategy preserves chart zoom. Use **Fit levels on chart** if the lines are off-screen.
+Use **Close position** for filled positions and **Cancel limit** for orders still working.
+
 ## Live Trade
 
 Live Trade places MT5 market and limit orders and lists open positions and working limit

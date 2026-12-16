@@ -1,0 +1,208 @@
+import { useLayoutEffect, useState } from 'react'
+import type { ChartTimeframe } from '../../market-data/contracts/ChartTimeframe'
+import type { TradeChartDraft } from '../contracts/entry-trade-types'
+import { accountUnitsPerUsd } from '../dock/trade-stop-units'
+import { useTradeSubmission, useTradingSnapshot, type EntryOrder, type Position, type PositionClose, type TradeSnapshot,
+  type WorkingLimitCancel } from '../dock/use-mt5-trading'
+import { TradeEntryDefaults } from './TradeEntryDefaults'
+import { TradeEntryLimit } from './TradeEntryLimit'
+import { TradeEntryPanel } from './TradeEntryPanel'
+import { TradeEntryRowStrategy } from './TradeEntryRowStrategy'
+import { TradeEntryTable } from './TradeEntryTable'
+import { accountKey, defaultPrices, defaultsKey, fixedStrategy, oneClickKey, protectionError, readDefaults, readOneClick,
+  rowKey, volumeIsValid, writeSetting, type Quote, type Side, type TradeRow } from './trade-entry-model'
+import './trade-entry.css'
+
+type Editor = 'defaults' | 'settings' | { row: string } | { symbol: string; quote: Quote; volume: number }
+type Review = EntryOrder | PositionClose | WorkingLimitCancel
+type Session = ReturnType<typeof useTradeSubmission>
+type ChartProps = { onChartDraft: (draft: TradeChartDraft | null) => void; onSelectSymbol: (symbol: string) => void;
+  chartSelection?: { position: Position } }
+
+export function TradeEntryDock({ symbol, timeframe, generation, terminalId, accountScope, synthetic, onPositionsChange, ...chart }: ChartProps & {
+  symbol: string; timeframe: ChartTimeframe; generation?: number; terminalId?: string | null; accountScope?: string; synthetic: boolean
+  onPositionsChange: (rows: readonly Position[] | null, account?: Pick<TradeSnapshot, 'login' | 'server'>) => void
+}) {
+  const { snapshot, error, refresh } = useTradingSnapshot(symbol, generation, terminalId)
+  const session = useTradeSubmission(refresh, terminalId, accountScope)
+  const positions = snapshot?.positions ?? null
+  const login = snapshot?.login, server = snapshot?.server
+  useLayoutEffect(() => {
+    onPositionsChange(positions, login && server ? { login, server } : undefined)
+  }, [positions, login, server, onPositionsChange])
+  useLayoutEffect(() => () => onPositionsChange(null), [onPositionsChange])
+
+  return <section className="trade-entry" aria-label="Trade Entry">
+    {snapshot ? <TradeEntryAccount key={accountKey(snapshot)} account={snapshot} symbol={symbol} timeframe={timeframe} terminalId={terminalId}
+      synthetic={synthetic} session={session} {...chart} /> : <span role="status">{generation === undefined ? 'MT5 is disconnected.' : error ?? 'Connecting to MT5…'}</span>}
+    {snapshot && error && <span role="status">{error}</span>}
+    {(session.receipt || session.pending) && <div className="trade-entry-toolbar trade-entry-status">
+      <span role="status">{session.receipt?.message ?? 'A trade request is awaiting verification.'}</span>
+      {session.pending && <button type="button" disabled={session.busy} onClick={() => { void session.check() }}>Check MT5 result</button>}
+      {session.pending && session.receipt?.status === 'unknown' &&
+        <button type="button" disabled={session.busy} onClick={session.acknowledge}>I verified in MT5</button>}
+    </div>}
+  </section>
+}
+
+function TradeEntryAccount({ account, symbol, timeframe, terminalId, synthetic, session, onChartDraft, onSelectSymbol, chartSelection }: ChartProps & {
+  account: TradeSnapshot; symbol: string; timeframe: ChartTimeframe; terminalId?: string | null; synthetic: boolean; session: Session
+}) {
+  const [defaults, setDefaults] = useState(() => readDefaults(account))
+  const [oneClick, setOneClick] = useState(() => readOneClick(account))
+  const [closed, setClosed] = useState(false)
+  const [editor, setEditor] = useState<Editor | null>(null)
+  const [review, setReview] = useState<Review | null>(null)
+  const [size, setSize] = useState<{ symbol: string; value: string }>()
+  const [lastSelection, setLastSelection] = useState(chartSelection)
+  const closeEditor = () => setEditor(current => current === editor ? null : current)
+  const pending = !!session.pending
+  const canTrade = !pending && account.can_trade
+  const quote = !synthetic && account.symbol === symbol ? account.quote : null
+  const canEnter = canTrade && !!quote?.fresh
+  const volumeText = size?.symbol === symbol ? size.value : quote ? String(quote.volume_min) : ''
+  const volume = Number(volumeText)
+  const volumeValid = !!quote && volumeIsValid(volume, quote)
+  const rows: TradeRow[] = [...account.positions.map(trade => ({ kind: 'position' as const, trade })),
+    ...(account.limits ?? []).map(trade => ({ kind: 'limit' as const, trade }))]
+  const selectedKey = editor && typeof editor === 'object' && 'row' in editor ? editor.row : undefined
+  const selected = selectedKey ? rows.find(row => rowKey(row) === selectedKey) : undefined
+  const limit = editor && typeof editor === 'object' && 'quote' in editor ? editor : undefined
+  const editing = editor !== null
+  const netPosition = account.netting ? account.positions.find(position => position.symbol === symbol) : undefined
+  if (limit && limit.symbol !== symbol) setEditor(null)
+  if (review && 'side' in review && 'volume' in review && review.symbol !== symbol) setReview(null)
+  if (lastSelection !== chartSelection) {
+    setLastSelection(chartSelection)
+    const position = chartSelection?.position
+    if (position && !pending && !editing && !review) {
+      const key = rowKey({ kind: 'position', trade: position })
+      if (rows.some(row => rowKey(row) === key)) {
+        setEditor({ row: key })
+        setReview(null)
+        setClosed(false)
+      }
+    }
+  }
+
+  function market(side: Side) {
+    if (!quote || !canEnter || !volumeValid || !quote[side]) return
+    const entry = side === 'buy' ? quote.ask : quote.bid
+    const levels = netPosition?.side === side ? { sl: netPosition.sl, tp: netPosition.tp }
+      : defaultPrices(defaults, { symbol, side, entry, volume, format: quote }, accountUnitsPerUsd(account.currency))
+    return { ...levels, login: account.login, server: account.server, symbol, side, volume, comment: '' }
+  }
+
+  function marketError(order: Pick<EntryOrder, 'symbol' | 'side' | 'volume' | 'sl' | 'tp'>) {
+    if (!quote || !canEnter || order.symbol !== symbol || !quote[order.side] || !volumeIsValid(order.volume, quote))
+      return 'Waiting for a valid lot size and fresh MT5 quote.'
+    if (netPosition?.side === order.side) {
+      if (netPosition.sl !== order.sl || netPosition.tp !== order.tp) return 'The net position’s protection changed. Review the order again.'
+      return
+    }
+    return protectionError(order, order.side, order.side === 'buy' ? quote.bid : quote.ask, quote)
+  }
+
+  function prepareMarket(side: Side) {
+    const order = market(side)
+    if (!order || marketError(order)) return
+    const request = { ...order, request_id: crypto.randomUUID(),
+      ...(account.netting ? { strategy: { settings: fixedStrategy, slPaused: false, chartTimeframe: timeframe } } : {}) }
+    closeEditor()
+    if (oneClick && !netPosition) void session.submit(request)
+    else setReview(request)
+  }
+
+  function canClose(position: Position) {
+    return canTrade && (position.close_quote_fresh ?? (account.symbol !== position.symbol || !!quote?.fresh))
+  }
+
+  const canCancel = !pending && (account.can_cancel_order ?? account.can_trade)
+  function reviewAction(row: TradeRow) {
+    const { trade } = row
+    closeEditor()
+    const identity = { request_id: crypto.randomUUID(), login: account.login, server: account.server, symbol: trade.symbol }
+    setReview(row.kind === 'position'
+      ? { ...identity, ticket: trade.ticket, identifier: row.trade.identifier, close_side: trade.side, volume: trade.volume }
+      : { ...identity, cancel_order_ticket: trade.ticket, side: trade.side })
+  }
+  const long = market('buy'), short = market('sell')
+  const longError = long && marketError(long), shortError = short && marketError(short)
+  const closeReview = () => setReview(null)
+
+  function actions(row: TradeRow) {
+    return <div className="trade-entry-actions">
+      <button type="button" disabled={editing || !!review} aria-label={`Strategy for ${row.trade.symbol} #${row.trade.ticket}`}
+        onClick={() => { setReview(null); setEditor({ row: rowKey(row) }); onSelectSymbol(row.trade.symbol) }}>Strategy</button>
+      <button type="button" disabled={editing || !!review || (row.kind === 'position' ? !canClose(row.trade) : !canCancel)} onClick={() => reviewAction(row)}>
+        {row.kind === 'position' ? 'Close position' : 'Cancel limit'}</button>
+    </div>
+  }
+
+  let reviewError: string | undefined
+  let reviewTitle = ''
+  if (review) {
+    if ('close_side' in review) {
+      reviewTitle = `Close ${review.symbol} #${review.ticket}`
+      const current = account.positions.find(row => row.ticket === review.ticket && row.identifier === review.identifier && row.symbol === review.symbol)
+      if (!current || current.volume !== review.volume || current.side !== review.close_side || !canClose(current))
+        reviewError = 'The position or quote changed. Review the trade again.'
+    } else if ('cancel_order_ticket' in review) {
+      reviewTitle = `Cancel ${review.symbol} limit #${review.cancel_order_ticket}`
+      if (!canCancel || !account.limits?.some(row => row.ticket === review.cancel_order_ticket && row.symbol === review.symbol && row.side === review.side))
+        reviewError = 'This limit is no longer available to cancel.'
+    } else {
+      reviewTitle = `${review.side === 'buy' ? 'Long' : 'Short'} ${review.symbol} · Market order`
+      reviewError = marketError(review)
+    }
+  }
+
+  return <>
+    <div className="trade-entry-toolbar">
+      <strong>{symbol}</strong>
+      <label>Lots <input type="number" min={quote?.volume_min} max={quote?.volume_max} step={quote?.volume_step ?? 'any'}
+        disabled={!quote || pending || editing || !!review} value={volumeText} onChange={event => setSize({ symbol, value: event.target.value })} /></label>
+      <button type="button" disabled={!long || !!longError || editing || !!review} title={longError}
+        onClick={() => prepareMarket('buy')}>Long · Ask {quote?.fresh ? quote.ask.toFixed(quote.digits) : '—'}</button>
+      <button type="button" disabled={!short || !!shortError || editing || !!review} title={shortError}
+        onClick={() => prepareMarket('sell')}>Short · Bid {quote?.fresh ? quote.bid.toFixed(quote.digits) : '—'}</button>
+      <button type="button" aria-label="Limit order" title="Limit order" aria-pressed={!!limit}
+        disabled={!limit && (editing || !canEnter || !quote?.limit_time || !(quote.buy || quote.sell) || !volumeValid || !!review)}
+        onClick={() => { if (limit) closeEditor(); else if (quote) setEditor({ symbol, quote, volume }) }}>
+        <svg width="15" height="15" viewBox="0 0 16 16" fill="none" stroke="currentColor" aria-hidden="true"><circle cx="8" cy="8" r="6" /><path d="M8 4v4l2.5 1.5" /></svg>
+      </button>
+      <button type="button" disabled={editing || !!review} aria-label="Strategy for new orders" onClick={() => setEditor('defaults')}>Strategy</button>
+      <span className="trade-entry-account">{account.server} · {account.currency}</span>
+      <button type="button" disabled={editing || !!review} onClick={() => setClosed(value => !value)}>{closed ? 'Open Trade' : 'Closed Trade'}</button>
+      <button type="button" disabled={editing || !!review} aria-label="Trade Entry settings" onClick={() => setEditor('settings')}>⚙</button>
+    </div>
+    {(!canEnter || !volumeValid || (!!longError && !!shortError)) && !pending && <small role="status">
+      {!canEnter ? account.trade_block ?? 'Waiting for a fresh tradable MT5 quote.'
+        : !volumeValid ? 'Enter a lot size that matches the broker’s minimum and increment.' : longError}
+    </small>}
+    <TradeEntryTable account={account} rows={rows} closed={closed} terminalId={terminalId} actions={actions} />
+    {editor === 'defaults' && <TradeEntryDefaults account={account} defaults={defaults} close={closeEditor}
+      save={next => { if (!writeSetting(defaultsKey(account), next)) return false; setDefaults(next); return true }} />}
+    {editor === 'settings' && <TradeEntryPanel title="Trade Entry settings" close={closeEditor}>
+      <label><input type="checkbox" checked={oneClick} disabled={pending} onChange={event => {
+        const next = event.currentTarget.checked
+        writeSetting(oneClickKey(account), next)
+        setOneClick(next)
+      }} /> One-click market orders</label>
+    </TradeEntryPanel>}
+    {limit?.symbol === symbol && <TradeEntryLimit account={account} initialQuote={limit.quote} defaults={defaults} volume={limit.volume}
+      locked={!canEnter} onChartDraft={onChartDraft} send={session.submit} close={closeEditor} />}
+    {selectedKey && <TradeEntryRowStrategy key={selectedKey} account={account} row={selected} timeframe={timeframe}
+      locked={!canTrade || synthetic} onChartDraft={onChartDraft} send={session.submit} close={closeEditor} />}
+    {review && <TradeEntryPanel title={reviewTitle} close={closeReview}>
+      {'volume' in review && <small>{review.volume} lots</small>}
+      {'sl' in review && <small>SL {review.sl || 'Off'} · TP {review.tp || 'Off'}</small>}
+      {'sl' in review && netPosition && <small>This order changes the existing net position.</small>}
+      {reviewError && <small role="status">{reviewError}</small>}
+      <footer><button type="button" onClick={closeReview}>Back</button>
+        <button type="button" disabled={!!reviewError || pending} onClick={() => { closeReview(); void session.submit(review) }}>
+          {'close_side' in review ? 'Confirm close' : 'cancel_order_ticket' in review ? 'Confirm cancellation' : 'Send market order'}
+        </button></footer>
+    </TradeEntryPanel>}
+  </>
+}

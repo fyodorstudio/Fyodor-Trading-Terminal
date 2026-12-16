@@ -76,7 +76,8 @@ globalThis.fetch = async (url, options) => {
       return response({ status: 'done', message: 'Limit order canceled.', order: payload.cancel_order_ticket })
     }
     if (payload.limit_price) {
-      limits = [{ ...position, ...payload, digits: quote.digits, ticket: '789', entry: payload.limit_price }]
+      limits = [{ ...payload, digits: quote.digits, price_step: quote.price_step, tick_profit: quote.tick_profit * brokerTickFactor,
+        tick_loss: quote.tick_loss * brokerTickFactor, ticket: '789', entry: payload.limit_price, time: position.time }]
       return response({ status: 'done', message: 'Limit order accepted by MT5.', order: '789' })
     }
     return response({ status: 'done', message: 'Order filled.', volume: payload.volume, price: quote.ask, deal: '98' })
@@ -448,6 +449,98 @@ try {
   assert.equal(submits.at(-1).payload.cancel_order_ticket, '789')
   assert.equal(container.querySelector('[aria-label="Cancel limit order EURUSD #789"]'), null)
   console.log('MT5 dock: presets, combined strategy and stop edits, history toggle, receipt recovery, and close confirmation passed.')
+
+  const { TradeEntryDock } = await server.ssrLoadModule('./src/entry-trade/trade-entry/TradeEntryDock.tsx')
+  const renderTradeEntry = (symbol, generation) => React.act(async () => root.render(React.createElement(TradeEntryDock, {
+    key: generation, symbol, generation, timeframe: 'M1', onChartDraft, onSelectSymbol, onPositionsChange, synthetic: false,
+  })))
+  const panel = () => document.querySelector('.trade-entry-panel')
+  const panelButton = label => [...panel().querySelectorAll('button')].find(node => node.textContent === label)
+  const control = label => [...panel().querySelectorAll('label')].find(node => node.textContent.startsWith(label)).querySelector('input')
+  const unit = field => panel().querySelector(`[aria-label="${field} units"]`)
+  const edit = (element, value) => React.act(async () => {
+    const props = element[Object.getOwnPropertyNames(element).find(key => key.startsWith('__reactProps$'))]
+    if (props) props.onChange({ target: { value, validity: element.validity } })
+    else {
+      element.value = value
+      element.dispatchEvent(new dom.Event('change', { bubbles: true }))
+    }
+  })
+  const headerStrategy = () => container.querySelector('[aria-label="Strategy for new orders"]')
+  await renderTradeEntry('EURUSD', 9)
+  await click(headerStrategy())
+  assert.equal(unit('SL').value, 'cnt')
+  assert.equal(unit('TP').value, 'cnt')
+  await edit(control('Maximum Loss'), '500')
+  await edit(unit('SL'), 'usd')
+  assert.equal(control('Maximum Loss').value, '5', '$5 and 500 CNT represent the same amount')
+  await edit(unit('TP'), 'pips')
+  await edit(control('Maximum Profit'), '20')
+  await click(panelButton('Save defaults'))
+  const beforeMarket = submits.length
+  await click(button('Long · Ask 1.10011'))
+  assert.equal(submits.length, beforeMarket)
+  await click(panelButton('Send market order'))
+  assert.deepEqual([submits.at(-1).payload.side, submits.at(-1).payload.sl, submits.at(-1).payload.tp], ['buy', 1.09511, 1.10211])
+  assert.equal('limit_price' in submits.at(-1).payload, false)
+
+  await click(container.querySelector('[aria-label="Limit order"]'))
+  assert.match(panel().textContent, /Buy Limit/)
+  await edit(control('Limit entry'), '1.10111')
+  assert.equal(draft.side, 'sell')
+  assert.equal(draft.slPrice, 1.10611)
+  assert.equal(control('Maximum Loss').value, '5')
+  await React.act(async () => draft.onPriceChange('tpPrice', 1.09811))
+  assert.equal(control('Maximum Profit').value, '30')
+  await click(panelButton('Place Sell Limit'))
+  assert.deepEqual([submits.at(-1).payload.limit_price, submits.at(-1).payload.side, submits.at(-1).payload.tp], [1.10111, 'sell', 1.09811])
+  await click(container.querySelector('[aria-label="Strategy for EURUSD #789"]'))
+  assert.equal(draft.tpPrice, 1.09811)
+  await edit(unit('TP'), 'pips')
+  await edit(control('Maximum Profit'), '35')
+  await click(panelButton('Save Strategy'))
+  assert.equal(submits.at(-1).url, '/api/v1/trading/limits/modify')
+  assert.equal(submits.at(-1).payload.tp, 1.09761)
+  await click(button('Cancel limit'))
+  await click(panelButton('Confirm cancellation'))
+  assert.equal(submits.at(-1).url, '/api/v1/trading/limits/cancel')
+  await click(headerStrategy())
+  assert.equal(control('Maximum Profit').value, '20', 'Editing an existing limit leaves new-order defaults alone')
+  await click(panelButton('Cancel'))
+
+  brokerCurrency = 'USD'
+  brokerTickFactor = 1
+  await renderTradeEntry('BTCUSD', 10)
+  await click(headerStrategy())
+  assert.equal(unit('SL').value, 'usd')
+  assert.equal(unit('TP').value, 'usd')
+  assert.equal(control('Maximum Loss').value, '0', 'A different account gets its own defaults')
+  await click(panelButton('Cancel'))
+  await click(container.querySelector(`[aria-label="Strategy for BTCUSD #${position.ticket}"]`))
+  assert.equal(draft.reveal, 0, 'Opening position Strategy preserves zoom')
+  activePositions = [{ ...position, sl: 45700, strategy_revision: 1 }]
+  await React.act(async () => new Promise(resolve => setTimeout(resolve, 2100)))
+  assert.equal(draft.slPrice, 45700)
+  assert.equal(draft.draggable, true, 'An untouched editor follows the refreshed MT5 position')
+  await React.act(async () => draft.onPriceChange('slPrice', 45800))
+  assert.notEqual(control('Maximum Loss').value, '')
+  activePositions = [{ ...activePositions[0], sl: 45725 }]
+  await React.act(async () => new Promise(resolve => setTimeout(resolve, 2100)))
+  assert.equal(draft.slPrice, 45800)
+  assert.equal(panelButton('Save Strategy').disabled, true)
+  await click(panelButton('Reload MT5 levels'))
+  assert.equal(draft.slPrice, 45725)
+  await React.act(async () => draft.onPriceChange('slPrice', 45800))
+  await click(panelButton('Save Strategy'))
+  assert.equal(submits.at(-1).url, '/api/v1/trading/strategy')
+  assert.deepEqual([submits.at(-1).payload.previous_sl, submits.at(-1).payload.sl, submits.at(-1).payload.strategy_revision], [45725, 45800, 1])
+  assert.equal(submits.at(-1).payload.strategy.settings.closeBeforeRollover, false, 'A basic position edit creates no automatic exit rules')
+  await click(button('Close position'))
+  await click(panelButton('Confirm close'))
+  assert.equal(submits.at(-1).url, '/api/v1/trading/close')
+  await click(button('Closed Trade'))
+  assert.match(container.querySelector('[aria-label="Closed trades"]').textContent, /BTCUSD/)
+  console.log('Trade Entry: account defaults, market and limit requests, row editing, MT5 refresh conflicts, and close/cancel passed.')
 } finally {
   await React.act(async () => root.unmount())
   await server.close()
