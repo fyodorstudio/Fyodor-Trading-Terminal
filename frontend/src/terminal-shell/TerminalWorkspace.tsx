@@ -426,6 +426,9 @@ function TerminalWorkspaceContent() {
   const paperLadder = useMemo(() => replayOpen && ladderInteractive && !activeTradeDraft && paperPriceStep > 0 ? {
     step: paperPriceStep, start: startLadderEdit, preview: previewLadder, commit: editLadder,
   } : undefined, [replayOpen, ladderInteractive, activeTradeDraft, paperPriceStep, startLadderEdit, previewLadder, editLadder])
+  const paperDraftTicket = replayOpen && paperDraft?.entryPrice === undefined ? paperDraft?.ticket : undefined
+  const paperChartTrades = useMemo(() => paperDraftTicket === undefined ? manualTrades : manualTrades.map(trade =>
+    String(trade.id) === paperDraftTicket ? { ...trade, draftLevels: true } : trade), [manualTrades, paperDraftTicket])
   const { chartStatus, chartHistoryComplete, chartHistoryStalled, chartHistoryLoading, requestOlderBars } = marketData
   const tradeStep = timeframeToSeconds(timeframe)
   if (tradeEntry && (!tradeChartLive || tradeEntry.scope !== chartScope)) setTradeEntry(null)
@@ -473,7 +476,7 @@ function TerminalWorkspaceContent() {
         precision={backtestChartRun.precision} expanded={expandedBacktestEntries}
         onToggle={time => toggleBacktestEntry(backtestChartRun.id, time)} />}
     {!backtestOpen && manualTrades.length > 0 && manualThrough !== undefined && !activeDrawingTool &&
-      <BacktestChartLayer key={`${chartScope}:${manualMode}`} chartApi={chartApi} seriesApi={seriesApi} trades={manualTrades}
+      <BacktestChartLayer key={`${chartScope}:${manualMode}`} chartApi={chartApi} seriesApi={seriesApi} trades={paperChartTrades}
         bars={replayClosedBars} through={manualThrough} replaying label={manualMode === 'live' ? 'Live paper' : 'Replay'} precision={replayInstrument.precision}
         expanded={manualExpanded} onToggle={selectPaperLadder} formatMove={formatPaperChartMove} edit={paperLadder} reveal={paperLadderReveal} />}
     <LedgerCandlePicker chartApi={chartApi} bars={chartBars} />
@@ -481,7 +484,7 @@ function TerminalWorkspaceContent() {
   </>, [renderChartOverlay, chartBars, chartReplayEnd, chartPause, timeframe, wildcardIconsVisible, brokerId, activeSymbol, activeTradeDraft, activeDrawingTool,
     focusedPositions, tradeStep, tradeDragEnabled, tradeChartLive, tradeAccount, tradeLadderScope, chartScope, liveLadderInteractive, publishTradeLevels, paperLadder, selectChartTrade,
     backtestChartRun, backtestChartTrades, backtestChartThrough, backtestRiskBars, backtestReplaying, expandedBacktestEntries, toggleBacktestEntry,
-    backtestOpen, manualMode, manualTrades, manualThrough, replayClosedBars, replayInstrument.precision, manualExpanded, selectPaperLadder, paperLadderReveal])
+    backtestOpen, manualMode, manualTrades, paperChartTrades, manualThrough, replayClosedBars, replayInstrument.precision, manualExpanded, selectPaperLadder, paperLadderReveal])
   const closeRsiSettings = useCallback(() => setRsiSettingsOpen(false), [setRsiSettingsOpen])
   const closeAtrSettings = useCallback(() => setAtrSettingsOpen(false), [setAtrSettingsOpen])
   const closeEfficiencyRatioSettings = useCallback(() => setEfficiencyRatioSettingsOpen(false), [setEfficiencyRatioSettingsOpen])

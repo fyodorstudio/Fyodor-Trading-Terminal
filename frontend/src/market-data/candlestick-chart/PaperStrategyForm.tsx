@@ -1,6 +1,16 @@
 import { useState } from 'react'
 import { chartTimeframes, type ChartTimeframe } from '../contracts/ChartTimeframe'
-import { hasPaperMilestones, paperStrategyError, paperStrategyUsesCash, type PaperStrategy, type PaperMaRule, type PaperTrailMilestone } from './paper-strategy'
+import { hasPaperMilestones, paperStrategyError, paperStrategyUsesCash, type PaperStrategy, type PaperMaRule, type PaperTrailMilestone, type StrategyUnit } from './paper-strategy'
+
+export function StrategyUnitSelect({ label, unit, cashAvailable, change }: {
+  label: string; unit: StrategyUnit; cashAvailable: boolean; change: (unit: StrategyUnit) => void
+}) {
+  return <label>{label}<select value={unit} onChange={event => change(event.currentTarget.value as StrategyUnit)}>
+    <option value="usd" disabled={!cashAvailable}>$</option>
+    <option value="cnt" disabled={!cashAvailable}>CNT</option>
+    <option value="pips">Pips</option>
+  </select></label>
+}
 
 function Amount({ label, value, change, signed = false, disabled, max }: {
   label: string; value: number; change: (value: number) => void; signed?: boolean; disabled?: boolean; max?: number
@@ -40,12 +50,9 @@ export function PaperStrategyForm({ settings, onChange, onDraftChange, save, ent
   const missingCash = !cashAvailable && (levelsInPosition ? stop.unit !== 'pips' && hasPaperMilestones(milestones) : paperStrategyUsesCash(draft))
   const hasMilestones = hasPaperMilestones(milestones)
   const repeatEnabled = hasMilestones && repeat.enabled
-  const sharedUnits = !!save && !levelsInPosition
   const unitLabels = { usd: '$', cnt: 'CNT', pips: 'pips' } as const
   const slUnit = unitLabels[stop.unit]
   const tpUnit = unitLabels[target.unit]
-  const cashAndPips = <><option value="usd" disabled={!cashAvailable}>$</option>
-    {!save && <option value="cnt" disabled={!cashAvailable}>CNT</option>}<option value="pips">Pips</option></>
 
   function update(next: PaperStrategy) {
     if (onDraftChange) onDraftChange(next)
@@ -77,8 +84,7 @@ export function PaperStrategyForm({ settings, onChange, onDraftChange, save, ent
 
   function changeStopUnit(unit: typeof stop.unit) {
     const factor = cashUnitFactor(stop.unit, unit)
-    update({ ...draft, stop: { unit, amount: stop.amount * factor },
-      target: sharedUnits ? { unit, amount: target.amount * cashUnitFactor(target.unit, unit) } : target, trail: {
+    update({ ...draft, stop: { unit, amount: stop.amount * factor }, trail: {
       milestones: { ...milestones, levels: milestones.levels.map(({ trigger, lock }) => ({ trigger: trigger * factor, lock: lock * factor })) },
       repeat: { ...repeat, interval: repeat.interval * factor, move: repeat.move * factor },
     } })
@@ -96,18 +102,13 @@ export function PaperStrategyForm({ settings, onChange, onDraftChange, save, ent
           <div className="paper-strategy-fields">
             <Amount label="Maximum loss" signed max={0} value={stop.amount === 0 ? 0 : -stop.amount}
               change={amount => update({ ...draft, stop: { ...stop, amount: -amount } })} />
-            <label>{sharedUnits ? 'SL, TP and SL+ units' : 'SL and SL+ units'}<select
-              value={sharedUnits && stop.unit !== target.unit ? 'mixed' : stop.unit}
-              onChange={event => changeStopUnit(event.currentTarget.value as typeof stop.unit)}>
-              {sharedUnits && stop.unit !== target.unit && <option value="mixed" disabled>Mixed preset</option>}{cashAndPips}
-            </select></label>
+            <StrategyUnitSelect label="SL and SL+ units" unit={stop.unit} cashAvailable={cashAvailable} change={changeStopUnit} />
           </div>
           <small className="replay-popover-note">0 disables the initial stop.</small>
         </fieldset>}
         <fieldset className="replay-strategy-group">
           <legend>SL+</legend>
-          {levelsInPosition && <label>SL+ units<select value={stop.unit}
-            onChange={event => changeStopUnit(event.currentTarget.value as typeof stop.unit)}>{cashAndPips}</select></label>}
+          {levelsInPosition && <StrategyUnitSelect label="SL and SL+ units" unit={stop.unit} cashAvailable={cashAvailable} change={changeStopUnit} />}
           <fieldset className="replay-strategy-group">
             <legend><label className="replay-strategy-check"><input type="checkbox" checked={milestones.enabled}
               onChange={event => changeMilestones({ enabled: event.currentTarget.checked })} />Milestones</label></legend>
@@ -143,10 +144,9 @@ export function PaperStrategyForm({ settings, onChange, onDraftChange, save, ent
         {!levelsInPosition && <>
           <div className="paper-strategy-fields">
             <Amount label={`Maximum profit (${tpUnit})`} value={target.amount} change={amount => update({ ...draft, target: { ...target, amount } })} />
-            {!sharedUnits && <label>TP units<select value={target.unit} onChange={event => {
-              const unit = event.currentTarget.value as typeof target.unit
+            <StrategyUnitSelect label="TP units" unit={target.unit} cashAvailable={cashAvailable} change={unit => {
               update({ ...draft, target: { unit, amount: target.amount * cashUnitFactor(target.unit, unit) } })
-            }}>{cashAndPips}</select></label>}
+            }} />
           </div>
           <small className="replay-popover-note">0 disables the price target.</small>
         </>}

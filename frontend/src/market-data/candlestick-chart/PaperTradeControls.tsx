@@ -3,25 +3,28 @@ import type { TradeChartDraft } from '../../entry-trade/contracts/entry-trade-ty
 import { seedTradeStop, snapTradePrice, type StopField } from '../../entry-trade/dock/trade-stop-units'
 import { ManualReplayTradeTable } from './ManualReplayTradeTable'
 import { PaperOrderEditor } from './PaperOrderEditor'
-import { paperActiveStop, type ManualReplayTrade } from './manual-replay-trades'
+import { PaperPositionStrategy } from './PaperPositionStrategy'
+import { ReplayPopover } from './ReplayPopover'
+import type { ManualReplayTrade } from './manual-replay-trades'
 import type { WorkingPaperLimit } from './paper-limit-orders'
-import { validPaperLevels, type useManualReplayTrades } from './use-manual-replay-trades'
+import type { useManualReplayTrades } from './use-manual-replay-trades'
 
 const oneClickKey = 'fyodor.paper-trade.one-click.v1'
-type Edit = { kind: 'position'; trade: ManualReplayTrade } | { kind: 'limit'; limit: WorkingPaperLimit }
 type OrderType = 'market' | 'buy-limit' | 'sell-limit'
 
-export function PaperTradeControls({ manual, precision, formatTime, onPickTrade, onShowEntry, onSelectLevels, onChartDraft, onEditStart }: {
+export function PaperTradeControls({ manual, precision, formatTime, onPickTrade, onShowEntry, onSelectLevels, onChartDraft, onEditStart,
+  strategyId, selectStrategy }: {
   manual: ReturnType<typeof useManualReplayTrades>; precision: number; formatTime: (time: number) => string
   onPickTrade: (side: ManualReplayTrade['side'], comment: string) => void
   onShowEntry: (trade: ManualReplayTrade) => boolean
   onSelectLevels: (id: number, show: boolean) => void
   onChartDraft: (draft: TradeChartDraft | null) => void
   onEditStart: () => void
+  strategyId?: number; selectStrategy: (id?: number) => void
 }) {
   const [orderType, setOrderType] = useState<OrderType>('market')
   const [comment, setComment] = useState('')
-  const [editing, setEditing] = useState<Edit>()
+  const [editing, setEditing] = useState<WorkingPaperLimit>()
   const editTrigger = useRef<HTMLButtonElement>(null)
   const [marketReview, setMarketReview] = useState<ManualReplayTrade['side']>()
   const [notice, setNotice] = useState('')
@@ -38,12 +41,10 @@ export function PaperTradeControls({ manual, precision, formatTime, onPickTrade,
     try { return localStorage.getItem(oneClickKey) === 'true' } catch { return false }
   })
   const limitSide = orderType === 'buy-limit' ? 'long' : 'short'
-  const activePosition = editing?.kind === 'position' ? editing.trade : undefined
-  const activeLimit = editing?.kind === 'limit' ? editing.limit : undefined
-  if ((activePosition && !manual.trades.some(trade => trade.id === activePosition.id && !trade.exit)) ||
-    (activeLimit && !manual.workingLimits.some(limit => limit.id === activeLimit.id))) setEditing(undefined)
+  const activeLimit = editing && manual.workingLimits.some(limit => limit.id === editing.id) ? editing : undefined
+  if (editing && !activeLimit) setEditing(undefined)
   const editorProps = {
-    symbol: manual.symbol, priceStep: manual.priceStep, precision, reference: manual.markPrice, onChartDraft, oneClick,
+    symbol: manual.symbol, priceStep: manual.priceStep, precision, onChartDraft, oneClick,
     lots: manual.lots, usd: manual.usd,
   }
   const closeEdit = () => {
@@ -51,6 +52,7 @@ export function PaperTradeControls({ manual, precision, formatTime, onPickTrade,
     setEditing(undefined)
   }
   const pick = (side: ManualReplayTrade['side']) => {
+    if (strategyId !== undefined) selectStrategy()
     setMarketReview(undefined)
     onPickTrade(side, comment)
   }
@@ -59,13 +61,14 @@ export function PaperTradeControls({ manual, precision, formatTime, onPickTrade,
     else if (oneClick) pick(side)
     else setMarketReview(side)
   }
-  const edit = (next: Edit, trigger: HTMLButtonElement) => {
+  const edit = (next: WorkingPaperLimit, trigger: HTMLButtonElement) => {
     if (trigger === editTrigger.current && editing) {
       closeEdit()
       return
     }
     editTrigger.current = trigger
     onEditStart()
+    selectStrategy()
     setMarketReview(undefined)
     setNotice('')
     setOrderType('market')
@@ -73,9 +76,10 @@ export function PaperTradeControls({ manual, precision, formatTime, onPickTrade,
   }
   const seeded = manual.markPrice === undefined ? undefined : snapTradePrice(
     manual.markPrice + manual.priceStep * (limitSide === 'long' ? -10 : 10), manual.priceStep, precision)
-  const chartLevelsId = !editing && orderType === 'market' ? manual.expanded?.values().next().value : undefined
+  const chartLevelsId = !editing && strategyId === undefined && orderType === 'market' ? manual.expanded?.values().next().value : undefined
 
   function selectLevels(trade: ManualReplayTrade) {
+    selectStrategy()
     const open = chartLevelsId !== trade.id
     if (open) {
       onEditStart()
@@ -93,16 +97,8 @@ export function PaperTradeControls({ manual, precision, formatTime, onPickTrade,
     onSelectLevels(trade.id, true)
   }
 
-  const rowEditor = activePosition ? <PaperOrderEditor key={'trade-' + activePosition.id} {...editorProps} side={activePosition.side}
-    ticket={activePosition.id} basePrice={activePosition.entry.price} lots={activePosition.lots} usd={activePosition.usd}
-    initial={{ sl: paperActiveStop(activePosition), tp: activePosition.takeProfit }} limit={false} close={closeEdit}
-    validate={levels => manual.markPrice !== undefined && validPaperLevels(activePosition.side, manual.markPrice, levels, manual.priceStep)}
-    submit={levels => {
-      if (!manual.editStops(activePosition.id, levels)) return false
-      closeEdit()
-      return true
-    }} /> : activeLimit ? <PaperOrderEditor key={'limit-' + activeLimit.id} {...editorProps} side={activeLimit.side}
-    ticket={activeLimit.id} lots={activeLimit.lots} usd={activeLimit.usd} initial={{ entryPrice: activeLimit.price, ...activeLimit.levels }} limit
+  const rowEditor = activeLimit ? <PaperOrderEditor key={'limit-' + activeLimit.id} {...editorProps} side={activeLimit.side}
+    ticket={activeLimit.id} lots={activeLimit.lots} usd={activeLimit.usd} initial={{ entryPrice: activeLimit.price, ...activeLimit.levels }}
     close={closeEdit} validate={({ entryPrice, ...levels }) => manual.limitValid(activeLimit.side, entryPrice ?? 0, levels)}
     submit={({ entryPrice, ...levels }) => {
       if (!manual.editLimit(activeLimit.id, entryPrice ?? 0, levels)) return false
@@ -123,7 +119,7 @@ export function PaperTradeControls({ manual, precision, formatTime, onPickTrade,
         aria-invalid={!manual.validLots} disabled={!!editing || !!marketReview || !!manual.picking}
         onChange={event => manual.setLots(event.target.valueAsNumber)} /></label>
       <label>Order <select value={orderType} disabled={!!editing || !!marketReview}
-        onChange={event => { onEditStart(); setOrderType(event.target.value as OrderType) }}>
+        onChange={event => { onEditStart(); selectStrategy(); setOrderType(event.target.value as OrderType) }}>
         <option value="market">Market</option><option value="buy-limit">Buy Limit</option><option value="sell-limit">Sell Limit</option>
       </select></label>
       <label>Comment <input className="paper-order-comment" value={comment} maxLength={31}
@@ -143,7 +139,7 @@ export function PaperTradeControls({ manual, precision, formatTime, onPickTrade,
       <button type="button" onClick={() => setMarketReview(undefined)}>Cancel review</button>
     </div>}
     {!editing && orderType !== 'market' && <PaperOrderEditor key={orderType} {...editorProps} side={limitSide}
-      initial={{ entryPrice: seeded }} limit unavailable={!manual.canEnter}
+      initial={{ entryPrice: seeded }} unavailable={!manual.canEnter}
       validate={({ entryPrice, ...levels }) => manual.limitValid(limitSide, entryPrice ?? 0, levels)}
       submit={({ entryPrice, ...levels }) => {
         if (!manual.placeLimit(limitSide, entryPrice ?? 0, levels, comment)) return false
@@ -152,10 +148,20 @@ export function PaperTradeControls({ manual, precision, formatTime, onPickTrade,
       }} />}
     {notice && <small role="status">{notice}</small>}
     {(manual.trades.length > 0 || manual.workingLimits.length > 0) && <ManualReplayTradeTable {...manual} precision={precision} formatTime={formatTime}
-      editor={editing && { kind: editing.kind, id: editing.kind === 'position' ? editing.trade.id : editing.limit.id, content: rowEditor }}
+      editor={activeLimit && { id: activeLimit.id, content: rowEditor }}
       chartLevelsId={chartLevelsId} onChartLevels={selectLevels} onAddLevel={addLevel}
-      onEditTrade={(trade, trigger) => edit({ kind: 'position', trade }, trigger)}
-      onEditLimit={(limit, trigger) => edit({ kind: 'limit', limit }, trigger)}
+      positionStrategy={trade => <ReplayPopover label={`Strategy for paper trade #${trade.id}`} buttonText="Strategy" width={550}
+        expanded={strategyId === trade.id} keepOpen movable onOpenChange={open => {
+          if (open) {
+            onEditStart()
+            setEditing(undefined)
+            setOrderType('market')
+            setMarketReview(undefined)
+          }
+          selectStrategy(open ? trade.id : undefined)
+        }}>{close => <PaperPositionStrategy trade={trade} symbol={manual.symbol} precision={precision} priceStep={manual.priceStep}
+          reference={manual.markPrice} onChartDraft={onChartDraft} apply={(levels, units) => manual.editStops(trade.id, levels, units)} close={close} />}</ReplayPopover>}
+      onEditLimit={edit}
       onShowEntry={trade => setNotice(onShowEntry(trade) ? '' : 'The entry candle is unavailable in this chart.')} />}
   </>
 }

@@ -17,7 +17,7 @@ type LevelField = TradePriceField | number
 export function TradeChartLevels({ chartApi, seriesApi, draft, dragEnabled }: {
   chartApi: IChartApi; seriesApi: ISeriesApi<'Candlestick', Time>; draft: TradeChartDraft; dragEnabled: boolean
 }) {
-  const { entryPrice = 0, slPrice, tpPrice, side, ticket, priceStep, precision, draggable, onPriceChange, onPreview, reveal, cash,
+  const { entryPrice = 0, entryLabel, slPrice, tpPrice, side, ticket, priceStep, precision, draggable, onPriceChange, onPreview, reveal, cash,
     milestones, onMilestoneChange } = draft
   const lines = useRef(new Map<LevelField, IPriceLine>())
   const levels = useMemo(() => {
@@ -37,11 +37,11 @@ export function TradeChartLevels({ chartApi, seriesApi, draft, dragEnabled }: {
     startY: number; startClientY: number; clientY: number } | null>(null)
   const enabled = draggable && dragEnabled && Number.isFinite(priceStep) && priceStep > 0
   const title = useCallback((field: LevelField, value: number) => {
-    const name = field === 'entryPrice' ? `${side.toUpperCase()} LIMIT ${ticket ? '#' + ticket : 'DRAFT'}`
+    const name = field === 'entryPrice' ? entryLabel ?? `${side.toUpperCase()} LIMIT ${ticket ? '#' + ticket : 'DRAFT'}`
       : field === 'slPrice' ? 'SL' : field === 'tpPrice' ? 'TP' : `SL+ ${field} lock`
     const estimate = field === 'entryPrice' ? undefined : stopCashLabel(value, side, priceStep, cash)
     return `${name}: ${value.toFixed(precision)}${estimate ? ` · ${estimate}` : ''}`
-  }, [side, ticket, precision, priceStep, cash])
+  }, [side, ticket, precision, priceStep, cash, entryLabel])
   const setLevel = useCallback((field: LevelField, price: number) =>
     lines.current.get(field)?.applyOptions({ price, title: title(field, price) }), [title])
 

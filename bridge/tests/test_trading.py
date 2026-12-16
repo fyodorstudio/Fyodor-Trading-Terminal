@@ -18,7 +18,7 @@ from fyodor_bridge.trading import _broker_offset
 from fyodor_bridge.trade_receipts import TradeReceipts
 from fyodor_bridge.trade_history import closed_trade_history
 from fyodor_bridge.live_strategies import LiveStrategies, TRAIL_PAGES_PER_PASS, TRAIL_PAGE_SECONDS
-from fyodor_bridge.live_strategy_rules import active_rollover_cutoff
+from fyodor_bridge.live_strategy_rules import LiveStrategy, active_rollover_cutoff, fixed_level, pending_milestone_levels
 from fyodor_bridge.trading import LimitOrder, MarketOrder, _magic, outcome, reconcile_trade, submit_trade, trade_snapshot
 
 
@@ -378,6 +378,24 @@ with manager._account_write(('Demo', '123')) as held:
         manager.tick(self.mt5)
         self.assertEqual(position.sl, 1.1007, 'The first repeat locks in $1 at $5 profit')
 
+    def test_cnt_strategy_matches_dollars_for_levels_and_milestones(self):
+        payload = self._strategy()
+        position = self._broker_position(self.order, 25)
+        settings = payload['settings']
+        settings['stop'] = dict(amount=300, unit='cnt')
+        settings['trail']['milestones'] = dict(enabled=True, levels=[dict(trigger=500, lock=100)])
+        self.assertEqual(LiveStrategy.model_validate(payload).settings.stop.unit, 'cnt')
+        for scale in (1, 100):
+            self.info.trade_tick_value_profit = self.info.trade_tick_value_loss = scale
+            expected = fixed_level(self.info, position, 1, dict(amount=3, unit='usd'), profit=False, units_per_usd=scale)
+            self.assertEqual(fixed_level(self.info, position, 1, settings['stop'], profit=False, units_per_usd=scale), expected)
+            row = dict(symbol=position.symbol, volume=position.volume, side='buy', entry=position.price_open)
+            dollars = deepcopy(settings)
+            dollars['stop'] = dict(amount=3, unit='usd')
+            dollars['trail']['milestones']['levels'] = [dict(trigger=5, lock=1)]
+            self.assertEqual(pending_milestone_levels(self.info, row, settings, 0, scale),
+                             pending_milestone_levels(self.info, row, dollars, 0, scale))
+
     def test_live_strategy_snapshots_bind_hedged_market_and_delayed_limit_independently(self):
         manager = self._strategies()
         first = dict(self.order, strategy=self._strategy())
@@ -693,6 +711,38 @@ with manager._account_write(('Demo', '123')) as held:
         receipt = reconcile_trade(self.mt5, payload, time())
         self.assertEqual((receipt["status"], receipt["order"]), ("done", "25"))
         self.mt5.order_send.assert_not_called()
+
+    def test_cancel_limit_targets_only_the_working_order_even_with_a_stale_quote(self):
+        order = SimpleNamespace(ticket=25, symbol='EURUSD', type=constants.ORDER_TYPE_BUY_LIMIT,
+                                volume_initial=.03, volume_current=.01)
+        self.mt5.orders_get.return_value = (order,)
+        self.mt5.symbol_info_tick.return_value = None
+        self.mt5.positions_get.return_value = (self._broker_position(self.order, 25),)
+        payload = {key: self.order[key] for key in ('request_id', 'login', 'server', 'symbol', 'side')}
+        payload['cancel_order_ticket'] = '25'
+        result = submit_trade(self.mt5, payload, time())
+        self.assertEqual(result['status'], 'done')
+        self.assertIn('filled volume', result['message'])
+        self.mt5.order_send.assert_called_once_with(dict(action=constants.TRADE_ACTION_REMOVE, order=25))
+        self.mt5.positions_get.assert_not_called()
+
+    def test_limit_cancel_reconciles_cancellation_and_racing_fill(self):
+        payload = {key: self.order[key] for key in ('request_id', 'login', 'server', 'symbol', 'side')}
+        payload['cancel_order_ticket'] = '25'
+        order = SimpleNamespace(ticket=25, symbol='EURUSD', type=constants.ORDER_TYPE_BUY_LIMIT,
+                                volume_initial=.02, volume_current=.02, state=constants.ORDER_STATE_CANCELED)
+        self.mt5.history_orders_get.return_value = (order,)
+        self.assertEqual(reconcile_trade(self.mt5, payload, time())['status'], 'done')
+        order.state = constants.ORDER_STATE_FILLED
+        self.assertIn('filled before cancellation', submit_trade(self.mt5, payload, time())['message'])
+        self.mt5.order_send.assert_not_called()
+
+    def test_netting_limit_needs_explicit_broker_protection(self):
+        self.account.margin_mode = constants.ACCOUNT_MARGIN_MODE_RETAIL_NETTING
+        order = dict(self.order, limit_price=1.098, sl=0)
+        self.assertIn('need both SL and TP', submit_trade(self.mt5, order, time())['message'])
+        self.mt5.order_send.assert_not_called()
+        self.assertEqual(submit_trade(self.mt5, dict(order, sl=1.097), time())['status'], 'done')
 
     def test_manual_trading_can_coexist_with_blocked_api_trading(self):
         self.mt5.terminal_info.return_value.trade_allowed = False

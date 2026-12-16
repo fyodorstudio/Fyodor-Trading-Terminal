@@ -1,12 +1,12 @@
 import { useState } from 'react'
 import type { ChartTimeframe } from '../../market-data/contracts/ChartTimeframe'
 import { PaperStrategyForm } from '../../market-data/candlestick-chart/PaperStrategyForm'
-import { isLiveStrategySettings, type LiveStrategySettings } from '../../market-data/candlestick-chart/paper-strategy'
+import type { PaperStrategy } from '../../market-data/candlestick-chart/paper-strategy'
 import { ReplayPopover } from '../../market-data/candlestick-chart/ReplayPopover'
 import type { LiveStrategy } from './use-mt5-trading'
 import '../../market-data/candlestick-chart/chart-replay.css'
 
-function normalizeSettings(settings: LiveStrategySettings): LiveStrategySettings {
+function normalizeSettings(settings: PaperStrategy): PaperStrategy {
   const { milestones, repeat } = settings.trail
   const amount = (value: number) => Number.isFinite(value) ? value : 0
   const period = (length: number, fallback: number) => Number.isInteger(length) && length >= 1 && length <= 4998 ? length : fallback
@@ -22,12 +22,12 @@ function normalizeSettings(settings: LiveStrategySettings): LiveStrategySettings
   } }
 }
 
-type Props = { label: string; buttonText?: string; position?: boolean; cashAvailable: boolean; settings: LiveStrategySettings; timeframe: ChartTimeframe;
+type Props = { label: string; buttonText?: string; position?: boolean; cashAvailable: boolean; settings: PaperStrategy; timeframe: ChartTimeframe;
   paused?: boolean; centAccount?: boolean; status?: string | null; save: (strategy: LiveStrategy) => Promise<string | undefined> }
 
 export function LiveStrategyForm({ position, cashAvailable, settings, timeframe, paused, centAccount, status, save, close, saveDisabled, onDraftChange }: Omit<Props, 'label' | 'buttonText'> & {
   close: () => void; saveDisabled?: boolean
-  onDraftChange?: (next: LiveStrategySettings) => void
+  onDraftChange?: (next: PaperStrategy) => void
 }) {
   const [resume, setResume] = useState(false)
   return <>
@@ -37,10 +37,8 @@ export function LiveStrategyForm({ position, cashAvailable, settings, timeframe,
     {paused && <label><input type="checkbox" checked={resume} onChange={event => setResume(event.currentTarget.checked)} /> Resume SL+ when saved</label>}
     <PaperStrategyForm settings={settings} cashAvailable={cashAvailable} entriesUnavailable={false} close={close} chartTimeframe={timeframe}
       levelsInPosition={position} saveDisabled={saveDisabled}
-      onDraftChange={onDraftChange && (next => { if (isLiveStrategySettings(next)) onDraftChange(next) })}
-      save={async next => isLiveStrategySettings(next)
-        ? save({ settings: normalizeSettings(next), chartTimeframe: timeframe, slPaused: !!paused && !resume })
-        : 'Choose dollars or pips for Live Trade.'} />
+      onDraftChange={onDraftChange}
+      save={next => save({ settings: normalizeSettings(next), chartTimeframe: timeframe, slPaused: !!paused && !resume })} />
   </>
 }
 

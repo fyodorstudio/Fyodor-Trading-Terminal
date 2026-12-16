@@ -12,7 +12,7 @@ import numpy as np
 
 from .candle_activity import read_ticks
 from .live_strategy_rules import (FRAME_SECONDS, account_units_per_usd, active_rollover_cutoff, fixed_level, level_amount,
-                                  ma_crosses, milestone_stop, pending_milestone_levels, uses_usd)
+                                  ma_crosses, milestone_stop, pending_milestone_levels, uses_cash)
 from .market_data import TIMEFRAME_NAMES
 from .trading import (_account, _broker_offset, _clock_ready, _fresh_tick, _magic, _matches, _position, _trade_block,
                       outcome, reconcile_close, reconcile_trade, submit_trade, trade_snapshot)
@@ -82,7 +82,7 @@ class LiveStrategies:
 
     @staticmethod
     def _trail_basis(position, state):
-        cash = state['strategy']['settings']['stop']['unit'] == 'usd'
+        cash = state['strategy']['settings']['stop']['unit'] != 'pips'
         return [position.price_open, position.volume if cash else None]
 
     @staticmethod
@@ -167,7 +167,7 @@ class LiveStrategies:
                 symbol = position['symbol']
                 if symbol not in infos:
                     infos[symbol] = mt5.symbol_info(symbol)
-                basis = [position['entry'], position['volume'] if settings['stop']['unit'] == 'usd' else None]
+                basis = [position['entry'], position['volume'] if settings['stop']['unit'] != 'pips' else None]
                 best = state['best'] if state.get('trail_basis', basis) == basis else 0
                 position['strategy_favorable_move'] = best
                 try:
@@ -288,7 +288,7 @@ class LiveStrategies:
         new = strategy['settings']
         units_per_usd = account_units_per_usd(account.currency)
         broker_prices = basis is not None or request.get('preserve_levels')
-        if uses_usd(new, include_fixed=not broker_prices) and not units_per_usd:
+        if uses_cash(new, include_fixed=not broker_prices) and not units_per_usd:
             return outcome('rejected', 'Dollar strategy settings require a USD or CNT account.')
         direction = 1 if side == 'buy' else -1
         info = mt5.symbol_info(position.symbol)

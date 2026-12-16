@@ -1,9 +1,11 @@
 import { useCallback, useLayoutEffect, useMemo, useState } from 'react'
 import { defaultPaperStrategy } from '../../market-data/candlestick-chart/paper-strategy'
+import { StrategyUnitSelect } from '../../market-data/candlestick-chart/PaperStrategyForm'
 import type { ChartTimeframe } from '../../market-data/contracts/ChartTimeframe'
 import { getPipMultiplier, type TradeChartDraft, type TradeMilestone, type TradePriceField, type TradePricePreview } from '../contracts/entry-trade-types'
 import { LiveStrategyForm } from './LiveStrategyEditor'
-import { accountUnitsPerUsd, isTradePriceAligned, seedTradeStop, snapTradePrice, stopCashLabel, stopInput, tradeCash, type StopBasis, type StopField } from './trade-stop-units'
+import { accountUnitsPerUsd, isTradePriceAligned, seedTradeStop, snapTradePrice, stopCashLabel, strategyCashScale,
+  strategyLevelAmount, strategyLevelFromAmount, tradeCash, type StopBasis, type StopField } from './trade-stop-units'
 import type { Position, PositionStrategyEdit, TradeSnapshot } from './use-mt5-trading'
 
 const chartFields = { sl: 'slPrice', tp: 'tpPrice' } as const
@@ -17,7 +19,7 @@ export function PositionStrategyForm({ position, account, timeframe, blocked, cl
   const initialSettings = original.strategy?.settings ?? defaultPaperStrategy
   const [settings, setSettings] = useState(initialSettings)
   const [levels, setLevels] = useState({ sl: original.sl, tp: original.tp })
-  const [slInput, setSlInput] = useState<string>()
+  const [inputs, setInputs] = useState<Partial<Record<StopField, string>>>({})
   const [preview, setPreview] = useState<TradePricePreview | null>(null)
   const [reveal, setReveal] = useState(1)
   const { symbol, ticket, identifier, side, entry, volume, digits } = original
@@ -25,20 +27,21 @@ export function PositionStrategyForm({ position, account, timeframe, blocked, cl
   const currency = account?.currency
   const cash = useMemo(() => tradeCash(currency, entry, volume, original), [currency, entry, volume, original])
   const units = accountUnitsPerUsd(currency)
-  const unit = settings.stop.unit === 'usd' && units && cash ? 'cash' : 'pips'
-  const factor = unit === 'cash' ? units ?? 1 : 1
+  const cashAvailable = !!units && !!cash
+  const stopUnit = cashAvailable ? settings.stop.unit : 'pips'
+  const targetUnit = cashAvailable ? settings.target.unit : 'pips'
   const basis = useMemo<StopBasis>(() => ({ entry, volume, symbol, side, format: original, allowSigned: true }),
     [entry, volume, symbol, side, original])
-  const signedAmount = useCallback((price: number) => Number(stopInput(price, unit, 'tp', basis)) / factor, [unit, basis, factor])
+  const signedAmount = useCallback((price: number) => Number(strategyLevelAmount(price, stopUnit, basis, units)), [stopUnit, basis, units])
   const signedPrice = useCallback((amount: number) => {
     const tick = amount < 0 ? cash?.loss : cash?.profit
-    const distance = unit === 'pips' ? amount / getPipMultiplier(symbol, digits)
-      : amount * factor * priceStep / (volume * (tick ?? NaN))
+    const distance = stopUnit === 'pips' ? amount / getPipMultiplier(symbol, digits)
+      : amount * strategyCashScale(stopUnit, units) * priceStep / (volume * (tick ?? NaN))
     return entry + (side === 'buy' ? distance : -distance)
-  }, [unit, cash, factor, priceStep, volume, symbol, digits, entry, side])
+  }, [stopUnit, cash, units, priceStep, volume, symbol, digits, entry, side])
   const trail = settings.trail.milestones
   const observed = position.strategy_favorable_move ?? 0
-  const milestoneUnitAvailable = settings.stop.unit !== 'usd' || (!!units && !!cash)
+  const milestoneUnitAvailable = settings.stop.unit === 'pips' || cashAvailable
   const milestones = useMemo(() => {
     if (!trail.enabled || !milestoneUnitAvailable) return []
     const direction = side === 'buy' ? 1 : -1
@@ -63,7 +66,8 @@ export function PositionStrategyForm({ position, account, timeframe, blocked, cl
     position.sl !== original.sl || position.tp !== original.tp || position.strategy_revision !== original.strategy_revision
   const disabled = blocked || !account?.can_trade || stale
   const changed = levels.sl !== original.sl || levels.tp !== original.tp
-  const invalidInput = slInput !== undefined && (!slInput || !Number.isFinite(Number(slInput)) || !levels.sl)
+  const invalidAmount = (field: StopField) => inputs[field] !== undefined && !Number.isFinite(levels[field])
+  const invalidInput = invalidAmount('sl') || invalidAmount('tp')
   const valid = (['sl', 'tp'] as const).every(field => {
     const price = levels[field]
     if (!price || price === original[field]) return true
@@ -75,8 +79,10 @@ export function PositionStrategyForm({ position, account, timeframe, blocked, cl
   })
 
   const move = useCallback((field: TradePriceField, price: number) => {
-    if (field === 'slPrice') setSlInput(undefined)
-    if (field !== 'entryPrice') setLevels(previous => ({ ...previous, [field === 'slPrice' ? 'sl' : 'tp']: price }))
+    if (field === 'entryPrice') return
+    const key = field === 'slPrice' ? 'sl' : 'tp'
+    setInputs(previous => ({ ...previous, [key]: undefined }))
+    setLevels(previous => ({ ...previous, [key]: price }))
   }, [])
   const moveMilestone = useCallback((index: number, price: number) => {
     const amount = signedAmount(price)
@@ -109,23 +115,25 @@ export function PositionStrategyForm({ position, account, timeframe, blocked, cl
     const price = stale ? position[field] : preview?.field === chartFields[field] ? preview.price : levels[field]
     const hasLevel = !!(stale ? position[field] : levels[field])
     const moveInFavor = (price - (stale ? position.entry : entry)) * (side === 'buy' ? 1 : -1)
+    const unit = field === 'sl' ? stopUnit : targetUnit
     const estimate = stopCashLabel(price, stale ? position.side : side, priceStep,
       stale ? tradeCash(currency, position.entry, position.volume, position) : cash)
     return <div key={field} className="mt5-strategy-level">
       <strong className="mt5-strategy-level-name">{field === 'sl' ? 'S/L' : 'T/P'}</strong>
       <span className="mt5-strategy-level-price" aria-label={`${name} price`}>{price ? price.toFixed(digits) : '—'}</span>
-      {field === 'sl' ? <label className="mt5-strategy-level-amount">
-        <input type="number" step="any" aria-label="S/L amount" data-popover-focus aria-invalid={invalidInput || undefined} disabled={disabled || !!preview}
-          placeholder="Off" value={price && (stale || preview?.field === 'slPrice' || slInput === undefined)
-            ? Number(signedAmount(price).toPrecision(8)) : slInput ?? ''}
+      <label className="mt5-strategy-level-amount">
+        <input type="number" step="any" aria-label={`${field === 'sl' ? 'S/L' : 'T/P'} amount`} data-popover-focus={field === 'sl' || undefined}
+          aria-invalid={invalidAmount(field) || undefined} disabled={disabled || !!preview}
+          placeholder="Off" value={stale || preview?.field === chartFields[field] ? strategyLevelAmount(price, unit, basis, units)
+            : inputs[field] ?? strategyLevelAmount(price, unit, basis, units)}
           onChange={event => {
             const value = event.currentTarget.value
-            setSlInput(value)
-            const price = value ? snapTradePrice(signedPrice(Number(value)), priceStep, digits) : 0
-            if (value && Number.isFinite(price)) setLevels(previous => ({ ...previous, sl: Math.max(0, price) }))
+            const price = value === '' ? NaN : strategyLevelFromAmount(Number(value), unit, basis, units)
+            setInputs(previous => ({ ...previous, [field]: value }))
+            setLevels(previous => ({ ...previous, [field]: price }))
           }} />
-        <span>{unit === 'cash' ? 'USD' : 'Pips'}</span>
-      </label> : <span className="mt5-strategy-level-amount" aria-hidden="true">—</span>}
+        <span>{unit === 'usd' ? '$' : unit === 'cnt' ? 'CNT' : 'Pips'}</span>
+      </label>
       <div className="mt5-strategy-level-estimate">
         <span title={estimate && `${estimate} before trading costs`}>{estimate ?? '—'}</span>
         <small>{field === 'sl' && !!price && moveInFavor >= 0 ? moveInFavor > 0 ? 'Locks in profit' : 'Break-even' : ''}</small>
@@ -148,12 +156,17 @@ export function PositionStrategyForm({ position, account, timeframe, blocked, cl
     </div>
     <div className="mt5-strategy-levels">
       <div className="mt5-strategy-level-head" aria-hidden="true">
-        <span>Level</span><span>Price</span><span>S/L amount</span><span>Est. P/L</span><span />
+        <span>Level</span><span>Price</span><span>Amount</span><span>Est. P/L</span><span />
       </div>
       {(['sl', 'tp'] as const).map(level)}
     </div>
-    <LiveStrategyForm position settings={settings} onDraftChange={setSettings} timeframe={strategy?.chartTimeframe ?? timeframe}
-      paused={strategy?.slPaused} status={status} centAccount={units === 100} cashAvailable={!!units && !!cash}
+    <StrategyUnitSelect label="TP units" unit={settings.target.unit} cashAvailable={cashAvailable}
+      change={unit => { if (!invalidAmount('tp')) { setInputs(previous => ({ ...previous, tp: undefined })); setSettings(previous => ({ ...previous, target: { ...previous.target, unit } })) } }} />
+    <LiveStrategyForm position settings={settings} onDraftChange={next => {
+      if (next.stop.unit !== settings.stop.unit && !invalidAmount('sl')) setInputs(previous => ({ ...previous, sl: undefined }))
+      setSettings(next)
+    }} timeframe={strategy?.chartTimeframe ?? timeframe}
+      paused={strategy?.slPaused} status={status} centAccount={units === 100} cashAvailable={cashAvailable}
       close={close} saveDisabled={disabled || !!preview || invalidInput || (changed && (!quote?.fresh || !valid))}
       save={next => account ? save({ request_id: crypto.randomUUID(), login: account.login, server: account.server, symbol,
         ticket, identifier, ...levels, previous_sl: original.sl, previous_tp: original.tp,

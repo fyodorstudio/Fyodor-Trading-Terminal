@@ -77,7 +77,8 @@ class TradeReceipts:
             matches = connection.execute('''SELECT request, result FROM trade_receipts
                 WHERE json_extract(request, '$.server') = ? AND json_extract(request, '$.login') = ?
                 AND (json_type(request, '$.close_side') IS NOT NULL OR
-                    (json_type(request, '$.side') IS NOT NULL AND json_type(request, '$.order_ticket') IS NULL))''',
+                    (json_type(request, '$.side') IS NOT NULL AND json_type(request, '$.order_ticket') IS NULL
+                     AND json_type(request, '$.cancel_order_ticket') IS NULL))''',
                 (snapshot['server'], snapshot['login']))
             for request, result in matches:
                 receipt = json.loads(result) if result else {}

@@ -9,7 +9,7 @@ import type { ChartTimeframe } from '../contracts/ChartTimeframe'
 import type { SymbolQuote } from '../contracts/SymbolQuote'
 import { nextNewYorkRolloverCutoff } from '../market-watch/forex-sessions'
 import { applyPaperLevelEdit, completedCandle, paperLadderEdit, paperMilestoneGuides, projectManualTick, projectManualTrade,
-  type ManualReplayOrder, type ManualReplayTrade, type PaperLadderField, type PaperLevelEdit, type PaperLevels, type PaperPartialBar } from './manual-replay-trades'
+  type ManualReplayOrder, type ManualReplayTrade, type PaperLadderField, type PaperLevelEdit, type PaperLevels, type PaperLevelUnits, type PaperPartialBar } from './manual-replay-trades'
 import { findPaperLimitFill, limitTermsAt, type PaperLimit, type WorkingPaperLimit } from './paper-limit-orders'
 import { alignPaperMaCrosses, defaultPaperStrategy, paperStrategyError, paperStrategyUsesCash, paperMaCrosses,
   resolvePaperStrategy, type PaperStrategy, type PaperMaCrosses, type PaperMaRule } from './paper-strategy'
@@ -85,7 +85,7 @@ export function useManualReplayTrades(open: boolean, scope: string, replay: Retu
     const levels = fill.terms.levels
     const order: ManualReplayOrder = { ...resolved, id: limit.id, kind: 'limit', side: limit.side, lots: limit.lots,
       comment: limit.comment, usd: limit.usd, entry: fill.entry, entryFrames: fill.frames, limitLevels: levels,
-      stop: levels.sl || resolved.stop,
+      stop: levels.sl === undefined ? resolved.stop : levels.sl || undefined,
       takeProfit: levels.tp === undefined ? resolved.takeProfit : levels.tp || undefined,
       trail: levels.sl === undefined ? resolved.trail : undefined }
     return [order]
@@ -330,11 +330,11 @@ export function useManualReplayTrades(open: boolean, scope: string, replay: Retu
         ...limit, cancelledAt: mark.time, filled: undefined, terms: limit.terms.filter(terms => terms.time <= mark.time),
       } : limit) }))
     },
-    editStops(id: number, levels: PaperLevels) {
+    editStops(id: number, levels: PaperLevels, units?: PaperLevelUnits) {
       const trade = trades.find(item => item.id === id && !item.exit)
       if (!trade || !mark || !validPaperLevels(trade.side, mark.close, levels, priceStep)) return false
       pause()
-      recordLevelEdit(id, { time: mark.time, frame: partial?.frame ?? completedCandle, levels })
+      recordLevelEdit(id, { time: mark.time, frame: partial?.frame ?? completedCandle, levels, units })
       return true
     },
     reset() {

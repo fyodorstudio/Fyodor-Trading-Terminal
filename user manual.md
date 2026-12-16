@@ -558,11 +558,12 @@ reach the price. With candle data, the fill is recorded at the limit and its
 stops can trigger from the following candle.
 
 **Edit order** opens an editor below the working limit. **Cancel order** removes
-the limit from the working list. **Edit stops** opens an editor below the filled
-trade for numeric or chart editing. Use **Show levels** to bring the draft into
-view, **Update stops** to save, or **Cancel edit** to close the editor and discard
-the draft. A saved stop edit applies forward from the next candle. **Show entry**
-centers the fill candle. **Close position** records a simulated exit and
+the limit from the working list. For a filled trade, use the row’s **Strategy**
+popover to edit SL and TP in dollars, CNT, or pips. Typing updates the draft
+line, and dragging updates the amount. Use **Apply** to save the selected
+trade’s levels at the current replay point or **Cancel** to discard the draft.
+Use **Remove SL** or **Remove TP** to disable a level. **Show entry** centers
+the fill candle. **Close position** records a simulated exit and
 **Delete** removes a closed trade from the session. Click any trade column
 heading to choose displayed columns. Paper Trade saves its own column selection.
 
@@ -699,31 +700,32 @@ broker SL and TP on the chart. The row opens the symbol and locates the entry
 candle, loading older history when available. **Show entry** centers the chart
 on the candle for inspection.
 
-**Show entry** uses the chart’s default candle spacing and scales prices around the
-entry. Click **Edit stops** to draft the position’s maximum loss and profit using
-the same S/L and T/P that MT5 holds. Drag either horizontal line or enter a level
-in price, pips, or account currency under the shared unit selector. **+** in the
-S/L and T/P cells adds a missing draft level. Adding or dragging levels preserves
-the current chart zoom. Use **Fit draft levels** to bring off-screen lines into view.
-The table and chart lines show estimated P/L at each level when tick values are
-available. Click **Update stops** to send a position’s draft to MT5.
+**LONG · ASK** and **SHORT · BID** place market orders. The clock button opens a
+limit draft with the Strategy SL and TP visible on the chart. Drag or type the
+entry below Bid for a Buy Limit or above Ask for a Sell Limit. Review the order
+before sending it to MT5.
 
-Double-click **×** in a position’s **P/L** cell to close it. With the button
-focused, press Enter or Space twice to close it using the keyboard.
-**Show closed trades** loads the connected account’s recent MT5 history, with
+Use **Strategy** in a position row to edit its current S/L and T/P by amount or
+by dragging the chart lines. Use **Fit levels on chart** to reveal the draft and
+**Save strategy** to send the changes. When tick values are available, the table
+and chart show estimated P/L at each level.
+
+Activate **Close position** twice in the Actions column to close a filled
+position. Activate **Cancel order** twice to cancel the unfilled volume of a
+working limit. Use **Closed Trade** to see the connected account’s recent MT5 history, with
 older history available in 30-day pages. Closed rows show the actual fill time,
 average exit price, realized P/L and exit reason. A partially closed position
 stays in the open table while any volume remains.
 
 Click a table heading to choose which Live Trade columns are visible. The dock’s
-**Strategy** button sets reusable defaults for new orders, with one unit for
-SL, TP, and SL+. Each eligible order takes a copy and the filled position uses
+**Strategy** button sets reusable defaults for new orders. SL and SL+ share a
+unit of dollars, CNT, or pips. TP has its own selector. Each eligible order takes a copy and the filled position uses
 its actual broker levels. Editing defaults leaves existing orders and positions
-with their saved settings. Use **Strategy** or **Configure** in a position row
-for milestones, MA exits, and rollover. Use **Edit stops** to change its S/L and
-T/P. **Opened from** shows the position’s source in both tables. A netting account
-has one strategy per broker position. Strategy defaults are available for new
-market positions on netting accounts. Working limits there use the manual ticket.
+with their saved settings. Use the position’s **Strategy** for milestones, MA
+exits, rollover, and changes to its S/L and T/P. **Opened from** shows the
+position’s source in both tables. A netting account has one strategy per broker
+position. New netting limits require both fixed SL and TP because a fill can
+replace the position’s protection.
 
 Live Strategy shares Paper Trade’s strategy controls. SL and TP on a market
 ticket use the entry quote to estimate starting levels. MT5 can fill at a

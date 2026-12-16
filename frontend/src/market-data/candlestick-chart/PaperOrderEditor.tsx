@@ -8,11 +8,11 @@ import type { ManualReplayTrade, PaperLevels } from './manual-replay-trades'
 export type PaperOrderPrices = PaperLevels & { entryPrice?: number }
 const fields = { sl: 'slPrice', tp: 'tpPrice' } as const
 
-export function PaperOrderEditor({ symbol, side, ticket, initial, limit, unavailable = false, precision, priceStep, reference, oneClick,
-  basePrice, lots, usd, onChartDraft, close, validate, submit }: {
-  symbol: string; side: ManualReplayTrade['side']; ticket?: number; initial: PaperOrderPrices; limit: boolean
-  unavailable?: boolean; precision: number; priceStep: number; reference?: number; oneClick: boolean
-  basePrice?: number; lots: number; usd?: BacktestRun['usd']
+export function PaperOrderEditor({ symbol, side, ticket, initial, unavailable = false, precision, priceStep, oneClick,
+  lots, usd, onChartDraft, close, validate, submit }: {
+  symbol: string; side: ManualReplayTrade['side']; ticket?: number; initial: PaperOrderPrices
+  unavailable?: boolean; precision: number; priceStep: number; oneClick: boolean
+  lots: number; usd?: BacktestRun['usd']
   onChartDraft: (draft: TradeChartDraft | null) => void; close?: () => void
   validate: (prices: PaperOrderPrices) => boolean; submit: (prices: PaperOrderPrices) => boolean
 }) {
@@ -23,16 +23,12 @@ export function PaperOrderEditor({ symbol, side, ticket, initial, limit, unavail
   const [unit, setUnit] = useState<StopUnit>('price')
   const [inputs, setInputs] = useState<Partial<Record<StopField, string>>>({})
   const panel = useRef<HTMLDivElement>(null)
-  const entry = limit ? preview?.field === 'entryPrice' ? preview.price : prices.entryPrice : basePrice
+  const entry = preview?.field === 'entryPrice' ? preview.price : prices.entryPrice
   const basis: StopBasis | undefined = entry && entry > 0 ? { entry, volume: lots, symbol, side: side === 'long' ? 'buy' : 'sell',
-    allowSigned: !limit, format: { digits: precision, price_step: priceStep, tick_profit: usd?.profit, tick_loss: usd?.loss } } : undefined
-  const changedSl = prices.sl === initial.sl ? undefined : prices.sl ?? 0
-  const changedTp = prices.tp === initial.tp ? undefined : prices.tp ?? 0
-  const changes = limit ? prices : { sl: changedSl, tp: changedTp }
-  const changed = !ticket || changedSl !== undefined || changedTp !== undefined || prices.entryPrice !== initial.entryPrice
-  const valid = validate(changes)
+    format: { digits: precision, price_step: priceStep, tick_profit: usd?.profit, tick_loss: usd?.loss } } : undefined
+  const changed = ticket === undefined || prices.sl !== initial.sl || prices.tp !== initial.tp || prices.entryPrice !== initial.entryPrice
+  const valid = validate(prices)
   const draggable = !unavailable && !review
-  const amountField = (field: StopField) => !limit && unit !== 'price' && field === 'sl' ? 'tp' : field
   const movePrice = useCallback((field: TradePriceField, price: number) => {
     const key = field === 'entryPrice' ? 'entryPrice' : field === 'slPrice' ? 'sl' : 'tp'
     setPrices(current => ({ ...current, [key]: price }))
@@ -46,21 +42,21 @@ export function PaperOrderEditor({ symbol, side, ticket, initial, limit, unavail
   useLayoutEffect(() => {
     onChartDraft(unavailable ? null : {
       symbol, side: side === 'long' ? 'buy' : 'sell', ticket: ticket === undefined ? undefined : String(ticket),
-      entryPrice: limit && prices.entryPrice && prices.entryPrice > 0 ? prices.entryPrice : undefined,
+      entryPrice: prices.entryPrice && prices.entryPrice > 0 ? prices.entryPrice : undefined,
       slPrice: prices.sl ?? 0, tpPrice: prices.tp ?? 0, priceStep, precision, draggable, reveal,
       onPriceChange: movePrice, onPreview: setPreview,
     })
-  }, [onChartDraft, unavailable, symbol, side, ticket, limit, prices, priceStep, precision, draggable, reveal, movePrice])
+  }, [onChartDraft, unavailable, symbol, side, ticket, prices, priceStep, precision, draggable, reveal, movePrice])
 
   function display(field: StopField) {
     const value = preview?.field === fields[field] ? preview.price : prices[field]
     if (!preview && inputs[field] !== undefined) return inputs[field]
-    if (value === 0 && limit) return '0'
+    if (value === 0) return '0'
     if (value === undefined || !Number.isFinite(value)) return ''
-    return unit === 'price' ? String(value) : basis ? stopInput(value, unit, amountField(field), basis) : ''
+    return unit === 'price' ? String(value) : basis ? stopInput(value, unit, field, basis) : ''
   }
   const add = (field: 'sl' | 'tp') => {
-    const anchor = limit ? prices.entryPrice : reference
+    const anchor = prices.entryPrice
     if (!anchor) return
     const upward = (side === 'long') === (field === 'tp')
     const candidate = snapTradePrice(anchor + (upward ? 10 : -10) * priceStep, priceStep, precision)
@@ -70,18 +66,18 @@ export function PaperOrderEditor({ symbol, side, ticket, initial, limit, unavail
     }
   }
 
-  return <div className="paper-order-editor" role="group" aria-label={limit ? 'Paper limit order' : 'Edit paper stops'}
+  return <div className="paper-order-editor" role="group" aria-label="Paper limit order"
     ref={panel} tabIndex={ticket === undefined ? undefined : -1}>
-    {ticket !== undefined && <strong>{limit ? 'Edit limit order #' : 'Edit stops for trade #'}{ticket}</strong>}
+    {ticket !== undefined && <strong>Edit limit order #{ticket}</strong>}
     <div className="paper-editor-fields">
-      {limit && <label>Limit entry <input type="number" min="0" step={priceStep} disabled={!draggable}
+      <label>Limit entry <input type="number" min="0" step={priceStep} disabled={!draggable}
         value={entry ?? ''} onChange={event => {
           const next = event.target.value
           setPrices(current => ({ ...current, entryPrice: next ? Number(next) : undefined }))
           setInputs({})
-        }} /></label>}
+        }} /></label>
       <StopFields id="paper-editor" draft={{ unit, sl: display('sl'), tp: display('tp') }} currency="USD"
-        step={priceStep} cashAvailable={!!usd} signedDistances={!limit} disabled={!draggable} addOnChart={add}
+        step={priceStep} cashAvailable={!!usd} disabled={!draggable} addOnChart={add}
         changeUnit={next => {
           setUnit(next)
           setInputs({})
@@ -89,9 +85,7 @@ export function PaperOrderEditor({ symbol, side, ticket, initial, limit, unavail
             tp: Number.isNaN(current.tp) ? initial.tp : current.tp }))
         }} update={(field, value) => {
           setInputs(current => ({ ...current, [field]: value }))
-          const priceField = amountField(field)
-          const price = value === '' ? undefined : limit && Number(value) === 0 ? 0
-            : stopPrice({ ...emptyStops, unit, [priceField]: value }, priceField, basis)
+          const price = value === '' ? undefined : Number(value) === 0 ? 0 : stopPrice({ ...emptyStops, unit, [field]: value }, field, basis)
           setPrices(current => ({ ...current, [field]: price }))
         }} />
     </div>
@@ -101,16 +95,16 @@ export function PaperOrderEditor({ symbol, side, ticket, initial, limit, unavail
         <small role="status" data-invalid={!unavailable && !valid || undefined}>{unavailable ? 'Paper orders are unavailable here.'
           : !valid ? 'Check the price increments and the side of the entry or current price.'
             : review ? 'Review the simulated limit order before confirming.'
-              : limit ? 'Blank levels use Strategy. Enter 0 to remove a level.' : 'Clear a field to remove the level.'}</small>
+              : 'Blank levels use Strategy. Enter 0 to remove a level.'}</small>
       </div>
       <div className="paper-editor-actions">
         {review ? <button type="button" onClick={() => setReview(false)}>Cancel review</button>
           : close && <button type="button" onClick={close}>Cancel edit</button>}
         <button className="paper-primary" type="button" disabled={unavailable || !changed || !valid || !!preview}
           onClick={() => {
-            if (limit && !review && (ticket !== undefined || !oneClick)) setReview(true)
-            else if (submit(changes)) setReview(false)
-          }}>{review ? (ticket ? 'Save limit changes' : 'Confirm limit order') : limit ? (ticket ? 'Review changes' : 'Place limit') : 'Update stops'}</button>
+            if (!review && (ticket !== undefined || !oneClick)) setReview(true)
+            else if (submit(prices)) setReview(false)
+          }}>{review ? (ticket ? 'Save limit changes' : 'Confirm limit order') : ticket ? 'Review changes' : 'Place limit'}</button>
       </div>
     </div>
   </div>

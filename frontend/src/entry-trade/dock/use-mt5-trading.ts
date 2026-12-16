@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 import type { TradeMilestone } from '../contracts/entry-trade-types'
 import type { ChartTimeframe } from '../../market-data/contracts/ChartTimeframe'
-import type { LiveStrategySettings } from '../../market-data/candlestick-chart/paper-strategy'
+import type { PaperStrategy } from '../../market-data/candlestick-chart/paper-strategy'
 import { BridgeRequestError, bridgeRequest } from '../../system-connectivity/bridge-status/bridge-client'
 
 type Account = { login: string; server: string }
@@ -16,14 +16,15 @@ export type LimitRow = {
 }
 export type Position = LimitRow & PriceFormat & {
   identifier: string; profit: number
+  close_quote_fresh?: boolean
   strategy?: LiveStrategy; strategy_revision?: number; strategy_status?: string | null
   strategy_initial_sl?: number; strategy_fixed_sl?: number; strategy_stop_steps?: { time: number; price: number }[]
   strategy_pending_milestones?: TradeMilestone[]
   strategy_favorable_move?: number
 }
-export type LiveStrategy = { settings: LiveStrategySettings; chartTimeframe: ChartTimeframe; slPaused: boolean }
+export type LiveStrategy = { settings: PaperStrategy; chartTimeframe: ChartTimeframe; slPaused: boolean }
 export type TradeSnapshot = Account & {
-  currency: string; netting: boolean; can_trade: boolean; trade_block?: string | null; symbol: string
+  currency: string; netting: boolean; can_trade: boolean; can_cancel_order?: boolean; trade_block?: string | null; symbol: string
   quote: PriceFormat & { bid: number; ask: number; price_step: number; fresh: boolean; volume_min: number; volume_max: number; volume_step: number;
     buy: boolean; sell: boolean; limit_time?: 'gtc' | 'day' | null; stop_distance?: number; freeze_distance?: number } | null
   positions: Position[]
@@ -38,6 +39,7 @@ export type PositionStrategyEdit = PositionStops & { strategy: LiveStrategy; str
   position_basis: Pick<Position, 'entry' | 'volume' | 'side'> }
 export type WorkingLimitEdit = TradeRequest & { order_ticket: string; side: LimitRow['side']; limit_price: number;
   previous_price: number; previous_sl: number; previous_tp: number }
+export type WorkingLimitCancel = Account & { request_id: string; symbol: string; cancel_order_ticket: string; side: LimitRow['side'] }
 type Receipt = {
   status: 'pending' | 'unknown' | 'placed' | 'done' | 'partial' | 'rejected'
   message: string; price?: number; volume?: number; order?: string | null; deal?: string | null
@@ -94,7 +96,7 @@ export function useTradingSnapshot(symbol: string, generation: number | undefine
   const current = scoped?.symbol === symbol && !scoped?.error
   const last = scoped?.snapshot
   // Keep verified positions while loading a different symbol or recovering from a failed poll.
-  const snapshot = current || !last ? last ?? null : { ...last, symbol, quote: null, can_trade: false,
+  const snapshot = current || !last ? last ?? null : { ...last, symbol, quote: null, can_trade: false, can_cancel_order: false,
     trade_block: 'Waiting for MT5 trade data.' }
   return { snapshot, error: scoped?.symbol === symbol ? scoped.error : null, refresh: () => setRevision(value => value + 1) }
 }
@@ -134,7 +136,7 @@ export function useTradeSubmission(refresh: () => void, terminalId?: string | nu
     if (mounted.current) refresh()
   }
 
-  async function submit(request: EntryOrder | PositionStops | PositionStrategyEdit | WorkingLimitEdit | PositionClose) {
+  async function submit(request: EntryOrder | PositionStops | PositionStrategyEdit | WorkingLimitEdit | WorkingLimitCancel | PositionClose) {
     if (active.current) return
     const existing = readPending(key) ?? readPending(pendingKey)
     if (existing) {
@@ -154,7 +156,8 @@ export function useTradeSubmission(refresh: () => void, terminalId?: string | nu
     setBusy(true)
     setReceipt({ status: 'pending', message: 'Sending to MT5…' })
     try {
-      const path = 'close_side' in request ? '/trading/close' : 'strategy_revision' in request ? '/trading/strategy' : 'order_ticket' in request ? '/trading/limits/modify'
+      const path = 'close_side' in request ? '/trading/close' : 'strategy_revision' in request ? '/trading/strategy'
+        : 'cancel_order_ticket' in request ? '/trading/limits/cancel' : 'order_ticket' in request ? '/trading/limits/modify'
         : 'ticket' in request ? '/trading/stops' : '/trading/orders'
       const result = await bridgeRequest<Receipt>(path, AbortSignal.timeout(45_000), 'POST', {
         headers: { ...tradeHeaders, 'Content-Type': 'application/json' }, body: JSON.stringify(request), terminalId,

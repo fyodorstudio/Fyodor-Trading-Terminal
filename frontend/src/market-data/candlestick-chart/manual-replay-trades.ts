@@ -13,7 +13,8 @@ type TimedExit = Pick<PaperExit, 'time' | 'price'> & { reason: 'ma-crossover' | 
 export type PaperLevels = { sl?: number; tp?: number }
 export type PaperTrailStep = { kind: 'milestone'; index: number } | { kind: 'repeat'; count: number }
 export type PaperLadderField = 'max-stop' | 'max-target' | PaperTrailStep
-export type PaperLevelEdit = { time: number; frame?: number; frames?: CandleFrame[]; levels: PaperLevels;
+export type PaperLevelUnits = Pick<PaperMeasurement, 'stopUnit' | 'targetUnit'>
+export type PaperLevelEdit = { time: number; frame?: number; frames?: CandleFrame[]; levels: PaperLevels; units?: PaperLevelUnits;
   strategy?: { maxStop?: number; activeStop?: number; trail?: PaperTrail; mark: number } }
 
 export type ManualReplayOrder = {
@@ -164,7 +165,8 @@ function advanceTrail(trade: ManualReplayTrade, favorable: number, time: number)
   if (step) appendStop(trade, { time, ...step })
 }
 
-export function applyPaperLevelEdit(trade: ManualReplayTrade, { time, levels, strategy }: PaperLevelEdit) {
+export function applyPaperLevelEdit(trade: ManualReplayTrade, { time, levels, strategy, units }: PaperLevelEdit) {
+  if (units && trade.measurement) trade.measurement = { ...trade.measurement, ...units }
   if (levels.sl !== undefined) {
     trade.manualStop = levels.sl
     trade.manualStopTime = time

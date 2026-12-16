@@ -7,19 +7,19 @@ import { createMaCalculator } from '../indicators/ma/ma-calculation'
 import type { MaLine } from '../indicators/ma/ma-preferences'
 import { candleIndex } from './manual-replay-trades'
 
-type Unit = 'usd' | 'cnt' | 'pips'
+export type StrategyUnit = 'usd' | 'cnt' | 'pips'
 type Average = Pick<MaLine, 'mode' | 'length'>
 export type PaperTrailMilestone = { trigger: number; lock: number }
 export type PaperTrailRepeat = { interval: number; move: number; lossMove: number }
 export type PaperTrail = { milestones: PaperTrailMilestone[]; repeat?: PaperTrailRepeat }
-export type PaperMeasurement = { stopUnit: Unit; targetUnit: Unit; pip: number }
+export type PaperMeasurement = { stopUnit: StrategyUnit; targetUnit: StrategyUnit; pip: number }
 export type PaperMaRule = { first: Average; second: Average; timeframe?: ChartTimeframe }
 export type PaperMaExit = { time: number; price: number; direction: 'up' | 'down'; range?: Pick<OhlcBar, 'open' | 'high' | 'low'> }
 export type PaperMaCrosses = ReadonlyMap<number, readonly PaperMaExit[]>
 
-export type PaperStrategy<Units extends Unit = Unit> = {
-  stop: { amount: number; unit: Units }
-  target: { amount: number; unit: Units }
+export type PaperStrategy = {
+  stop: { amount: number; unit: StrategyUnit }
+  target: { amount: number; unit: StrategyUnit }
   trail: {
     milestones: { enabled: boolean; levels: PaperTrailMilestone[] }
     repeat: { enabled: boolean; interval: number; move: number }
@@ -28,13 +28,7 @@ export type PaperStrategy<Units extends Unit = Unit> = {
   closeBeforeRollover?: boolean
 }
 
-export type LiveStrategySettings = PaperStrategy<'usd' | 'pips'>
-
-export function isLiveStrategySettings(settings: PaperStrategy): settings is LiveStrategySettings {
-  return settings.stop.unit !== 'cnt' && settings.target.unit !== 'cnt'
-}
-
-export const defaultPaperStrategy: LiveStrategySettings = {
+export const defaultPaperStrategy: PaperStrategy = {
   stop: { amount: 0, unit: 'pips' },
   target: { amount: 0, unit: 'pips' },
   trail: {
@@ -80,7 +74,7 @@ export function resolvePaperStrategy(settings: PaperStrategy, side: TradeRisk['s
   if (paperStrategyError(settings)) return
   const { stop, target, trail: { milestones, repeat }, maExit, closeBeforeRollover } = settings
   const direction = side === 'long' ? 1 : -1
-  function priceDistance(unit: Unit, amount: number, profit: boolean) {
+  function priceDistance(unit: StrategyUnit, amount: number, profit: boolean) {
     if (unit === 'pips') return amount * pip
     const dollars = unit === 'cnt' ? amount / 100 : amount
     return usd ? dollars * usd.step / (lots * (profit ? usd.profit : usd.loss)) : NaN

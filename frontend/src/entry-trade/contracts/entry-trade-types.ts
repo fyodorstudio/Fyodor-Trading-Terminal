@@ -8,6 +8,7 @@ export type TradeChartDraft = {
   side: 'buy' | 'sell'
   ticket?: string
   entryPrice?: number
+  entryLabel?: string
   slPrice: number
   tpPrice: number
   priceStep: number

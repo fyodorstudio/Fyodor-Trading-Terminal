@@ -18,11 +18,11 @@ const tradeColumns = [
 type Column = typeof tradeColumns[number][0]
 
 export function ManualReplayTradeTable({ mode, trades, workingLimits, markPrice, exit, deleteClosedTrade, cancelLimit,
-  precision, formatTime, editor, onEditTrade, onEditLimit, onShowEntry, chartLevelsId, onChartLevels, onAddLevel }: Pick<ReturnType<typeof useManualReplayTrades>,
+  precision, formatTime, editor, positionStrategy, onEditLimit, onShowEntry, chartLevelsId, onChartLevels, onAddLevel }: Pick<ReturnType<typeof useManualReplayTrades>,
   'mode' | 'trades' | 'workingLimits' | 'markPrice' | 'exit' | 'deleteClosedTrade' | 'cancelLimit'> & {
   precision: number; formatTime: (time: number) => string; onShowEntry: (trade: ManualReplayTrade) => void
-  editor?: { kind: 'position' | 'limit'; id: number; content: ReactNode }
-  onEditTrade: (trade: ManualReplayTrade, trigger: HTMLButtonElement) => void
+  editor?: { id: number; content: ReactNode }
+  positionStrategy: (trade: ManualReplayTrade) => ReactNode
   onEditLimit: (limit: WorkingPaperLimit, trigger: HTMLButtonElement) => void
   chartLevelsId?: number
   onChartLevels: (trade: ManualReplayTrade) => void
@@ -53,9 +53,7 @@ export function ManualReplayTradeTable({ mode, trades, workingLimits, markPrice,
           exitFill: trade.exit ? formatTime(trade.exit.time) : '—', exitPrice: formatPrice(trade.exit?.price), exitReason: reason ?? '—',
           comment: trade.comment || '—',
         }
-        const expanded = editor?.kind === 'position' && editor.id === trade.id
-        return <Fragment key={trade.id}>
-          <tr data-editing={expanded || undefined}>
+        return <tr key={trade.id}>
             {renderCells(trade.side, cells)}
             <td className="paper-row-actions">{trade.exit
               ? <button type="button" aria-label={'Delete closed trade ' + trade.id + ' (' + trade.side + ')'} onClick={() => deleteClosedTrade(trade.id)}>Delete</button>
@@ -67,18 +65,15 @@ export function ManualReplayTradeTable({ mode, trades, workingLimits, markPrice,
                   onClick={() => onAddLevel(trade, 'sl')}>Add SL</button>}
                 {chartLevelsId === trade.id && !trade.takeProfit && <button type="button" disabled={!markPrice}
                   onClick={() => onAddLevel(trade, 'tp')}>Add TP</button>}
-                <button type="button" aria-label={'Edit stops for paper trade ' + trade.id} aria-expanded={expanded}
-                  aria-controls={expanded ? editorId : undefined} onClick={event => onEditTrade(trade, event.currentTarget)}>Edit stops</button></>}
+                {positionStrategy(trade)}</>}
               <button type="button" aria-label={'Show entry for paper trade ' + trade.id} onClick={() => onShowEntry(trade)}>Show entry</button></td>
           </tr>
-          {expanded && editorRow}
-        </Fragment>
       })}{workingLimits.map(limit => {
         const cells = { side: limit.side === 'long' ? 'Buy' : 'Sell', profitUsd: '—', profitCnt: '—', r: '—', lots: limit.lots,
           entryPrice: formatPrice(limit.price), stop: limit.levels.sl === undefined ? 'Strategy' : formatPrice(limit.levels.sl),
           target: limit.levels.tp === undefined ? 'Strategy' : formatPrice(limit.levels.tp),
           status: 'Working', orderType: 'Limit', entryFill: '—', exitFill: '—', exitPrice: '—', exitReason: '—', comment: limit.comment || '—' }
-        const expanded = editor?.kind === 'limit' && editor.id === limit.id
+        const expanded = editor?.id === limit.id
         return <Fragment key={limit.id}>
           <tr data-editing={expanded || undefined}>{renderCells(limit.side, cells)}
             <td className="paper-row-actions"><button type="button" aria-expanded={expanded} aria-controls={expanded ? editorId : undefined}

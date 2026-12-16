@@ -1,4 +1,4 @@
-import { useId } from 'react'
+import { useId, useState } from 'react'
 import type { UTCTimestamp } from 'lightweight-charts'
 import { formatChartCrosshairTime } from '../../appearance/time-display/time-display-preference'
 import { useDisplayClock } from '../../appearance/time-display/useDisplayClock'
@@ -34,6 +34,15 @@ export function ChartReplayDock({ scope, source, replay, manual, precision, hist
   onPickStart, onPickTrade, onChartDraft, onShowEntry, onSelectLevels, onEditStart }: Props) {
   const clock = useDisplayClock()
   const timelineId = useId()
+  const [strategySelection, setStrategySelection] = useState<{ scope: string; target: 'session' | number; levels?: ReadonlySet<number> }>()
+  const strategyScope = `${scope}:${manual.mode}`
+  const strategyTarget = strategySelection?.scope === strategyScope ? strategySelection.target : undefined
+  if (typeof strategyTarget === 'number' && strategySelection?.levels !== manual.expanded) setStrategySelection(undefined)
+  const selectedTrade = typeof strategyTarget === 'number' && strategySelection?.levels === manual.expanded &&
+    manual.trades.some(trade => trade.id === strategyTarget && !trade.exit)
+    ? strategyTarget : undefined
+  const selectStrategy = (target?: 'session' | number) => setStrategySelection(target === undefined ? undefined
+    : { scope: strategyScope, target, levels: manual.expanded })
   const current = replay.index < 0 ? null : source[replay.index]
   const label = (bar: OhlcBar) => formatChartCrosshairTime(bar.time, clock.preference, clock.scope)
   return <section className="chart-replay" aria-label="Paper Trade" onKeyDown={event => {
@@ -64,7 +73,8 @@ export function ChartReplayDock({ scope, source, replay, manual, precision, hist
       <div className="replay-settings-actions">
         <button type="button" aria-expanded={!replay.timelineHidden} aria-controls={timelineId}
           onClick={() => replay.setTimelineHidden(!replay.timelineHidden)}>{replay.timelineHidden ? 'Show timeline' : 'Hide timeline'}</button>
-        <ReplayPopover label="Strategy" width={760} doneOnly movable>{close => <PaperStrategyForm settings={manual.settings}
+        <ReplayPopover label="Strategy" width={760} doneOnly movable expanded={strategyTarget === 'session'}
+          onOpenChange={open => selectStrategy(open ? 'session' : undefined)}>{close => <PaperStrategyForm settings={manual.settings}
           onChange={manual.updateStrategy} entriesUnavailable={manual.strategyEntriesUnavailable}
           cashAvailable={!!manual.usd} close={close} chartTimeframe={manual.timeframe} />}</ReplayPopover>
         <button type="button" disabled={replay.end === null} onClick={() => { manual.reset(); replay.returnToLive() }}>Return to live</button>
@@ -83,7 +93,8 @@ export function ChartReplayDock({ scope, source, replay, manual, precision, hist
         onChange={event => { manual.cancelPicking(); replay.seek(event.target.valueAsNumber) }} />
       {replay.latest >= 0 && <div className="chart-replay-endpoints"><span>{label(source[0])}</span><span>{label(source[replay.latest])}</span></div>}
     </div>
-    <PaperTradeControls key={`${scope}:${manual.mode}`} manual={manual} precision={precision} onChartDraft={onChartDraft}
+    <PaperTradeControls key={strategyScope} manual={manual} precision={precision} onChartDraft={onChartDraft}
+      strategyId={selectedTrade} selectStrategy={selectStrategy}
       onShowEntry={onShowEntry} onSelectLevels={onSelectLevels} onEditStart={onEditStart} onPickTrade={onPickTrade}
       formatTime={time => formatChartCrosshairTime(time as UTCTimestamp, clock.preference, clock.scope)} />
   </section>

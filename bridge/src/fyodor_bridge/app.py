@@ -25,7 +25,7 @@ from .mt5_terminals import Mt5Terminals
 from .runtime_activity import ActivityLedger, HeartbeatRegistry, utc_milliseconds
 from .settings import load_settings
 from .trade_receipts import TradeReceipts
-from .trading import LimitOrder, MarketOrder, PositionClose, PositionStops, PositionStrategyEdit, WorkingLimitEdit, outcome
+from .trading import LimitOrder, MarketOrder, PositionClose, PositionStops, PositionStrategyEdit, WorkingLimitCancel, WorkingLimitEdit, outcome
 from .volume_profile import MAX_PROFILE_PAGE_SECONDS
 from .volume_profile_history import DAY, ProfileHistory, VolumeProfileCache, fill_profile_slices, slice_profile, window_days
 from .volume_profile_preload import PRELOAD_SYMBOL_GROUPS, PRELOAD_SYMBOLS, VolumeProfilePreload
@@ -184,13 +184,19 @@ def modify_limit(request: Request, payload: WorkingLimitEdit):
     return execute_trade(payload)
 
 
+@app.post('/api/v1/trading/limits/cancel')
+def cancel_limit(request: Request, payload: WorkingLimitCancel):
+    require_trade_request(request)
+    return execute_trade(payload)
+
+
 @app.post("/api/v1/trading/strategy")
 def update_position_strategy(request: Request, payload: PositionStrategyEdit):
     require_trade_request(request)
     return execute_trade(payload)
 
 
-def execute_trade(payload: LimitOrder | MarketOrder | PositionClose | PositionStops | WorkingLimitEdit | PositionStrategyEdit):
+def execute_trade(payload: LimitOrder | MarketOrder | PositionClose | PositionStops | WorkingLimitCancel | WorkingLimitEdit | PositionStrategyEdit):
     data = payload.model_dump(mode="json", exclude_none=True)
     request_id = data["request_id"]
     try:

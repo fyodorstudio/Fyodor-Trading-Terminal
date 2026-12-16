@@ -31,7 +31,7 @@ class Rule(BaseModel):
 
 class Distance(Rule):
     amount: FiniteFloat = Field(ge=0)
-    unit: Literal['usd', 'pips']
+    unit: Literal['usd', 'cnt', 'pips']
 
 
 class Milestone(Rule):
@@ -94,12 +94,12 @@ class LiveStrategy(Rule):
     slPaused: bool = False
 
 
-def uses_usd(settings, *, include_fixed=True):
+def uses_cash(settings, *, include_fixed=True):
     stop, target = settings['stop'], settings['target']
     milestones = settings['trail']['milestones']
-    return ((stop['unit'] == 'usd' and ((include_fixed and stop['amount'] > 0) or
+    return ((stop['unit'] != 'pips' and ((include_fixed and stop['amount'] > 0) or
              (milestones['enabled'] and any(level['trigger'] > 0 for level in milestones['levels'])))) or
-            (include_fixed and target['unit'] == 'usd' and target['amount'] > 0))
+            (include_fixed and target['unit'] != 'pips' and target['amount'] > 0))
 
 
 def account_units_per_usd(currency):
@@ -123,7 +123,8 @@ def _rates(info, symbol, volume, unit, units_per_usd):
     step = info.trade_tick_size or info.point
     if not units_per_usd or not all(value is not None and isfinite(value) and value > 0 for value in (gain, loss, volume, step)):
         raise ValueError('Cash values are unavailable for this position.')
-    return step * units_per_usd / (gain * volume), step * units_per_usd / (loss * volume)
+    scale = units_per_usd / 100 if unit == 'cnt' else units_per_usd
+    return step * scale / (gain * volume), step * scale / (loss * volume)
 
 
 def _snap(info, price):

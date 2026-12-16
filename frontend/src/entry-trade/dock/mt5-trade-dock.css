@@ -45,6 +45,7 @@
 .mt5-ticket-limit input { width: 13ch; }
 .mt5-stop-input { display: inline-flex; align-items: center; gap: 2px; }
 .mt5-ticket-primary button { font-weight: 700; text-align: center; }
+.mt5-ticket-primary button[aria-pressed="true"] { background: var(--accent-soft); border-color: var(--accent); }
 .mt5-ticket .mt5-buy { color: var(--mt5-buy); border-color: currentColor; }
 .mt5-ticket .mt5-sell { color: var(--mt5-sell); border-color: currentColor; }
 .mt5-trade-dock input[aria-invalid="true"] { border-color: var(--mt5-sell); }
@@ -102,7 +103,7 @@
 .mt5-positions .mt5-negative { color: var(--mt5-sell); }
 .mt5-level-cell { display: flex; align-items: center; gap: 6px; }
 .mt5-level-cell small { display: block; color: var(--text-muted); }
-.mt5-level-cell .mt5-close-position { color: var(--mt5-sell); touch-action: manipulation; }
+.mt5-position-actions .mt5-close-position { color: var(--mt5-sell); touch-action: manipulation; }
 .mt5-close-control { position: relative; display: inline-flex; }
 .mt5-close-control .mt5-close-hint {
   position: absolute;

@@ -15,7 +15,7 @@ from pydantic import BaseModel, ConfigDict, Field, FiniteFloat, field_validator
 from .classic_clock import CLASSIC_SERVER
 
 from .currency_indices import SERVER, SYMBOLS
-from .live_strategy_rules import LiveStrategy, account_units_per_usd, uses_usd
+from .live_strategy_rules import LiveStrategy, account_units_per_usd, uses_cash
 
 QUOTE_MAX_AGE = 20
 DISPATCH_MAX_AGE = 15
@@ -94,6 +94,11 @@ class WorkingLimitEdit(TradeRequest):
     previous_tp: FiniteFloat = Field(ge=0)
 
 
+class WorkingLimitCancel(TradeIdentity):
+    cancel_order_ticket: str = Field(pattern=r"^\d{1,20}$")
+    side: Literal['buy', 'sell']
+
+
 def outcome(status, message, **details):
     return {"status": status, "message": message, **details}
 
@@ -114,8 +119,8 @@ def _clock_ready(server):
     return server != CLASSIC_SERVER or classic_live_offset is not None
 
 
-def _trade_block(terminal, account):
-    if not _clock_ready(account.server):
+def _trade_block(terminal, account, *, require_clock=True):
+    if require_clock and not _clock_ready(account.server):
         return "Trading is paused until the EGlobalTrade-Classic clock is confirmed by live MT5 quotes."
     if not account.trade_allowed:
         return "The connected MT5 account is read-only or the broker has disabled trading."
@@ -210,12 +215,16 @@ def trade_snapshot(mt5, symbol):
         return formats[name]
 
     rows = []
+    fresh_quotes = {symbol: _fresh_tick(tick, account.server)}
     for position in positions:
+        if position.symbol not in fresh_quotes:
+            fresh_quotes[position.symbol] = _fresh_tick(mt5.symbol_info_tick(position.symbol), account.server)
         rows.append({
             "ticket": str(position.ticket), "identifier": str(position.identifier), "symbol": position.symbol,
             "time": position.time, "side": "buy" if position.type == mt5.POSITION_TYPE_BUY else "sell",
             "volume": position.volume, "entry": position.price_open, "current": position.price_current,
             "sl": position.sl, "tp": position.tp, "profit": position.profit, "comment": position.comment,
+            "close_quote_fresh": fresh_quotes[position.symbol],
             **opening_source(mt5, position, 'POSITION', position.identifier),
             **format_symbol(position.symbol),
         })
@@ -231,7 +240,8 @@ def trade_snapshot(mt5, symbol):
     return {
         "login": str(account.login), "server": account.server, "currency": account.currency,
         "netting": account.margin_mode != mt5.ACCOUNT_MARGIN_MODE_RETAIL_HEDGING,
-        "can_trade": not block, "trade_block": block, "symbol": symbol, "quote": quote, "positions": rows,
+        "can_trade": not block, "can_cancel_order": not _trade_block(terminal, account, require_clock=False),
+        "trade_block": block, "symbol": symbol, "quote": quote, "positions": rows,
         "limits": pending if orders is not None else None,
     }
 
@@ -283,12 +293,54 @@ def _limit_entry_error(info, tick, buy, entry):
 
 def _working_limit(mt5, request, *, history=False):
     read = mt5.history_orders_get if history else mt5.orders_get
-    orders = read(ticket=int(request["order_ticket"]))
+    ticket = int(request.get('cancel_order_ticket') or request['order_ticket'])
+    orders = read(ticket=ticket)
     if orders is None:
         raise RuntimeError("Unable to verify the MT5 limit order.")
     kind = mt5.ORDER_TYPE_BUY_LIMIT if request["side"] == "buy" else mt5.ORDER_TYPE_SELL_LIMIT
-    return next((row for row in orders if row.ticket == int(request["order_ticket"]) and row.symbol == request["symbol"]
+    return next((row for row in orders if row.ticket == ticket and row.symbol == request["symbol"]
                  and row.type == kind), None)
+
+
+def _cancel_result(mt5, request):
+    order = _working_limit(mt5, request, history=True)
+    if order is None:
+        return None
+    ticket = request['cancel_order_ticket']
+    if order.state == mt5.ORDER_STATE_CANCELED:
+        message = 'Limit order canceled.'
+        if 0 < order.volume_current < order.volume_initial:
+            message = 'Remaining limit volume canceled. Manage the filled volume under open positions.'
+        return outcome('done', message, order=ticket)
+    if order.state == mt5.ORDER_STATE_FILLED:
+        return outcome('rejected', 'The limit order filled before cancellation. Check open positions.', order=ticket)
+    if order.state in (mt5.ORDER_STATE_EXPIRED, mt5.ORDER_STATE_REJECTED):
+        return outcome('rejected', 'The limit order is no longer working.', order=ticket)
+    return None
+
+
+def _cancel_limit(mt5, request, created_at):
+    order = _working_limit(mt5, request)
+    if order is None:
+        return _cancel_result(mt5, request) or outcome('rejected', 'The limit order is no longer working.')
+    terminal, account = _account(mt5)
+    if not _matches(account, request):
+        return outcome('rejected', 'The MT5 account changed before cancellation.')
+    if block := _trade_block(terminal, account, require_clock=False):
+        return outcome('rejected', block)
+    if time() - created_at >= DISPATCH_MAX_AGE:
+        return outcome('rejected', 'The cancel request expired. Review the latest order and try again.')
+    result = mt5.order_send({'action': mt5.TRADE_ACTION_REMOVE, 'order': order.ticket})
+    if result is None:
+        return outcome('unknown', 'MT5 did not confirm cancellation. Check the order in MT5.')
+    code = result.retcode
+    if code == mt5.TRADE_RETCODE_DONE:
+        message = ('Remaining limit volume canceled. Manage the filled volume under open positions.'
+                   if order.volume_current < order.volume_initial else 'Limit order canceled.')
+        return outcome('done', message, order=request['cancel_order_ticket'], retcode=code)
+    if code in (mt5.TRADE_RETCODE_PLACED, mt5.TRADE_RETCODE_TIMEOUT, mt5.TRADE_RETCODE_CONNECTION, mt5.TRADE_RETCODE_ERROR):
+        return outcome('unknown', f'MT5 has not confirmed cancellation ({code}). Check the order in MT5.', retcode=code)
+    return _cancel_result(mt5, request) or outcome('rejected', f'MT5: {result.comment} ({code}).', retcode=code)
 
 
 def _limit_terms(order):
@@ -316,9 +368,11 @@ def submit_trade(mt5, request, created_at, before_send=None):
     terminal, account = _account(mt5)
     if not _matches(account, request):
         return rejected("The MT5 account changed. Review the ticket again.")
+    if 'cancel_order_ticket' in request:
+        return _cancel_limit(mt5, request, created_at)
     if block := _trade_block(terminal, account):
         return rejected(block)
-    if request.get('strategy') and uses_usd(request['strategy']['settings']) and not account_units_per_usd(account.currency):
+    if request.get('strategy') and uses_cash(request['strategy']['settings']) and not account_units_per_usd(account.currency):
         return rejected('Dollar strategy settings require a USD or CNT account.')
     symbol = request["symbol"]
     info = _symbol_info(mt5, account, symbol)
@@ -371,6 +425,8 @@ def submit_trade(mt5, request, created_at, before_send=None):
             return rejected("The limit order changed in MT5. Reopen the editor to review it.")
         if _limit_terms(order) == (entry, sl, tp):
             return outcome("done", "Limit order already has those levels.", order=request["order_ticket"])
+        if account.margin_mode != mt5.ACCOUNT_MARGIN_MODE_RETAIL_HEDGING and (not sl or not tp):
+            return rejected("Netting limit orders need both SL and TP because a fill can replace position levels.")
         buy = request["side"] == "buy"
         if error := _limit_entry_error(info, tick, buy, entry):
             return rejected(error)
@@ -384,8 +440,11 @@ def submit_trade(mt5, request, created_at, before_send=None):
         if not info.volume_min <= volume <= info.volume_max or not _aligned(volume - info.volume_min, info.volume_step):
             return rejected(f"Volume must be {info.volume_min:g}–{info.volume_max:g} lots in {info.volume_step:g} increments.")
         # On a netting account, increasing exposure would otherwise clear existing protection.
-        if account.margin_mode != mt5.ACCOUNT_MARGIN_MODE_RETAIL_HEDGING and request.get('strategy') and entry is not None:
-            return rejected("Strategy limit orders require MT5 hedging mode.")
+        if account.margin_mode != mt5.ACCOUNT_MARGIN_MODE_RETAIL_HEDGING and entry is not None:
+            if request.get('strategy'):
+                return rejected("Strategy limit orders require MT5 hedging mode.")
+            if not sl or not tp:
+                return rejected("Netting limit orders need both SL and TP because a fill can replace position levels.")
         if entry is None and account.margin_mode != mt5.ACCOUNT_MARGIN_MODE_RETAIL_HEDGING:
             positions = mt5.positions_get(symbol=symbol)
             if positions is None:
@@ -520,6 +579,8 @@ def reconcile_trade(mt5, request, created_at):
         return None
     if 'close_side' in request:
         return reconcile_close(mt5, request)
+    if 'cancel_order_ticket' in request:
+        return _cancel_result(mt5, request)
     if "order_ticket" in request:
         order = _working_limit(mt5, request) or _working_limit(mt5, request, history=True)
         if order and _limit_terms(order) == (request["limit_price"], request["sl"], request["tp"]):
