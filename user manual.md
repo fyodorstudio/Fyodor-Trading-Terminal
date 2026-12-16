@@ -701,12 +701,15 @@ candle, loading older history when available. **Show entry** centers the chart
 on the candle for inspection.
 
 **LONG · ASK** and **SHORT · BID** place market orders. The clock button opens a
-limit draft with the Strategy SL and TP visible on the chart. Drag or type the
-entry below Bid for a Buy Limit or above Ask for a Sell Limit. Review the order
-before sending it to MT5.
+limit draft with the entry, Maximum Loss, and Maximum Profit lines on the chart.
+Drag or type the entry below Bid for a Buy Limit or above Ask for a Sell Limit.
+Use **Strategy** while the draft is open to set SL and TP for that order in
+dollars, CNT, or pips. Dragging either line updates its amount, and typing an
+amount moves the line. Use **Add SL** or **Add TP** when a level is off. Review
+the order before sending it to MT5.
 
-Use **Strategy** in a position row to edit its current S/L and T/P by amount or
-by dragging the chart lines. Use **Fit levels on chart** to reveal the draft and
+Use **Strategy** in a position row to edit its Maximum Loss and Maximum Profit
+by amount or by dragging the chart lines. Use **Fit levels on chart** to reveal the draft and
 **Save strategy** to send the changes. When tick values are available, the table
 and chart show estimated P/L at each level.
 

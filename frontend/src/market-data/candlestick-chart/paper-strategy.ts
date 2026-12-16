@@ -8,6 +8,12 @@ import type { MaLine } from '../indicators/ma/ma-preferences'
 import { candleIndex } from './manual-replay-trades'
 
 export type StrategyUnit = 'usd' | 'cnt' | 'pips'
+
+export function cashUnitFactor(from: StrategyUnit, to: StrategyUnit) {
+  if (from === 'usd' && to === 'cnt') return 100
+  if (from === 'cnt' && to === 'usd') return 1 / 100
+  return 1
+}
 type Average = Pick<MaLine, 'mode' | 'length'>
 export type PaperTrailMilestone = { trigger: number; lock: number }
 export type PaperTrailRepeat = { interval: number; move: number; lossMove: number }
@@ -37,6 +43,15 @@ export const defaultPaperStrategy: PaperStrategy = {
   },
   maExit: { enabled: false, fixed: false, first: { mode: 'exponential', length: 75 }, second: { mode: 'simple', length: 200 } },
   closeBeforeRollover: true,
+}
+
+export function changeStrategyStopUnit(settings: PaperStrategy, unit: StrategyUnit,
+  convert = (amount: number) => amount * cashUnitFactor(settings.stop.unit, unit)): PaperStrategy {
+  const { milestones, repeat } = settings.trail
+  return { ...settings, stop: { unit, amount: convert(settings.stop.amount) }, trail: {
+    milestones: { ...milestones, levels: milestones.levels.map(({ trigger, lock }) => ({ trigger: convert(trigger), lock: convert(lock) })) },
+    repeat: { ...repeat, interval: convert(repeat.interval), move: convert(repeat.move) },
+  } }
 }
 
 export function hasPaperMilestones({ enabled, levels }: PaperStrategy['trail']['milestones']) {

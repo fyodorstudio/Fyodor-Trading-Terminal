@@ -54,7 +54,7 @@
 .mt5-strategy-summary { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 6px 10px; }
 .mt5-strategy-summary strong { overflow-wrap: anywhere; }
 .mt5-strategy-levels {
-  --level-columns: minmax(3em, .6fr) minmax(6.5em, 1fr) minmax(8em, 1.55fr) minmax(7.5em, 1.45fr) 7.25em;
+  --level-columns: minmax(7em, 1fr) minmax(6.5em, 1fr) minmax(8em, 1.55fr) minmax(7.5em, 1.45fr) 7.25em;
   container-type: inline-size; min-width: 0; border: 1px solid var(--border); border-radius: 6px;
   overflow: hidden; font-variant-numeric: tabular-nums;
 }
@@ -65,7 +65,8 @@
 .mt5-strategy-level { min-height: 34px; border-top: 1px solid var(--border); }
 .mt5-strategy-level-price { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .mt5-strategy-level-amount { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: 4px; color: var(--text-muted); }
-.mt5-strategy-level-amount input { box-sizing: border-box; width: 100%; min-width: 0; }
+.mt5-strategy-level-amount input, .mt5-strategy-level-amount select { box-sizing: border-box; min-width: 0; }
+.mt5-strategy-level-amount input { width: 100%; }
 .mt5-strategy-level-estimate { display: grid; grid-template-rows: repeat(2, 1.25em); min-width: 0; }
 .mt5-strategy-level-estimate > * { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .mt5-strategy-level-estimate small { color: var(--text-muted); font-size: 1em; }

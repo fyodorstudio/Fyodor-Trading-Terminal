@@ -1,15 +1,18 @@
 import { useState } from 'react'
 import { chartTimeframes, type ChartTimeframe } from '../contracts/ChartTimeframe'
-import { hasPaperMilestones, paperStrategyError, paperStrategyUsesCash, type PaperStrategy, type PaperMaRule, type PaperTrailMilestone, type StrategyUnit } from './paper-strategy'
+import { cashUnitFactor, changeStrategyStopUnit, hasPaperMilestones, paperStrategyError, paperStrategyUsesCash,
+  type PaperStrategy, type PaperMaRule, type PaperTrailMilestone, type StrategyUnit } from './paper-strategy'
 
-export function StrategyUnitSelect({ label, unit, cashAvailable, change }: {
-  label: string; unit: StrategyUnit; cashAvailable: boolean; change: (unit: StrategyUnit) => void
+export function StrategyUnitSelect({ label, unit, cashAvailable, change, compact, disabled }: {
+  label: string; unit: StrategyUnit; cashAvailable: boolean; change: (unit: StrategyUnit) => void; compact?: boolean; disabled?: boolean
 }) {
-  return <label>{label}<select value={unit} onChange={event => change(event.currentTarget.value as StrategyUnit)}>
+  const select = <select aria-label={compact ? label : undefined} value={unit} disabled={disabled}
+    onChange={event => change(event.currentTarget.value as StrategyUnit)}>
     <option value="usd" disabled={!cashAvailable}>$</option>
     <option value="cnt" disabled={!cashAvailable}>CNT</option>
     <option value="pips">Pips</option>
-  </select></label>
+  </select>
+  return compact ? select : <label>{label}{select}</label>
 }
 
 function Amount({ label, value, change, signed = false, disabled, max }: {
@@ -76,18 +79,8 @@ export function PaperStrategyForm({ settings, onChange, onDraftChange, save, ent
   const changeRepeat = (next: Partial<typeof repeat>) => changeTrail({ repeat: { ...repeat, ...next } })
   const changeMa = (next: Partial<PaperStrategy['maExit']>) => update({ ...draft, maExit: { ...maExit, ...next } })
 
-  function cashUnitFactor(from: typeof stop.unit, to: typeof stop.unit) {
-    if (from === 'usd' && to === 'cnt') return 100
-    if (from === 'cnt' && to === 'usd') return 1 / 100
-    return 1
-  }
-
   function changeStopUnit(unit: typeof stop.unit) {
-    const factor = cashUnitFactor(stop.unit, unit)
-    update({ ...draft, stop: { unit, amount: stop.amount * factor }, trail: {
-      milestones: { ...milestones, levels: milestones.levels.map(({ trigger, lock }) => ({ trigger: trigger * factor, lock: lock * factor })) },
-      repeat: { ...repeat, interval: repeat.interval * factor, move: repeat.move * factor },
-    } })
+    update(changeStrategyStopUnit(draft, unit))
   }
 
   function changeMilestone(index: number, next: Partial<PaperTrailMilestone>) {
@@ -108,7 +101,6 @@ export function PaperStrategyForm({ settings, onChange, onDraftChange, save, ent
         </fieldset>}
         <fieldset className="replay-strategy-group">
           <legend>SL+</legend>
-          {levelsInPosition && <StrategyUnitSelect label="SL and SL+ units" unit={stop.unit} cashAvailable={cashAvailable} change={changeStopUnit} />}
           <fieldset className="replay-strategy-group">
             <legend><label className="replay-strategy-check"><input type="checkbox" checked={milestones.enabled}
               onChange={event => changeMilestones({ enabled: event.currentTarget.checked })} />Milestones</label></legend>

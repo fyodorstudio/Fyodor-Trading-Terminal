@@ -11,6 +11,7 @@ export type TradeChartDraft = {
   entryLabel?: string
   slPrice: number
   tpPrice: number
+  stopLabels?: { sl: string; tp: string }
   priceStep: number
   precision: number
   cash?: TradeCash

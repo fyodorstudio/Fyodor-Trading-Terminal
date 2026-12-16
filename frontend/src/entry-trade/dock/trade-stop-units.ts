@@ -8,6 +8,7 @@ export type StopsDraft = Record<StopField, string> & { unit: StopUnit }
 export type StopBasis = { entry: number; volume: number; symbol: string; side: 'buy' | 'sell'; format: PriceFormat; allowSigned?: boolean }
 
 export const emptyStops: StopsDraft = { unit: 'price', sl: '', tp: '' }
+export const liveStopLabels = { sl: 'Maximum Loss (SL)', tp: 'Maximum Profit (TP)' } as const
 
 export function snapTradePrice(price: number, step: number, digits: number) {
   return Number((Math.round(price / step) * step).toFixed(digits))
@@ -73,6 +74,13 @@ export function strategyLevelFromAmount(amount: number, unit: StrategyUnit, basi
   const raw = basis.entry + direction(basis, 'tp') * scaled * distancePerUnit(distanceUnit, basis, 'tp', scaled)
   const price = snapTradePrice(raw, basis.format.price_step, basis.format.digits)
   return price > 0 ? price : NaN
+}
+
+export function convertStrategyAmount(amount: number, from: StrategyUnit, to: StrategyUnit, basis: StopBasis, unitsPerUsd?: number) {
+  if (amount === 0 || from === to) return amount
+  const distance = (unit: StrategyUnit) => unit === 'pips' ? distancePerUnit(unit, basis, 'tp', amount)
+    : distancePerUnit('cash', basis, 'tp', amount) * strategyCashScale(unit, unitsPerUsd)
+  return Number((amount * distance(from) / distance(to)).toPrecision(12))
 }
 
 export function tradeCash(currency: string | undefined, entry: number, volume: number, format: PriceFormat): TradeCash | undefined {
