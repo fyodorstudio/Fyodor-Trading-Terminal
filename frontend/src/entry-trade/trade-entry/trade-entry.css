@@ -34,6 +34,15 @@
 .trade-entry button:enabled, .trade-entry-panel button:enabled, .trade-entry-columns summary { cursor: pointer; }
 .trade-entry button:disabled, .trade-entry-panel button:disabled { opacity: .55; }
 .trade-entry button[aria-pressed="true"] { background: var(--accent-soft); border-color: var(--accent); }
+.trade-entry .trade-entry-long { color: var(--positive); }
+.trade-entry .trade-entry-short { color: var(--negative); }
+.trade-entry button:is(.trade-entry-long, .trade-entry-short) {
+  background: color-mix(in srgb, currentColor 12%, var(--surface-inset));
+  border-color: color-mix(in srgb, currentColor 55%, var(--border-strong));
+}
+.trade-entry button:is(.trade-entry-long, .trade-entry-short):enabled:hover {
+  background: color-mix(in srgb, currentColor 24%, var(--surface-inset));
+}
 .trade-entry-columns div { display: flex; flex-wrap: wrap; gap: 7px 12px; padding-block: 4px; }
 .trade-entry-table { min-height: 0; overflow: auto; }
 .trade-entry-table table { width: 100%; border-collapse: collapse; white-space: nowrap; font-variant-numeric: tabular-nums; }

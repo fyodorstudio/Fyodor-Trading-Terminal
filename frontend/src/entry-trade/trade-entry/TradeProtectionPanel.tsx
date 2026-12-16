@@ -3,7 +3,7 @@ import type { TradeChartDraft, TradePriceField, TradePricePreview } from '../con
 import { accountUnitsPerUsd, cashStopsAvailable, liveStopLabels, seedTradeStop, strategyLevelAmount, strategyLevelFromAmount,
   tradeCash, type StopBasis, type StopField } from '../dock/trade-stop-units'
 import { ProtectionUnit, TradeEntryPanel } from './TradeEntryPanel'
-import { signedMove, stopFields, type Protection, type ProtectionPreferences, type Side } from './trade-entry-model'
+import { formatProtectionAmount, signedMove, stopFields, type Protection, type ProtectionPreferences, type Side } from './trade-entry-model'
 
 const chartFields = { sl: 'slPrice', tp: 'tpPrice' } as const
 const slPlusLabel = 'SL+ (locks in profit)'
@@ -63,7 +63,7 @@ export function TradeProtectionPanel({ title, currency, entry, entryLabel, basis
   useLayoutEffect(() => () => onChartDraft(null), [onChartDraft])
   useLayoutEffect(() => {
     onChartDraft(symbol && chartSide && step > 0 ? {
-      entryPrice: entry, entryLabel, ticket, symbol, side: chartSide, precision: digits, priceStep: step,
+      entryPrice: entry, entryLabel, entryLineWidth: 3, ticket, symbol, side: chartSide, precision: digits, priceStep: step,
       slPrice: sl, tpPrice: tp, slGuide, tpGuide, stopLabels: { ...liveStopLabels, sl: stopLabel }, cash, draggable: !locked, reveal,
       onPriceChange: moveChart, onPreview: setPreview, onOffscreenLevels: updateOffscreen,
     } : null)
@@ -83,6 +83,7 @@ export function TradeProtectionPanel({ title, currency, entry, entryLabel, basis
       const slPlus = entry === undefined && field === 'sl' && displayPrice > 0 && side && signedMove(displayPrice, basisEntry, side) > 0
       const label = slPlus ? slPlusLabel : liveStopLabels[field]
       const amount = breakeven ? '0' : amountBasis && displayPrice > 0 ? strategyLevelAmount(displayPrice, unit, amountBasis, unitsPerUsd) : ''
+      const shownAmount = amount === '' ? '' : formatProtectionAmount(Number(amount), unit)
       const missingCash = unit !== 'pips' && !cashAvailable
       const input = inputs[field]
       const estimateChanged = !!(amount && input?.text && !input.invalid && Math.abs(Number(input.text) - Number(amount)) > 1e-8)
@@ -90,7 +91,7 @@ export function TradeProtectionPanel({ title, currency, entry, entryLabel, basis
         <label>{label}<input type="number" step="any"
           placeholder={active ? '—' : 'Off'} aria-invalid={input?.invalid || undefined}
           disabled={!enabled || !active || missingCash}
-          value={previewEntry !== undefined || preview?.field === chartFields[field] ? amount : input?.text ?? amount}
+          value={previewEntry !== undefined || preview?.field === chartFields[field] ? shownAmount : input?.text ?? shownAmount}
           onBlur={() => {
             if (!input?.invalid) setInputs(previous => ({ ...previous, [field]: undefined }))
           }}
@@ -125,7 +126,7 @@ export function TradeProtectionPanel({ title, currency, entry, entryLabel, basis
           }}>{field.toUpperCase()} {active ? 'On' : 'Off'}</button>
         <small>{hasPrice ? price.toFixed(digits) : '—'}
           {active && breakeven && ' · Breakeven'}
-          {estimateChanged && ` · Est. ${amount} ${unit === 'usd' ? 'USD' : unit === 'cnt' ? 'CNT' : 'pips'}`}
+          {estimateChanged && ` · Est. ${shownAmount} ${unit === 'usd' ? 'USD' : unit === 'cnt' ? 'CNT' : 'pips'}`}
           {missingCash && ' · Cash estimate unavailable'}
           {offscreen.includes(chartFields[field]) && ' · Off-screen'}
         </small>

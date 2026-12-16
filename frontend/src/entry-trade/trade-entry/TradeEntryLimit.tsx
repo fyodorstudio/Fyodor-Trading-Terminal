@@ -1,15 +1,16 @@
-import { useState } from 'react'
+import { useLayoutEffect, useState } from 'react'
 import type { TradeChartDraft } from '../contracts/entry-trade-types'
 import { accountUnitsPerUsd, seedTradeStop, type StopBasis } from '../dock/trade-stop-units'
-import type { EntryOrder, TradeSnapshot } from '../dock/use-mt5-trading'
+import type { EntryOrder, TradeReceipt, TradeSnapshot } from '../dock/use-mt5-trading'
 import { TradeProtectionPanel } from './TradeProtectionPanel'
-import { defaultPrices, limitError, limitNames, sideAtLimit, volumeIsValid,
+import { defaultPrices, isEntryAccepted, limitError, limitNames, sideAtLimit, volumeIsValid,
   type ProtectionDefaults, type ProtectionPreferences, type Quote, type Side } from './trade-entry-model'
 
-type Send = (order: EntryOrder, preferences: ProtectionPreferences) => Promise<{ status: string } | undefined>
+type Send = (order: EntryOrder, preferences: ProtectionPreferences, onStart: () => void) => Promise<unknown>
 
-export function TradeEntryLimit({ account, initialQuote, defaults, volume, locked, onChartDraft, send, close }: {
+export function TradeEntryLimit({ account, initialQuote, defaults, volume, locked, receipt, pending, onChartDraft, send, close }: {
   account: TradeSnapshot; initialQuote: Quote; defaults: ProtectionDefaults; volume: number; locked: boolean
+  receipt: TradeReceipt | null; pending: string | null
   onChartDraft: (draft: TradeChartDraft | null) => void; send: Send; close: () => void
 }) {
   const { currency, symbol } = account
@@ -29,6 +30,9 @@ export function TradeEntryLimit({ account, initialQuote, defaults, volume, locke
     tp: seedTradeStop('tp', side, price, symbol, initialQuote.price_step, initialQuote.digits, initialQuote.stop_distance ?? 0),
   }))
   const [preferences, setPreferences] = useState<ProtectionPreferences>({ sl: defaults.sl.unit, tp: defaults.tp.unit })
+  const [submittedId, setSubmittedId] = useState<string>()
+  const finished = !!submittedId && (receipt?.requestId === submittedId && isEntryAccepted(receipt.status) || !receipt && !pending)
+  useLayoutEffect(() => { if (finished) close() }, [finished, close])
   const format = quote ?? initialQuote
   const basis: StopBasis = { format, entry: price, volume, symbol, side }
   const validSide = !!quote && sideAtLimit(price, quote) === side
@@ -43,7 +47,7 @@ export function TradeEntryLimit({ account, initialQuote, defaults, volume, locke
 
   return <TradeProtectionPanel title={`${validSide ? limitNames[side] : 'Limit draft'} · ${symbol}`} currency={currency}
     entry={price} entryLabel={validSide ? undefined : 'LIMIT DRAFT'} basis={basis} levels={levels} preferences={preferences} reference={price}
-    distance={format.stop_distance ?? 0} locked={locked || !quote?.fresh} error={error} canSave={validSide} guides={guides}
+    distance={format.stop_distance ?? 0} locked={locked || finished || !quote?.fresh} error={error} canSave={validSide} guides={guides}
     sideAtEntry={price => quote ? sideAtLimit(price, quote) ?? side : side}
     entryControl={preview => <label>Limit entry <input type="number" step={format.price_step} min="0"
       disabled={locked || !quote?.fresh || preview !== undefined} value={preview ?? entry} onChange={event => moveEntry(event.target.value)} /></label>}
@@ -51,10 +55,10 @@ export function TradeEntryLimit({ account, initialQuote, defaults, volume, locke
       setLevels(previous => ({ ...previous, [field]: level }))
     }} onPreferencesChange={setPreferences}
     onChartDraft={onChartDraft} close={close} saveLabel={validSide ? `Place ${limitNames[side]}` : 'Place limit'}
-    save={async () => {
-      if (locked || error || !validSide) return
-      const result = await send({ request_id: crypto.randomUUID(), login: account.login, server: account.server, symbol,
-        side, volume, comment: '', limit_price: price, ...levels }, preferences)
-      if (result && ['placed', 'done', 'partial'].includes(result.status)) close()
+    save={() => {
+      if (locked || finished || error || !validSide) return
+      const request_id = crypto.randomUUID()
+      void send({ request_id, login: account.login, server: account.server, symbol,
+        side, volume, comment: '', limit_price: price, ...levels }, preferences, () => setSubmittedId(request_id))
     }} />
 }

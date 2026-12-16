@@ -40,11 +40,26 @@ class TradeRequest(TradeIdentity):
     tp: FiniteFloat = Field(ge=0)
 
 
+class NetPositionBasis(BaseModel):
+    ticket: str = Field(pattern=r"^\d{1,20}$")
+    identifier: str = Field(pattern=r"^\d{1,20}$")
+    side: Literal["buy", "sell"]
+    entry: FiniteFloat = Field(gt=0)
+    volume: FiniteFloat = Field(gt=0)
+    sl: FiniteFloat = Field(ge=0)
+    tp: FiniteFloat = Field(ge=0)
+
+
+class NetPositionReview(BaseModel):
+    position: NetPositionBasis | None = None
+
+
 class MarketOrder(TradeRequest):
     side: Literal["buy", "sell"]
     volume: FiniteFloat = Field(gt=0)
     comment: str = Field(default="", max_length=31)
     strategy: LiveStrategy | None = None
+    net_position: NetPositionReview | None = None
 
     @field_validator("comment")
     @classmethod
@@ -281,6 +296,19 @@ def _position(mt5, request):
     return next((row for row in positions if str(row.identifier) == request["identifier"] and row.symbol == request["symbol"]), None)
 
 
+def _matches_net_position(mt5, positions, expected):
+    if positions is None:
+        return False
+    if expected is None:
+        return not positions
+    if len(positions) != 1:
+        return False
+    row = positions[0]
+    side = 'buy' if row.type == mt5.POSITION_TYPE_BUY else 'sell'
+    return (str(row.ticket), str(row.identifier), side, row.price_open, row.volume, row.sl, row.tp) == (
+        expected['ticket'], expected['identifier'], expected['side'], expected['entry'], expected['volume'], expected['sl'], expected['tp'])
+
+
 def _limit_entry_error(info, tick, buy, entry):
     if not _aligned(entry, info.trade_tick_size or info.point):
         return "Limit entry must match the broker's price tick size."
@@ -388,6 +416,10 @@ def submit_trade(mt5, request, created_at, before_send=None):
     closing = manual_close or 'close_magic' in request
     editing = "ticket" in request and not closing
     editing_limit = "order_ticket" in request
+    net_review = request.get('net_position')
+    netting = account.margin_mode != mt5.ACCOUNT_MARGIN_MODE_RETAIL_HEDGING
+    if net_review is not None and (not netting or entry is not None):
+        return rejected('The reviewed net position no longer applies. Review the ticket again.')
     register = True
     if closing:
         position = _position(mt5, request)
@@ -440,15 +472,17 @@ def submit_trade(mt5, request, created_at, before_send=None):
         if not info.volume_min <= volume <= info.volume_max or not _aligned(volume - info.volume_min, info.volume_step):
             return rejected(f"Volume must be {info.volume_min:g}–{info.volume_max:g} lots in {info.volume_step:g} increments.")
         # On a netting account, increasing exposure would otherwise clear existing protection.
-        if account.margin_mode != mt5.ACCOUNT_MARGIN_MODE_RETAIL_HEDGING and entry is not None:
+        if netting and entry is not None:
             if request.get('strategy'):
                 return rejected("Strategy limit orders require MT5 hedging mode.")
             if not sl or not tp:
                 return rejected("Netting limit orders need both SL and TP because a fill can replace position levels.")
-        if entry is None and account.margin_mode != mt5.ACCOUNT_MARGIN_MODE_RETAIL_HEDGING:
+        if entry is None and netting:
             positions = mt5.positions_get(symbol=symbol)
             if positions is None:
                 return rejected("Unable to verify the existing netting position.")
+            if net_review is not None and not _matches_net_position(mt5, positions, net_review.get('position')):
+                return rejected('The net position changed. Review the ticket again.')
             if positions and (positions[0].type == mt5.POSITION_TYPE_BUY) == buy:
                 sl, tp = ((positions[0].sl, positions[0].tp) if request.get('strategy') else
                           (sl or positions[0].sl, tp or positions[0].tp))
@@ -517,7 +551,11 @@ def submit_trade(mt5, request, created_at, before_send=None):
         reference = latest_tick.bid if buy else latest_tick.ask
         if error := _stop_error(info, reference, buy, validated_sl, validated_tp, reference_label, freeze=editing):
             return rejected(error)
-    if register and not closing and not editing and not editing_limit and request.get('strategy') and \
+    if net_review is not None:
+        if account.margin_mode == mt5.ACCOUNT_MARGIN_MODE_RETAIL_HEDGING or not _matches_net_position(
+                mt5, mt5.positions_get(symbol=symbol), net_review.get('position')):
+            return rejected('The net position changed before submission. Review the ticket again.')
+    elif register and not closing and not editing and not editing_limit and request.get('strategy') and \
             account.margin_mode != mt5.ACCOUNT_MARGIN_MODE_RETAIL_HEDGING and mt5.positions_get(symbol=symbol) != ():
         return rejected('The net position changed before submission. Review the ticket again.')
     if before_send is not None and (message := before_send(trade, register)):

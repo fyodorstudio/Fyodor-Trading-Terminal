@@ -714,6 +714,8 @@ Changing an amount moves its draft line, and dragging a line updates the amount.
 An amount of zero sets breakeven at the entry price. Use each level’s **On/Off** button
 to enable or disable it independently. MT5 requires limit-order protection away from entry.
 A stop that locks in profit shows as a positive amount marked **SL+**.
+The SL and TP columns show each stop price and its estimated amount in USD or CNT when
+MT5 provides cash tick values. The chart and order keep the original stop price.
 Opening Strategy preserves chart zoom. Use **Fit levels on chart** if the lines are off-screen.
 Use **Close position** for filled positions and **Cancel limit** for orders still working.
 

@@ -9,8 +9,9 @@ import { TradeEntryLimit } from './TradeEntryLimit'
 import { TradeEntryPanel } from './TradeEntryPanel'
 import { TradeEntryRowStrategy } from './TradeEntryRowStrategy'
 import { TradeEntryTable } from './TradeEntryTable'
-import { accountKey, defaultPrices, defaultsKey, fixedStrategy, oneClickKey, orderUnitsKey, protectionError, readDefaults, readOneClick,
-  rowKey, volumeIsValid, writeSetting, type ProtectionPreferences, type Quote, type Side, type TradeRow } from './trade-entry-model'
+import { accountKey, defaultPrices, defaultsKey, fixedStrategy, forgetEntryPreferences, netPositionBasis, oneClickKey, protectionError,
+  readDefaults, readOneClick, rememberEntryPreferences, rowKey, sameNetPosition, settleEntryPreferences, volumeIsValid, writeSetting,
+  type ProtectionPreferences, type Quote, type Side, type TradeRow } from './trade-entry-model'
 import './trade-entry.css'
 
 type Editor = 'defaults' | 'settings' | { row: string } | { symbol: string; quote: Quote; volume: number }
@@ -24,7 +25,7 @@ export function TradeEntryDock({ symbol, timeframe, generation, terminalId, acco
   onPositionsChange: (rows: readonly Position[] | null, account?: Pick<TradeSnapshot, 'login' | 'server'>) => void
 }) {
   const { snapshot, error, refresh } = useTradingSnapshot(symbol, generation, terminalId)
-  const session = useTradeSubmission(refresh, terminalId, accountScope)
+  const session = useTradeSubmission(refresh, terminalId, accountScope, settleEntryPreferences)
   const positions = snapshot?.positions ?? null
   const login = snapshot?.login, server = snapshot?.server
   useLayoutEffect(() => {
@@ -40,7 +41,10 @@ export function TradeEntryDock({ symbol, timeframe, generation, terminalId, acco
       <span role="status">{session.receipt?.message ?? 'A trade request is awaiting verification.'}</span>
       {session.pending && <button type="button" disabled={session.busy} onClick={() => { void session.check() }}>Check MT5 result</button>}
       {session.pending && session.receipt?.status === 'unknown' &&
-        <button type="button" disabled={session.busy} onClick={session.acknowledge}>I verified in MT5</button>}
+        <button type="button" disabled={session.busy} onClick={() => {
+          if (session.pending) forgetEntryPreferences(session.pending)
+          session.acknowledge()
+        }}>I verified in MT5</button>}
     </div>}
   </section>
 }
@@ -104,18 +108,19 @@ function TradeEntryAccount({ account, symbol, timeframe, terminalId, synthetic, 
     return protectionError(order, order.side, order.side === 'buy' ? quote.bid : quote.ask, quote)
   }
 
-  async function submitEntry(order: EntryOrder, preferences: ProtectionPreferences) {
-    const result = await session.submit(order)
-    if (result?.order && ['placed', 'done', 'partial'].includes(result.status))
-      writeSetting(orderUnitsKey(account, order.symbol, result.order), { ...preferences, side: order.side })
-    return result
+  function submitEntry(order: EntryOrder, preferences: ProtectionPreferences, onStart?: () => void) {
+    return session.submit(order, () => {
+      rememberEntryPreferences(account, order, preferences)
+      onStart?.()
+    })
   }
 
   function prepareMarket(side: Side) {
     const order = market(side)
     if (!order || marketError(order)) return
     const request = { ...order, request_id: crypto.randomUUID(),
-      ...(account.netting ? { strategy: { settings: fixedStrategy, slPaused: false, chartTimeframe: timeframe } } : {}) }
+      ...(account.netting ? { strategy: { settings: fixedStrategy, slPaused: false, chartTimeframe: timeframe },
+        net_position: { position: netPositionBasis(netPosition) } } : {}) }
     closeEditor()
     if (oneClick && !netPosition) void submitEntry(request, defaultUnits)
     else setReview(request)
@@ -157,11 +162,14 @@ function TradeEntryAccount({ account, symbol, timeframe, terminalId, synthetic, 
         reviewError = 'The position or quote changed. Review the trade again.'
     } else if ('cancel_order_ticket' in review) {
       reviewTitle = `Cancel ${review.symbol} limit #${review.cancel_order_ticket}`
-      if (!canCancel || !account.limits?.some(row => row.ticket === review.cancel_order_ticket && row.symbol === review.symbol && row.side === review.side))
+      if (account.limits === null) reviewError = 'Waiting for MT5 working limits.'
+      else if (!canCancel || !account.limits?.some(row => row.ticket === review.cancel_order_ticket && row.symbol === review.symbol && row.side === review.side))
         reviewError = 'This limit is no longer available to cancel.'
     } else {
       reviewTitle = `${review.side === 'buy' ? 'Long' : 'Short'} ${review.symbol} · Market order`
-      reviewError = marketError(review)
+      reviewError = !!review.net_position !== account.netting ||
+        (review.net_position && !sameNetPosition(review.net_position.position, netPositionBasis(netPosition)))
+        ? 'The net position changed. Open a new review.' : marketError(review)
     }
   }
 
@@ -170,9 +178,9 @@ function TradeEntryAccount({ account, symbol, timeframe, terminalId, synthetic, 
       <strong>{symbol}</strong>
       <label>Lots <input type="number" min={quote?.volume_min} max={quote?.volume_max} step={quote?.volume_step ?? 'any'}
         disabled={!quote || pending || editing || !!review} value={volumeText} onChange={event => setSize({ symbol, value: event.target.value })} /></label>
-      <button type="button" disabled={!long || !!longError || editing || !!review} title={longError}
+      <button type="button" className="trade-entry-long" disabled={!long || !!longError || editing || !!review} title={longError}
         onClick={() => prepareMarket('buy')}>Long · Ask {quote?.fresh ? quote.ask.toFixed(quote.digits) : '—'}</button>
-      <button type="button" disabled={!short || !!shortError || editing || !!review} title={shortError}
+      <button type="button" className="trade-entry-short" disabled={!short || !!shortError || editing || !!review} title={shortError}
         onClick={() => prepareMarket('sell')}>Short · Bid {quote?.fresh ? quote.bid.toFixed(quote.digits) : '—'}</button>
       <button type="button" aria-label="Limit order" title="Limit order" aria-pressed={!!limit}
         disabled={!limit && (editing || !canEnter || !quote?.limit_time || !(quote.buy || quote.sell) || !volumeValid || !!review)}
@@ -199,7 +207,7 @@ function TradeEntryAccount({ account, symbol, timeframe, terminalId, synthetic, 
       }} /> One-click market orders</label>
     </TradeEntryPanel>}
     {limit?.symbol === symbol && <TradeEntryLimit account={account} initialQuote={limit.quote} defaults={defaults} volume={limit.volume}
-      locked={!canEnter} onChartDraft={onChartDraft} send={submitEntry} close={closeEditor} />}
+      locked={!canEnter} receipt={session.receipt} pending={session.pending} onChartDraft={onChartDraft} send={submitEntry} close={closeEditor} />}
     {selectedKey && <TradeEntryRowStrategy key={selectedKey} account={account} row={selected} timeframe={timeframe}
       locked={!canTrade || synthetic} onChartDraft={onChartDraft} send={session.submit} close={closeEditor} />}
     {review && <TradeEntryPanel title={reviewTitle} close={closeReview}>

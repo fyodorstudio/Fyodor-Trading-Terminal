@@ -801,6 +801,26 @@ with manager._account_write(('Demo', '123')) as held:
         trade = self.mt5.order_send.call_args.args[0]
         self.assertEqual((trade["sl"], trade["tp"]), (1.099, 1.102))
 
+    def test_market_review_checks_netting_position_before_and_after_order_check(self):
+        self.account.margin_mode = constants.ACCOUNT_MARGIN_MODE_RETAIL_NETTING
+        position = self._broker_position(self.order, 25, type=constants.POSITION_TYPE_SELL)
+        empty_review = MarketOrder(**dict(self.order, net_position={'position': None})).model_dump(mode='json', exclude_none=True)
+        self.mt5.positions_get.return_value = (position,)
+        self.assertEqual(submit_trade(self.mt5, empty_review, time())['status'], 'rejected')
+
+        terms = dict(ticket=str(position.ticket), identifier=str(position.identifier), side='sell',
+                     entry=position.price_open, volume=position.volume, sl=position.sl, tp=position.tp)
+        reviewed = MarketOrder(**dict(self.order, net_position={'position': terms})).model_dump(mode='json', exclude_none=True)
+        for changed in ((), (SimpleNamespace(**(vars(position) | {'volume': 0.03})),), None):
+            with self.subTest(changed=changed):
+                self.mt5.positions_get.side_effect = [(position,), changed]
+                self.assertEqual(submit_trade(self.mt5, reviewed, time())['status'], 'rejected')
+        self.mt5.order_send.assert_not_called()
+
+        self.mt5.positions_get.side_effect = None
+        self.assertEqual(submit_trade(self.mt5, reviewed, time())['status'], 'done')
+        self.mt5.order_send.assert_called_once()
+
     def test_lost_response_reconciles_unique_partial_fill(self):
         self.mt5.order_send.return_value.retcode = constants.TRADE_RETCODE_TIMEOUT
         self.assertEqual(submit_trade(self.mt5, self.order, time())["status"], "unknown")

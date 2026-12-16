@@ -1,6 +1,6 @@
 import { defaultPaperStrategy, type StrategyUnit } from '../../market-data/candlestick-chart/paper-strategy'
 import { accountUnitsPerUsd, isTradePriceAligned, strategyLevelFromAmount, type StopBasis, type StopField } from '../dock/trade-stop-units'
-import type { EntryOrder, LimitRow, Position, TradeSnapshot } from '../dock/use-mt5-trading'
+import type { EntryOrder, LimitRow, NetPositionBasis, Position, TradeReceipt, TradeSnapshot } from '../dock/use-mt5-trading'
 
 export type Side = EntryOrder['side']
 export type Protection = Record<StopField, number>
@@ -14,6 +14,25 @@ export const stopFields = ['sl', 'tp'] as const
 export const limitNames = { buy: 'Buy Limit', sell: 'Sell Limit' } as const
 export const positionNames = { buy: 'Long', sell: 'Short' } as const
 export const signedMove = (price: number, entry: number, side: Side) => (price - entry) * (side === 'buy' ? 1 : -1)
+export const isEntryAccepted = (status?: TradeReceipt['status']) => status === 'done' || status === 'partial' || status === 'placed'
+
+export function formatProtectionAmount(amount: number, unit: StrategyUnit, compact = false) {
+  const fixed = unit === 'pips' ? String(amount) : amount.toFixed(unit === 'usd' ? 2 : 0)
+  if (amount !== 0 && Number(fixed) === 0) return String(Number(amount.toPrecision(2)))
+  return compact ? String(Number(fixed)) : fixed
+}
+
+export function netPositionBasis(position?: Position): NetPositionBasis | null {
+  if (!position) return null
+  const { ticket, identifier, side, entry, volume, sl, tp } = position
+  return { ticket, identifier, side, entry, volume, sl, tp }
+}
+
+export function sameNetPosition(expected: NetPositionBasis | null, current: NetPositionBasis | null) {
+  if (!expected || !current) return expected === current
+  return expected.ticket === current.ticket && expected.identifier === current.identifier && expected.side === current.side &&
+    expected.entry === current.entry && expected.volume === current.volume && expected.sl === current.sl && expected.tp === current.tp
+}
 
 function readSetting<T>(key: string, fallback: T): T {
   try {
@@ -68,14 +87,33 @@ export function readDefaults(account: TradeSnapshot): ProtectionDefaults {
 }
 
 export const rowUnitsKey = (account: TradeSnapshot, row: TradeRow) => 'fyodor.trade-entry.units:' + accountKey(account) + rowKey(row)
-export const orderUnitsKey = (account: TradeSnapshot, symbol: string, ticket: string) =>
-  'fyodor.trade-entry.order-units:' + accountKey(account) + JSON.stringify([symbol, ticket])
+const orderUnitsKey = (account: string, symbol: string, ticket: string) =>
+  'fyodor.trade-entry.order-units:' + account + JSON.stringify([symbol, ticket])
+const pendingPreferencesKey = (requestId: string) => 'fyodor.trade-entry.pending-preferences:' + requestId
+
+export function rememberEntryPreferences(account: TradeSnapshot, order: EntryOrder, preferences: ProtectionPreferences) {
+  writeSetting(pendingPreferencesKey(order.request_id), {
+    account: accountKey(account), symbol: order.symbol, preferences: { ...preferences, side: order.side },
+  })
+}
+
+export function forgetEntryPreferences(requestId: string) {
+  try { localStorage.removeItem(pendingPreferencesKey(requestId)) } catch { /* Browser storage may be blocked. */ }
+}
+
+export function settleEntryPreferences(receipt: TradeReceipt) {
+  const pending = readSetting<{ account: string; symbol: string; preferences: ProtectionPreferences } | null>(pendingPreferencesKey(receipt.requestId), null)
+  if (!pending) return
+  if (receipt.order && isEntryAccepted(receipt.status))
+    writeSetting(orderUnitsKey(pending.account, pending.symbol, receipt.order), pending.preferences)
+  if (['done', 'partial', 'rejected'].includes(receipt.status)) forgetEntryPreferences(receipt.requestId)
+}
 
 export function readRowProtection(account: TradeSnapshot, row: TradeRow): ProtectionPreferences {
   const native = nativeUnit(account.currency)
   const fallback = { sl: native, tp: native }
   const saved = readSetting<ProtectionPreferences | null>(rowUnitsKey(account, row), null) ??
-    readSetting<ProtectionPreferences | null>(orderUnitsKey(account, row.trade.symbol, row.trade.ticket), null)
+    readSetting<ProtectionPreferences | null>(orderUnitsKey(accountKey(account), row.trade.symbol, row.trade.ticket), null)
   if (!saved || !stopFields.every(field => validUnit(saved[field], account.currency))) return fallback
   const { sl, tp } = saved
   const offPrices = saved.side === row.trade.side ? saved.offPrices : undefined

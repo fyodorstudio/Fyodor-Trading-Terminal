@@ -1,6 +1,7 @@
 import { useEffect, useState, type ReactNode } from 'react'
 import { readClosedTrades, type ClosedTrade, type TradeSnapshot } from '../dock/use-mt5-trading'
-import { limitNames, positionNames, rowKey, writeSetting, type TradeRow } from './trade-entry-model'
+import { accountUnitsPerUsd, strategyLevelAmount } from '../dock/trade-stop-units'
+import { formatProtectionAmount, limitNames, positionNames, rowKey, writeSetting, type Side, type TradeRow } from './trade-entry-model'
 
 const columns = {
   symbol: 'Symbol', ticket: 'Ticket', side: 'Side', volume: 'Lots', entry: 'Entry', sl: 'SL', tp: 'TP', exit: 'Exit', profit: 'P/L',
@@ -18,8 +19,20 @@ function readHiddenColumns(): Column[] {
   }
 }
 
-type TableRow = { id: string; cells: Partial<Record<Column, string>>; actions?: ReactNode }
+type TableRow = { id: string; side: Side; profit?: number; cells: Partial<Record<Column, string>>; actions?: ReactNode }
 const price = (value: number, digits: number) => value > 0 ? value.toFixed(digits) : '—'
+const sideClass = { buy: 'trade-entry-long', sell: 'trade-entry-short' } as const
+
+function protectionCell(level: number, trade: TradeRow['trade'], unitsPerUsd?: number) {
+  const quoted = price(level, trade.digits)
+  if (level <= 0 || !unitsPerUsd) return quoted
+  const unit = unitsPerUsd === 100 ? 'cnt' : 'usd'
+  const amount = level === trade.entry ? '0' : strategyLevelAmount(level, unit, {
+    entry: trade.entry, side: trade.side, volume: trade.volume, symbol: trade.symbol,
+    format: { ...trade, price_step: trade.price_step ?? null },
+  }, unitsPerUsd)
+  return amount === '' ? quoted : `${quoted} (${formatProtectionAmount(Number(amount), unit, true)}${unit === 'usd' ? '$' : ' CNT'})`
+}
 
 export function TradeEntryTable({ account, rows, closed, terminalId, actions }: {
   account: TradeSnapshot; rows: TradeRow[]; closed: boolean; terminalId?: string | null
@@ -30,6 +43,9 @@ export function TradeEntryTable({ account, rows, closed, terminalId, actions }: 
   const [before, setBefore] = useState<number>()
   const [retry, setRetry] = useState(0)
   const { login, server, currency } = account
+  const unitsPerUsd = accountUnitsPerUsd(currency)
+  const limitsUnavailable = account.limits === null
+  const formatProfit = (value: number) => formatProtectionAmount(value, unitsPerUsd === 100 ? 'cnt' : 'usd')
   useEffect(() => {
     if (!closed) return
     const controller = new AbortController()
@@ -46,14 +62,15 @@ export function TradeEntryTable({ account, rows, closed, terminalId, actions }: 
   const visible = options.filter(id => !hidden.includes(id))
   const current = history && history.before === before ? history : undefined
   const tableRows: TableRow[] = closed ? (current?.rows ?? []).map(row => ({
-    id: row.exit_deal, cells: { symbol: row.symbol, ticket: row.ticket, side: positionNames[row.side],
-      volume: String(row.volume), entry: price(row.entry, row.digits), exit: price(row.exit, row.digits), profit: row.profit.toFixed(2) },
+    id: row.exit_deal, side: row.side, profit: row.profit, cells: { symbol: row.symbol, ticket: row.ticket, side: positionNames[row.side],
+      volume: String(row.volume), entry: price(row.entry, row.digits), exit: price(row.exit, row.digits), profit: formatProfit(row.profit) },
   })) : rows.map(row => {
     const { trade } = row
-    return { id: rowKey(row), cells: { symbol: trade.symbol, ticket: trade.ticket, volume: String(trade.volume),
+    const profit = row.kind === 'position' ? row.trade.profit : undefined
+    return { id: rowKey(row), side: trade.side, profit, cells: { symbol: trade.symbol, ticket: trade.ticket, volume: String(trade.volume),
       side: row.kind === 'limit' ? limitNames[trade.side] : positionNames[trade.side],
-      entry: price(trade.entry, trade.digits), sl: price(trade.sl, trade.digits), tp: price(trade.tp, trade.digits),
-      profit: row.kind === 'position' ? row.trade.profit.toFixed(2) : '—' }, actions: actions(row) }
+      entry: price(trade.entry, trade.digits), sl: protectionCell(trade.sl, trade, unitsPerUsd), tp: protectionCell(trade.tp, trade, unitsPerUsd),
+      profit: profit === undefined ? '—' : formatProfit(profit) }, actions: actions(row) }
   })
 
   return <>
@@ -73,11 +90,16 @@ export function TradeEntryTable({ account, rows, closed, terminalId, actions }: 
         <thead><tr>{visible.map(id => <th key={id} scope="col">{columns[id]}{id === 'profit' ? ` ${currency}` : ''}</th>)}
           {!closed && <th scope="col">Actions</th>}</tr></thead>
         <tbody>{tableRows.map(row => <tr key={row.id}>{visible.map(id => id === 'symbol'
-          ? <th key={id} scope="row">{row.cells[id]}</th> : <td key={id}>{row.cells[id]}</td>)}
+          ? <th key={id} scope="row">{row.cells[id]}</th>
+          : <td key={id} className={id === 'side' ? sideClass[row.side] : id === 'profit' && row.profit
+            ? sideClass[row.profit > 0 ? 'buy' : 'sell'] : undefined}>{row.cells[id]}</td>)}
           {!closed && <td>{row.actions}</td>}</tr>)}
           {!tableRows.length && <tr><td colSpan={visible.length + (closed ? 0 : 1)}>
-            {closed ? current?.error ?? (current ? 'No closed trades on this page.' : 'Loading closed trades…') : 'No open positions or working limits.'}
-          </td></tr>}</tbody>
+            {closed ? current?.error ?? (current ? 'No closed trades on this page.' : 'Loading closed trades…')
+              : limitsUnavailable ? 'No open positions.' : 'No open positions or working limits.'}
+          </td></tr>}
+          {!closed && limitsUnavailable && <tr><td colSpan={visible.length + 1} role="status">Working limits are unavailable from MT5.</td></tr>}
+        </tbody>
       </table>
     </div>
     {closed && <div className="trade-entry-toolbar">

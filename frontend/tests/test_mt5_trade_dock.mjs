@@ -39,6 +39,8 @@ const btcQuote = { ...quote, bid: position.current, ask: position.current + 0.5,
   price_step: position.price_step, stop_distance: 1 }
 const submits = []
 let lost = false
+let loseNextLimitReply = false
+let lostLimitRequest
 let checked = null
 let limits = []
 let activePositions = [position]
@@ -78,12 +80,18 @@ globalThis.fetch = async (url, options) => {
     if (payload.limit_price) {
       limits = [{ ...payload, digits: quote.digits, price_step: quote.price_step, tick_profit: quote.tick_profit * brokerTickFactor,
         tick_loss: quote.tick_loss * brokerTickFactor, ticket: '789', entry: payload.limit_price, time: position.time }]
+      if (loseNextLimitReply) {
+        loseNextLimitReply = false
+        lostLimitRequest = payload.request_id
+        throw new Error('Connection lost after order acceptance')
+      }
       return response({ status: 'done', message: 'Limit order accepted by MT5.', order: '789' })
     }
     return response({ status: 'done', message: 'Order filled.', volume: payload.volume, price: quote.ask, deal: '98' })
   }
   if (url.startsWith('/api/v1/trading/receipts/')) {
     checked = url.split('/').at(-1)
+    if (checked === lostLimitRequest) return response({ status: 'done', message: 'Working limit order verified in MT5.', order: '789' })
     return response({ status: 'partial', message: 'Partial fill verified in MT5.', volume: 0.01, price: quote.bid })
   }
   if (url.startsWith('/api/v1/trading/history?')) {
@@ -451,6 +459,10 @@ try {
   console.log('MT5 dock: presets, combined strategy and stop edits, history toggle, receipt recovery, and close confirmation passed.')
 
   const { TradeEntryDock } = await server.ssrLoadModule('./src/entry-trade/trade-entry/TradeEntryDock.tsx')
+  const { formatProtectionAmount } = await server.ssrLoadModule('./src/entry-trade/trade-entry/trade-entry-model.ts')
+  assert.deepEqual([-1.593408969, 4.057358826].map(value => formatProtectionAmount(value, 'usd')), ['-1.59', '4.06'])
+  assert.equal(formatProtectionAmount(405.7358826, 'cnt'), '406')
+  assert.notEqual(Number(formatProtectionAmount(0.0001, 'usd')), 0, 'A small nonzero estimate stays distinct from breakeven')
   const renderTradeEntry = (symbol, generation) => React.act(async () => root.render(React.createElement(TradeEntryDock, {
     key: generation, symbol, generation, timeframe: 'M1', onChartDraft, onSelectSymbol, onPositionsChange, synthetic: false,
   })))
@@ -470,8 +482,11 @@ try {
   const headerStrategy = () => container.querySelector('[aria-label="Strategy for new orders"]')
   await renderTradeEntry('EURUSD', 9)
   const clock = () => container.querySelector('[aria-label="Limit order"]')
+  assert.ok(button('Long · Ask 1.10011').classList.contains('trade-entry-long'))
+  assert.ok(button('Short · Bid 1.10001').classList.contains('trade-entry-short'))
   await click(clock())
   assert.deepEqual([draft.slPrice, draft.tpPrice], [0, 0])
+  assert.equal(draft.entryLineWidth, 3)
   assert.ok(draft.slGuide < draft.entryPrice && draft.tpGuide > draft.entryPrice)
   const draggedGuide = draft.slGuide
   await React.act(async () => draft.onPriceChange('slPrice', draft.slGuide))
@@ -485,6 +500,21 @@ try {
   await toggle('SL', 'off')
   await click(panelButton('Place Buy Limit'))
   assert.deepEqual([submits.at(-1).payload.sl, submits.at(-1).payload.tp], [0, 0], 'Untouched guides are excluded from the order')
+  await click(button('Cancel limit'))
+  await click(panelButton('Confirm cancellation'))
+
+  await click(clock())
+  await edit(unit('SL'), 'usd')
+  const beforeLostLimit = submits.length
+  loseNextLimitReply = true
+  await click(panelButton('Place Buy Limit'))
+  assert.equal(panelButton('Place Buy Limit').disabled, true)
+  await click(button('Check MT5 result'))
+  assert.equal(panel(), null, 'A verified placement closes the original draft')
+  assert.equal(submits.length, beforeLostLimit + 1, 'Verification only checks the original request')
+  await click(container.querySelector('[aria-label="Strategy for EURUSD #789"]'))
+  assert.equal(unit('SL').value, 'usd', 'Recovered orders keep their selected units')
+  await click(panelButton('Cancel'))
   await click(button('Cancel limit'))
   await click(panelButton('Confirm cancellation'))
 
@@ -513,15 +543,15 @@ try {
   brokerTickFactor *= 2
   await React.act(async () => new Promise(resolve => setTimeout(resolve, 2100)))
   assert.deepEqual([draft.slPrice, draft.tpPrice], originalPrices, 'Tick-value refreshes keep the chart prices fixed')
-  assert.equal(control('Maximum Loss').value, '-10', 'The refreshed cash estimate reflects the fixed price')
+  assert.equal(control('Maximum Loss').value, '-10.00', 'The refreshed cash estimate reflects the fixed price')
   brokerTickFactor = tickFactor
   await React.act(async () => new Promise(resolve => setTimeout(resolve, 2100)))
   assert.deepEqual([draft.slPrice, draft.tpPrice], originalPrices)
   await React.act(async () => draft.onPreview({ field: 'entryPrice', price: 1.0998 }))
-  assert.equal(control('Maximum Loss').value, '-4.9', 'The amount changes during entry drag preview')
+  assert.equal(control('Maximum Loss').value, '-4.90', 'The amount changes during entry drag preview')
   assert.deepEqual([draft.slPrice, draft.tpPrice], originalPrices)
   await React.act(async () => { draft.onPreview(null); draft.onPriceChange('entryPrice', 1.0998) })
-  assert.equal(control('Maximum Loss').value, '-4.9')
+  assert.equal(control('Maximum Loss').value, '-4.90')
   assert.equal(control('Maximum Profit').value, '21')
   await edit(control('Limit entry'), String((quote.bid + quote.ask) / 2))
   assert.equal(panelButton('Place limit').disabled, true, 'An entry inside the spread remains unplaceable')
@@ -538,14 +568,16 @@ try {
   assert.equal(control('Maximum Profit').value, '30')
   await click(panelButton('Place Sell Limit'))
   assert.deepEqual([submits.at(-1).payload.limit_price, submits.at(-1).payload.side, submits.at(-1).payload.tp], [1.10111, 'sell', 1.09811])
+  assert.match(container.textContent, /1\.10611 \(-500 CNT\).*1\.09811 \(300 CNT\)/)
+  assert.ok([...container.querySelectorAll('.trade-entry-short')].some(cell => cell.textContent === 'Sell Limit'))
   await click(container.querySelector('[aria-label="Strategy for EURUSD #789"]'))
   assert.equal(draft.tpPrice, 1.09811)
   assert.match(panel().querySelector('header').textContent, /Short #789/)
   assert.deepEqual([unit('SL').value, unit('TP').value], ['usd', 'pips'], 'Working orders retain the submitted display units')
-  assert.equal(control('Maximum Loss').value, '-5')
+  assert.equal(control('Maximum Loss').value, '-5.00')
   await edit(control('Limit entry'), '1.10121')
   assert.deepEqual([draft.slPrice, draft.tpPrice], [1.10611, 1.09811], 'A working limit entry also keeps both protection prices fixed')
-  assert.equal(control('Maximum Loss').value, '-4.9')
+  assert.equal(control('Maximum Loss').value, '-4.90')
   assert.equal(control('Maximum Profit').value, '31')
   await edit(control('Limit entry'), '1.10111')
   await edit(control('Maximum Loss'), '0')
@@ -633,19 +665,22 @@ try {
   assert.deepEqual([draft.slPrice, draft.tpPrice], reviewed)
   await click(panelButton('Save Strategy'))
   assert.deepEqual([submits.at(-1).payload.sl, submits.at(-1).payload.tp], reviewed)
+  assert.match(container.textContent, /45903\.86 \(-5\$\).*45911\.36 \(5\$\)/)
+  assert.ok([...container.querySelectorAll('td.trade-entry-long')].some(cell => cell.textContent === '5.82'))
   await click(container.querySelector(`[aria-label="Strategy for BTCUSD #${position.ticket}"]`))
-  assert.deepEqual([control('Maximum Loss').value, control('Maximum Profit').value], ['-5', '5'], 'Reopening the position displays the saved amounts')
+  assert.deepEqual([control('Maximum Loss').value, control('Maximum Profit').value], ['-5.00', '5.00'], 'Reopening displays rounded cash amounts')
   await toggle('SL', 'off')
   await click(panelButton('Save Strategy'))
   assert.deepEqual([submits.at(-1).payload.sl, submits.at(-1).payload.tp], [0, reviewed[1]])
   await click(container.querySelector(`[aria-label="Strategy for BTCUSD #${position.ticket}"]`))
-  assert.equal(control('Maximum Loss').value, '-5', 'Saving SL off remembers the amount')
+  assert.equal(control('Maximum Loss').value, '-5.00', 'Saving SL off remembers the amount')
   assert.equal(control('Maximum Loss').disabled, true)
   await toggle('SL', 'on')
   assert.equal(draft.slPrice, reviewed[0])
 
-  activePositions = [{ ...position, side: 'sell', sl: 0, tp: 0 }]
+  activePositions = [{ ...position, side: 'sell', profit: -5.82, sl: 0, tp: 0 }]
   await renderTradeEntry('BTCUSD', 12)
+  assert.ok([...container.querySelectorAll('td.trade-entry-short')].some(cell => cell.textContent === '-5.82'))
   await click(container.querySelector(`[aria-label="Strategy for BTCUSD #${position.ticket}"]`))
   assert.match(panel().querySelector('header').textContent, /Short #/)
   await toggle('SL', 'on')
@@ -671,6 +706,31 @@ try {
   assert.ok(draft.slPrice > 0, 'Adding a stop by price works without cash data')
   await edit(unit('SL'), 'pips')
   assert.ok(Number(control('Maximum Loss').value) < 0)
+  await click(panelButton('Cancel'))
+
+  activePositions = []
+  account.netting = true
+  Object.assign(quote, { tick_profit: 1, tick_loss: 1 })
+  await renderTradeEntry('EURUSD', 14)
+  await click(button('Long · Ask 1.10011'))
+  const newShort = { ...position, symbol: 'EURUSD', side: 'sell', entry: 1.12, sl: 0, tp: 0 }
+  activePositions = [newShort]
+  await React.act(async () => new Promise(resolve => setTimeout(resolve, 2100)))
+  assert.match(panel().textContent, /The net position changed/)
+  assert.equal(panelButton('Send market order').disabled, true)
+  await click(panelButton('Back'))
+  await click(button('Long · Ask 1.10011'))
+  await click(panelButton('Send market order'))
+  assert.deepEqual(submits.at(-1).payload.net_position, { position: {
+    ticket: newShort.ticket, identifier: newShort.identifier, side: 'sell', entry: 1.12, volume: newShort.volume, sl: 0, tp: 0,
+  } })
+  limits = null
+  await renderTradeEntry('EURUSD', 15)
+  assert.match(container.textContent, /Working limits are unavailable/)
+  assert.match(container.textContent, /EURUSD/, 'Open positions remain visible without the limit list')
+  activePositions = []
+  await renderTradeEntry('EURUSD', 16)
+  assert.doesNotMatch(container.textContent, /No open positions or working limits/)
   console.log('Trade Entry: account defaults, market and limit requests, row editing, MT5 refresh conflicts, and close/cancel passed.')
 } finally {
   await React.act(async () => root.unmount())
