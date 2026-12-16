@@ -4,8 +4,8 @@ import type { TradeChartDraft } from '../contracts/entry-trade-types'
 import type { PositionStrategyEdit, TradeSnapshot, WorkingLimitEdit } from '../dock/use-mt5-trading'
 import { TradeEntryPanel } from './TradeEntryPanel'
 import { TradeProtectionPanel } from './TradeProtectionPanel'
-import { fixedStrategy, limitError, protectionError, readRowUnits, rowUnitsKey, sameRowTerms, writeSetting,
-  type Protection, type TradeRow } from './trade-entry-model'
+import { fixedStrategy, limitError, positionNames, protectionError, readRowProtection, rowUnitsKey, sameRowTerms, writeSetting,
+  type Protection, type ProtectionPreferences, type TradeRow } from './trade-entry-model'
 
 type Draft = { original: TradeRow; entry: string; levels: Protection }
 
@@ -15,7 +15,7 @@ export function TradeEntryRowStrategy({ account, row, timeframe, locked, onChart
   send: (request: PositionStrategyEdit | WorkingLimitEdit) => Promise<{ status: string } | undefined>; close: () => void
 }) {
   const [draft, setDraft] = useState<Draft | null>(null)
-  const [units, setUnits] = useState(() => row ? readRowUnits(account, row) : { sl: 'pips', tp: 'pips' } as const)
+  const [preferences, setPreferences] = useState<ProtectionPreferences>(() => row ? readRowProtection(account, row) : { sl: 'pips', tp: 'pips' })
   const [revision, setRevision] = useState(0)
   if (!row) return <TradeEntryPanel title="Trade Strategy" close={close}><p>This trade is no longer open.</p></TradeEntryPanel>
 
@@ -52,21 +52,23 @@ export function TradeEntryRowStrategy({ account, row, timeframe, locked, onChart
           strategy: original.trade.strategy ?? { settings: fixedStrategy, slPaused: false, chartTimeframe: timeframe } })
       if (result?.status !== 'done') return
     }
-    writeSetting(rowUnitsKey(account, row), units)
+    writeSetting(rowUnitsKey(account, row), { ...preferences, side: trade.side })
     close()
   }
 
-  return <TradeProtectionPanel key={revision} title={`Strategy · ${trade.symbol} #${trade.ticket}`} currency={account.currency}
+  return <TradeProtectionPanel key={revision} title={`Strategy · ${trade.symbol} · ${positionNames[trade.side]} #${trade.ticket}`} currency={account.currency}
     ticket={trade.ticket} entry={limit ? price : undefined} basis={{ symbol: trade.symbol, side: trade.side, entry: price,
       volume: trade.volume, format: { ...trade, price_step: trade.price_step ?? quote?.price_step ?? null } }}
-    levels={levels} units={units} reference={reference}
+    levels={levels} preferences={preferences} reference={reference}
     distance={Math.max(quote?.stop_distance ?? 0, limit ? 0 : quote?.freeze_distance ?? 0)}
     locked={!enabled} error={levelsChanged || !enabled ? error : undefined} canSave
     status={changed && <button type="button" onClick={() => { setDraft(null); setRevision(value => value + 1) }}>Reload MT5 levels</button>}
     entryControl={limit ? preview => <label>Limit entry <input type="number" step={quote?.price_step ?? 'any'} min="0"
       disabled={!enabled || preview !== undefined} value={preview ?? entry} onChange={event => update({ entry: event.target.value })} /></label> : undefined}
     onEntryMove={limit ? price => update({ entry: String(price) }) : undefined}
-    onChartDraft={onChartDraft} onLevelMove={(field, price) => { update({ levels: { sl: levels.sl, tp: levels.tp, [field]: price } }); return true }}
-    onUnitChange={(field, unit) => setUnits(previous => ({ ...previous, [field]: unit }))}
+    onChartDraft={onChartDraft} onLevelMove={(field, level) => {
+      update({ levels: { sl: levels.sl, tp: levels.tp, [field]: level } })
+    }}
+    onPreferencesChange={setPreferences}
     save={save} close={close} saveLabel="Save Strategy" />
 }

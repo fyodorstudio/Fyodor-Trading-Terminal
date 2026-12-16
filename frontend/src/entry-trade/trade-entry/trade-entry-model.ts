@@ -5,12 +5,15 @@ import type { EntryOrder, LimitRow, Position, TradeSnapshot } from '../dock/use-
 export type Side = EntryOrder['side']
 export type Protection = Record<StopField, number>
 export type ProtectionUnits = Record<StopField, StrategyUnit>
-export type ProtectionDefaults = Record<StopField, { unit: StrategyUnit; amount: number }>
+export type ProtectionPreferences = ProtectionUnits & { side?: Side; offPrices?: Partial<Protection> }
+export type ProtectionDefaults = Record<StopField, { unit: StrategyUnit; amount: number; enabled: boolean }>
 export type Quote = NonNullable<TradeSnapshot['quote']>
 export type TradeRow = { kind: 'position'; trade: Position } | { kind: 'limit'; trade: LimitRow }
 
 export const stopFields = ['sl', 'tp'] as const
 export const limitNames = { buy: 'Buy Limit', sell: 'Sell Limit' } as const
+export const positionNames = { buy: 'Long', sell: 'Short' } as const
+export const signedMove = (price: number, entry: number, side: Side) => (price - entry) * (side === 'buy' ? 1 : -1)
 
 function readSetting<T>(key: string, fallback: T): T {
   try {
@@ -31,7 +34,7 @@ export function writeSetting(key: string, value: unknown) {
 }
 
 export const accountKey = (account: TradeSnapshot) => JSON.stringify([account.server, account.login, account.currency])
-export const defaultsKey = (account: TradeSnapshot) => 'fyodor.trade-entry.defaults:' + accountKey(account)
+export const defaultsKey = (account: TradeSnapshot) => 'fyodor.trade-entry.signed-defaults:' + accountKey(account)
 export const oneClickKey = (account: TradeSnapshot) => 'fyodor.trade-entry.one-click:' + accountKey(account)
 export const readOneClick = (account: TradeSnapshot) => readSetting<boolean>(oneClickKey(account), false) === true
 export const rowKey = ({ kind, trade }: TradeRow) => JSON.stringify([kind, trade.symbol, trade.ticket,
@@ -48,22 +51,38 @@ function validUnit(unit: unknown, currency: string) {
 
 export function readDefaults(account: TradeSnapshot): ProtectionDefaults {
   const unit = nativeUnit(account.currency)
-  const fallback = { sl: { unit, amount: 0 }, tp: { unit, amount: 0 } }
-  const saved = readSetting<ProtectionDefaults | null>(defaultsKey(account), null)
+  const fallback = { sl: { unit, amount: 0, enabled: false }, tp: { unit, amount: 0, enabled: false } }
+  const legacy = readSetting<ProtectionDefaults | null>('fyodor.trade-entry.defaults:' + accountKey(account), null)
+  const saved = readSetting<ProtectionDefaults | null>(defaultsKey(account), null) ?? (legacy?.sl && {
+    ...legacy, sl: { ...legacy.sl, amount: -legacy.sl.amount },
+  })
   if (!saved || !stopFields.every(field => {
     const value = saved[field]
-    return value && validUnit(value.unit, account.currency) && Number.isFinite(value.amount) && value.amount >= 0
+    return value && validUnit(value.unit, account.currency) && Number.isFinite(value.amount) &&
+      (field === 'sl' ? value.amount <= 0 : value.amount >= 0)
   })) return fallback
-  return saved
+  return {
+    sl: { ...saved.sl, enabled: saved.sl.enabled ?? saved.sl.amount !== 0 },
+    tp: { ...saved.tp, enabled: saved.tp.enabled ?? saved.tp.amount !== 0 },
+  }
 }
 
 export const rowUnitsKey = (account: TradeSnapshot, row: TradeRow) => 'fyodor.trade-entry.units:' + accountKey(account) + rowKey(row)
+export const orderUnitsKey = (account: TradeSnapshot, symbol: string, ticket: string) =>
+  'fyodor.trade-entry.order-units:' + accountKey(account) + JSON.stringify([symbol, ticket])
 
-export function readRowUnits(account: TradeSnapshot, row: TradeRow): ProtectionUnits {
+export function readRowProtection(account: TradeSnapshot, row: TradeRow): ProtectionPreferences {
   const native = nativeUnit(account.currency)
   const fallback = { sl: native, tp: native }
-  const saved = readSetting<ProtectionUnits | null>(rowUnitsKey(account, row), null)
-  return saved && stopFields.every(field => validUnit(saved[field], account.currency)) ? saved : fallback
+  const saved = readSetting<ProtectionPreferences | null>(rowUnitsKey(account, row), null) ??
+    readSetting<ProtectionPreferences | null>(orderUnitsKey(account, row.trade.symbol, row.trade.ticket), null)
+  if (!saved || !stopFields.every(field => validUnit(saved[field], account.currency))) return fallback
+  const { sl, tp } = saved
+  const offPrices = saved.side === row.trade.side ? saved.offPrices : undefined
+  return { sl, tp, offPrices: {
+    sl: offPrices?.sl && Number.isFinite(offPrices.sl) && offPrices.sl > 0 ? offPrices.sl : undefined,
+    tp: offPrices?.tp && Number.isFinite(offPrices.tp) && offPrices.tp > 0 ? offPrices.tp : undefined,
+  } }
 }
 
 export function sameRowTerms(a: TradeRow, b: TradeRow) {
@@ -76,8 +95,11 @@ export const fixedStrategy = { ...defaultPaperStrategy, closeBeforeRollover: fal
 
 export function defaultPrices(values: ProtectionDefaults, basis: StopBasis, unitsPerUsd?: number): Protection {
   const price = (field: StopField) => {
-    const { unit, amount } = values[field]
-    return amount === 0 ? 0 : strategyLevelFromAmount((field === 'sl' ? -1 : 1) * amount, unit, basis, unitsPerUsd)
+    const { unit, amount, enabled } = values[field]
+    if (!enabled) return 0
+    if (amount === 0) return basis.entry
+    const level = strategyLevelFromAmount(amount, unit, basis, unitsPerUsd)
+    return level === basis.entry ? NaN : level
   }
   return { sl: price('sl'), tp: price('tp') }
 }
@@ -112,11 +134,12 @@ export function protectionError(levels: Protection, side: Side, reference: numbe
 }
 
 export function limitError(entry: number, side: Side, levels: Protection, quote: Quote, netting: boolean, isNew: boolean) {
+  if (isNew && (!quote[side] || sideAtLimit(entry, quote) !== side))
+    return 'Move the entry below Bid for a Buy Limit or above Ask for a Sell Limit.'
   const gap = side === 'buy' ? quote.ask - entry : entry - quote.bid
   if (!isTradePriceAligned(entry, quote.price_step) || entry <= 0 || gap <= 0 || gap + 10 ** -quote.digits / 1000 < (quote.stop_distance ?? 0))
     return 'Place the entry on a valid tick outside the broker’s minimum distance.'
-  if (isNew && (!quote[side] || sideAtLimit(entry, quote) !== side))
-    return 'Move the entry below Bid for a Buy Limit or above Ask for a Sell Limit.'
   if (netting && (!levels.sl || !levels.tp)) return 'Set both SL and TP for this netting limit order.'
+  if (levels.sl === entry || levels.tp === entry) return 'MT5 requires limit protection away from entry. Set a nonzero amount or turn that level off.'
   return protectionError(levels, side, entry, quote)
 }

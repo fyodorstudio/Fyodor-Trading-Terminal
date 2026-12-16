@@ -9,8 +9,8 @@ import { TradeEntryLimit } from './TradeEntryLimit'
 import { TradeEntryPanel } from './TradeEntryPanel'
 import { TradeEntryRowStrategy } from './TradeEntryRowStrategy'
 import { TradeEntryTable } from './TradeEntryTable'
-import { accountKey, defaultPrices, defaultsKey, fixedStrategy, oneClickKey, protectionError, readDefaults, readOneClick,
-  rowKey, volumeIsValid, writeSetting, type Quote, type Side, type TradeRow } from './trade-entry-model'
+import { accountKey, defaultPrices, defaultsKey, fixedStrategy, oneClickKey, orderUnitsKey, protectionError, readDefaults, readOneClick,
+  rowKey, volumeIsValid, writeSetting, type ProtectionPreferences, type Quote, type Side, type TradeRow } from './trade-entry-model'
 import './trade-entry.css'
 
 type Editor = 'defaults' | 'settings' | { row: string } | { symbol: string; quote: Quote; volume: number }
@@ -49,6 +49,7 @@ function TradeEntryAccount({ account, symbol, timeframe, terminalId, synthetic, 
   account: TradeSnapshot; symbol: string; timeframe: ChartTimeframe; terminalId?: string | null; synthetic: boolean; session: Session
 }) {
   const [defaults, setDefaults] = useState(() => readDefaults(account))
+  const defaultUnits = { sl: defaults.sl.unit, tp: defaults.tp.unit }
   const [oneClick, setOneClick] = useState(() => readOneClick(account))
   const [closed, setClosed] = useState(false)
   const [editor, setEditor] = useState<Editor | null>(null)
@@ -103,13 +104,20 @@ function TradeEntryAccount({ account, symbol, timeframe, terminalId, synthetic, 
     return protectionError(order, order.side, order.side === 'buy' ? quote.bid : quote.ask, quote)
   }
 
+  async function submitEntry(order: EntryOrder, preferences: ProtectionPreferences) {
+    const result = await session.submit(order)
+    if (result?.order && ['placed', 'done', 'partial'].includes(result.status))
+      writeSetting(orderUnitsKey(account, order.symbol, result.order), { ...preferences, side: order.side })
+    return result
+  }
+
   function prepareMarket(side: Side) {
     const order = market(side)
     if (!order || marketError(order)) return
     const request = { ...order, request_id: crypto.randomUUID(),
       ...(account.netting ? { strategy: { settings: fixedStrategy, slPaused: false, chartTimeframe: timeframe } } : {}) }
     closeEditor()
-    if (oneClick && !netPosition) void session.submit(request)
+    if (oneClick && !netPosition) void submitEntry(request, defaultUnits)
     else setReview(request)
   }
 
@@ -191,7 +199,7 @@ function TradeEntryAccount({ account, symbol, timeframe, terminalId, synthetic, 
       }} /> One-click market orders</label>
     </TradeEntryPanel>}
     {limit?.symbol === symbol && <TradeEntryLimit account={account} initialQuote={limit.quote} defaults={defaults} volume={limit.volume}
-      locked={!canEnter} onChartDraft={onChartDraft} send={session.submit} close={closeEditor} />}
+      locked={!canEnter} onChartDraft={onChartDraft} send={submitEntry} close={closeEditor} />}
     {selectedKey && <TradeEntryRowStrategy key={selectedKey} account={account} row={selected} timeframe={timeframe}
       locked={!canTrade || synthetic} onChartDraft={onChartDraft} send={session.submit} close={closeEditor} />}
     {review && <TradeEntryPanel title={reviewTitle} close={closeReview}>
@@ -200,7 +208,11 @@ function TradeEntryAccount({ account, symbol, timeframe, terminalId, synthetic, 
       {'sl' in review && netPosition && <small>This order changes the existing net position.</small>}
       {reviewError && <small role="status">{reviewError}</small>}
       <footer><button type="button" onClick={closeReview}>Back</button>
-        <button type="button" disabled={!!reviewError || pending} onClick={() => { closeReview(); void session.submit(review) }}>
+        <button type="button" disabled={!!reviewError || pending} onClick={() => {
+          closeReview()
+          if ('volume' in review && 'side' in review) void submitEntry(review, defaultUnits)
+          else void session.submit(review)
+        }}>
           {'close_side' in review ? 'Confirm close' : 'cancel_order_ticket' in review ? 'Confirm cancellation' : 'Send market order'}
         </button></footer>
     </TradeEntryPanel>}

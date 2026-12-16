@@ -166,6 +166,21 @@ try {
   assert.equal(overlayHost.querySelector('svg'), null)
   assert.equal(chart.priceScale('right').options().autoScale, true, 'Closing the editor restores the price scale it temporarily widened')
 
+  let offscreen
+  const reportVisibility = fields => { offscreen = fields }
+  await render({ slPrice: 0, tpPrice: 0, slGuide: 6, tpGuide: 14, reveal: 1, onOffscreenLevels: reportVisibility })
+  assert.ok(handle('Stop Loss') && handle('Take Profit'), 'The first fit includes both inactive limit guides')
+  assert.ok(paintedText.includes('SL guide (Off): 6.00') && paintedText.includes('TP guide (Off): 14.00'))
+  assert.deepEqual(offscreen, [])
+  const guide = handle('Stop Loss')
+  await React.act(async () => guide.dispatchEvent(new dom.KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true })))
+  assert.deepEqual(pending.at(-1), ['slPrice', 5.9], 'Guides use the same edit path as active stop lines')
+  await render({ slPrice: 5.9, tpPrice: 25, reveal: 1, onOffscreenLevels: reportVisibility })
+  assert.deepEqual(offscreen, ['tpPrice'], 'The editor can flag a newly out-of-view level')
+  await render({ slPrice: 5.9, tpPrice: 25, reveal: 2, onOffscreenLevels: reportVisibility })
+  assert.deepEqual(offscreen, [], 'An explicit fit clears the out-of-view indicator')
+  await React.act(async () => root.render(null)); await paint()
+
   const { BacktestChartLayer } = await server.ssrLoadModule('./src/backtest/BacktestChartLayer.tsx')
   const { applyPaperLevelEdit, paperLadderEdit, paperMilestoneGuides } = await server.ssrLoadModule('./src/market-data/candlestick-chart/manual-replay-trades.ts')
   const entryTime = bars[2].time, through = bars[8].time

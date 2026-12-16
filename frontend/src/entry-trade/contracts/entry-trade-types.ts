@@ -11,6 +11,8 @@ export type TradeChartDraft = {
   entryLabel?: string
   slPrice: number
   tpPrice: number
+  slGuide?: number
+  tpGuide?: number
   stopLabels?: { sl: string; tp: string }
   priceStep: number
   precision: number
@@ -19,6 +21,7 @@ export type TradeChartDraft = {
   reveal: number
   onPriceChange: (field: TradePriceField, price: number) => void
   onPreview: (preview: TradePricePreview | null) => void
+  onOffscreenLevels?: (fields: readonly TradePriceField[]) => void
   draggableFields?: readonly TradePriceField[]
   milestones?: readonly TradeMilestone[]
   onMilestoneChange?: (index: number, price: number) => void

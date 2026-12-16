@@ -3224,7 +3224,7 @@ try {
   assert.ok(container.querySelector('section[aria-label="Trade Entry"]'))
   const beforeEntryArrow = { ...priceRange }
   await clickLiveEntry()
-  const entryStrategy = document.querySelector('[role="dialog"][aria-label="Strategy · EURUSD #846"]')
+  const entryStrategy = document.querySelector('[role="dialog"][aria-label="Strategy · EURUSD · Long #846"]')
   assert.ok(entryStrategy, 'The chart arrow opens Trade Entry’s row Strategy')
   assert.deepEqual(priceRange, beforeEntryArrow, 'The Trade Entry arrow preserves chart zoom')
   assert.equal(entryStrategy.querySelectorAll('.trade-entry-protection').length, 2)

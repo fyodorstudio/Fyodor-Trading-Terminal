@@ -698,14 +698,22 @@ or the gear to enable one-click market orders for that account.
 
 **Long** and **Short** place market orders. The clock opens a limit draft.
 Drag or type the entry below Bid for a Buy Limit or above Ask for a Sell Limit, then review
-the entry and protection before placing it. Netting limit orders require both SL and TP.
+the entry and protection before placing it. Drag an inactive SL or TP guide to activate that
+level. Netting limit orders require both SL and TP. Cash estimates can change when MT5
+updates tick values. The chart and order keep the same draft stop prices.
+Moving a limit entry keeps SL and TP at their chart prices and updates the amounts
+relative to the new entry. If either level ends up on the wrong side, adjust it before placing the order.
 
 The header’s **Strategy** saves separate SL and TP defaults for new orders on that
 MT5 account. The account currency sets the initial unit. USD accounts start in dollars and
 CNT accounts start in cents. Each amount has its own dollar, CNT and pip selector.
+Enter losses as negative amounts and profit targets as positive amounts.
 
 Use a row’s **Strategy** or click an open position’s chart arrow to edit that trade.
 Changing an amount moves its draft line, and dragging a line updates the amount.
+An amount of zero sets breakeven at the entry price. Use each level’s **On/Off** button
+to enable or disable it independently. MT5 requires limit-order protection away from entry.
+A stop that locks in profit shows as a positive amount marked **SL+**.
 Opening Strategy preserves chart zoom. Use **Fit levels on chart** if the lines are off-screen.
 Use **Close position** for filled positions and **Cancel limit** for orders still working.
 

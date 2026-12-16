@@ -1,6 +1,6 @@
 import { useEffect, useState, type ReactNode } from 'react'
 import { readClosedTrades, type ClosedTrade, type TradeSnapshot } from '../dock/use-mt5-trading'
-import { limitNames, rowKey, writeSetting, type TradeRow } from './trade-entry-model'
+import { limitNames, positionNames, rowKey, writeSetting, type TradeRow } from './trade-entry-model'
 
 const columns = {
   symbol: 'Symbol', ticket: 'Ticket', side: 'Side', volume: 'Lots', entry: 'Entry', sl: 'SL', tp: 'TP', exit: 'Exit', profit: 'P/L',
@@ -46,12 +46,12 @@ export function TradeEntryTable({ account, rows, closed, terminalId, actions }: 
   const visible = options.filter(id => !hidden.includes(id))
   const current = history && history.before === before ? history : undefined
   const tableRows: TableRow[] = closed ? (current?.rows ?? []).map(row => ({
-    id: row.exit_deal, cells: { symbol: row.symbol, ticket: row.ticket, side: row.side === 'buy' ? 'Long' : 'Short',
+    id: row.exit_deal, cells: { symbol: row.symbol, ticket: row.ticket, side: positionNames[row.side],
       volume: String(row.volume), entry: price(row.entry, row.digits), exit: price(row.exit, row.digits), profit: row.profit.toFixed(2) },
   })) : rows.map(row => {
     const { trade } = row
     return { id: rowKey(row), cells: { symbol: trade.symbol, ticket: trade.ticket, volume: String(trade.volume),
-      side: row.kind === 'limit' ? limitNames[trade.side] : trade.side === 'buy' ? 'Long' : 'Short',
+      side: row.kind === 'limit' ? limitNames[trade.side] : positionNames[trade.side],
       entry: price(trade.entry, trade.digits), sl: price(trade.sl, trade.digits), tp: price(trade.tp, trade.digits),
       profit: row.kind === 'position' ? row.trade.profit.toFixed(2) : '—' }, actions: actions(row) }
   })
