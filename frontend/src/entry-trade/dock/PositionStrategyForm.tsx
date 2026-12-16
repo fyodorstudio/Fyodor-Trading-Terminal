@@ -21,7 +21,7 @@ export function PositionStrategyForm({ position, account, timeframe, blocked, cl
   const [levels, setLevels] = useState({ sl: original.sl, tp: original.tp })
   const [inputs, setInputs] = useState<Partial<Record<StopField, string>>>({})
   const [preview, setPreview] = useState<TradePricePreview | null>(null)
-  const [reveal, setReveal] = useState(1)
+  const [reveal, setReveal] = useState(0)
   const { symbol, ticket, identifier, side, entry, volume, digits } = original
   const priceStep = original.price_step ?? 0
   const currency = account?.currency

@@ -21,7 +21,7 @@ export function PaperPositionStrategy({ trade, symbol, precision, priceStep, ref
   })
   const [units, setUnits] = useState(initialUnits)
   const [preview, setPreview] = useState<TradePricePreview | null>(null)
-  const [reveal, setReveal] = useState(1)
+  const [reveal, setReveal] = useState(0)
   const side = trade.side === 'long' ? 'buy' : 'sell'
   const { lots, usd } = trade
   const entry = trade.entry.price

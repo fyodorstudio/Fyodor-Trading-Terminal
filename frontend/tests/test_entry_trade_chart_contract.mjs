@@ -147,8 +147,11 @@ try {
   assert.equal(handle('Limit entry'), null)
 
   const logicalBefore = chart.timeScale().getVisibleLogicalRange()
+  const priceBefore = chart.priceScale('right').getVisibleRange()
+  await render({ entryPrice: undefined, ticket: '123', slPrice: 5, tpPrice: 16, reveal: 0 })
+  assert.deepEqual(chart.priceScale('right').getVisibleRange(), priceBefore, 'Opening an edit with off-screen stops preserves the price range')
   await render({ entryPrice: undefined, ticket: '123', slPrice: 5, tpPrice: 16, reveal: 1 })
-  assert.ok(handle('Stop Loss') && handle('Take Profit'), 'Selecting an edit brings off-screen stops into reach')
+  assert.ok(handle('Stop Loss') && handle('Take Profit'), 'Explicitly fitting the draft brings off-screen stops into reach')
   assert.deepEqual(chart.timeScale().getVisibleLogicalRange(), logicalBefore, 'Revealing stops preserves the time window')
   const fitted = chart.priceScale('right').getVisibleRange()
   await render({ entryPrice: undefined, ticket: '123', slPrice: 5, tpPrice: 25, reveal: 1 })
