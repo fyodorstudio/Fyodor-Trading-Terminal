@@ -704,7 +704,7 @@ updates tick values. The chart and order keep the same draft stop prices.
 Moving a limit entry keeps SL and TP at their chart prices and updates the amounts
 relative to the new entry. If either level ends up on the wrong side, adjust it before placing the order.
 
-The header’s **Strategy** saves separate SL and TP defaults for new orders on that
+The header’s **Strategy** saves SL, TP, milestone and rollover defaults for new orders on that
 MT5 account. The account currency sets the initial unit. USD accounts start in dollars and
 CNT accounts start in cents. Each amount has its own dollar, CNT and pip selector.
 Enter losses as negative amounts and profit targets as positive amounts.
@@ -713,10 +713,25 @@ Use a row’s **Strategy** or click an open position’s chart arrow to edit tha
 Changing an amount moves its draft line, and dragging a line updates the amount.
 An amount of zero sets breakeven at the entry price. Use each level’s **On/Off** button
 to enable or disable it independently. MT5 requires limit-order protection away from entry.
-A stop that locks in profit shows as a positive amount marked **SL+**.
+A manually set Maximum Loss can lock in profit and shows a positive amount.
 The SL and TP columns show each stop price and its estimated amount in USD or CNT when
 MT5 provides cash tick values. The chart and order keep the original stop price.
-Opening Strategy preserves chart zoom. Use **Fit levels on chart** if the lines are off-screen.
+Drag the Strategy window by its title. Opening it preserves chart zoom. Use
+**Fit levels on chart** if the lines are off-screen.
+
+**SL+ Milestones** show a table of profit triggers and stop amounts. Reaching a
+$20 trigger with a $15 stop arms that stop for a retracement to $15. Maximum Loss
+is a separate broker stop. If you move it to $18 while the trade is above $18,
+it triggers before the $15 milestone stop. The chart shades each band from the
+position’s entry time to the right edge, using the profit triggers as boundaries.
+Turning milestones off keeps the saved rows available.
+
+The bridge and MT5 must be connected for SL+ and **Force close one hour before
+New York rollover** to execute. Rollover applies to open positions and follows
+New York daylight time. Hover over the question mark for the Jakarta times.
+A filled limit carries its strategy to a new position. If an order fills into an
+existing net position, manage its milestone and rollover rules through that
+position’s Strategy.
 Use **Close position** for filled positions and **Cancel limit** for orders still working.
 
 ## Live Trade

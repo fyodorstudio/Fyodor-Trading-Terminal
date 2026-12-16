@@ -3218,7 +3218,12 @@ try {
   await click(button('Alert'))
   assert.ok(![...tradeLines].some(line => line.options.title.startsWith('BUY LIMIT DRAFT')), 'Closing Live Trade removes the draft line')
   assert.equal(liveMarker(), null, 'Closing the dock removes the live entry markers')
-  mt5Positions = [openTradeFixture]
+  mt5Positions = [{ ...openTradeFixture, milestone_stop: 1.1515, strategy: {
+    independentSl: true, slPaused: false, chartTimeframe: 'H1', settings: {
+      stop: { unit: 'pips', amount: 0 }, closeBeforeRollover: false,
+      trail: { milestones: { enabled: true, levels: [{ trigger: 5, lock: 0 }, { trigger: 20, lock: 15 }] } },
+    },
+  } }]
   await click(button('Trade Entry'))
   await flush()
   assert.ok(container.querySelector('section[aria-label="Trade Entry"]'))
@@ -3230,7 +3235,18 @@ try {
   assert.equal(entryStrategy.querySelectorAll('.trade-entry-protection').length, 2)
   assert.ok([...tradeLines].some(line => line.options.title.startsWith('Maximum Loss (SL):')))
   assert.equal(liveLadder(), null, 'Trade Entry uses the simple chart lines without the legacy ladder')
+  const milestoneLayer = container.querySelector('.trade-milestone-ladder')
+  const milestoneBands = [...milestoneLayer.querySelectorAll('rect')]
+  const entryX = Math.max(0, scale.timeToCoordinate(tradeEntryTime))
+  assert.equal(milestoneBands.length, 2)
+  for (const band of milestoneBands) {
+    assert.equal(Number(band.getAttribute('x')), entryX)
+    assert.equal(Number(band.getAttribute('width')) + entryX, 900)
+  }
+  assert.equal(Number(milestoneBands[0].getAttribute('y')), series.priceToCoordinate(openTradeFixture.entry))
+  assert.equal(Number(milestoneLayer.querySelector('line').getAttribute('y1')), series.priceToCoordinate(1.1515))
   await click([...entryStrategy.querySelectorAll('button')].find(node => node.textContent === 'Cancel'))
+  assert.equal(container.querySelector('.trade-milestone-ladder'), null)
   await click(container.querySelector('section[aria-label="Trade Entry"] [aria-label="Limit order"]'))
   await flush()
   assert.equal([...tradeLines].find(line => line.options.title.startsWith('BUY LIMIT DRAFT'))?.options.lineWidth, 3)

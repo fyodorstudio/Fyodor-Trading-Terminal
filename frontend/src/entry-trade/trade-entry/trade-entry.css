@@ -79,6 +79,14 @@
   gap: 6px;
 }
 .trade-entry-panel small { color: var(--text-muted); }
+.trade-entry-panel-grip {
+  flex: 1;
+  cursor: grab;
+  touch-action: none;
+  user-select: none;
+  padding-block: 5px;
+}
+.trade-entry-panel-grip:active { cursor: grabbing; }
 .trade-entry-panel [aria-invalid="true"] { border-color: var(--negative); }
 .trade-entry-protection {
   display: grid;
@@ -88,3 +96,43 @@
 }
 .trade-entry-protection input { display: block; width: 100%; margin-top: 4px; }
 .trade-entry-protection small { grid-column: 1 / -1; }
+.trade-entry-milestones {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 5px 10px;
+}
+.trade-entry-milestones table { width: 100%; border-collapse: collapse; table-layout: fixed; }
+.trade-entry-milestones :is(th, td) { text-align: start; padding: 3px; border-bottom: 1px solid var(--border); }
+.trade-entry-milestones :is(th, td):last-child { width: 28px; }
+.trade-entry-milestones input[type="number"] { width: 100%; }
+.trade-entry-rollover {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 7px;
+  border-top: 1px solid var(--border);
+  padding-top: 9px;
+}
+.trade-entry-rollover-help {
+  position: relative;
+  flex-shrink: 0;
+  width: 17px;
+  text-align: center;
+  border: 1px solid var(--border-strong);
+  border-radius: 50%;
+  cursor: help;
+}
+.trade-entry-rollover-help [role="tooltip"] {
+  display: none;
+  position: absolute;
+  z-index: 1;
+  inset: auto -2px calc(100% + 4px) auto;
+  width: min(240px, 78vw);
+  padding: 7px;
+  text-align: start;
+  border: 1px solid var(--border-strong);
+  border-radius: 4px;
+  background: var(--surface-inset);
+}
+.trade-entry-rollover-help:is(:hover, :focus) [role="tooltip"] { display: block; }

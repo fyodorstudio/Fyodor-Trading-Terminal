@@ -107,6 +107,8 @@ class WorkingLimitEdit(TradeRequest):
     previous_price: FiniteFloat = Field(gt=0)
     previous_sl: FiniteFloat = Field(ge=0)
     previous_tp: FiniteFloat = Field(ge=0)
+    strategy: LiveStrategy | None = None
+    limit_strategy_revision: int = Field(default=0, ge=0)
 
 
 class WorkingLimitCancel(TradeIdentity):
@@ -389,6 +391,14 @@ def _market_filling(mt5, info):
     return None
 
 
+def _milestone_can_close(position, tick, buy, stop):
+    direction = 1 if buy else -1
+    price = tick.bid if buy else tick.ask
+    return ((price - stop) * direction <= 0
+            and not (position.sl and (price - position.sl) * direction <= 0)
+            and not (position.tp and (price - position.tp) * direction >= 0))
+
+
 def submit_trade(mt5, request, created_at, before_send=None):
     def rejected(message, **details):
         return outcome("rejected", message, **details)
@@ -431,8 +441,8 @@ def submit_trade(mt5, request, created_at, before_send=None):
         filling = _market_filling(mt5, info)
         if filling is None:
             return rejected("The broker has no supported fill policy for closing this position.")
-        comment = ('Fyodor manual close' if manual_close else 'Fyodor scheduled close'
-                   if request.get('close_reason') == 'rollover' else 'Fyodor MA exit')
+        comment = ('Fyodor manual close' if manual_close else
+                   {'rollover': 'Fyodor scheduled close', 'milestone': 'Fyodor SL+ exit'}.get(request.get('close_reason'), 'Fyodor MA exit'))
         trade = {"action": mt5.TRADE_ACTION_DEAL, "position": position.ticket, "symbol": symbol,
                  "volume": position.volume, "type": mt5.ORDER_TYPE_BUY if buy else mt5.ORDER_TYPE_SELL,
                  "type_filling": filling, "magic": _magic(request) if manual_close else request['close_magic'],
@@ -455,6 +465,8 @@ def submit_trade(mt5, request, created_at, before_send=None):
             return rejected("The MT5 limit order is no longer working.")
         if _limit_terms(order) != (request["previous_price"], request["previous_sl"], request["previous_tp"]):
             return rejected("The limit order changed in MT5. Reopen the editor to review it.")
+        if request.get('unfilled_limit') and order.volume_current != order.volume_initial:
+            return rejected('The limit has partially filled. Edit the open position separately.')
         if _limit_terms(order) == (entry, sl, tp):
             return outcome("done", "Limit order already has those levels.", order=request["order_ticket"])
         if account.margin_mode != mt5.ACCOUNT_MARGIN_MODE_RETAIL_HEDGING and (not sl or not tp):
@@ -473,7 +485,7 @@ def submit_trade(mt5, request, created_at, before_send=None):
             return rejected(f"Volume must be {info.volume_min:g}–{info.volume_max:g} lots in {info.volume_step:g} increments.")
         # On a netting account, increasing exposure would otherwise clear existing protection.
         if netting and entry is not None:
-            if request.get('strategy'):
+            if request.get('strategy') and not request['strategy'].get('independentSl'):
                 return rejected("Strategy limit orders require MT5 hedging mode.")
             if not sl or not tp:
                 return rejected("Netting limit orders need both SL and TP because a fill can replace position levels.")
@@ -542,9 +554,14 @@ def submit_trade(mt5, request, created_at, before_send=None):
         latest_order = _working_limit(mt5, request)
         if latest_order is None or _limit_order_version(latest_order) != _limit_order_version(order):
             return rejected("The MT5 limit order changed before submission. Reopen the editor to review it.")
+        if request.get('unfilled_limit') and latest_order.volume_current != latest_order.volume_initial:
+            return rejected('The limit has partially filled. Edit the open position separately.')
     latest_tick = mt5.symbol_info_tick(symbol)
     if time() - created_at >= DISPATCH_MAX_AGE or not _fresh_tick(latest_tick, account.server):
         return rejected("The trade request expired before submission. Review the latest quote and try again.")
+    if 'milestone_stop' in request and (latest.price_open != request['position_entry'] or
+            not _milestone_can_close(latest, latest_tick, not buy, request['milestone_stop'])):
+        return rejected('The quote or position changed before the SL+ exit. Waiting for the next eligible quote.')
     if entry is not None and (error := _limit_entry_error(info, latest_tick, buy, entry)):
         return rejected(error)
     if entry is None:
@@ -555,7 +572,7 @@ def submit_trade(mt5, request, created_at, before_send=None):
         if account.margin_mode == mt5.ACCOUNT_MARGIN_MODE_RETAIL_HEDGING or not _matches_net_position(
                 mt5, mt5.positions_get(symbol=symbol), net_review.get('position')):
             return rejected('The net position changed before submission. Review the ticket again.')
-    elif register and not closing and not editing and not editing_limit and request.get('strategy') and \
+    elif register and entry is None and not closing and not editing and request.get('strategy') and \
             account.margin_mode != mt5.ACCOUNT_MARGIN_MODE_RETAIL_HEDGING and mt5.positions_get(symbol=symbol) != ():
         return rejected('The net position changed before submission. Review the ticket again.')
     if before_send is not None and (message := before_send(trade, register)):

@@ -436,6 +436,9 @@ function TerminalWorkspaceContent() {
     String(trade.id) === paperDraftTicket ? { ...trade, draftLevels: true } : trade), [manualTrades, paperDraftTicket])
   const { chartStatus, chartHistoryComplete, chartHistoryStalled, chartHistoryLoading, requestOlderBars } = marketData
   const tradeStep = timeframeToSeconds(timeframe)
+  const ladderTime = activeTradeDraft?.milestoneLadder?.time
+  const ladderStart = ladderTime === undefined ? undefined : ladderTime < chartBars[0]?.time ? 'before-history'
+    : positionEntryCandle(chartBars, ladderTime, tradeStep)?.time
   if (tradeEntry && (!tradeChartLive || tradeEntry.scope !== chartScope)) setTradeEntry(null)
   useEffect(() => {
     if (!tradeEntry || tradeEntry.unavailable || !tradeChartLive || tradeEntry.scope !== chartScope) return
@@ -477,7 +480,7 @@ function TerminalWorkspaceContent() {
       interactive={liveLadderInteractive} onExpandedChange={publishTradeLevels}
       editing={activeTradeDraft?.entryPrice === undefined ? activeTradeDraft ?? undefined : undefined} onSelect={selectChartTrade} />}
     {activeTradeDraft && <TradeChartLevels key={`${brokerId}:${activeSymbol}:${timeframe}:${activeTradeDraft.entryPrice === undefined ? 'position' : 'limit'}:${activeTradeDraft.ticket ?? 'draft'}`}
-      chartApi={chartApi} seriesApi={seriesApi} draft={activeTradeDraft} dragEnabled={tradeDragEnabled} />}
+      chartApi={chartApi} seriesApi={seriesApi} draft={activeTradeDraft} dragEnabled={tradeDragEnabled} ladderStart={ladderStart} />}
     {backtestChartRun && !!backtestChartTrades?.length && backtestChartThrough !== undefined && !activeDrawingTool &&
       <BacktestChartLayer key={backtestChartRun.id} chartApi={chartApi} seriesApi={seriesApi} trades={backtestChartTrades}
         bars={backtestRiskBars} through={backtestChartThrough} replaying={backtestReplaying}
@@ -490,7 +493,7 @@ function TerminalWorkspaceContent() {
     <LedgerCandlePicker chartApi={chartApi} bars={chartBars} />
     <WildcardChartLayer chartApi={chartApi} seriesApi={seriesApi} bars={chartBars} step={timeframeToSeconds(timeframe)} visible={wildcardIconsVisible} context={`${brokerId}:${activeSymbol}:${timeframe}`} />
   </>, [renderChartOverlay, chartBars, chartReplayEnd, chartPause, timeframe, wildcardIconsVisible, brokerId, activeSymbol, activeTradeDraft, activeDrawingTool,
-    focusedPositions, tradeStep, tradeDragEnabled, tradeChartLive, tradeEntryOpen, tradeEntryExpanded, tradeAccount, tradeLadderScope, chartScope,
+    focusedPositions, tradeStep, tradeDragEnabled, tradeChartLive, tradeEntryOpen, tradeEntryExpanded, tradeAccount, tradeLadderScope, chartScope, ladderStart,
     liveLadderInteractive, publishTradeLevels, paperLadder, selectChartTrade,
     backtestChartRun, backtestChartTrades, backtestChartThrough, backtestRiskBars, backtestReplaying, expandedBacktestEntries, toggleBacktestEntry,
     backtestOpen, manualMode, manualTrades, paperChartTrades, manualThrough, replayClosedBars, replayInstrument.precision, manualExpanded, selectPaperLadder, paperLadderReveal])

@@ -112,6 +112,114 @@ class TradingTest(unittest.TestCase):
         request = self.mt5.order_send.call_args.args[0]
         self.assertEqual(request['sl'], position.price_open, 'Persisted catch-up peaks still qualify below the trigger.')
 
+    def _independent_strategy(self, unit='usd', scale=1):
+        strategy = self._strategy()
+        strategy['independentSl'] = True
+        strategy['settings']['stop'] = dict(unit=unit, amount=0)
+        strategy['settings']['target']['amount'] = 0
+        strategy['settings']['trail']['milestones'] = dict(enabled=True, levels=[
+            dict(trigger=trigger * scale, lock=lock * scale) for trigger, lock in ((5, 0), (10, 5), (15, 10), (20, 15))])
+        return LiveStrategy.model_validate(strategy).model_dump(mode='json')
+
+    def test_trade_entry_milestones_and_manual_profit_lock_are_independent(self):
+        manager = self._strategies()
+        self._quote(1.1002)
+        position = self._broker_position(self.order, 25, sl=1.0977, tp=0)
+        self.mt5.positions_get.return_value = (position,)
+        strategy = self._independent_strategy()
+        self.assertEqual(manager.submit(self.mt5, self._strategy_edit(position, strategy, 0), time())['status'], 'done')
+        self._quote(1.1102)
+        manager.tick(self.mt5)
+        self.assertEqual(manager.snapshot(self.mt5, 'EURUSD')['positions'][0]['milestone_stop'], 1.1077)
+        self.assertEqual(position.sl, 1.0977)
+        self.mt5.order_send.assert_not_called()
+
+        manual = dict(self._strategy_edit(position, strategy, 1), sl=1.1092,
+                      position_basis=dict(entry=position.price_open, volume=position.volume, side='buy'))
+        self.assertEqual(manager.submit(self.mt5, manual, time())['status'], 'done')
+        position.sl = manual['sl']
+        self.assertEqual(self.mt5.order_send.call_args.args[0]['sl'], 1.1092)
+        self._quote(1.1085)
+        manager.tick(self.mt5)
+        self.mt5.order_send.assert_called_once()
+        snapshot = manager.snapshot(self.mt5, 'EURUSD')['positions'][0]
+        self.assertEqual((snapshot['sl'], snapshot['milestone_stop']), (1.1092, 1.1077))
+
+        # MT5 owns a broker stop already crossed by the quote, even if the adapter receives a gapped quote.
+        self._quote(1.107)
+        manager.tick(self.mt5)
+        self.mt5.order_send.assert_called_once()
+        position.sl = 1.0977
+        restarted = self._restart_strategies(manager)
+        restarted.tick(self.mt5)
+        close = self.mt5.order_send.call_args.args[0]
+        self.assertEqual((close['action'], close['position'], close['comment']), (constants.TRADE_ACTION_DEAL, 25, 'Fyodor SL+ exit'))
+        self.assertNotIn('sl', close)
+        self.mt5.positions_get.return_value = ()
+        self.mt5.history_deals_get.return_value = [SimpleNamespace(magic=close['magic'], entry=constants.DEAL_ENTRY_OUT,
+            ticket=26, volume=.02, price=1.107, time_msc=self.tick.time_msc)]
+        restarted.tick(self.mt5)
+        restarted.tick(self.mt5)
+        self.assertEqual(self.mt5.order_send.call_count, 2)
+        self.assertEqual(restarted.snapshot(self.mt5, 'EURUSD')['strategy_exit']['reason'], 'milestone')
+
+    def test_independent_short_cent_stop_rechecks_the_ask_and_survives_reconnect(self):
+        manager = self._strategies()
+        self.account.currency = 'CNT'
+        self.info.trade_tick_value_profit = self.info.trade_tick_value_loss = 100
+        position = self._broker_position(self.order, 25, type=constants.POSITION_TYPE_SELL, sl=1.1027, tp=0)
+        self.mt5.positions_get.return_value = (position,)
+        strategy = self._independent_strategy('cnt', 100)
+        self.assertEqual(manager.submit(self.mt5, self._strategy_edit(position, strategy, 0), time())['status'], 'done')
+        self._quote(1.09009)
+        manager.tick(self.mt5)
+        self.assertEqual(manager.snapshot(self.mt5, 'EURUSD')['positions'][0]['milestone_stop'], 1.0927)
+        self._quote(1.0926)
+        recovered = SimpleNamespace(**dict(vars(self.tick), bid=1.0923, ask=1.0924))
+        self.mt5.symbol_info_tick.side_effect = [self.tick, self.tick, recovered]
+        manager.tick(self.mt5)
+        self.mt5.order_send.assert_not_called()
+        self.mt5.symbol_info_tick.side_effect = None
+        self._quote(1.09265)
+        with patch('fyodor_bridge.live_strategies.time', return_value=time() + 11):
+            self._restart_strategies(manager).tick(self.mt5)
+        trade = self.mt5.order_send.call_args.args[0]
+        self.assertEqual((trade['type'], trade['position']), (constants.ORDER_TYPE_BUY, 25))
+
+    def test_working_limit_strategy_recovers_a_lost_edit_and_follows_a_new_net_position(self):
+        manager = self._strategies()
+        self.account.margin_mode = constants.ACCOUNT_MARGIN_MODE_RETAIL_NETTING
+        strategy = self._independent_strategy()
+        strategy['settings']['closeBeforeRollover'] = True
+        order = SimpleNamespace(ticket=25, symbol='EURUSD', type=constants.ORDER_TYPE_BUY_LIMIT,
+            price_open=1.098, sl=1.097, tp=1.099, type_time=constants.ORDER_TIME_GTC, time_expiration=0,
+            volume_current=.02, volume_initial=.02, time_setup=int(time()) - 10, price_current=1.1, magic=0, comment='')
+        self.mt5.orders_get.return_value = (order,)
+        edit = dict(request_id=str(uuid4()), login='123', server='Demo', symbol='EURUSD', side='buy', order_ticket='25',
+                    previous_price=1.098, previous_sl=1.097, previous_tp=1.099, limit_price=1.0985, sl=1.097, tp=1.099,
+                    strategy=strategy, limit_strategy_revision=0)
+        self.mt5.order_send.return_value.retcode = constants.TRADE_RETCODE_TIMEOUT
+        self.assertEqual(manager.submit(self.mt5, edit, time())['status'], 'unknown')
+        self.assertIsNone(manager.snapshot(self.mt5, 'EURUSD')['limits'][0]['strategy'])
+
+        order.price_open = 1.0985
+        self.mt5.orders_get.return_value = ()
+        self.mt5.history_orders_get.return_value = (order,)
+        existing = self._broker_position(self.order, 24, magic=order.magic)
+        filled = self._broker_position(self.order, 25, magic=order.magic, price_open=order.price_open, sl=order.sl, tp=order.tp)
+        self.mt5.positions_get.return_value = (existing,)
+        restarted = self._restart_strategies(manager)
+        restarted.tick(self.mt5)
+        self.assertNotIn('strategy', restarted.snapshot(self.mt5, 'EURUSD')['positions'][0])
+        self.mt5.positions_get.return_value = (filled,)
+        restarted.tick(self.mt5)
+        self.assertEqual(restarted.reconcile(self.mt5, edit, time())['status'], 'done')
+        position = restarted.snapshot(self.mt5, 'EURUSD')['positions'][0]
+        self.assertTrue(position['strategy']['independentSl'])
+        self.assertTrue(position['strategy']['settings']['closeBeforeRollover'])
+        self.assertEqual((position['entry'], position['sl'], position['milestone_stop']), (1.0985, 1.097, None))
+        self.mt5.order_send.assert_called_once()
+
     def test_sl_plus_checkpoints_bounded_history_across_strategy_passes(self):
         manager = self._strategies()
         position, _ = self._arm_trail(manager, age=3 * 3600)

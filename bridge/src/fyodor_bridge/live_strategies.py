@@ -11,16 +11,20 @@ from uuid import uuid4
 import numpy as np
 
 from .candle_activity import read_ticks
-from .live_strategy_rules import (FRAME_SECONDS, account_units_per_usd, active_rollover_cutoff, fixed_level, level_amount,
-                                  ma_crosses, milestone_stop, pending_milestone_levels, uses_cash)
+from .live_strategy_rules import (FRAME_SECONDS, account_units_per_usd, active_rollover_cutoff, fixed_level,
+                                  independent_milestone, level_amount, ma_crosses, milestone_stop,
+                                  pending_milestone_levels, uses_cash)
 from .market_data import TIMEFRAME_NAMES
-from .trading import (_account, _broker_offset, _clock_ready, _fresh_tick, _magic, _matches, _position, _trade_block,
+from .trading import (_account, _broker_offset, _clock_ready, _fresh_tick, _limit_terms, _magic, _matches,
+                      _milestone_can_close, _position, _trade_block, _working_limit,
                       outcome, reconcile_close, reconcile_trade, submit_trade, trade_snapshot)
 from .trade_history import closed_trade_history
 
 TRAIL_PAGE_SECONDS = 30 * 60
 TRAIL_PAGES_PER_PASS = 4
 STOP_VERIFICATION_SECONDS = 20
+TRAIL_STATE_FIELDS = ('baseline', 'best', 'trail_since', 'trail_cursor', 'trail_basis', 'sl_retry_at', 'trail_after',
+                      'milestone_stop', 'milestone_trigger', 'milestone_retry_at')
 
 
 class LiveStrategies:
@@ -122,15 +126,26 @@ class LiveStrategies:
             return state
         if not _clock_ready(scope[0]):
             return None
-        pending = self._get(scope, 'entry', str(getattr(position, 'magic', 0)))
+        account = mt5.account_info()
+        if not account or self._scope(account) != scope:
+            return None
+        override = self._get(scope, 'limit', identifier)
+        if override and override.get('pending'):
+            return None
+        pending = (override if override and override.get('strategy') else
+                   self._get(scope, 'entry', str(getattr(position, 'magic', 0))))
         if pending is None or pending['symbol'] != position.symbol or pending['side'] != self._side(mt5, position):
             return None
         if pending.get('order') and pending['order'] != identifier:
             return None
+        if account.margin_mode != mt5.ACCOUNT_MARGIN_MODE_RETAIL_HEDGING and not pending.get('order'):
+            # A lost reply leaves only the request magic. Verify it belongs to the order that created this net position.
+            opening = mt5.history_orders_get(ticket=int(identifier))
+            if not any(order.magic == position.magic for order in opening or ()):
+                return None
         if position.time + 2 < pending['since'] + _broker_offset(scope[0], pending['since']):
             return None
-        account = mt5.account_info()
-        units_per_usd = account_units_per_usd(account.currency) if account and self._scope(account) == scope else None
+        units_per_usd = account_units_per_usd(account.currency)
         direction = 1 if pending['side'] == 'buy' else -1
         strategy = self._priced_strategy(pending['strategy'], mt5.symbol_info(position.symbol), position, direction, units_per_usd,
                                         sl=position.sl, tp=position.tp)
@@ -163,6 +178,9 @@ class LiveStrategies:
             if state.get('chart_stop_steps'):
                 position['strategy_stop_steps'] = state['chart_stop_steps']
             settings = state['strategy']['settings']
+            if state['strategy'].get('independentSl'):
+                position['milestone_stop'] = state.get('milestone_stop')
+                continue
             if settings['trail']['milestones']['enabled']:
                 symbol = position['symbol']
                 if symbol not in infos:
@@ -175,6 +193,15 @@ class LiveStrategies:
                         position['strategy_pending_milestones'] = guides
                 except (ValueError, ArithmeticError):
                     pass  # An unavailable cash estimate does not hide broker positions or their levels.
+        entries = self._rows(scope, 'entry')
+        overrides = self._rows(scope, 'limit')
+        for limit in data['limits'] or ():
+            saved = overrides.get(limit['ticket']) or entries.get(limit['opening_magic'])
+            if saved and (saved['symbol'], saved['side']) == (limit['symbol'], limit['side']):
+                limit['strategy'] = saved.get('strategy')
+                limit['strategy_revision'] = saved.get('revision', 0)
+                if saved.get('pending'):
+                    limit['strategy_status'] = 'Verifying the working limit strategy in MT5.'
         data['strategy_exit'] = self._get(scope, 'exit', 'latest')
         return data
 
@@ -198,6 +225,8 @@ class LiveStrategies:
             return self._manual_close(mt5, scope, request, created_at)
         if 'strategy_revision' in request:
             return self._edit(mt5, scope, request, created_at)
+        if 'order_ticket' in request:
+            return self._edit_limit(mt5, scope, request, created_at)
         if 'ticket' in request:
             return self._manual_stops(mt5, scope, request, created_at)
         strategy = request.get('strategy')
@@ -232,6 +261,69 @@ class LiveStrategies:
             self._put(scope, 'manual_close', key, {'request': request, 'order': result['order']})
         return result
 
+    def _edit_limit(self, mt5, scope, request, created_at):
+        strategy = request.get('strategy')
+        if strategy is None:
+            return submit_trade(mt5, request, created_at)
+        terminal, account = _account(mt5)
+        if not _matches(account, request):
+            return outcome('rejected', 'The MT5 account changed. Reopen Strategy.')
+        if block := _trade_block(terminal, account):
+            return outcome('rejected', block)
+        if not strategy.get('independentSl'):
+            return outcome('rejected', 'Use Trade Entry to configure this working limit strategy.')
+        if uses_cash(strategy['settings'], include_fixed=False) and not account_units_per_usd(account.currency):
+            return outcome('rejected', 'Cash milestones require a USD or CNT account.')
+        order = _working_limit(mt5, request)
+        if order is None or order.volume_current != order.volume_initial:
+            return outcome('rejected', 'The limit has already filled or ended. Edit the open position separately.')
+        previous = (request['previous_price'], request['previous_sl'], request['previous_tp'])
+        if _limit_terms(order) != previous:
+            return outcome('rejected', 'The limit changed in MT5. Reopen Strategy.')
+        key = request['order_ticket']
+        saved = self._get(scope, 'limit', key)
+        revision = saved.get('revision', 0) if saved else 0
+        if revision != request['limit_strategy_revision'] or (saved and saved.get('pending')):
+            return outcome('rejected', 'The working limit strategy changed. Reopen Strategy.')
+        next_state = dict(strategy=strategy, revision=revision + 1, symbol=request['symbol'], side=request['side'],
+                          since=order.time_setup - _broker_offset(scope[0], created_at), order=key, edit_id=request['request_id'],
+                          edited_at=time())
+        terms = (request['limit_price'], request['sl'], request['tp'])
+        if terms == previous:
+            self._put(scope, 'limit', key, next_state)
+            return outcome('done', 'Working limit strategy saved.', order=key)
+
+        def remember(*_):
+            original = saved or dict(symbol=request['symbol'], side=request['side'], revision=0, since=next_state['since'],
+                                     edited_at=time(), strategy=(self._get(scope, 'entry', str(order.magic)) or {}).get('strategy'))
+            self._put(scope, 'limit', key, dict(original, pending=dict(request=request, next_state=next_state)))
+
+        exact = dict(request, unfilled_limit=True)
+        result = submit_trade(mt5, exact, created_at, remember)
+        if result['status'] == 'done':
+            self._put(scope, 'limit', key, next_state)
+        elif result['status'] == 'rejected':
+            if saved is None:
+                self._remove(scope, 'limit', key)
+            else:
+                self._put(scope, 'limit', key, saved)
+        return result
+
+    def _settle_limit(self, mt5, scope, key, saved):
+        request = saved['pending']['request']
+        working = _working_limit(mt5, request)
+        order = working or _working_limit(mt5, request, history=True)
+        if order and _limit_terms(order) == (request['limit_price'], request['sl'], request['tp']):
+            state = saved['pending']['next_state']
+            self._put(scope, 'limit', key, state)
+            return state
+        if order and not working:
+            state = dict(saved, rejected_id=request['request_id'], edited_at=time())
+            state.pop('pending')
+            self._put(scope, 'limit', key, state)
+            return state
+        return None
+
     def _manual_stops(self, mt5, scope, request, created_at):
         if self._get(scope, 'manual_close', request['identifier']):
             return outcome('rejected', 'A close request for this position is still awaiting verification in MT5.')
@@ -254,11 +346,13 @@ class LiveStrategies:
                                         tp=request['tp'] if target_changed else None)
         next_state = dict(state, strategy=strategy, revision=state['revision'] + 1, status=None)
         if stop_changed:
-            pause = bool(state.get('auto_sl') or state.get('chart_stop_steps') or not request['sl'] or
-                         (request['sl'] - position.price_open) * direction >= 0)
-            next_state['strategy'] = dict(strategy, slPaused=strategy['slPaused'] or pause)
+            independent = strategy.get('independentSl')
+            if not independent:
+                pause = bool(state.get('auto_sl') or state.get('chart_stop_steps') or not request['sl'] or
+                             (request['sl'] - position.price_open) * direction >= 0)
+                next_state['strategy'] = dict(strategy, slPaused=strategy['slPaused'] or pause)
             next_state.pop('auto_sl', None)
-            fixed_sl = request['sl'] if request['sl'] and (request['sl'] - position.price_open) * direction < 0 else 0
+            fixed_sl = request['sl'] if independent or (request['sl'] - position.price_open) * direction < 0 else 0
             next_state.update(sl=request['sl'], baseline=request['sl'], chart_fixed_sl=fixed_sl)
         exact = dict(request, stop_basis=[position.price_open, position.volume, position.type])
         return self._update_stops(mt5, scope, exact, created_at, state, next_state)
@@ -284,6 +378,12 @@ class LiveStrategies:
         if state and self._confirm_auto_stop(state, position.sl):
             self._put(scope, 'position', request['identifier'], state)
         strategy = request['strategy']
+        independent = strategy.get('independentSl', False)
+        was_independent = bool(state and state['strategy'].get('independentSl'))
+        if was_independent and not independent:
+            return outcome('rejected', 'Manage this position’s SL+ rules in Trade Entry.')
+        if independent and state and state.get('auto_sl'):
+            return outcome('rejected', 'A previous MT5 stop update is still awaiting verification.')
         old = state['strategy']['settings'] if state else {}
         new = strategy['settings']
         units_per_usd = account_units_per_usd(account.currency)
@@ -300,7 +400,9 @@ class LiveStrategies:
             if broker_prices:
                 if basis is not None:
                     sl, tp = request['sl'], request['tp']
-                    if sl != position.sl:
+                    if independent:
+                        fixed_sl = sl
+                    elif sl != position.sl:
                         fixed_sl = sl if sl and (sl - position.price_open) * direction < 0 else 0
                 strategy = self._priced_strategy(strategy, info, position, direction, units_per_usd, sl=fixed_sl, tp=tp)
                 new = strategy['settings']
@@ -317,7 +419,8 @@ class LiveStrategies:
                           since=broker_now, trail_since=int(broker_now * 1000), sl=sl, baseline=sl, best=0,
                           ticket=str(position.ticket), edit_id=request['request_id'], chart_initial_sl=sl, chart_fixed_sl=fixed_sl)
         next_state['trail_basis'] = self._trail_basis(position, next_state)
-        same_trail = bool(state and new['stop']['unit'] == old['stop']['unit'] and new['trail'] == old['trail'])
+        same_trail = bool(state and independent == was_independent and new['stop']['unit'] == old['stop']['unit'] and
+                          new['trail'] == old['trail'])
         if new.get('closeBeforeRollover'):
             if old.get('closeBeforeRollover'):
                 for field in ('rollover_since', 'rollover_retry_at'):
@@ -326,21 +429,21 @@ class LiveStrategies:
             else:
                 next_state['rollover_since'] = now
         if state:
-            for field in ('chart_initial_sl', 'chart_stop_steps'):
-                if field in state:
-                    next_state[field] = state[field]
+            next_state['chart_initial_sl'] = state.get('chart_initial_sl', next_state['chart_initial_sl'])
+            if not independent and 'chart_stop_steps' in state:
+                next_state['chart_stop_steps'] = state['chart_stop_steps']
             if new['maExit'] == old['maExit'] and strategy['chartTimeframe'] == state['strategy']['chartTimeframe']:
                 next_state['since'] = state['since']
                 for field in ('signal', 'exit_fills', 'ma_retry_at'):
                     if field in state:
                         next_state[field] = state[field]
-            if same_trail and sl == position.sl and strategy['slPaused'] == state['strategy']['slPaused']:
-                for field in ('baseline', 'best', 'trail_since', 'trail_cursor', 'trail_basis', 'sl_retry_at', 'trail_after'):
+            if same_trail and (independent or (sl == position.sl and strategy['slPaused'] == state['strategy']['slPaused'])):
+                for field in TRAIL_STATE_FIELDS:
                     if field in state:
                         next_state[field] = state[field]
             if 'entry_magic' in state:
                 next_state['entry_magic'] = state['entry_magic']
-        if basis is not None and sl != position.sl:
+        if not independent and basis is not None and sl != position.sl:
             reached = state['best'] if state and same_trail and state.get('trail_basis') == next_state['trail_basis'] else 0
             quote = mt5.symbol_info_tick(position.symbol)
             if quote is not None:
@@ -356,10 +459,15 @@ class LiveStrategies:
 
     def _update_stops(self, mt5, scope, request, created_at, state, next_state):
         key = request['identifier']
+        old = state['strategy'] if state else None
+        new = next_state['strategy']
+        keep_active = bool(old and old.get('independentSl') and new.get('independentSl') and
+                           old['settings']['trail'] == new['settings']['trail'] and
+                           old['settings']['stop']['unit'] == new['settings']['stop']['unit'])
 
         def remember(*_):
             pending = dict(request_id=request['request_id'], sl=request['sl'], tp=request['tp'], next_state=next_state,
-                           submitted_at=time(), strategy_edit=True)
+                           submitted_at=time(), strategy_edit=True, keep_active=keep_active)
             self._put(scope, 'position', key, dict(state or next_state, pending_stops=pending,
                                                     status='Verifying a stop update in MT5.'))
 
@@ -376,6 +484,21 @@ class LiveStrategies:
         return result
 
     def reconcile(self, mt5, request, created_at):
+        if 'order_ticket' in request and request.get('strategy'):
+            _, account = _account(mt5)
+            if not _matches(account, request):
+                return None
+            scope = self._scope(account)
+            key = request['order_ticket']
+            with self._account_write(scope) as acquired:
+                saved = self._get(scope, 'limit', key) if acquired else None
+                if saved and saved.get('pending', {}).get('request', {}).get('request_id') == request['request_id']:
+                    saved = self._settle_limit(mt5, scope, key, saved)
+                if saved and saved.get('edit_id') == request['request_id'] and not saved.get('pending'):
+                    return outcome('done', 'Working limit strategy verified.', order=key)
+                if saved and saved.get('rejected_id') == request['request_id']:
+                    return outcome('rejected', 'The limit ended before MT5 verified the edit.', order=key)
+            return None
         if 'strategy_revision' not in request:
             return reconcile_trade(mt5, request, created_at)
         scope = request['server'], request['login']
@@ -395,21 +518,33 @@ class LiveStrategies:
         entries = self._rows(scope, 'entry')
         states = self._rows(scope, 'position')
         closes = self._rows(scope, 'manual_close')
-        if not entries and not states and not closes:
+        limits = self._rows(scope, 'limit')
+        if not entries and not states and not closes and not limits:
             return
         rows = mt5.positions_get()
         if rows is None:
             return
         positions = {str(position.identifier): position for position in rows}
+        for key, saved in limits.items():
+            if saved.get('pending'):
+                try:
+                    self._settle_limit(mt5, scope, key, saved)
+                except RuntimeError:
+                    continue
         for key, pending in closes.items():
             if key not in positions or reconcile_close(mt5, pending['request'], pending.get('order')):
                 self._remove(scope, 'manual_close', key)
         for key, position in positions.items():
             if key not in states and (state := self._attach(mt5, scope, position)):
                 states[key] = state
-        if entries:
+        if entries or limits:
             orders = mt5.orders_get()
             if orders is not None:
+                active_tickets = {str(order.ticket) for order in orders} if limits else set()
+                for key, saved in limits.items():
+                    if (key not in active_tickets and not saved.get('pending') and
+                            (key not in positions or key in states) and time() - saved['edited_at'] > 3600):
+                        self._remove(scope, 'limit', key)
                 working = {str(order.magic) for order in orders}
                 attached = {state.get('entry_magic') for state in states.values()}
                 for magic in attached - working - {None}:
@@ -441,19 +576,30 @@ class LiveStrategies:
                 continue
             if pending := state.get('pending_stops'):
                 if (position.sl, position.tp) == (pending['sl'], pending['tp']):
-                    state = pending['next_state']
+                    next_state = pending['next_state']
+                    if pending.get('keep_active'):
+                        for field in TRAIL_STATE_FIELDS:
+                            if field in state:
+                                next_state[field] = state[field]
+                            else:
+                                next_state.pop(field, None)
+                    state = next_state
                     self._put(scope, 'position', key, state)
                 else:
                     if time() >= pending.get('submitted_at', 0) + STOP_VERIFICATION_SECONDS:
                         self._status(scope, key, state, 'MT5 has not verified the requested stop edit. Review the position in MT5.')
-                    if pending.get('strategy_edit', pending['next_state'].get('edit_id') == pending['request_id']):
+                    if (not pending.get('keep_active') and
+                            pending.get('strategy_edit', pending['next_state'].get('edit_id') == pending['request_id'])):
                         continue
             elif self._confirm_auto_stop(state, position.sl):
                 self._put(scope, 'position', key, state)
             elif position.sl != state['sl']:
                 state.pop('auto_sl', None)
-                state['strategy']['slPaused'] = True
-                state.update(sl=position.sl, revision=state['revision'] + 1, status='SL+ paused after a manual stop change.')
+                if state['strategy'].get('independentSl'):
+                    state.update(sl=position.sl, chart_fixed_sl=position.sl, revision=state['revision'] + 1)
+                else:
+                    state['strategy']['slPaused'] = True
+                    state.update(sl=position.sl, revision=state['revision'] + 1, status='SL+ paused after a manual stop change.')
                 self._put(scope, 'position', key, state)
             elif 'auto_sl' in state and not isinstance(state['auto_sl'], dict):
                 state['auto_sl'] = dict(price=state['auto_sl'], submitted_at=time())
@@ -528,6 +674,9 @@ class LiveStrategies:
             since = min(through, max(state['trail_since'], updated or through))
             state.update(trail_since=since, trail_cursor=since, best=0, baseline=position.sl)
             state.pop('trail_after', None)
+            if not previous_basis or previous_basis[0] != basis[0]:
+                state.pop('milestone_stop', None)
+            state.pop('milestone_trigger', None)
             if 'auto_sl' in state:
                 state['auto_sl'] = dict(self._auto_stop(state), obsolete=True)
         state['trail_basis'] = basis
@@ -596,12 +745,15 @@ class LiveStrategies:
                 state['status'] = None
                 self._put(scope, 'position', key, state)
         milestones = settings['trail']['milestones']
-        if (strategy['slPaused'] or 'pending_stops' in state or
+        if (strategy['slPaused'] or ('pending_stops' in state and not state['pending_stops'].get('keep_active')) or
                 not milestones['enabled'] or not any(level['trigger'] > 0 for level in milestones['levels'])):
             return
         history_status = self._capture_trail(mt5, scope, key, state, position, quote, tick_windows, direction)
         if quote.time_msc < max(state['trail_since'], state.get('trail_cursor', 0)):
             self._status(scope, key, state, history_status)
+            return
+        if strategy.get('independentSl'):
+            self._manage_independent_stop(mt5, scope, key, state, position, quote, direction, units_per_usd, history_status)
             return
         executable = quote.bid if direction == 1 else quote.ask
         if time() < state.get('sl_retry_at', 0):
@@ -645,16 +797,38 @@ class LiveStrategies:
         if result['status'] == 'rejected':
             self._put(scope, 'position', key, dict(state, sl_retry_at=time() + 10, status=result['message']))
 
-    def _close(self, mt5, scope, key, state, position, frame, signal, *, rollover_cutoff=None):
+    def _manage_independent_stop(self, mt5, scope, key, state, position, quote, direction, units_per_usd, history_status):
+        stop = state.get('milestone_stop')
+        info = mt5.symbol_info(position.symbol)
+        if info is not None:
+            try:
+                armed = independent_milestone(info, position, state['strategy']['settings'], direction,
+                                              state['best'], state.get('milestone_trigger', 0), units_per_usd)
+            except (ValueError, ArithmeticError):
+                armed = None
+                history_status = 'SL+ could not price new milestones with the current symbol data.'
+            if armed:
+                trigger, level = armed
+                if stop is None or (level - stop) * direction > 0:
+                    stop = level
+                state.update(milestone_stop=stop, milestone_trigger=trigger)
+                self._put(scope, 'position', key, state)
+        if stop and time() >= state.get('milestone_retry_at', 0) and _milestone_can_close(position, quote, direction == 1, stop):
+            self._close(mt5, scope, key, state, position, None, quote.time_msc / 1000, milestone=stop)
+        elif time() >= state.get('milestone_retry_at', 0) and ('pending_stops' not in state or history_status):
+            self._status(scope, key, state, history_status)
+
+    def _close(self, mt5, scope, key, state, position, frame, signal, *, rollover_cutoff=None, milestone=None):
         magic = uuid4().int & ((1 << 63) - 1) or 1
         managed = dict(state, signal=signal)
-        details = dict(reason='rollover') if frame is None else dict(frame=frame)
+        details = dict(reason='milestone') if milestone is not None else dict(reason='rollover') if frame is None else dict(frame=frame)
         attempt = dict(magic=magic, volume=position.volume, **details)
-        label = 'scheduled close' if frame is None else 'MA exit'
-        retry_key = 'rollover_retry_at' if frame is None else 'ma_retry_at'
+        label, retry_key = self._close_reason(details)
         request = dict(login=scope[1], server=scope[0], symbol=position.symbol, ticket=str(position.ticket), identifier=key,
                        close_magic=magic, close_reason=details.get('reason'),
                        position_type=position.type, volume=position.volume, sl=0, tp=0)
+        if milestone is not None:
+            request.update(milestone_stop=milestone, position_entry=position.price_open)
 
         def remember(*_):
             if rollover_cutoff is not None and active_rollover_cutoff(time()) != rollover_cutoff:
@@ -678,18 +852,21 @@ class LiveStrategies:
                       else f'Verifying the {label} in MT5.')
             self._put(scope, 'position', key, dict(managed, close_attempt=attempt, status=status))
 
+    @staticmethod
+    def _close_reason(details):
+        return {'rollover': ('scheduled close', 'rollover_retry_at'), 'milestone': ('SL+ exit', 'milestone_retry_at')}.get(
+            details.get('reason'), ('MA exit', 'ma_retry_at'))
+
     def _settle_close(self, mt5, scope, key, state, position):
         attempt = state['close_attempt']
-        rollover = attempt.get('reason') == 'rollover'
-        retry_key = 'rollover_retry_at' if rollover else 'ma_retry_at'
+        label, retry_key = self._close_reason(attempt)
         deals = mt5.history_deals_get(position=int(key))
         fills = [deal for deal in (deals or ()) if deal.magic == attempt['magic'] and deal.entry == mt5.DEAL_ENTRY_OUT]
         volume = sum(deal.volume for deal in fills)
         if volume <= 0:
             if deals is not None and position is not None and self._close_order_finished(mt5, key, attempt):
                 state.pop('close_attempt')
-                status = ('MT5 ended the scheduled close without a fill.' if rollover
-                          else 'MT5 ended the MA exit without a fill. Waiting to recheck the crossover.')
+                status = f'MT5 ended the {label} without a fill.'
                 state.update(status=status, **{retry_key: time() + 10})
                 self._put(scope, 'position', key, state)
             return state
@@ -697,7 +874,7 @@ class LiveStrategies:
         total = dict(volume=previous['volume'] + volume, value=previous['value'] + sum(deal.price * deal.volume for deal in fills))
         last = max(fills, key=lambda deal: deal.time_msc)
         if position is None:
-            details = dict(reason='rollover') if rollover else dict(frame=attempt['frame'])
+            details = dict(reason=attempt['reason']) if 'reason' in attempt else dict(frame=attempt['frame'])
             record = dict(symbol=state['symbol'], ticket=state['ticket'], signalTime=state['signal'],
                           time=last.time_msc / 1000, price=total['value'] / total['volume'], volume=total['volume'], **details)
             self._put(scope, 'exit', str(last.ticket), record)

@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type PointerEvent } from 'react'
-import { LineStyle, type IChartApi, type IPriceLine, type ISeriesApi, type Time } from 'lightweight-charts'
+import { LineStyle, type IChartApi, type IPriceLine, type ISeriesApi, type Time, type UTCTimestamp } from 'lightweight-charts'
 import { useDrawingCrosshair } from '../../market-data/chart-drawings/useDrawingCrosshair'
 import { useDrawingViewport } from '../../market-data/chart-drawings/useDrawingViewport'
 import type { TradeChartDraft, TradePriceField } from '../contracts/entry-trade-types'
@@ -14,11 +14,12 @@ const fields = [
 ] as const
 type LevelField = TradePriceField | number
 
-export function TradeChartLevels({ chartApi, seriesApi, draft, dragEnabled }: {
+export function TradeChartLevels({ chartApi, seriesApi, draft, dragEnabled, ladderStart }: {
   chartApi: IChartApi; seriesApi: ISeriesApi<'Candlestick', Time>; draft: TradeChartDraft; dragEnabled: boolean
+  ladderStart?: number | 'before-history'
 }) {
   const { entryPrice = 0, entryLabel, entryLineWidth = 1, slPrice, tpPrice, stopLabels, side, ticket, priceStep, precision, draggable, onPriceChange, onPreview, reveal, cash,
-    slGuide, tpGuide, milestones, onMilestoneChange, onOffscreenLevels } = draft
+    slGuide, tpGuide, milestones, onMilestoneChange, onOffscreenLevels, milestoneLadder } = draft
   const lines = useRef(new Map<LevelField, IPriceLine>())
   const levels = useMemo(() => {
     const prices = { entryPrice, slPrice, tpPrice }
@@ -33,7 +34,8 @@ export function TradeChartLevels({ chartApi, seriesApi, draft, dragEnabled }: {
   }, [entryPrice, slPrice, tpPrice, slGuide, tpGuide, milestones])
   const overlay = useRef<SVGSVGElement>(null)
   const viewport = useDrawingViewport(chartApi, seriesApi, overlay)
-  useRevealTradePrices(chartApi, seriesApi, [...levels.map(level => level.price), ...milestones?.map(level => level.trigger) ?? []],
+  useRevealTradePrices(chartApi, seriesApi, [...levels.map(level => level.price), ...milestones?.map(level => level.trigger) ?? [],
+    ...milestoneLadder?.bands.flatMap(band => [band.start, band.end]) ?? [], milestoneLadder?.armedStop ?? 0],
     reveal, viewport.height, viewport.revision)
   useEffect(() => {
     if (!onOffscreenLevels || viewport.height <= 0) return
@@ -164,9 +166,25 @@ export function TradeChartLevels({ chartApi, seriesApi, draft, dragEnabled }: {
     const y = value > 0 ? seriesApi.priceToCoordinate(value) : null
     return y !== null && y >= 0 && y <= viewport.height ? [{ field, label, color, value, y }] : []
   }) : []
+  const ladderX = ladderStart === 'before-history' ? 0
+    : ladderStart === undefined ? null : chartApi.timeScale().timeToCoordinate(ladderStart as UTCTimestamp)
+  const armedY = milestoneLadder?.armedStop ? seriesApi.priceToCoordinate(milestoneLadder.armedStop) : null
 
   return <svg ref={overlay} className="trade-level-handles" width={viewport.width} height={viewport.height}
     onPointerMove={move} onPointerLeave={crosshair.leave} onPointerUp={finish} onPointerCancel={() => cancel()} onLostPointerCapture={() => cancel()}>
+    {milestoneLadder && ladderX !== null && ladderX < viewport.width && <g className="trade-milestone-ladder" aria-label="SL+ milestone ladder">
+      {milestoneLadder.bands.map(({ start, end }, index) => {
+        const from = seriesApi.priceToCoordinate(start), to = seriesApi.priceToCoordinate(end)
+        if (from === null || to === null) return null
+        const top = Math.max(0, Math.min(from, to)), bottom = Math.min(viewport.height, Math.max(from, to))
+        return bottom > top ? <rect key={index} x={Math.max(0, ladderX)} y={top}
+          width={viewport.width - Math.max(0, ladderX)} height={bottom - top} /> : null
+      })}
+      {armedY !== null && armedY >= 0 && armedY <= viewport.height && <>
+        <line x1={Math.max(0, ladderX)} x2={viewport.width} y1={armedY} y2={armedY} />
+        <text x={viewport.width - 7} y={Math.max(12, armedY - 5)} textAnchor="end">SL+ stop</text>
+      </>}
+    </g>}
     {handles.map(({ field, label, color, value, y }, index) => {
       const crowded = handles.some(other => field !== other.field && Math.abs(y - other.y) < 10)
       const width = crowded ? viewport.width / handles.length : viewport.width

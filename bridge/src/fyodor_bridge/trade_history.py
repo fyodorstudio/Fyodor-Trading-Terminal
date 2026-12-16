@@ -42,7 +42,7 @@ def _closed_lifecycles(mt5, deals, first, before, strategy_for):
                 exited += volume
                 exit_value += deal.price * volume
                 strategy = strategy_for(deal)
-                reason = 'Scheduled close' if strategy.get('reason') == 'rollover' else _exit_reason(mt5, deal)
+                reason = {'rollover': 'Scheduled close', 'milestone': 'SL+ milestone'}.get(strategy.get('reason')) or _exit_reason(mt5, deal)
                 exit_fills.append(dict(magic=str(deal.magic), reason=reason, frame=strategy.get('frame')))
                 if isclose(balance, 0, abs_tol=1e-9):
                     timestamp = _deal_time(deal) / 1000

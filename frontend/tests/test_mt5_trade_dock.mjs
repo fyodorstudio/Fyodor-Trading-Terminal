@@ -70,7 +70,8 @@ globalThis.fetch = async (url, options) => {
     if (url.endsWith('/stops')) return response({ status: 'done', message: 'Position levels updated.' })
     if (url.endsWith('/limits/modify')) {
       limits = limits.map(order => order.ticket === payload.order_ticket
-        ? { ...order, entry: payload.limit_price, sl: payload.sl, tp: payload.tp } : order)
+        ? { ...order, entry: payload.limit_price, sl: payload.sl, tp: payload.tp,
+          ...(payload.strategy ? { strategy: payload.strategy, strategy_revision: payload.limit_strategy_revision + 1 } : {}) } : order)
       return response({ status: 'done', message: 'Limit order updated.', order: payload.order_ticket })
     }
     if (url.endsWith('/limits/cancel')) {
@@ -469,7 +470,7 @@ try {
   const panel = () => document.querySelector('.trade-entry-panel')
   const panelButton = label => [...panel().querySelectorAll('button')].find(node => node.textContent === label)
   const toggle = (field, action) => click(panel().querySelector(`[aria-label="Turn ${field} ${action}"]`))
-  const control = label => [...panel().querySelectorAll('label')].find(node => node.textContent.startsWith(label)).querySelector('input')
+  const control = label => [...panel().querySelectorAll('label')].find(node => node.textContent.trimStart().startsWith(label)).querySelector('input')
   const unit = field => panel().querySelector(`[aria-label="${field} units"]`)
   const edit = (element, value) => React.act(async () => {
     const props = element[Object.getOwnPropertyNames(element).find(key => key.startsWith('__reactProps$'))]
@@ -621,7 +622,7 @@ try {
   await toggle('SL', 'on')
   assert.equal(draft.slPrice, position.entry, 'Turning the level on restores breakeven')
   await edit(control('Maximum Loss'), '5')
-  assert.match(panel().textContent, /SL\+ \(locks in profit\)/)
+  assert.match(panel().textContent, /Locks in profit/)
   assert.equal(draft.slPrice, position.entry + 2.5)
   await click(panelButton('Cancel'))
   await click(container.querySelector(`[aria-label="Strategy for BTCUSD #${position.ticket}"]`))
@@ -731,6 +732,69 @@ try {
   activePositions = []
   await renderTradeEntry('EURUSD', 16)
   assert.doesNotMatch(container.textContent, /No open positions or working limits/)
+
+  account.netting = false
+  limits = []
+  activePositions = [{ ...position, sl: 45903.86, tp: 0 }]
+  Object.assign(btcQuote, { bid: 46000, ask: 46000.5 })
+  await renderTradeEntry('BTCUSD', 17)
+  await click(headerStrategy())
+  const milestonesTable = () => panel().querySelector('table[aria-label="SL+ Milestones"]')
+  const milestoneField = (index, name) => panel().querySelector(`[aria-label="Milestone ${index} ${name}"]`)
+  const addMilestone = () => click(panel().querySelector('[aria-label="Add milestone"]'))
+  const strategyGrip = panel().querySelector('.trade-entry-panel-grip')
+  strategyGrip.setPointerCapture = () => {}
+  const pointerOnGrip = (type, x, y) => React.act(async () => strategyGrip.dispatchEvent(
+    new dom.PointerEvent(type, { pointerId: 12, button: 0, clientX: x, clientY: y, bubbles: true })))
+  await pointerOnGrip('pointerdown', 10, 10)
+  await pointerOnGrip('pointermove', 130, 90)
+  await pointerOnGrip('pointerup', 130, 90)
+  assert.deepEqual([panel().style.left, panel().style.top], ['120px', '80px'])
+  assert.equal(milestonesTable(), null)
+  await click(control('SL+ Milestones'))
+  await addMilestone()
+  await edit(milestoneField(1, 'profit trigger'), '20')
+  await edit(milestoneField(1, 'stop amount'), '15')
+  await click(control('SL+ Milestones'))
+  assert.equal(milestonesTable(), null)
+  await click(control('SL+ Milestones'))
+  assert.equal(milestoneField(1, 'stop amount').value, '15')
+  await click(control('Force close one hour before New York rollover'))
+  assert.equal(panel().querySelector('[role="tooltip"]').textContent, '3:00 AM Jakarta during New York daylight time, 4:00 AM during standard time.')
+  assert.ok(panel().lastElementChild.classList.contains('trade-entry-rollover'))
+  await click(panelButton('Save defaults'))
+  await click(button('Long · Ask 46000.50'))
+  await click(panelButton('Send market order'))
+  assert.equal(submits.at(-1).payload.strategy.settings.closeBeforeRollover, true)
+  assert.deepEqual(submits.at(-1).payload.strategy.settings.trail.milestones.levels, [{ trigger: 20, lock: 15 }])
+  await click(clock())
+  assert.equal(milestoneField(1, 'stop amount').value, '15')
+  assert.equal(control('Force close one hour before New York rollover').checked, true)
+  await click(panelButton('Cancel'))
+
+  const tradeStrategy = () => container.querySelector(`[aria-label="Strategy for BTCUSD #${position.ticket}"]`)
+  await click(tradeStrategy())
+  assert.equal(control('SL+ Milestones').checked, false, 'Saving header defaults never changes an existing position')
+  await click(control('SL+ Milestones'))
+  await addMilestone()
+  await edit(milestoneField(1, 'profit trigger'), '5')
+  await addMilestone()
+  await edit(milestoneField(2, 'profit trigger'), '20')
+  await edit(milestoneField(2, 'stop amount'), '15')
+  const ladder = draft.milestoneLadder
+  assert.deepEqual(ladder.bands, [{ start: 45908.86, end: 45911.36 }, { start: 45911.36, end: 45918.86 }])
+  await edit(unit('SL'), 'usd')
+  await React.act(async () => draft.onPriceChange('slPrice', 45917.86))
+  assert.deepEqual(draft.milestoneLadder, ladder, 'Moving the broker stop leaves the profit-trigger bands in place')
+  assert.equal(Number(control('Maximum Loss').value), 18)
+  await click(panelButton('Save Strategy'))
+  assert.equal(submits.at(-1).payload.strategy.independentSl, true)
+  assert.deepEqual(submits.at(-1).payload.strategy.settings.trail.milestones.levels, [{ trigger: 5, lock: 0 }, { trigger: 20, lock: 15 }])
+  assert.equal(submits.at(-1).payload.sl, 45917.86)
+  assert.equal(submits.at(-1).payload.strategy.settings.closeBeforeRollover, false)
+  await click(tradeStrategy())
+  assert.equal(milestoneField(1, 'profit trigger').value, '5')
+  await click(panelButton('Cancel'))
   console.log('Trade Entry: account defaults, market and limit requests, row editing, MT5 refresh conflicts, and close/cancel passed.')
 } finally {
   await React.act(async () => root.unmount())

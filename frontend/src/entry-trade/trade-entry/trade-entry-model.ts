@@ -1,12 +1,14 @@
-import { defaultPaperStrategy, type StrategyUnit } from '../../market-data/candlestick-chart/paper-strategy'
+import type { StrategyUnit } from '../../market-data/candlestick-chart/paper-strategy'
 import { accountUnitsPerUsd, isTradePriceAligned, strategyLevelFromAmount, type StopBasis, type StopField } from '../dock/trade-stop-units'
 import type { EntryOrder, LimitRow, NetPositionBasis, Position, TradeReceipt, TradeSnapshot } from '../dock/use-mt5-trading'
+import { draftRules, nativeUnit, parseRules, rulesForStrategy, type EntryRules } from './trade-entry-rules'
 
 export type Side = EntryOrder['side']
 export type Protection = Record<StopField, number>
 export type ProtectionUnits = Record<StopField, StrategyUnit>
 export type ProtectionPreferences = ProtectionUnits & { side?: Side; offPrices?: Partial<Protection> }
 export type ProtectionDefaults = Record<StopField, { unit: StrategyUnit; amount: number; enabled: boolean }>
+export type EntryDefaults = ProtectionDefaults & { rules: EntryRules }
 export type Quote = NonNullable<TradeSnapshot['quote']>
 export type TradeRow = { kind: 'position'; trade: Position } | { kind: 'limit'; trade: LimitRow }
 
@@ -59,20 +61,17 @@ export const readOneClick = (account: TradeSnapshot) => readSetting<boolean>(one
 export const rowKey = ({ kind, trade }: TradeRow) => JSON.stringify([kind, trade.symbol, trade.ticket,
   kind === 'position' ? trade.identifier : trade.time])
 
-export function nativeUnit(currency: string): StrategyUnit {
-  const scale = accountUnitsPerUsd(currency)
-  return scale === 100 ? 'cnt' : scale === 1 ? 'usd' : 'pips'
-}
-
 function validUnit(unit: unknown, currency: string) {
   return unit === 'pips' || ((unit === 'usd' || unit === 'cnt') && !!accountUnitsPerUsd(currency))
 }
 
-export function readDefaults(account: TradeSnapshot): ProtectionDefaults {
+export function readDefaults(account: TradeSnapshot): EntryDefaults {
   const unit = nativeUnit(account.currency)
-  const fallback = { sl: { unit, amount: 0, enabled: false }, tp: { unit, amount: 0, enabled: false } }
-  const legacy = readSetting<ProtectionDefaults | null>('fyodor.trade-entry.defaults:' + accountKey(account), null)
-  const saved = readSetting<ProtectionDefaults | null>(defaultsKey(account), null) ?? (legacy?.sl && {
+  const rules = rulesForStrategy(account.currency)
+  const fallback = { sl: { unit, amount: 0, enabled: false }, tp: { unit, amount: 0, enabled: false }, rules }
+  type StoredDefaults = ProtectionDefaults & { rules?: EntryRules }
+  const legacy = readSetting<StoredDefaults | null>('fyodor.trade-entry.defaults:' + accountKey(account), null)
+  const saved = readSetting<StoredDefaults | null>(defaultsKey(account), null) ?? (legacy?.sl && {
     ...legacy, sl: { ...legacy.sl, amount: -legacy.sl.amount },
   })
   if (!saved || !stopFields.every(field => {
@@ -80,9 +79,14 @@ export function readDefaults(account: TradeSnapshot): ProtectionDefaults {
     return value && validUnit(value.unit, account.currency) && Number.isFinite(value.amount) &&
       (field === 'sl' ? value.amount <= 0 : value.amount >= 0)
   })) return fallback
+  const stored = saved.rules
+  const restored = stored && typeof stored.enabled === 'boolean' && typeof stored.closeBeforeRollover === 'boolean' &&
+    Array.isArray(stored.levels) && stored.levels.every(level => level && Number.isFinite(level.trigger) && Number.isFinite(level.lock)) &&
+    validUnit(stored.unit, account.currency) ? parseRules(draftRules(stored)) : undefined
   return {
     sl: { ...saved.sl, enabled: saved.sl.enabled ?? saved.sl.amount !== 0 },
     tp: { ...saved.tp, enabled: saved.tp.enabled ?? saved.tp.amount !== 0 },
+    rules: restored ?? rules,
   }
 }
 
@@ -126,10 +130,8 @@ export function readRowProtection(account: TradeSnapshot, row: TradeRow): Protec
 export function sameRowTerms(a: TradeRow, b: TradeRow) {
   return a.trade.entry === b.trade.entry && a.trade.volume === b.trade.volume && a.trade.side === b.trade.side &&
     a.trade.sl === b.trade.sl && a.trade.tp === b.trade.tp &&
-    (a.kind !== 'position' || b.kind !== 'position' || (a.trade.strategy_revision ?? 0) === (b.trade.strategy_revision ?? 0))
+    (a.trade.strategy_revision ?? 0) === (b.trade.strategy_revision ?? 0)
 }
-
-export const fixedStrategy = { ...defaultPaperStrategy, closeBeforeRollover: false }
 
 export function defaultPrices(values: ProtectionDefaults, basis: StopBasis, unitsPerUsd?: number): Protection {
   const price = (field: StopField) => {

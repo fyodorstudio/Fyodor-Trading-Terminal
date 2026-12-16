@@ -289,7 +289,7 @@ export function Mt5TradeDock({ symbol, timeframe = 'M1', generation, synthetic, 
       {entryNotice && <span role="status">{entryNotice}</span>}
       {onCancelEntry && <button type="button" onClick={onCancelEntry}>Cancel entry search</button>}
       {strategyExit && <span role="status">{strategyExit.symbol} #{strategyExit.ticket} · {strategyExit.reason === 'rollover'
-        ? 'Scheduled close' : `${strategyExit.frame} MA exit`} · MT5 fill {strategyExit.price} @ {clock.chart(strategyExit.time * 1000, 'date-time-seconds')}</span>}
+        ? 'Scheduled close' : strategyExit.reason === 'milestone' ? 'SL+ milestone' : `${strategyExit.frame} MA exit`} · MT5 fill {strategyExit.price} @ {clock.chart(strategyExit.time * 1000, 'date-time-seconds')}</span>}
       {(receipt || submission.pending) && <span role="status">
         {receipt?.message ?? 'A trade request is awaiting verification.'}
         {!!receipt?.volume && ` ${Number(receipt.volume.toPrecision(8))} lots`}

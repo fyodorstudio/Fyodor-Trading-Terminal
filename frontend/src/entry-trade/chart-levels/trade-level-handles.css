@@ -12,3 +12,8 @@
 .trade-level-handle { stroke: transparent; stroke-width: 10px; pointer-events: stroke; cursor: ns-resize; }
 .trade-level-handle[data-crowded] { stroke: color-mix(in srgb, currentColor 28%, transparent); }
 .trade-level-handle:hover, .trade-level-handle:focus { stroke: color-mix(in srgb, var(--accent) 16%, transparent); outline: none; }
+.trade-milestone-ladder { color: var(--accent); pointer-events: none; }
+.trade-milestone-ladder rect { fill: currentColor; fill-opacity: .12; }
+.trade-milestone-ladder rect:nth-child(even) { fill-opacity: .2; }
+.trade-milestone-ladder line { stroke: currentColor; stroke-width: 2; stroke-dasharray: 6 4; }
+.trade-milestone-ladder text { fill: currentColor; font-size: 11px; }

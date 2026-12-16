@@ -13,23 +13,24 @@ export type LimitRow = {
   ticket: string; symbol: string; time: number; side: 'buy' | 'sell'
   volume: number; entry: number; current: number; sl: number; tp: number; comment: string; digits: number
   opened_from?: TradeSource; price_step?: number | null; tick_profit?: number | null; tick_loss?: number | null
+  strategy?: LiveStrategy; strategy_revision?: number; strategy_status?: string | null
 }
 export type Position = LimitRow & PriceFormat & {
   identifier: string; profit: number
   close_quote_fresh?: boolean
-  strategy?: LiveStrategy; strategy_revision?: number; strategy_status?: string | null
   strategy_initial_sl?: number; strategy_fixed_sl?: number; strategy_stop_steps?: { time: number; price: number }[]
   strategy_pending_milestones?: TradeMilestone[]
   strategy_favorable_move?: number
+  milestone_stop?: number | null
 }
-export type LiveStrategy = { settings: PaperStrategy; chartTimeframe: ChartTimeframe; slPaused: boolean }
+export type LiveStrategy = { settings: PaperStrategy; chartTimeframe: ChartTimeframe; slPaused: boolean; independentSl?: boolean }
 export type TradeSnapshot = Account & {
   currency: string; netting: boolean; can_trade: boolean; can_cancel_order?: boolean; trade_block?: string | null; symbol: string
   quote: PriceFormat & { bid: number; ask: number; price_step: number; fresh: boolean; volume_min: number; volume_max: number; volume_step: number;
     buy: boolean; sell: boolean; limit_time?: 'gtc' | 'day' | null; stop_distance?: number; freeze_distance?: number } | null
   positions: Position[]
   limits?: LimitRow[] | null
-  strategy_exit?: { symbol: string; ticket: string; frame?: ChartTimeframe; reason?: 'rollover'; signalTime: number; time: number; price: number; volume: number } | null
+  strategy_exit?: { symbol: string; ticket: string; frame?: ChartTimeframe; reason?: 'rollover' | 'milestone'; signalTime: number; time: number; price: number; volume: number } | null
 }
 type TradeRequest = Account & { request_id: string; symbol: string; sl: number; tp: number }
 export type NetPositionBasis = Pick<Position, 'ticket' | 'identifier' | 'side' | 'entry' | 'volume' | 'sl' | 'tp'>
@@ -40,7 +41,7 @@ export type PositionClose = Account & { request_id: string; symbol: string; tick
 export type PositionStrategyEdit = PositionStops & { strategy: LiveStrategy; strategy_revision: number;
   position_basis: Pick<Position, 'entry' | 'volume' | 'side'> }
 export type WorkingLimitEdit = TradeRequest & { order_ticket: string; side: LimitRow['side']; limit_price: number;
-  previous_price: number; previous_sl: number; previous_tp: number }
+  previous_price: number; previous_sl: number; previous_tp: number; strategy?: LiveStrategy; limit_strategy_revision?: number }
 export type WorkingLimitCancel = Account & { request_id: string; symbol: string; cancel_order_ticket: string; side: LimitRow['side'] }
 type Receipt = {
   status: 'pending' | 'unknown' | 'placed' | 'done' | 'partial' | 'rejected'

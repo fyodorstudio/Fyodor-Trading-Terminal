@@ -67,13 +67,13 @@ export function strategyLevelAmount(price: number, unit: StrategyUnit, basis: St
   return amount && unit !== 'pips' ? String(Number((Number(amount) / strategyCashScale(unit, unitsPerUsd)).toPrecision(10))) : amount
 }
 
-export function strategyLevelFromAmount(amount: number, unit: StrategyUnit, basis: StopBasis, unitsPerUsd?: number) {
+export function strategyLevelFromAmount(amount: number, unit: StrategyUnit, basis: StopBasis, unitsPerUsd?: number, snap = true) {
   const distanceUnit = unit === 'pips' ? unit : 'cash'
   const scaled = unit === 'pips' ? amount : amount * strategyCashScale(unit, unitsPerUsd)
   if (!basis.format.price_step || !Number.isFinite(scaled)) return NaN
   const raw = basis.entry + direction(basis, 'tp') * scaled * distancePerUnit(distanceUnit, basis, 'tp', scaled)
-  const price = snapTradePrice(raw, basis.format.price_step, basis.format.digits)
-  return price > 0 ? price : NaN
+  const price = snap ? snapTradePrice(raw, basis.format.price_step, basis.format.digits) : raw
+  return price > 0 && Number.isFinite(price) ? price : NaN
 }
 
 export function convertStrategyAmount(amount: number, from: StrategyUnit, to: StrategyUnit, basis: StopBasis, unitsPerUsd?: number) {

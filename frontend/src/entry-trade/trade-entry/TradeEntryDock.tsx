@@ -9,9 +9,10 @@ import { TradeEntryLimit } from './TradeEntryLimit'
 import { TradeEntryPanel } from './TradeEntryPanel'
 import { TradeEntryRowStrategy } from './TradeEntryRowStrategy'
 import { TradeEntryTable } from './TradeEntryTable'
-import { accountKey, defaultPrices, defaultsKey, fixedStrategy, forgetEntryPreferences, netPositionBasis, oneClickKey, protectionError,
+import { accountKey, defaultPrices, defaultsKey, forgetEntryPreferences, netPositionBasis, oneClickKey, protectionError,
   readDefaults, readOneClick, rememberEntryPreferences, rowKey, sameNetPosition, settleEntryPreferences, volumeIsValid, writeSetting,
   type ProtectionPreferences, type Quote, type Side, type TradeRow } from './trade-entry-model'
+import { fixedStrategy, strategyWithRules } from './trade-entry-rules'
 import './trade-entry.css'
 
 type Editor = 'defaults' | 'settings' | { row: string } | { symbol: string; quote: Quote; volume: number }
@@ -118,9 +119,12 @@ function TradeEntryAccount({ account, symbol, timeframe, terminalId, synthetic, 
   function prepareMarket(side: Side) {
     const order = market(side)
     if (!order || marketError(order)) return
-    const request = { ...order, request_id: crypto.randomUUID(),
-      ...(account.netting ? { strategy: { settings: fixedStrategy, slPaused: false, chartTimeframe: timeframe },
-        net_position: { position: netPositionBasis(netPosition) } } : {}) }
+    const rules = defaults.rules
+    const strategy = !netPosition && (rules.enabled || rules.levels.length || rules.closeBeforeRollover)
+      ? strategyWithRules(rules, timeframe)
+      : account.netting ? { settings: fixedStrategy, slPaused: false, chartTimeframe: timeframe } : undefined
+    const request = { ...order, request_id: crypto.randomUUID(), strategy,
+      ...(account.netting ? { net_position: { position: netPositionBasis(netPosition) } } : {}) }
     closeEditor()
     if (oneClick && !netPosition) void submitEntry(request, defaultUnits)
     else setReview(request)
@@ -206,7 +210,7 @@ function TradeEntryAccount({ account, symbol, timeframe, terminalId, synthetic, 
         setOneClick(next)
       }} /> One-click market orders</label>
     </TradeEntryPanel>}
-    {limit?.symbol === symbol && <TradeEntryLimit account={account} initialQuote={limit.quote} defaults={defaults} volume={limit.volume}
+    {limit?.symbol === symbol && <TradeEntryLimit account={account} timeframe={timeframe} initialQuote={limit.quote} defaults={defaults} volume={limit.volume}
       locked={!canEnter} receipt={session.receipt} pending={session.pending} onChartDraft={onChartDraft} send={submitEntry} close={closeEditor} />}
     {selectedKey && <TradeEntryRowStrategy key={selectedKey} account={account} row={selected} timeframe={timeframe}
       locked={!canTrade || synthetic} onChartDraft={onChartDraft} send={session.submit} close={closeEditor} />}

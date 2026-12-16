@@ -92,6 +92,21 @@ class LiveStrategy(Rule):
     settings: StrategySettings
     chartTimeframe: Frame
     slPaused: bool = False
+    independentSl: bool = False
+
+    @model_validator(mode='after')
+    def check_independent_milestones(self):
+        if not self.independentSl:
+            return self
+        trail = self.settings.trail
+        levels = trail.milestones.levels
+        if trail.repeat.enabled:
+            raise ValueError('Trade Entry milestones require explicit triggers and stops.')
+        if any(level.trigger <= 0 or level.lock >= level.trigger for level in levels):
+            raise ValueError('Each milestone needs a positive trigger and a stop below that trigger.')
+        if len({level.trigger for level in levels}) != len(levels) or (trail.milestones.enabled and not levels):
+            raise ValueError('Use distinct profit triggers and add at least one enabled milestone.')
+        return self
 
 
 def uses_cash(settings, *, include_fixed=True):
@@ -221,6 +236,23 @@ def milestone_stop(info, position, settings, direction, best, baseline, units_pe
     if lock is None or not reached_new:
         return None
     return _snap(info, position.price_open + direction * lock * (gain if lock >= 0 else loss))
+
+
+def independent_milestone(info, position, settings, direction, best, previous_trigger, units_per_usd):
+    gain, loss = _rates(info, position.symbol, position.volume, settings['stop']['unit'], units_per_usd)
+    entry = position.price_open
+    epsilon = max(abs(entry), abs(entry + direction * best)) * 2e-15
+    reached = [level for level in settings['trail']['milestones']['levels'] if level['trigger'] * gain <= best + epsilon]
+    trigger = max((level['trigger'] for level in reached), default=0)
+    if trigger <= previous_trigger:
+        return None
+    lock = max(reached, key=lambda level: level['lock'])
+    amount = lock['lock']
+    stop = entry if amount == 0 else _snap(info, entry + direction * amount * (gain if amount > 0 else loss))
+    # A sub-tick gap between trigger and lock still needs room for a retracement.
+    if amount and (stop - entry) * direction >= lock['trigger'] * gain - epsilon:
+        stop = _snap(info, stop - direction * (info.trade_tick_size or info.point))
+    return trigger, stop
 
 
 def _average(closes, mode, length):

@@ -3,10 +3,12 @@ import { cashUnitFactor } from '../../market-data/candlestick-chart/paper-strate
 import { accountUnitsPerUsd, liveStopLabels } from '../dock/trade-stop-units'
 import type { TradeSnapshot } from '../dock/use-mt5-trading'
 import { ProtectionUnit, TradeEntryPanel } from './TradeEntryPanel'
-import { stopFields, type ProtectionDefaults } from './trade-entry-model'
+import { stopFields, type EntryDefaults } from './trade-entry-model'
+import { draftRules, parseRules } from './trade-entry-rules'
+import { TradeEntryMilestones, TradeEntryRollover } from './TradeEntryRules'
 
 export function TradeEntryDefaults({ account, defaults, save, close }: {
-  account: TradeSnapshot; defaults: ProtectionDefaults; save: (defaults: ProtectionDefaults) => boolean; close: () => void
+  account: TradeSnapshot; defaults: EntryDefaults; save: (defaults: EntryDefaults) => boolean; close: () => void
 }) {
   const [values, setValues] = useState({
     sl: { ...defaults.sl, amount: String(defaults.sl.amount) },
@@ -14,9 +16,11 @@ export function TradeEntryDefaults({ account, defaults, save, close }: {
   })
   const [needsAmount, setNeedsAmount] = useState({ sl: false, tp: false })
   const [failed, setFailed] = useState(false)
+  const [draft, setDraft] = useState(() => draftRules(defaults.rules))
+  const rules = parseRules(draft)
   const sl = Number(values.sl.amount), tp = Number(values.tp.amount)
   const valid = Number.isFinite(sl) && Number.isFinite(tp) && sl <= 0 && tp >= 0 && !needsAmount.sl && !needsAmount.tp
-  return <TradeEntryPanel title="Strategy for new orders" close={close}>
+  return <TradeEntryPanel title="Strategy for new orders" close={close} movable>
     <small>{account.server} · {account.currency}. Enter a negative SL and a positive TP. Zero is breakeven.</small>
     {stopFields.map(field => {
       const value = values[field]
@@ -44,11 +48,14 @@ export function TradeEntryDefaults({ account, defaults, save, close }: {
         {needsAmount[field] && <small>Enter an amount in the selected unit.</small>}
       </div>
     })}
+    <TradeEntryMilestones draft={draft} change={setDraft} cashAvailable={!!accountUnitsPerUsd(account.currency)} />
     {failed && <small role="status">Could not save the Strategy defaults.</small>}
     <footer><button type="button" onClick={close}>Cancel</button>
-      <button type="button" disabled={!valid} onClick={() => {
-        if (save({ sl: { ...values.sl, amount: sl }, tp: { ...values.tp, amount: tp } })) close()
+      <button type="button" disabled={!valid || !rules} onClick={() => {
+        if (!rules) return
+        if (save({ sl: { ...values.sl, amount: sl }, tp: { ...values.tp, amount: tp }, rules })) close()
         else setFailed(true)
       }}>Save defaults</button></footer>
+    <TradeEntryRollover checked={draft.closeBeforeRollover} change={closeBeforeRollover => setDraft({ ...draft, closeBeforeRollover })} />
   </TradeEntryPanel>
 }
