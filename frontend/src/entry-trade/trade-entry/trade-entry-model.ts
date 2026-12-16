@@ -1,7 +1,7 @@
 import type { StrategyUnit } from '../../market-data/candlestick-chart/paper-strategy'
 import { accountUnitsPerUsd, isTradePriceAligned, strategyLevelFromAmount, type StopBasis, type StopField } from '../dock/trade-stop-units'
 import type { EntryOrder, LimitRow, NetPositionBasis, Position, TradeReceipt, TradeSnapshot } from '../dock/use-mt5-trading'
-import { draftRules, nativeUnit, parseRules, rulesForStrategy, type EntryRules } from './trade-entry-rules'
+import { draftRules, nativeUnit, parseRules, rulesForStrategy, validMaExit, type EntryRules } from './trade-entry-rules'
 
 export type Side = EntryOrder['side']
 export type Protection = Record<StopField, number>
@@ -82,7 +82,8 @@ export function readDefaults(account: TradeSnapshot): EntryDefaults {
   const stored = saved.rules
   const restored = stored && typeof stored.enabled === 'boolean' && typeof stored.closeBeforeRollover === 'boolean' &&
     Array.isArray(stored.levels) && stored.levels.every(level => level && Number.isFinite(level.trigger) && Number.isFinite(level.lock)) &&
-    validUnit(stored.unit, account.currency) ? parseRules(draftRules(stored)) : undefined
+    validUnit(stored.unit, account.currency)
+    ? parseRules(draftRules({ ...stored, maExit: validMaExit(stored.maExit) ? stored.maExit : rules.maExit })) : undefined
   return {
     sl: { ...saved.sl, enabled: saved.sl.enabled ?? saved.sl.amount !== 0 },
     tp: { ...saved.tp, enabled: saved.tp.enabled ?? saved.tp.amount !== 0 },

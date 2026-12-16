@@ -9,14 +9,14 @@ const chartFields = { sl: 'slPrice', tp: 'tpPrice' } as const
 
 export function TradeProtectionPanel({ title, currency, entry, entryLabel, basis, ticket, levels, preferences, reference, distance, locked,
   error, status, canSave, saveLabel, guides, entryControl, sideAtEntry, onEntryMove, onLevelMove, onPreferencesChange,
-  onChartDraft, save, close, milestones, rollover, ladder }: {
+  onChartDraft, save, close, milestones, maExit, rollover, ladder }: {
   title: string; currency: string; entry?: number; entryLabel?: string; basis: StopBasis | null; ticket?: string
   levels: Protection; preferences: ProtectionPreferences; reference: number; distance: number; locked: boolean
   error?: string; status?: ReactNode; canSave: boolean; saveLabel: string; guides?: Protection
   entryControl?: (preview: number | undefined) => ReactNode; sideAtEntry?: (price: number) => Side; onEntryMove?: (price: number) => void
   onLevelMove: (field: StopField, price: number) => void; onPreferencesChange: (preferences: ProtectionPreferences) => void
   onChartDraft: (draft: TradeChartDraft | null) => void; save: () => void; close: () => void
-  milestones?: ReactNode; rollover?: ReactNode; ladder?: TradeMilestoneLadder
+  milestones?: ReactNode; maExit?: ReactNode; rollover?: ReactNode; ladder?: TradeMilestoneLadder
 }) {
   const [inputs, setInputs] = useState<Partial<Record<StopField, { text: string; invalid: boolean }>>>({})
   const [preview, setPreview] = useState<TradePricePreview | null>(null)
@@ -132,6 +132,7 @@ export function TradeProtectionPanel({ title, currency, entry, entryLabel, basis
       </div>
     })}
     {milestones}
+    {maExit}
     {(invalid || error) && <small role="status">{invalid ? 'Enter a valid SL or TP amount.' : error}</small>}
     {status}
     <footer>

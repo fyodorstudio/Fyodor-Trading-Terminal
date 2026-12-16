@@ -1,7 +1,8 @@
 import { useId } from 'react'
 import { cashUnitFactor } from '../../market-data/candlestick-chart/paper-strategy'
+import { chartTimeframes, type ChartTimeframe } from '../../market-data/contracts/ChartTimeframe'
 import { ProtectionUnit } from './TradeEntryPanel'
-import { parseRules, type EntryRulesDraft } from './trade-entry-rules'
+import { parseRules, validMaExit, type EntryRulesDraft, type MaExit } from './trade-entry-rules'
 
 export function TradeEntryMilestones({ draft, change, cashAvailable, disabled }: {
   draft: EntryRulesDraft; change: (draft: EntryRulesDraft) => void; cashAvailable: boolean; disabled?: boolean
@@ -33,8 +34,43 @@ export function TradeEntryMilestones({ draft, change, cashAvailable, disabled }:
       <button type="button" disabled={disabled} aria-label="Add milestone"
         onClick={() => change({ ...draft, levels: [...draft.levels, { trigger: '', lock: '0' }] })}>+</button>
     </>}
-    {!parseRules(draft) && <small role="status">Use distinct positive profit triggers and a stop below each trigger. Zero is breakeven.</small>}
+    {validMaExit(draft.maExit) && !parseRules(draft) &&
+      <small role="status">Use distinct positive profit triggers and a stop below each trigger. Zero is breakeven.</small>}
   </div>
+}
+
+export function TradeEntryMaExit({ rule, timeframe, change, disabled }: {
+  rule: MaExit; timeframe: ChartTimeframe; change: (rule: MaExit) => void; disabled?: boolean
+}) {
+  return <fieldset className="trade-entry-ma-exit" disabled={disabled}>
+    <label><input type="checkbox" checked={rule.enabled} onChange={event => {
+      const enabled = event.target.checked
+      change(!enabled && !validMaExit(rule) ? { ...rule, enabled, first: { ...rule.first, length: 75 }, second: { ...rule.second, length: 200 } }
+        : { ...rule, enabled })
+    }} /> Exit on MA crossover</label>
+    {rule.enabled && <>
+      <label><input type="checkbox" checked={rule.fixed}
+        onChange={event => change({ ...rule, fixed: event.target.checked, timeframe: rule.timeframe ?? timeframe })} /> Fixed timeframe</label>
+      {rule.fixed && <label>MA timeframe <select value={rule.timeframe ?? timeframe}
+        onChange={event => change({ ...rule, timeframe: event.target.value as ChartTimeframe })}>
+        {chartTimeframes.map(frame => <option key={frame}>{frame}</option>)}
+      </select></label>}
+      {(['first', 'second'] as const).map(key => {
+        const label = key === 'first' ? 'First average' : 'Second average'
+        const average = rule[key]
+        return <div className="trade-entry-ma-fields" key={key}>
+          <label>{label}<select value={average.mode}
+            onChange={event => change({ ...rule, [key]: { ...average, mode: event.target.value as typeof average.mode } })}>
+            <option value="simple">SMA</option><option value="exponential">EMA</option>
+          </select></label>
+          <label>{label} period<input type="number" min="1" max="4998" step="1" value={Number.isNaN(average.length) ? '' : average.length}
+            onChange={event => change({ ...rule, [key]: { ...average, length: event.currentTarget.valueAsNumber } })} /></label>
+        </div>
+      })}
+      <small>Uses closed {rule.fixed ? rule.timeframe ?? timeframe : timeframe} candles. A cross below exits a long. A cross above exits a short.</small>
+      {!validMaExit(rule) && <small role="status">Enter whole MA periods from 1 to 4,998.</small>}
+    </>}
+  </fieldset>
 }
 
 export function TradeEntryRollover({ checked, change, disabled }: { checked: boolean; change: (checked: boolean) => void; disabled?: boolean }) {

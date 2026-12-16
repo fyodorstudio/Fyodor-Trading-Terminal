@@ -24,7 +24,7 @@ TRAIL_PAGE_SECONDS = 30 * 60
 TRAIL_PAGES_PER_PASS = 4
 STOP_VERIFICATION_SECONDS = 20
 TRAIL_STATE_FIELDS = ('baseline', 'best', 'trail_since', 'trail_cursor', 'trail_basis', 'sl_retry_at', 'trail_after',
-                      'milestone_stop', 'milestone_trigger', 'milestone_retry_at')
+                      'milestone_stop', 'milestone_steps', 'milestone_trigger', 'milestone_retry_at')
 
 
 class LiveStrategies:
@@ -180,6 +180,7 @@ class LiveStrategies:
             settings = state['strategy']['settings']
             if state['strategy'].get('independentSl'):
                 position['milestone_stop'] = state.get('milestone_stop')
+                position['milestone_steps'] = state.get('milestone_steps', [])
                 continue
             if settings['trail']['milestones']['enabled']:
                 symbol = position['symbol']
@@ -676,6 +677,7 @@ class LiveStrategies:
             state.pop('trail_after', None)
             if not previous_basis or previous_basis[0] != basis[0]:
                 state.pop('milestone_stop', None)
+                state.pop('milestone_steps', None)
             state.pop('milestone_trigger', None)
             if 'auto_sl' in state:
                 state['auto_sl'] = dict(self._auto_stop(state), obsolete=True)
@@ -811,6 +813,8 @@ class LiveStrategies:
                 trigger, level = armed
                 if stop is None or (level - stop) * direction > 0:
                     stop = level
+                    steps = state.get('milestone_steps', [])
+                    state['milestone_steps'] = [*steps[-999:], dict(time=quote.time_msc / 1000, price=level)]
                 state.update(milestone_stop=stop, milestone_trigger=trigger)
                 self._put(scope, 'position', key, state)
         if stop and time() >= state.get('milestone_retry_at', 0) and _milestone_can_close(position, quote, direction == 1, stop):

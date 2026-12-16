@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
-import type { TradeMilestone } from '../contracts/entry-trade-types'
+import type { TradeMilestoneStep } from '../contracts/entry-trade-types'
 import type { ChartTimeframe } from '../../market-data/contracts/ChartTimeframe'
 import type { PaperStrategy } from '../../market-data/candlestick-chart/paper-strategy'
 import { BridgeRequestError, bridgeRequest } from '../../system-connectivity/bridge-status/bridge-client'
@@ -18,10 +18,8 @@ export type LimitRow = {
 export type Position = LimitRow & PriceFormat & {
   identifier: string; profit: number
   close_quote_fresh?: boolean
-  strategy_initial_sl?: number; strategy_fixed_sl?: number; strategy_stop_steps?: { time: number; price: number }[]
-  strategy_pending_milestones?: TradeMilestone[]
-  strategy_favorable_move?: number
   milestone_stop?: number | null
+  milestone_steps?: TradeMilestoneStep[]
 }
 export type LiveStrategy = { settings: PaperStrategy; chartTimeframe: ChartTimeframe; slPaused: boolean; independentSl?: boolean }
 export type TradeSnapshot = Account & {

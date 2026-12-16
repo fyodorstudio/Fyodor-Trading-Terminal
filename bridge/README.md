@@ -19,7 +19,7 @@ pnpm dev:all
 
 `bridge/.venv` contains the Python dependencies. Open each MT5 installation from
 its own directory and use the footer to select the terminal for each browser
-tab. Market Watch, charts, and Live Trade use that terminal. The optional
+tab. Market Watch, charts, and Trade Entry use that terminal. The optional
 `FYODOR_MT5_TERMINAL_PATH` sets the initial choice to its `terminal64.exe`.
 Classic execution requires fresh MT5 ticks to confirm the server's seasonal clock offset.
 

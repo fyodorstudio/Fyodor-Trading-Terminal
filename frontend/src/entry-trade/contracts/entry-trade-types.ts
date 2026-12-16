@@ -2,7 +2,13 @@ export type TradePriceField = 'entryPrice' | 'slPrice' | 'tpPrice'
 export type TradePricePreview = { field: TradePriceField; price: number }
 export type TradeCash = { currency: string; volume: number; entry: number; profit: number; loss: number }
 export type TradeMilestone = { index: number; trigger: number; stop: number; start?: number; pending?: boolean }
-export type TradeMilestoneLadder = { time: number; bands: { start: number; end: number }[]; armedStop?: number | null }
+export type TradeMilestoneStep = { time: number; price: number }
+export type TradeMilestoneLadder = {
+  time: number
+  bands: { start: number; end: number; label: string }[]
+  armedStop?: number | null
+  steps?: readonly TradeMilestoneStep[]
+}
 
 export type TradeChartDraft = {
   symbol: string
@@ -25,10 +31,7 @@ export type TradeChartDraft = {
   onPreview: (preview: TradePricePreview | null) => void
   onOffscreenLevels?: (fields: readonly TradePriceField[]) => void
   draggableFields?: readonly TradePriceField[]
-  milestones?: readonly TradeMilestone[]
-  onMilestoneChange?: (index: number, price: number) => void
   milestoneLadder?: TradeMilestoneLadder
-  onDismiss?: () => void
 }
 
 export function getPipMultiplier(symbol: string, precision: number): number {

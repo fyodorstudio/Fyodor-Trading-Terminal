@@ -16,7 +16,7 @@ export function PositionEntryMarkers({ chart, series, positions, bars, step, exp
   const scale = chart.timeScale()
   const placed: { left: number; right: number; top: number; bottom: number }[] = []
 
-  return <svg ref={overlay} className="live-position-markers" width={width} height={height} aria-label="Live Trade entries">
+  return <svg ref={overlay} className="live-position-markers" width={width} height={height} aria-label="Trade Entry positions">
     {positions.map(position => {
       const bar = positionEntryCandle(bars, position.time, step)
       if (!bar) return null

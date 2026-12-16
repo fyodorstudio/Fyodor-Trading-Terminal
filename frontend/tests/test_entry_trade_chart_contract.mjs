@@ -40,7 +40,7 @@ async function paint() {
 const pointer = (element, type, x, y) => React.act(async () => element.dispatchEvent(new dom.PointerEvent(type, { bubbles: true, pointerId: 1, pointerType: 'mouse', button: 0, clientX: x + 37, clientY: y + 81 })))
 try {
   const { TradeChartLevels } = await server.ssrLoadModule('./src/entry-trade/chart-levels/TradeChartLevels.tsx')
-  const { LivePositionLadders } = await server.ssrLoadModule('./src/entry-trade/chart-levels/LivePositionLadders.tsx')
+  const { PositionEntryMarkers } = await server.ssrLoadModule('./src/entry-trade/chart-levels/PositionEntryMarkers.tsx')
   const { positionEntryCandle } = await server.ssrLoadModule('./src/entry-trade/chart-levels/position-entry-candle.ts')
   chart = createChart(chartHost, { width: 800, height: 400, autoSize: false,
     layout: { colorParsers: [color => /^#[\da-f]{6}$/i.test(color) ? [1, 3, 5].map(index => parseInt(color.slice(index, index + 2), 16)).concat(1) : null] },
@@ -65,8 +65,7 @@ try {
   const positions = [
     { ticket: '43', time: bars[4].time, side: 'sell', entry: 11, sl: 15, tp: 6 },
     { ticket: '44', time: bars[4].time + 5, side: 'sell', entry: 11.1, sl: 16, tp: 6.5 },
-    { ticket: '42', time: bars[2].time + 59, side: 'buy', entry: 10, sl: 5, tp: 16, strategy_initial_sl: 4, strategy_fixed_sl: 5,
-      strategy_pending_milestones: [{ index: 2, trigger: 11.5, stop: 10.5 }] },
+    { ticket: '42', time: bars[2].time + 59, side: 'buy', entry: 10, sl: 5, tp: 16 },
     { ticket: '41', time: bars[0].time - 1, side: 'buy', entry: 7, sl: 6, tp: 10 },
   ].map(position => ({ ...position, symbol: 'EURUSD', digits: 2 }))
   assert.equal(positionEntryCandle(bars.filter((_, i) => i !== 2), positions[2].time, 60), undefined)
@@ -77,8 +76,8 @@ try {
   let selectedPosition
   const onSelect = position => { selectedPosition = selectedPosition === position ? undefined : position }
   const renderMarkers = async () => {
-    await React.act(async () => root.render(React.createElement(LivePositionLadders, { chart, series: price, positions, bars, step: 60,
-      interactive: true, onSelect, editing: selectedPosition && { ticket: selectedPosition.ticket } })))
+    await React.act(async () => root.render(React.createElement(PositionEntryMarkers, { chart, series: price, positions, bars, step: 60,
+      onToggle: onSelect, expanded: new Set(selectedPosition ? [selectedPosition.ticket] : []) })))
     await paint()
   }
   await renderMarkers()
@@ -88,24 +87,20 @@ try {
   assert.notEqual(liveMarker('43').getAttribute('transform'), liveMarker('44').getAttribute('transform'), 'Fills on one candle have separate hit areas')
   assert.equal(liveMarker('41'), null, 'Missing history does not misplace an entry marker')
   assert.deepEqual(chart.priceScale('right').getVisibleRange(), markerRange)
-  const liveLevels = () => overlayHost.querySelector('[aria-label="Live Trade risk ladder"]')
   const clickMarker = async ticket => {
     await React.act(async () => liveMarker(ticket).querySelector('path').dispatchEvent(new dom.MouseEvent('click', { bubbles: true })))
     await renderMarkers()
   }
   await clickMarker('43')
-  assert.doesNotMatch(liveLevels().textContent, /MAX SL|MAX TP/, 'The broker overlay leaves the current pair to the editor')
   assert.equal(liveMarker('43').getAttribute('aria-pressed'), 'true')
   assert.equal(liveMarker('44').getAttribute('aria-pressed'), 'false')
   assert.deepEqual(chart.timeScale().getVisibleLogicalRange(), markerTimeRange, 'Clicking a live arrow preserves the time window')
   await React.act(async () => liveMarker('43').dispatchEvent(new dom.KeyboardEvent('keydown', { key: ' ', bubbles: true, cancelable: true })))
   await renderMarkers()
-  assert.equal(liveLevels(), null, 'Space collapses the open ladder')
+  assert.equal(liveMarker('43').getAttribute('aria-pressed'), 'false')
   await clickMarker('42')
-  const pendingMilestone = () => liveLevels()?.querySelector('.risk-ladder-pending-milestone')
-  assert.match(pendingMilestone().textContent, /SL\+ 2 pending · 11\.50 → SL 10\.50/)
+  assert.equal(liveMarker('42').getAttribute('aria-pressed'), 'true')
   await clickMarker('42')
-  assert.equal(liveLevels(), null, 'Clicking the long arrow twice hides its levels')
   paintedText.length = 0
   const handle = label => overlayHost.querySelector(`[aria-label="Drag ${label} price"]`)
   await render()

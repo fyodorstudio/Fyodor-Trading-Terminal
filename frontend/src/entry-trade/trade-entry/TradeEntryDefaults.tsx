@@ -1,14 +1,15 @@
 import { useState } from 'react'
+import type { ChartTimeframe } from '../../market-data/contracts/ChartTimeframe'
 import { cashUnitFactor } from '../../market-data/candlestick-chart/paper-strategy'
 import { accountUnitsPerUsd, liveStopLabels } from '../dock/trade-stop-units'
 import type { TradeSnapshot } from '../dock/use-mt5-trading'
 import { ProtectionUnit, TradeEntryPanel } from './TradeEntryPanel'
 import { stopFields, type EntryDefaults } from './trade-entry-model'
 import { draftRules, parseRules } from './trade-entry-rules'
-import { TradeEntryMilestones, TradeEntryRollover } from './TradeEntryRules'
+import { TradeEntryMaExit, TradeEntryMilestones, TradeEntryRollover } from './TradeEntryRules'
 
-export function TradeEntryDefaults({ account, defaults, save, close }: {
-  account: TradeSnapshot; defaults: EntryDefaults; save: (defaults: EntryDefaults) => boolean; close: () => void
+export function TradeEntryDefaults({ account, defaults, timeframe, save, close }: {
+  account: TradeSnapshot; defaults: EntryDefaults; timeframe: ChartTimeframe; save: (defaults: EntryDefaults) => boolean; close: () => void
 }) {
   const [values, setValues] = useState({
     sl: { ...defaults.sl, amount: String(defaults.sl.amount) },
@@ -49,6 +50,7 @@ export function TradeEntryDefaults({ account, defaults, save, close }: {
       </div>
     })}
     <TradeEntryMilestones draft={draft} change={setDraft} cashAvailable={!!accountUnitsPerUsd(account.currency)} />
+    <TradeEntryMaExit rule={draft.maExit} timeframe={timeframe} change={maExit => setDraft({ ...draft, maExit })} />
     {failed && <small role="status">Could not save the Strategy defaults.</small>}
     <footer><button type="button" onClick={close}>Cancel</button>
       <button type="button" disabled={!valid || !rules} onClick={() => {

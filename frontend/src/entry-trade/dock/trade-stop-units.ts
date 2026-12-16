@@ -76,13 +76,6 @@ export function strategyLevelFromAmount(amount: number, unit: StrategyUnit, basi
   return price > 0 && Number.isFinite(price) ? price : NaN
 }
 
-export function convertStrategyAmount(amount: number, from: StrategyUnit, to: StrategyUnit, basis: StopBasis, unitsPerUsd?: number) {
-  if (amount === 0 || from === to) return amount
-  const distance = (unit: StrategyUnit) => unit === 'pips' ? distancePerUnit(unit, basis, 'tp', amount)
-    : distancePerUnit('cash', basis, 'tp', amount) * strategyCashScale(unit, unitsPerUsd)
-  return Number((amount * distance(from) / distance(to)).toPrecision(12))
-}
-
 export function tradeCash(currency: string | undefined, entry: number, volume: number, format: PriceFormat): TradeCash | undefined {
   const { tick_profit: profit, tick_loss: loss } = format
   if (!currency || !profit || !loss || !cashStopsAvailable(format) || entry <= 0 || volume <= 0) return

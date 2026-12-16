@@ -10,37 +10,31 @@ import { useRiskLadderDrag, type RiskLadderEdit } from './use-risk-ladder-drag'
 import './backtest.css'
 
 type ChartTrade = Omit<TradeRisk, 'stopSteps'> & { id?: number | string; takeProfit?: number; exit?: { time: number; price: number; chartTime?: number };
-  manualStop?: number; manualStopTime?: number; maxStop?: number; liveStop?: number; precision?: number;
-  pendingMilestones?: readonly TradeMilestone[]; milestonesPaused?: boolean; draftLevels?: boolean;
+  manualStop?: number; manualStopTime?: number; maxStop?: number; precision?: number;
+  pendingMilestones?: readonly TradeMilestone[]; draftLevels?: boolean;
   stopSteps?: (NonNullable<TradeRisk['stopSteps']>[number] & { rule?: PaperTrailStep; base?: true })[] }
 type FormatMove = (price: number, field: 'stop' | 'target' | 'rung') => string
-type ChartLabel = 'Backtest' | 'Replay' | 'Live paper' | 'Live Trade'
+type ChartLabel = 'Backtest' | 'Replay' | 'Live paper'
 
 export function BacktestChartLayer<T extends ChartTrade>({ chartApi, seriesApi, trades, bars, through, replaying, precision, expanded, onToggle,
-  label = 'Backtest', formatMove, edit, externalEntryMarkers, eventTime, reveal }: {
+  label = 'Backtest', formatMove, edit, reveal }: {
   chartApi: IChartApi; seriesApi: ISeriesApi<'Candlestick', Time>; trades: T[]; through: number; precision: number
   bars: readonly OhlcBar[]; replaying: boolean
   expanded?: ReadonlySet<number>; onToggle?: (id: number) => void; label?: ChartLabel
   formatMove?: (trade: T, price: number, field: 'stop' | 'target' | 'rung') => string
-  edit?: RiskLadderEdit<T>; externalEntryMarkers?: boolean; eventTime?: (time: number) => { candle: number; fraction: number } | undefined
+  edit?: RiskLadderEdit<T>
   reveal?: number
 }) {
   const overlay = useRef<SVGSVGElement>(null)
   const { width, height, revision } = useDrawingViewport(chartApi, seriesApi, overlay)
   const revealPrices = reveal ? trades.flatMap(trade =>
-    (externalEntryMarkers || (typeof trade.id === 'number' && expanded?.has(trade.id))) && !trade.exit
-      ? [trade.entry.price, trade.manualStop ?? trade.liveStop ?? activeTradeStop(trade) ?? 0, trade.takeProfit ?? 0,
+    typeof trade.id === 'number' && expanded?.has(trade.id) && !trade.exit
+      ? [trade.entry.price, trade.manualStop ?? activeTradeStop(trade) ?? 0, trade.takeProfit ?? 0,
         ...(trade.pendingMilestones?.flatMap(level => [level.trigger, level.stop]) ?? [])] : []) : []
   useRevealTradePrices(chartApi, seriesApi, revealPrices, revealPrices.length ? reveal : undefined, height, revision)
   const scale = chartApi.timeScale()
   const xAt = (time: number) => scale.timeToCoordinate(time as UTCTimestamp)
   const candleHalfWidth = Math.abs((scale.logicalToCoordinate(1 as Logical) ?? 0) - (scale.logicalToCoordinate(0 as Logical) ?? 0)) / 2
-  const eventX = (time: number) => {
-    if (!eventTime) return xAt(time)
-    const event = eventTime(time)
-    const coordinate = event ? xAt(event.candle) : null
-    return event && coordinate !== null ? coordinate + (event.fraction * 2 - 1) * candleHalfWidth : null
-  }
   const positions = new Map<string, number>()
 
   return <svg ref={overlay} className="backtest-chart-layer" width={width} height={height} aria-label={`${label} chart trades`}>
@@ -53,8 +47,8 @@ export function BacktestChartLayer<T extends ChartTrade>({ chartApi, seriesApi, 
       const paperPosition = !exit && (label === 'Replay' || label === 'Live paper')
       const toggle = typeof id === 'number' && onToggle && (paperPosition || stop !== undefined || (label !== 'Backtest' &&
         (trade.takeProfit !== undefined || Boolean(trade.manualStop || trade.stopSteps?.length || trade.pendingMilestones?.length)))) ? () => onToggle(id) : undefined
-      const open = externalEntryMarkers || (toggle && typeof id === 'number' && expanded?.has(id))
-      const end = open ? exit ? eventX(exit.chartTime ?? exit.time) : xAt(through) : null
+      const open = toggle && typeof id === 'number' && expanded?.has(id)
+      const end = open ? exit ? xAt(exit.chartTime ?? exit.time) : xAt(through) : null
       const position = `${entry.time}:${entry.price}:${side}`
       const stacked = positions.get(position) ?? 0
       positions.set(position, stacked + 1)
@@ -62,11 +56,11 @@ export function BacktestChartLayer<T extends ChartTrade>({ chartApi, seriesApi, 
       const markerVisible = x >= 0 && x < width && markerX >= 0 && markerX < width && y >= 0 && y < height
       return <g key={id}>
         {open && end !== null && end >= 0 && x < width && <RiskLadder
-          trade={trade} stop={stop} bars={bars} seriesApi={seriesApi} xAt={eventX} edit={exit ? undefined : edit}
+          trade={trade} stop={stop} bars={bars} seriesApi={seriesApi} xAt={xAt} edit={exit ? undefined : edit}
           x={x} y={y} right={Math.max(x + 2, end + (exit ? 0 : candleHalfWidth))}
-          width={width} height={height} precision={trade.precision ?? precision} through={through} candleHalfWidth={eventTime ? 0 : candleHalfWidth}
+          width={width} height={height} precision={trade.precision ?? precision} through={through} candleHalfWidth={candleHalfWidth}
           showNext={replaying && !exit} label={label} formatMove={formatMove && ((price, field) => formatMove(trade, price, field))} />}
-        {!externalEntryMarkers && markerVisible && <path className="backtest-entry-arrow" data-side={side}
+        {markerVisible && <path className="backtest-entry-arrow" data-side={side}
           transform={`translate(${markerX} ${y})${side === 'short' ? ' rotate(180)' : ''}`}
           d="M 0 0 L 8 9 H 3.5 V 18 H -3.5 V 9 H -8 Z" role={toggle ? 'button' : 'img'} tabIndex={toggle ? 0 : undefined}
           aria-label={`${side === 'long' ? 'Long' : 'Short'} ${label.toLowerCase()} entry at ${entry.price.toFixed(precision)}`}
@@ -130,7 +124,7 @@ function RiskLadder<T extends ChartTrade>({ trade, stop, bars, seriesApi, xAt, x
   const manualY = trade.manualStop ? seriesApi.priceToCoordinate(trade.manualStop) : null
   const paperEditable = !!edit && (label === 'Replay' || label === 'Live paper')
   const active = drag.change ?? trade
-  const currentStop = paperEditable ? active.manualStop ?? activeTradeStop(active) : trade.liveStop ?? trade.manualStop
+  const currentStop = paperEditable ? active.manualStop ?? activeTradeStop(active) : trade.manualStop
   const currentStopY = currentStop ? seriesApi.priceToCoordinate(currentStop) : null
   const milestones = active.pendingMilestones ?? []
   const paperHandles = paperEditable ? [{ id: 'sl', y: currentStopY }, { id: 'tp', y: targetY },
@@ -206,7 +200,7 @@ function RiskLadder<T extends ChartTrade>({ trade, stop, bars, seriesApi, xAt, x
           width={width - Math.max(0, x)} height={bottom - top} />}
         {visible && <><line x1={Math.max(0, x)} x2={width} y1={triggerY} y2={triggerY} />
           <text x={alignRight ? width - 4 : labelX} textAnchor={alignRight ? 'end' : 'start'} y={stopLabelY(triggerY)}>
-          {`SL+ ${level.index} ${trade.milestonesPaused ? 'paused' : 'pending'} · ${level.trigger.toFixed(precision)} → SL ${level.stop.toFixed(precision)}`}
+          {`SL+ ${level.index} pending · ${level.trigger.toFixed(precision)} → SL ${level.stop.toFixed(precision)}`}
           </text></>}
         </g>}
         {lockY !== null && lockY >= 0 && lockY <= height && <g className="risk-ladder-milestone-lock">
@@ -243,7 +237,7 @@ function RiskLadder<T extends ChartTrade>({ trade, stop, bars, seriesApi, xAt, x
     </text>}
     {!trade.draftLevels && currentStop !== undefined && (paperEditable || currentStop !== baseStop) &&
       <g className="risk-ladder-current-stop" data-editable={paperEditable || undefined}>
-        {currentStopY !== null && (paperEditable || (trade.liveStop !== undefined && stops.at(-1)?.price !== currentStop)) &&
+        {currentStopY !== null && paperEditable &&
           <line x1={paperEditable ? 0 : x} x2={paperEditable ? width : right} y1={currentStopY} y2={currentStopY} />}
         <text x={labelX} y={stopLabelY(currentStopY ?? y)}>{currentStop === 0 ? 'SL off' : `SL ${levelLabel(currentStop, 'stop')}`}</text>
         {paperEditable && currentStopY !== null && <line {...paperHandleSpan('sl', currentStopY)} y1={currentStopY} y2={currentStopY}

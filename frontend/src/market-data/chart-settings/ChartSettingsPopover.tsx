@@ -225,7 +225,7 @@ export function ChartSettingsPopover({
 
         <div className="chart-settings-section time-display-section">
           <h2>Display timezone</h2>
-          <p>Charts, Live Trade, calendar releases, and Activity use this display clock. Default: Jakarta (UTC+07:00).</p>
+          <p>Charts, Trade Entry, calendar releases, and Activity use this display clock. Default: Jakarta (UTC+07:00).</p>
           {!chartClockAvailable && <p role="status">Chart times are unavailable until this broker has a verified clock profile.</p>}
           <div className="time-setting-row">
             <label>

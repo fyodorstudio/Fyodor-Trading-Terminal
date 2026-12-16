@@ -693,7 +693,7 @@ older entries. Existing manual News and wildcard notes migrate automatically.
 ## Trade Entry
 
 Trade Entry places MT5 market and limit orders and shows the selected account’s trades.
-Use **Columns** to choose table columns, **Open Trade / Closed Trade** to change views,
+Click any table heading to choose columns. Use **Open Trade / Closed Trade** to change views,
 or the gear to enable one-click market orders for that account.
 
 **Long** and **Short** place market orders. The clock opens a limit draft.
@@ -704,7 +704,7 @@ updates tick values. The chart and order keep the same draft stop prices.
 Moving a limit entry keeps SL and TP at their chart prices and updates the amounts
 relative to the new entry. If either level ends up on the wrong side, adjust it before placing the order.
 
-The header’s **Strategy** saves SL, TP, milestone and rollover defaults for new orders on that
+The header’s **Strategy** saves SL, TP, milestone, MA crossover and rollover defaults for new orders on that
 MT5 account. The account currency sets the initial unit. USD accounts start in dollars and
 CNT accounts start in cents. Each amount has its own dollar, CNT and pip selector.
 Enter losses as negative amounts and profit targets as positive amounts.
@@ -722,92 +722,26 @@ Drag the Strategy window by its title. Opening it preserves chart zoom. Use
 **SL+ Milestones** show a table of profit triggers and stop amounts. Reaching a
 $20 trigger with a $15 stop arms that stop for a retracement to $15. Maximum Loss
 is a separate broker stop. If you move it to $18 while the trade is above $18,
-it triggers before the $15 milestone stop. The chart shades each band from the
-position’s entry time to the right edge, using the profit triggers as boundaries.
+it triggers before the $15 milestone stop. The chart labels each shaded band
+with its profit trigger. The blue stop steps begin on the candle where SL+
+armed or tightened.
 Turning milestones off keeps the saved rows available.
 
 The bridge and MT5 must be connected for SL+ and **Force close one hour before
 New York rollover** to execute. Rollover applies to open positions and follows
 New York daylight time. Hover over the question mark for the Jakarta times.
 A filled limit carries its strategy to a new position. If an order fills into an
-existing net position, manage its milestone and rollover rules through that
+existing net position, manage its automated exit rules through that
 position’s Strategy.
-Use **Close position** for filled positions and **Cancel limit** for orders still working.
+Use **Show entry** to find the entry candle, **Close position** for filled positions,
+and **Cancel limit** for working orders.
 
-## Live Trade
+**Exit on MA crossover** uses closed candles on the fixed timeframe you select
+or the chart timeframe saved with the order. A cross below exits a long and a
+cross above exits a short while the bridge and MT5 are connected. Verified automated exits show the MT5 fill and fill
+time. Closed Trade includes the opening source, exit time, price and reason.
 
-Live Trade places MT5 market and limit orders and lists open positions and working limit
-orders. Opening it during replay returns the chart to live candles. The live chart marks
-open positions for its symbol with long and short arrows on their entry candles.
-Click an arrow, a position row, or **Show levels** in the row to toggle the position’s
-broker SL and TP on the chart. The row opens the symbol and locates the entry
-candle, loading older history when available. **Show entry** centers the chart
-on the candle for inspection.
-
-**LONG · ASK** and **SHORT · BID** place market orders. The clock button opens a
-limit draft with the entry, Maximum Loss, and Maximum Profit lines on the chart.
-Drag or type the entry below Bid for a Buy Limit or above Ask for a Sell Limit.
-Use **Strategy** while the draft is open to set SL and TP for that order in
-dollars, CNT, or pips. Dragging either line updates its amount, and typing an
-amount moves the line. Use **Add SL** or **Add TP** when a level is off. Review
-the order before sending it to MT5.
-
-Use **Strategy** in a position row to edit its Maximum Loss and Maximum Profit
-by amount or by dragging the chart lines. Use **Fit levels on chart** to reveal the draft and
-**Save strategy** to send the changes. When tick values are available, the table
-and chart show estimated P/L at each level.
-
-Activate **Close position** twice in the Actions column to close a filled
-position. Activate **Cancel order** twice to cancel the unfilled volume of a
-working limit. Use **Closed Trade** to see the connected account’s recent MT5 history, with
-older history available in 30-day pages. Closed rows show the actual fill time,
-average exit price, realized P/L and exit reason. A partially closed position
-stays in the open table while any volume remains.
-
-Click a table heading to choose which Live Trade columns are visible. The dock’s
-**Strategy** button sets reusable defaults for new orders. SL and SL+ share a
-unit of dollars, CNT, or pips. TP has its own selector. Each eligible order takes a copy and the filled position uses
-its actual broker levels. Editing defaults leaves existing orders and positions
-with their saved settings. Use the position’s **Strategy** for milestones, MA
-exits, rollover, and changes to its S/L and T/P. **Opened from** shows the
-position’s source in both tables. A netting account has one strategy per broker
-position. New netting limits require both fixed SL and TP because a fill can
-replace the position’s protection.
-
-Live Strategy shares Paper Trade’s strategy controls. SL and TP on a market
-ticket use the entry quote to estimate starting levels. MT5 can fill at a
-different price. SL+ measures from the actual entry and uses observed Bid for
-longs or Ask for shorts. Dollar settings use MT5 tick values from a USD or CNT
-account. On a CNT account, $1 in a strategy equals 100 CNT. Dollar presets
-keep their amounts when switching accounts. A base stop edit before the trail
-starts keeps SL+ armed. Editing a trailed stop, removing it, or moving it to
-breakeven or profit pauses SL+. To restart it, open the position’s **Strategy**,
-select **Resume SL+ when saved**, and save. Saving a strategy with milestones
-opens the risk ladder. Dashed guides show each pending profit trigger and its
-configured stop. Confirmed SL+ moves appear as solid steps.
-
-With **Fixed timeframe** enabled, both averages use the selected timeframe.
-With the checkbox off, the order saves the chart timeframe in use when sent.
-The bridge verifies a cross on a completed candle and requests a close at the
-live market. Live Trade shows the last MA exit using the actual MT5 fill price
-and time. SL+ and MA exits run as long as the bridge and MT5 are connected and
-Algo Trading is enabled. The broker keeps its last accepted SL and TP if the
-bridge goes offline. After reconnecting, Fyodor reads available quote history
-from its last saved SL+ observation. A recovered milestone can tighten the
-broker stop when the current quote allows it. An uncertain SL+ update is
-checked against the broker before Fyodor retries the same price. If a position’s
-entry changes, or its size changes while using dollar milestones, SL+ starts
-measuring from the updated position and keeps the current broker stop.
-A recovered MA exit requires the latest confirmed crossover to still point in
-the exit direction. The position row shows when a stop or exit is waiting for
-broker verification.
-
-The rollover rule is checked by default for new Live Trade strategies. To use
-it on an existing position, enable it in that position’s **Strategy** and
-save before the cutoff. The connected bridge needs a fresh MT5 quote and Algo
-Trading to submit the close. It retries during the hour before rollover and
-verifies submitted orders against MT5. Live Trade and Closed Trades show the
-verified exit as **Scheduled close**. Working limit orders stay active.
+## News Flow notifications
 
 Phone notifications show each headline once, without raw Google News URLs in the
 body. Open article opens a single story; Open News Flow opens your authenticated
@@ -828,6 +762,8 @@ unprocessed live collections from the last 15 minutes after restart, subject to
 the trigger and age limit. Historical imports and consumed arrivals stay silent.
 Use **Preview sound** to unlock browser audio. Expand **Phone connection and
 delivery test** for ntfy setup and a phone test.
+
+## Price alert delivery
 
 Price alert crossings now retain pending sound until it starts, for up to five
 minutes. Interaction can unlock browser audio; a notice remains visible outside

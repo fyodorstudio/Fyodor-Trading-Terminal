@@ -5,8 +5,8 @@ import type { PositionStrategyEdit, TradeSnapshot, WorkingLimitEdit } from '../d
 import { accountUnitsPerUsd } from '../dock/trade-stop-units'
 import { TradeEntryPanel } from './TradeEntryPanel'
 import { TradeProtectionPanel } from './TradeProtectionPanel'
-import { TradeEntryMilestones, TradeEntryRollover } from './TradeEntryRules'
-import { draftRules, fixedStrategy, milestoneLadder, parseRules, rulesForStrategy, sameMilestones, strategyWithRules,
+import { TradeEntryMaExit, TradeEntryMilestones, TradeEntryRollover } from './TradeEntryRules'
+import { draftRules, fixedStrategy, maFrameForStrategy, milestoneLadder, parseRules, rulesForStrategy, sameMaExit, sameMilestones, strategyWithRules,
   type EntryRulesDraft } from './trade-entry-rules'
 import { limitError, positionNames, protectionError, readRowProtection, rowUnitsKey, sameRowTerms, writeSetting,
   type Protection, type ProtectionPreferences, type TradeRow } from './trade-entry-model'
@@ -27,12 +27,14 @@ export function TradeEntryRowStrategy({ account, row, timeframe, locked, onChart
   const ruleDraft = useMemo(() => draft?.rules ?? draftRules(initial), [draft?.rules, initial])
   const rules = useMemo(() => parseRules(ruleDraft), [ruleDraft])
   const milestonesChanged = !!rules && !sameMilestones(rules, initial)
-  const rulesChanged = milestonesChanged || (!!rules && rules.closeBeforeRollover !== initial.closeBeforeRollover)
-  const armedStop = row?.kind === 'position' && !milestonesChanged ? row.trade.milestone_stop : undefined
+  const rulesChanged = !!rules && (milestonesChanged || rules.closeBeforeRollover !== initial.closeBeforeRollover || !sameMaExit(rules.maExit, initial.maExit))
+  const currentPosition = row?.kind === 'position' && !milestonesChanged ? row.trade : undefined
+  const armedStop = currentPosition?.milestone_stop
+  const steps = currentPosition?.milestone_steps
   const position = original?.kind === 'position' ? original.trade : undefined
   const ladder = useMemo(() => position ? milestoneLadder(rules, {
     symbol: position.symbol, side: position.side, entry: position.entry, volume: position.volume, format: position,
-  }, account.currency, position.time, armedStop) : undefined, [rules, position, account.currency, armedStop])
+  }, account.currency, position.time, armedStop, steps) : undefined, [rules, position, account.currency, armedStop, steps])
   if (!row || !original) return <TradeEntryPanel title="Trade Strategy" close={close} movable><p>This trade is no longer open.</p></TradeEntryPanel>
 
   const { trade } = original
@@ -60,7 +62,8 @@ export function TradeEntryRowStrategy({ account, row, timeframe, locked, onChart
       const request = { request_id: crypto.randomUUID(), login: account.login, server: account.server, symbol: trade.symbol,
         sl: levels.sl, tp: levels.tp, previous_sl: trade.sl, previous_tp: trade.tp }
       const nextStrategy = rulesChanged ? (!limit && strategy && !strategy.independentSl && !milestonesChanged
-        ? { ...strategy, settings: { ...strategy.settings, closeBeforeRollover: rules.closeBeforeRollover } }
+        ? { ...strategy, chartTimeframe: maFrameForStrategy(rules.maExit, timeframe, strategy),
+          settings: { ...strategy.settings, closeBeforeRollover: rules.closeBeforeRollover, maExit: rules.maExit } }
         : strategyWithRules(rules, timeframe, strategy)) : strategy ?? { settings: fixedStrategy, slPaused: false, chartTimeframe: timeframe }
       const result = await send(original.kind === 'limit'
         ? { ...request, order_ticket: trade.ticket, side: trade.side, limit_price: price, previous_price: trade.entry,
@@ -83,6 +86,8 @@ export function TradeEntryRowStrategy({ account, row, timeframe, locked, onChart
     locked={!enabled} error={levelsChanged || !enabled ? error : undefined} canSave={!!rules} ladder={ladder}
     milestones={<TradeEntryMilestones draft={ruleDraft} change={rules => update({ rules })} disabled={!enabled}
       cashAvailable={!!accountUnitsPerUsd(account.currency)} />}
+    maExit={<TradeEntryMaExit rule={ruleDraft.maExit} timeframe={maFrameForStrategy(ruleDraft.maExit, timeframe, strategy)}
+      disabled={!enabled} change={maExit => update({ rules: { ...ruleDraft, maExit } })} />}
     rollover={<TradeEntryRollover checked={ruleDraft.closeBeforeRollover} disabled={!enabled}
       change={closeBeforeRollover => update({ rules: { ...ruleDraft, closeBeforeRollover } })} />}
     status={<>
@@ -92,7 +97,7 @@ export function TradeEntryRowStrategy({ account, row, timeframe, locked, onChart
       {strategy?.settings.trail.milestones.enabled && !strategy.independentSl && <small>
         {milestonesChanged || (limit && rulesChanged)
           ? 'Saving these rules replaces the legacy SL+ rules. The current broker stop is kept unless you edit it.'
-          : 'This trade still uses the legacy Live Trade SL+ rules.'}
+          : 'This trade uses the older broker stop-based SL+ rules.'}
       </small>}
       {changed && <button type="button" onClick={() => { setDraft(null); setRevision(value => value + 1) }}>Reload MT5 levels</button>}
     </>}

@@ -128,9 +128,15 @@ class TradingTest(unittest.TestCase):
         self.mt5.positions_get.return_value = (position,)
         strategy = self._independent_strategy()
         self.assertEqual(manager.submit(self.mt5, self._strategy_edit(position, strategy, 0), time())['status'], 'done')
+        self._quote(1.1027)
+        manager.tick(self.mt5)
+        first_step = dict(time=self.tick.time_msc / 1000, price=position.price_open)
         self._quote(1.1102)
         manager.tick(self.mt5)
-        self.assertEqual(manager.snapshot(self.mt5, 'EURUSD')['positions'][0]['milestone_stop'], 1.1077)
+        steps = [first_step, dict(time=self.tick.time_msc / 1000, price=1.1077)]
+        armed = manager.snapshot(self.mt5, 'EURUSD')['positions'][0]
+        self.assertEqual(armed['milestone_stop'], 1.1077)
+        self.assertEqual(armed['milestone_steps'], steps)
         self.assertEqual(position.sl, 1.0977)
         self.mt5.order_send.assert_not_called()
 
@@ -144,6 +150,7 @@ class TradingTest(unittest.TestCase):
         self.mt5.order_send.assert_called_once()
         snapshot = manager.snapshot(self.mt5, 'EURUSD')['positions'][0]
         self.assertEqual((snapshot['sl'], snapshot['milestone_stop']), (1.1092, 1.1077))
+        self.assertEqual(snapshot['milestone_steps'], steps)
 
         # MT5 owns a broker stop already crossed by the quote, even if the adapter receives a gapped quote.
         self._quote(1.107)
@@ -658,6 +665,7 @@ with manager._account_write(('Demo', '123')) as held:
     def test_fixed_live_ma_exit_uses_closed_selected_frame_and_broker_fill_after_restart(self):
         manager = self._strategies()
         strategy = self._strategy()
+        strategy['independentSl'] = True
         strategy['settings']['maExit'].update(enabled=True, fixed=True, timeframe='M15')
         opened = dict(self.order, strategy=strategy)
         self.assertEqual(manager.submit(self.mt5, opened, time() - 4)['status'], 'done')

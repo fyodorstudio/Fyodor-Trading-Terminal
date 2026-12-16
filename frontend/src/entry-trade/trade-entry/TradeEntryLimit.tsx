@@ -4,7 +4,7 @@ import type { TradeChartDraft } from '../contracts/entry-trade-types'
 import { accountUnitsPerUsd, seedTradeStop, type StopBasis } from '../dock/trade-stop-units'
 import type { EntryOrder, TradeReceipt, TradeSnapshot } from '../dock/use-mt5-trading'
 import { TradeProtectionPanel } from './TradeProtectionPanel'
-import { TradeEntryMilestones, TradeEntryRollover } from './TradeEntryRules'
+import { TradeEntryMaExit, TradeEntryMilestones, TradeEntryRollover } from './TradeEntryRules'
 import { draftRules, parseRules, strategyWithRules } from './trade-entry-rules'
 import { defaultPrices, isEntryAccepted, limitError, limitNames, sideAtLimit, volumeIsValid,
   type EntryDefaults, type ProtectionPreferences, type Quote, type Side } from './trade-entry-model'
@@ -55,6 +55,7 @@ export function TradeEntryLimit({ account, timeframe, initialQuote, defaults, vo
     entry={price} entryLabel={validSide ? undefined : 'LIMIT DRAFT'} basis={basis} levels={levels} preferences={preferences} reference={price}
     distance={format.stop_distance ?? 0} locked={locked || finished || !quote?.fresh} error={error} canSave={validSide && !!rules} guides={guides}
     milestones={<TradeEntryMilestones draft={draft} change={setDraft} cashAvailable={!!accountUnitsPerUsd(currency)} disabled={rulesLocked} />}
+    maExit={<TradeEntryMaExit rule={draft.maExit} timeframe={timeframe} disabled={rulesLocked} change={maExit => setDraft({ ...draft, maExit })} />}
     rollover={<TradeEntryRollover checked={draft.closeBeforeRollover} disabled={rulesLocked}
       change={closeBeforeRollover => setDraft({ ...draft, closeBeforeRollover })} />}
     status={account.netting && <small>If this limit fills into an existing net position, that position keeps its own SL+ and rollover rules.</small>}
@@ -68,7 +69,7 @@ export function TradeEntryLimit({ account, timeframe, initialQuote, defaults, vo
     save={() => {
       if (locked || finished || error || !validSide || !rules) return
       const request_id = crypto.randomUUID()
-      const strategy = rules.enabled || rules.levels.length || rules.closeBeforeRollover
+      const strategy = rules.enabled || rules.levels.length || rules.closeBeforeRollover || rules.maExit.enabled
         ? strategyWithRules(rules, timeframe) : undefined
       void send({ request_id, login: account.login, server: account.server, symbol,
         side, volume, comment: '', limit_price: price, ...levels, strategy }, preferences, () => setSubmittedId(request_id))
