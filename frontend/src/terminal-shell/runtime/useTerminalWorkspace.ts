@@ -90,7 +90,8 @@ export function useTerminalWorkspace() {
   const macroState = useMacroIndicator(activeSymbol, brokerId)
   const alertChart = useMemo(() => marketData.chartStatus === 'live' ? { symbol: activeSymbol, timeframe, bars } : undefined,
     [marketData.chartStatus, activeSymbol, timeframe, bars])
-  const priceAlerts = usePriceAlerts(brokerId, marketData.symbols, mt5Connected && marketData.marketWatchStatus === 'live', bridge.generation, alertChart)
+  const priceAlerts = usePriceAlerts(brokerId, marketData.symbols, mt5Connected && marketData.marketWatchStatus === 'live',
+    bridge.generation, alertChart, bridge.terminalId)
   const addPriceAlert = priceAlerts.addAlert
   const enablePriceAlertSound = priceAlerts.enableSound
   const priceAlertSoundEnabled = priceAlerts.playSound

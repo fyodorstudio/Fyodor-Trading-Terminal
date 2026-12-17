@@ -233,6 +233,7 @@ let holdProfileRange = false, finishProfileRange, profileLivePeak = 111000
 let replayTickStart, retryReplayTicks = false
 let mt5Positions = [], mt5Closed = []
 let paperMaCandles = []
+let maAlertCandles = []
 let replayProfileChangeAt = null
 let preloadJob = null
 const preloadCommands = []
@@ -243,6 +244,9 @@ const preloadSymbolGroups = {
 }
 globalThis.fetch = (url, options = {}) => {
   const u = String(url); requests.push(u)
+  if (u === '/api/v1/technical/candles?symbol=CADCHFc&timeframe=M1&count=175') {
+    return Promise.resolve({ ok: true, json: async () => ({ symbol: 'CADCHFc', timeframe: 'M1', source_generation: generation, bars: maAlertCandles }) })
+  }
   if (u.startsWith('/api/v1/technical/candles?') && paperMaCandles.length) {
     const query = new URL(u, 'http://localhost').searchParams
     assert.equal(query.get('timeframe'), 'M30')
@@ -2983,7 +2987,7 @@ try {
   const change = async (element, value) => React.act(async () => {
     assert.ok(element)
     const native = props(element)
-    if (native) native.onChange({ target: { value } })
+    if (native) native.onChange({ target: { value }, currentTarget: { value } })
     else { element.value = value; element.dispatchEvent(new dom.Event('change', { bubbles: true })) }
   })
   await change(document.querySelector('[aria-label="Group Inspector symbols"]'), 'day')
@@ -3444,7 +3448,8 @@ try {
   await click(container.querySelector('.price-alert-row.triggered [aria-label^="Delete "]'))
   assert.deepEqual(JSON.parse(localStorage.getItem(priceAlertKey)).alerts, [])
   assert.equal(soundSettings().open, false, 'Switching back to Price Alerts starts with sound controls collapsed')
-  await click(container.querySelector('.price-alerts-header > button'))
+  const alertMode = name => [...container.querySelectorAll('.price-alert-create button')].find(button => button.textContent === name)
+  await click(alertMode('Horizontal'))
   await pointer(drawingSvg(), 'pointerdown', 320, drawingSvg().getBoundingClientRect().top + 1.5 * 100 + priceShift)
   await flush()
   assert.equal(container.querySelectorAll('.price-alert-row').length, 1)
@@ -3457,6 +3462,53 @@ try {
   assert.equal(localStorage.getItem('fyodor.chart-drawings.v1'), ordinaryDrawings, 'Right-clicking alerts preserves ordinary drawings')
   assert.deepEqual(logicalRange, alertWindow, 'Right-click deletion preserves the shared viewport')
   assert.equal(container.querySelector('[aria-label="Supply line"], [aria-label="Demand line"], [aria-label="Add price alert at selected level"]'), null)
+  const beforeMaSmoke = { now, quotes }
+  const cadchfTime = now + 10800_000
+  const cadchfBar = Math.floor(cadchfTime / 60_000) * 60
+  maAlertCandles = Array.from({ length: 175 }, (_, i) => ({ time: cadchfBar - (174 - i) * 60,
+    open: 0.6, low: 0.59, high: 0.61, close: 0.6 }))
+  quotes = [...quotes, { symbol: 'CADCHFc', description: 'Canadian Dollar vs Swiss Franc', bid: 0.59, ask: 0.5901, precision: 5,
+    tick_time_ms: cadchfTime }]
+  await tick('poll', 2500); await reply('watch')
+  await click(alertMode('MA Touch'))
+  const maForm = container.querySelector('[aria-label="MA Touch alert"]')
+  const [maSymbol, maTimeframe, maType] = maForm.querySelectorAll('select')
+  assert.equal(maSymbol.value, 'EURUSD', 'MA alert defaults to the chart symbol')
+  assert.equal(maTimeframe.value, 'H1', 'MA alert defaults to the chart timeframe')
+  assert.equal(maType.value, 'simple')
+  await change(maSymbol, 'CADCHFc')
+  await change(maTimeframe, 'M1')
+  await change(maForm.querySelector('input'), '175')
+  await React.act(async () => maForm.dispatchEvent(new dom.Event('submit', { bubbles: true, cancelable: true })))
+  await flush()
+  const savedMa = () => JSON.parse(localStorage.getItem(priceAlertKey)).alerts[0]
+  assert.equal(savedMa().symbol, 'CADCHFc')
+  assert.deepEqual(savedMa().ma, { mode: 'simple', length: 175, timeframe: 'M1' })
+  assert.equal(savedMa().status, 'armed')
+  assert.equal(container.querySelector('.price-alert-title').textContent, 'CADCHFc · SMA 175 · M1')
+  assert.equal(container.querySelector('.price-alert-state').textContent, 'Active')
+  await click(button('Market Watch'))
+  now += 1000
+  quotes = [...quotes.slice(0, -1), { ...quotes.at(-1), bid: 0.61, tick_time_ms: cadchfTime + 1000 }]
+  await tick('poll', 2500); await reply('watch'); await flush()
+  assert.equal(savedMa().status, 'triggered', 'The CADCHFc SMA alert fires while EURUSD and Market Watch are open')
+  assert.ok(savedMa().soundDeliveryId)
+  await click(button('Price Alerts'))
+  await click(container.querySelector('.price-alert-summary'))
+  while (pending.get('ohlc')?.length) await reply('ohlc')
+  await flush()
+  assert.equal(container.querySelector('.market-title-row h1').textContent, 'CADCHFc')
+  const timeframeButton = text => [...container.querySelectorAll('[aria-label="Chart timeframe"] button')].find(button => button.textContent === text)
+  assert.equal(timeframeButton('M1').getAttribute('aria-pressed'), 'true')
+  assert.equal(alertHandle(), null, 'MA alerts have no horizontal chart handle')
+  await click(container.querySelector('.price-alert-actions [aria-label^="Delete "]'))
+  await click(button('Market Watch'))
+  await switchSymbol('EURUSD')
+  await click(timeframeButton('H1'))
+  while (pending.get('ohlc')?.length) await reply('ohlc')
+  quotes = beforeMaSmoke.quotes
+  now = beforeMaSmoke.now
+  await tick('poll', 2500); await reply('watch')
   const verifyMsv2Actions = async () => {
     const previousBars = bars
     const setupStart = bars.length - 86
@@ -3534,7 +3586,8 @@ try {
   await switchSymbol('EURUSD')
   await React.act(async () => scale.setVisibleLogicalRange({ from: plotted.length - 10, to: plotted.length + 2 }))
   await flush()
-  await click(container.querySelector('[aria-label="Trend Price Alert"]'))
+  await click(button('Price Alerts'))
+  await click(alertMode('Trend'))
   const trendY = drawingSvg().getBoundingClientRect().top + priceShift
   await pointer(drawingSvg(), 'pointerdown', 240, trendY + 155)
   await pointer(drawingSvg(), 'pointermove', 760, trendY + 165)

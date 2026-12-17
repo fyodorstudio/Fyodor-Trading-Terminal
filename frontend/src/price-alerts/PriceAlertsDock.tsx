@@ -1,6 +1,9 @@
 import { useMemo, useRef, useState } from 'react'
-import type { ChartTimeframe } from '../market-data/contracts/ChartTimeframe'
+import { chartTimeframes, type ChartTimeframe } from '../market-data/contracts/ChartTimeframe'
+import type { SymbolQuote } from '../market-data/contracts/SymbolQuote'
+import type { DrawingToolId } from '../market-data/chart-drawings/drawing-tool'
 import type { PriceAlert } from './price-alert-store'
+import { maxMaAlertPeriod, validMaAlert, type MaAlertSettings } from './ma-alert'
 import { trendScaleCovers } from './trend-alert-scale'
 import { trendAlertEndTime } from './trend-alert'
 import type { PriceAlertsController } from './usePriceAlerts'
@@ -24,10 +27,13 @@ function AlertRow({ alert, controller, onSelectSymbol, brokerId }: {
     : null
   const waitingForCandles = alert.trendScale && chartTime !== undefined && !trendScaleCovers(alert.trendScale, chartTime)
   const status = alert.status === 'triggered' ? 'Stopped — Triggered' : alert.status === 'paused' ? 'Stopped — Paused'
-    : waitingForBroker ? 'Waiting for broker' : waitingForQuote ? 'Waiting for quote' : segmentStatus ?? (waitingForCandles ? 'Waiting for candles' : 'Active')
+    : waitingForBroker ? 'Waiting for broker' : alert.ma ? controller.maStatuses.get(alert.id) ?? 'Waiting for quote'
+      : waitingForQuote ? 'Waiting for quote' : segmentStatus ?? (waitingForCandles ? 'Waiting for candles' : 'Active')
   const statusClass = alert.status !== 'armed' ? 'stopped' : status === 'Active' ? 'active' : 'waiting'
-  const crossing = alert.trend ? `${alert.symbol} Trend ${alert.trend[0].price.toFixed(alert.precision)} → ${alert.trend[1].price.toFixed(alert.precision)}`
-    : `${alert.symbol} Crossing ${alert.price.toFixed(alert.precision)}`
+  const crossing = alert.ma ? `${alert.symbol} · ${alert.ma.mode === 'simple' ? 'SMA' : 'EMA'} ${alert.ma.length} · ${alert.ma.timeframe}`
+    : alert.trend ? `${alert.symbol} Trend ${alert.trend[0].price.toFixed(alert.precision)} → ${alert.trend[1].price.toFixed(alert.precision)}`
+      : `${alert.symbol} Crossing ${alert.price.toFixed(alert.precision)}`
+  const timeframe = alert.ma?.timeframe ?? alert.trendScale?.timeframe
   const title = alert.name || crossing
   const selected = controller.selectedAlertId === alert.id
   const startRename = () => {
@@ -54,9 +60,9 @@ function AlertRow({ alert, controller, onSelectSymbol, brokerId }: {
     </form> : <button className="price-alert-summary" type="button" aria-disabled={waitingForBroker}
       aria-pressed={selected}
       aria-label={`Open ${alert.symbol} chart · ${title} · ${status}`}
-      title={waitingForBroker ? `Waiting for ${alert.brokerId}` : `Click to open ${alert.trendScale ? `${alert.trendScale.timeframe} ` : ''}chart · Double-click or press F2 to rename`}
+      title={waitingForBroker ? `Waiting for ${alert.brokerId}` : `Click to open ${timeframe ? `${timeframe} ` : ''}chart · Double-click or press F2 to rename`}
       onDoubleClick={event => { event.preventDefault(); event.stopPropagation(); startRename() }}
-      onClick={() => { if (!waitingForBroker) { controller.selectAlert(alert.id); onSelectSymbol(alert.symbol, alert.trendScale?.timeframe) } }} onKeyDown={event => {
+      onClick={() => { if (!waitingForBroker) { controller.selectAlert(alert.id); onSelectSymbol(alert.symbol, timeframe) } }} onKeyDown={event => {
         if (event.key === 'F2') { event.preventDefault(); startRename() }
       }}>
       <span className="price-alert-title">{title}</span>
@@ -98,10 +104,41 @@ function AlertRow({ alert, controller, onSelectSymbol, brokerId }: {
   </article>
 }
 
-export function PriceAlertsDock({ controller, onSelectSymbol, onCreate, brokerId, active = true }: {
-  controller: PriceAlertsController; onSelectSymbol: (symbol: string, timeframe?: ChartTimeframe) => void; onCreate: () => void; brokerId: string | null
-  active?: boolean
+function MaAlertForm({ symbols, selectedSymbol, timeframe, controller, onClose }: {
+  symbols: SymbolQuote[]; selectedSymbol: string; timeframe: ChartTimeframe; controller: PriceAlertsController; onClose: () => void
 }) {
+  const [symbol, setSymbol] = useState(() => symbols.find(quote => quote.symbol === selectedSymbol)?.symbol ?? symbols[0]?.symbol ?? '')
+  const [frame, setFrame] = useState(timeframe)
+  const [mode, setMode] = useState<MaAlertSettings['mode']>('simple')
+  const [period, setPeriod] = useState('20')
+  const ma = { timeframe: frame, mode, length: Number(period) }
+  const valid = controller.live && symbols.some(quote => quote.symbol === symbol) && validMaAlert(ma)
+  return <form className="price-alert-ma-form" aria-label="MA Touch alert" onSubmit={event => {
+    event.preventDefault()
+    if (valid && controller.addMaAlert(symbol, ma)) onClose()
+  }}>
+    <label>Symbol<select value={symbol} autoFocus onChange={event => setSymbol(event.currentTarget.value)}>
+      {symbols.map(quote => <option key={quote.symbol} value={quote.symbol}>{quote.symbol}</option>)}
+    </select></label>
+    <label>Timeframe<select value={frame} onChange={event => setFrame(event.currentTarget.value as ChartTimeframe)}>
+      {chartTimeframes.map(item => <option key={item} value={item}>{item}</option>)}
+    </select></label>
+    <label>MA type<select value={mode} onChange={event => setMode(event.currentTarget.value as MaAlertSettings['mode'])}>
+      <option value="simple">SMA</option><option value="exponential">EMA</option>
+    </select></label>
+    <label>Period<input type="number" min={1} max={maxMaAlertPeriod} step={1} required value={period}
+      onChange={event => setPeriod(event.currentTarget.value)} /></label>
+    <button type="button" onClick={onClose}>Cancel</button><button type="submit" disabled={!valid}>Arm alert</button>
+  </form>
+}
+
+export function PriceAlertsDock({ controller, onSelectSymbol, onCreate, brokerId, symbols, selectedSymbol, timeframe,
+  drawingTool, drawingEnabled, active = true }: {
+  controller: PriceAlertsController; onSelectSymbol: (symbol: string, timeframe?: ChartTimeframe) => void
+  onCreate: (tool: DrawingToolId | null) => void; brokerId: string | null; symbols: SymbolQuote[]; selectedSymbol: string
+  timeframe: ChartTimeframe; drawingTool: DrawingToolId | null; drawingEnabled: boolean; active?: boolean
+}) {
+  const [maFormOpen, setMaFormOpen] = useState(false)
   const groups = useMemo(() => {
     const orderedAlerts = [...controller.alerts].reverse().sort((a, b) => {
       const aTriggered = a.status === 'triggered', bTriggered = b.status === 'triggered'
@@ -118,7 +155,16 @@ export function PriceAlertsDock({ controller, onSelectSymbol, onCreate, brokerId
   }, [controller.alerts])
   return <section className="price-alerts-dock" aria-label="Price Alerts">
     <div className="price-alerts-header">
-      <button type="button" onClick={onCreate} disabled={!brokerId || !controller.live}>⏰ New price alert</button>
+      <div className="price-alert-create">
+        <button type="button" aria-pressed={drawingTool === 'price-alert'} disabled={!drawingEnabled}
+          onClick={() => { setMaFormOpen(false); onCreate('price-alert') }}>Horizontal</button>
+        <button type="button" aria-pressed={drawingTool === 'trend-price-alert'} disabled={!drawingEnabled}
+          onClick={() => { setMaFormOpen(false); onCreate('trend-price-alert') }}>Trend</button>
+        <button type="button" aria-expanded={maFormOpen} disabled={!brokerId || !controller.live || !symbols.length}
+          onClick={() => { if (!maFormOpen) onCreate(null); setMaFormOpen(!maFormOpen) }}>MA Touch</button>
+      </div>
+      {maFormOpen && active && <MaAlertForm key={brokerId} symbols={symbols} selectedSymbol={selectedSymbol}
+        timeframe={timeframe} controller={controller} onClose={() => setMaFormOpen(false)} />}
       {active && <AlertSoundControls controller={controller} name="Price alert" />}
       {!controller.live && <p role="status">Monitoring paused · waiting for live broker quotes.</p>}
       {controller.storageError && <p role="alert">Browser storage unavailable. Changes are kept for this session only.</p>}

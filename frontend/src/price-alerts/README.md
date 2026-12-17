@@ -6,13 +6,21 @@ constituent Bid quotes using the chart's fixed reference. The frontend checks
 both ends of the quote timestamp range before evaluating an alert. It saves
 the triggered state and a unique sound-delivery token together, before playback.
 
-The drawing toolbar has Horizontal Price Alert and Trend Price Alert. A trend
-alert tracks the segment between two distinct times and saves the candle spacing
+The Price Alerts dock has Horizontal, Trend and MA Touch buttons. Horizontal
+and Trend activate their existing drawing tools. A trend alert tracks the segment
+between two distinct times and saves the candle spacing
 of its drawing timeframe. The line is straight on that timeframe. Other
 timeframes show the same trigger prices on their own time axes. Clicking an
 alert opens its drawing timeframe. Editing a legacy trend alert gives it the
-current chart's candle spacing. The Supply and Demand selector labels either
-kind of alert and starts unset.
+current chart's candle spacing. The Supply and Demand selector starts unset.
+
+MA Touch saves the symbol, timeframe, SMA or EMA, and period (1–5,000 candles).
+`useMaAlertCandles.ts` shares a background history window across armed alerts
+on the same symbol and timeframe. `ma-alert.ts` uses the chart's moving-average
+calculation and substitutes each fresh sampled Bid for the forming candle's
+close. A touch or a cross in either direction fires once. If a quote arrives
+ahead of the candles, it can be evaluated while it is still fresh once its
+candle arrives. Select the dock row to open the alert's saved chart timeframe.
 
 Trend alerts use the live Market Watch samples. A touch that reverses between
 samples may be missed. A stale or interrupted quote stream starts a new

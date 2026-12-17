@@ -63,7 +63,8 @@ try {
   function Harness() {
     const controller = usePriceAlerts('Broker', quotes, true)
     React.useEffect(() => { api = controller })
-    return React.createElement(PriceAlertsDock, { controller, brokerId: 'Broker', onSelectSymbol() {}, onCreate() {} })
+    return React.createElement(PriceAlertsDock, { controller, brokerId: 'Broker', symbols: [], selectedSymbol: 'EURUSD', timeframe: 'H1',
+      drawingEnabled: false, drawingTool: null, onSelectSymbol() {}, onCreate() {} })
   }
   const render = key => React.act(async () => root.render(React.createElement(Harness, { key })))
   const command = fn => React.act(async () => { await fn() })

@@ -38,6 +38,8 @@ try {
   const { PriceAlertLines } = await server.ssrLoadModule('./src/price-alerts/PriceAlertLines.tsx')
   const { PriceAlertsDock } = await server.ssrLoadModule('./src/price-alerts/PriceAlertsDock.tsx')
   const { evaluatePriceAlerts, readPriceAlerts, priceAlertStorageKey } = await server.ssrLoadModule('./src/price-alerts/price-alert-store.ts')
+  const { maAlertTarget } = await server.ssrLoadModule('./src/price-alerts/ma-alert.ts')
+  const { createMaCalculator } = await server.ssrLoadModule('./src/market-data/indicators/ma/ma-calculation.ts')
   const { priceAlertSounds } = await server.ssrLoadModule('./src/price-alerts/price-alert-tones.ts')
   const { trendAlertPoints, trendAlertPrice } = await server.ssrLoadModule('./src/price-alerts/trend-alert.ts')
   const { createTrendAlertScale, extendTrendAlertScale } = await server.ssrLoadModule('./src/price-alerts/trend-alert-scale.ts')
@@ -98,13 +100,55 @@ try {
     'A projected alert waits for candle spacing beyond its second anchor')
   assert.equal(evaluateTrend([[14400, 3]], { trend: rayAnchors, trendScale: spacedScale, trendRay: true }).length, 1,
     'The projected alert retains its original slope through a newly confirmed gap')
+  const ma = { mode: 'simple', length: 175, timeframe: 'M1' }
+  const maBars = Array.from({ length: 176 }, (_, i) => ({ time: chartOrigin - (175 - i) * 60, open: 0.6, high: 0.61, low: 0.59, close: 0.6 }))
+  assert.equal(maAlertTarget(maBars.slice(-174), ma), undefined, 'A short candle window has no SMA target')
+  for (const mode of ['simple', 'exponential']) {
+    const settings = { ...ma, mode }
+    for (const bars of [maBars.slice(-175), maBars]) {
+      const bid = 0.61
+      const liveBars = [...bars.slice(0, -1), { ...bars.at(-1), close: bid }]
+      const expected = createMaCalculator().sync(liveBars, settings, 'M1').points.at(-1).value
+      assert.ok(Math.abs(maAlertTarget(bars, settings).priceAt(bid) - expected) < 1e-12, `${mode} uses the forming candle close`)
+    }
+  }
+  const maRecord = { id: 'ma', brokerId: 'Broker A', symbol: 'CADCHF', ma, direction: null,
+    precision: 5, status: 'armed', createdAt: base, triggeredAt: null, triggeredBid: null }
+  function evaluateMa(rows, overrides = {}) {
+    const samples = new Map()
+    let alerts = [{ ...maRecord, ...overrides }]
+    const fired = []
+    for (const [seconds, bid, latency = 0, candles = maBars] of rows) {
+      const tickAt = base + seconds * 1000
+      const quotes = bid == null ? [] : [{ ...quote('CADCHF', bid), tickAt, tickChartTime: chartOrigin + seconds }]
+      const targets = new Map([['ma', maAlertTarget(candles, ma)]])
+      const result = evaluatePriceAlerts(alerts, 'Broker A', quotes, tickAt + latency, null, undefined, undefined, targets, samples)
+      alerts = result.alerts
+      fired.push(...result.triggered)
+    }
+    return fired
+  }
+  assert.equal(evaluateMa([[1, 0.6]]).length, 1, 'A fresh exact SMA touch fires')
+  assert.equal(evaluateMa([[1, 0.59], [2, 0.61], [3, 0.59]]).length, 1, 'A sampled upward cross fires once')
+  assert.equal(evaluateMa([[1, 0.61], [2, 0.59]]).length, 1, 'A sampled downward cross fires')
+  assert.equal(evaluateMa([[1, 0.59], [2, null], [3, 0.61]]).length, 0, 'An interruption clears the crossing baseline')
+  assert.equal(evaluateMa([[1, 0.59], [17, 0.61]]).length, 0, 'A gap between quotes clears the crossing baseline')
+  assert.equal(evaluateMa([[1, 0.6, 16_000]]).length, 0, 'A stale touch is ignored')
+  assert.equal(evaluateMa([[1, 0.6]], { maArmedAt: base + 2000 }).length, 0, 'A touch before rearm is ignored')
+  assert.equal(evaluateMa([[61, 0.6], [62, 0.6, 0, maBars.slice(-174)]]).length, 0, 'Waits for the new candle and sufficient history')
+  const nextMaBars = [...maBars, { ...maBars.at(-1), time: chartOrigin + 60 }]
+  assert.equal(evaluateMa([[59, 0.59], [61, 0.61], [61, 0.61, 0, nextMaBars]]).length, 1,
+    'Evaluates a rollover quote when the aligned candle becomes available')
+  assert.equal(evaluateMa([[59, 0.59], [61, 0.61], [62, 0.59, 0, nextMaBars]])[0]?.triggeredBid, 0.61,
+    'A reversal during the candle read preserves the sampled MA cross and its Bid')
   const saved = () => JSON.parse(dom.localStorage.getItem(priceAlertStorageKey))
   function Harness({ broker = 'Broker A', quotes = [quote('EURUSD', 1.1)], live = true, symbol = 'EURUSD' }) {
     const controller = usePriceAlerts(broker, quotes, live)
     React.useEffect(() => { api = controller; renderCount++ })
     return React.createElement(React.Fragment, null,
       React.createElement(PriceAlertLines, { seriesApi, alerts: controller.brokerAlerts, symbol, dragEnabled: false, selectedAlertId: controller.selectedAlertId }),
-      React.createElement(PriceAlertsDock, { controller, brokerId: broker, onSelectSymbol: symbol => selectedSymbols.push(symbol), onCreate() {} }))
+      React.createElement(PriceAlertsDock, { controller, brokerId: broker, symbols: quotes, selectedSymbol: symbol, timeframe: 'H1',
+        drawingEnabled: Boolean(broker && live), drawingTool: null, onSelectSymbol: symbol => selectedSymbols.push(symbol), onCreate() {} }))
   }
   const render = (props = {}, key = 'session') => React.act(async () => root.render(React.createElement(Harness, { ...props, key })))
   const command = fn => React.act(async () => { await fn() })
@@ -365,6 +409,9 @@ try {
   const legacyAlert = { id: 'legacy', brokerId: 'Broker A', symbol: 'EURUSD', price: 1.5, precision: 5, direction: 'above', status: 'paused', createdAt: 1, triggeredAt: null, triggeredBid: null }
   dom.localStorage.setItem(priceAlertStorageKey, JSON.stringify({ alerts: [legacyAlert], playSound: false, duration: 10 }))
   assert.deepEqual(readPriceAlerts(), { alerts: [legacyAlert], playSound: false, duration: 10, soundId: 'thin', volume: 30 }, 'Existing saved alerts migrate without changing alarm choices')
+  const invalidMa = { ...maRecord, id: 'invalid-ma', ma: { ...ma, length: 0 } }
+  dom.localStorage.setItem(priceAlertStorageKey, JSON.stringify({ ...saved(), alerts: [legacyAlert, maRecord, invalidMa] }))
+  assert.deepEqual(readPriceAlerts().alerts, [legacyAlert, maRecord], 'Saved MA settings restore alongside legacy alerts')
   dom.localStorage.setItem(priceAlertStorageKey, JSON.stringify({ ...saved(), soundId: 'unknown' }))
   assert.equal(readPriceAlerts().soundId, 'thin', 'Unknown sounds fall back safely')
   await command(() => { api.addAlert('EURUSD', 1.2, 5) })

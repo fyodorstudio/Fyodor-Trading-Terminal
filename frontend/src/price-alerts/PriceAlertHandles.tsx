@@ -2,14 +2,14 @@ import { useCallback, useEffect, useRef, useState, type PointerEvent, type RefOb
 import type { IChartApi, IPriceLine, ISeriesApi, Time } from 'lightweight-charts'
 import { useDrawingViewport } from '../market-data/chart-drawings/useDrawingViewport'
 import { useDrawingCrosshair } from '../market-data/chart-drawings/useDrawingCrosshair'
-import type { PriceAlert } from './price-alert-store'
+import type { LinePriceAlert } from './price-alert-store'
 import './price-alert-handles.css'
 
-type Drag = { id: string; original: number; status: PriceAlert['status']; precision: number; price: number
+type Drag = { id: string; original: number; status: LinePriceAlert['status']; precision: number; price: number
   startClientY: number; clientY: number; startY: number; pointerId: number; element: SVGSVGElement }
 
 export function PriceAlertHandles({ chartApi, seriesApi, alerts, lines, onPriceChange, onDragChange, onDeleteAlert }: {
-  chartApi: IChartApi; seriesApi: ISeriesApi<'Candlestick', Time>; alerts: PriceAlert[]
+  chartApi: IChartApi; seriesApi: ISeriesApi<'Candlestick', Time>; alerts: LinePriceAlert[]
   lines: RefObject<Map<string, IPriceLine>>; onPriceChange: (id: string, price: number) => void
   onDragChange: (id: string | null) => void
   onDeleteAlert: (id: string) => void

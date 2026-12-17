@@ -677,6 +677,15 @@ source links. A bell selects a reminder for a timed release package.
 The local worker and Windows must be running for delivery.
 Price alerts and calendar reminders have separate controls.
 
+In the left **Price Alerts** panel, choose **Horizontal** and click a chart
+price, or choose **Trend** and drag between two chart points. For **MA Touch**,
+choose the symbol, timeframe, SMA or EMA, and period, then click **Arm alert**.
+For example, enter `CADCHF`, `M1`, `SMA`, and `175` (use the symbol as it appears
+in your broker's Market Watch). The alert fires once when the live Bid reaches
+or crosses the average in either direction. The forming candle contributes to
+the average, so it can fire before the candle closes. You can view another chart
+while the terminal monitors the alert. Click the alert row to open its chart.
+
 Select a **Trend Price Alert** on the chart to move the line or drag either
 endpoint. An alert can be edited from another timeframe. Crossings still use the
 candle spacing from the timeframe where the alert was created. Moving an endpoint

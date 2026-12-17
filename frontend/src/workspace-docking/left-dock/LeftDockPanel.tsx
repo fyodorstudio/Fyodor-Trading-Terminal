@@ -1,6 +1,7 @@
 import { memo, type ReactNode } from 'react'
 import type { SymbolQuote } from '../../market-data/contracts/SymbolQuote'
 import type { ChartTimeframe } from '../../market-data/contracts/ChartTimeframe'
+import type { DrawingToolId } from '../../market-data/chart-drawings/drawing-tool'
 import { MarketWatchPanel } from '../../market-data/market-watch/MarketWatchPanel'
 import type { FeedStatus } from '../../market-data/mt5-feed/use-mt5-market-data'
 import type { MarketWatchDock } from './useMarketWatchDock'
@@ -14,6 +15,7 @@ type LeftDockPanelProps = {
   marketWatch: MarketWatchDock
   symbols: SymbolQuote[]
   selectedSymbol: string
+  timeframe: ChartTimeframe
   marketWatchStatus: FeedStatus
   marketWatchError: string | null
   onSelectSymbol: (symbol: string, timeframe?: ChartTimeframe) => void
@@ -22,14 +24,16 @@ type LeftDockPanelProps = {
   activeTab: LeftDockTab
   onSelectTab: (tab: LeftDockTab) => void
   priceAlerts: PriceAlertsController
-  onCreatePriceAlert: () => void
+  drawingTool: DrawingToolId | null
+  drawingEnabled: boolean
+  onCreatePriceAlert: (tool: DrawingToolId | null) => void
   vpAlerts: ReactNode
   armedVpAlerts: number
 }
 
-function LeftDockPanelComponent({ marketWatch, symbols, selectedSymbol, marketWatchStatus,
+function LeftDockPanelComponent({ marketWatch, symbols, selectedSymbol, timeframe, marketWatchStatus,
   marketWatchError, onSelectSymbol, brokerId, generation, activeTab, onSelectTab, priceAlerts, onCreatePriceAlert,
-  vpAlerts, armedVpAlerts }: LeftDockPanelProps) {
+  drawingTool, drawingEnabled, vpAlerts, armedVpAlerts }: LeftDockPanelProps) {
   const { collapsed, contentId } = marketWatch
   return <aside className={`left-dock${collapsed ? ' collapsed' : ''}`} hidden={collapsed} aria-label="Market Watch and alerts dock">
     <header className="left-dock-tabs">
@@ -48,6 +52,7 @@ function LeftDockPanelComponent({ marketWatch, symbols, selectedSymbol, marketWa
         metric={marketWatch.metric} onMetricChange={marketWatch.selectMetric}
         status={marketWatchStatus} error={marketWatchError} onSelect={onSelectSymbol} searchRequest={marketWatch.searchRequest} visible={!collapsed && activeTab === 'market-watch'} /></div>
       <div hidden={activeTab !== 'price-alerts'}><PriceAlertsDock controller={priceAlerts} onSelectSymbol={onSelectSymbol}
+        symbols={symbols} selectedSymbol={selectedSymbol} timeframe={timeframe} drawingTool={drawingTool} drawingEnabled={drawingEnabled}
         onCreate={onCreatePriceAlert} brokerId={brokerId ?? null} active={activeTab === 'price-alerts'} /></div>
       {activeTab === 'vp-alerts' && <div className="left-dock-vp-alerts">{vpAlerts}</div>}
     </div>

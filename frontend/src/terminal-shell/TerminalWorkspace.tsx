@@ -521,6 +521,7 @@ function TerminalWorkspaceContent() {
           marketWatch={marketWatch}
           symbols={marketData.symbols}
           selectedSymbol={activeSymbol}
+          timeframe={timeframe}
           brokerId={brokerId}
           generation={bridge.generation}
           marketWatchStatus={marketData.marketWatchStatus}
@@ -529,7 +530,9 @@ function TerminalWorkspaceContent() {
           activeTab={leftDockTab}
           onSelectTab={setLeftDockTab}
           priceAlerts={priceAlerts}
-          onCreatePriceAlert={() => chooseDrawingTool('price-alert')}
+          drawingTool={activeDrawingTool}
+          drawingEnabled={!trueReplay && Boolean(brokerId && quote && priceAlerts.live)}
+          onCreatePriceAlert={chooseDrawingTool}
           armedVpAlerts={vpAlerts.monitors.length}
           vpAlerts={<VolumeProfileAlertsDock controller={vpAlerts} symbol={activeSymbol} lookback={volumeProfile.autoLookbackMinutes}
             timeframe={timeframe} timing={volumeProfile.pocTiming} canMonitor={Boolean(brokerId && bridge.connected)} onSelectSymbol={selectSymbol}

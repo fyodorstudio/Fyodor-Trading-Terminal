@@ -1,6 +1,6 @@
 import { useLayoutEffect, useMemo, useRef } from 'react'
 import type { IChartApi, IPriceLine, ISeriesApi, Time } from 'lightweight-charts'
-import type { PriceAlert } from './price-alert-store'
+import type { LinePriceAlert, PriceAlert } from './price-alert-store'
 import { PriceAlertHandles } from './PriceAlertHandles'
 
 export function PriceAlertLines({ chartApi, seriesApi, alerts, symbol, dragEnabled, onPriceChange, onDragChange, onDeleteAlert, selectedAlertId }: {
@@ -10,7 +10,7 @@ export function PriceAlertLines({ chartApi, seriesApi, alerts, symbol, dragEnabl
   selectedAlertId: string | null
 }) {
   const lines = useRef(new Map<string, IPriceLine>())
-  const visible = useMemo(() => alerts.filter(alert => alert.symbol === symbol && !alert.trend), [alerts, symbol])
+  const visible = useMemo(() => alerts.filter((alert): alert is LinePriceAlert => alert.symbol === symbol && !alert.ma && !alert.trend), [alerts, symbol])
   useLayoutEffect(() => {
     const current = lines.current
     return () => { for (const line of current.values()) seriesApi.removePriceLine(line); current.clear() }
