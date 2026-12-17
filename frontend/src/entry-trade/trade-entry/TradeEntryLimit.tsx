@@ -45,7 +45,7 @@ export function TradeEntryLimit({ account, timeframe, initialQuote, defaults, vo
   const error = !quote?.fresh ? 'Waiting for a fresh MT5 quote.'
     : !quote.limit_time ? 'This symbol currently does not accept limit orders.'
       : !volumeIsValid(volume, quote) ? 'Check the lot size.'
-        : limitError(price, side, levels, quote, account.netting, true) ?? milestonePriceError(draft, basis, currency)
+        : limitError(price, side, levels, quote, account.netting, true) ?? milestonePriceError(rules, basis, currency)
 
   function moveEntry(text: string) {
     if (!quote?.fresh) return

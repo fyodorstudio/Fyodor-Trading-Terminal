@@ -84,11 +84,12 @@ export function TradeChartLevels({ chartApi, seriesApi, draft, dragEnabled, mile
     return () => { cancel() }
   }, [cancel, entryPrice, slPrice, tpPrice, slGuide, tpGuide, enabled, priceStep, seriesApi])
   const milestoneId = milestoneGuides?.id
-  const triggerPrice = milestoneGuides?.levels.find(level => level.field === 'trigger')?.price
-  const lockPrice = milestoneGuides?.levels.find(level => level.field === 'lock')?.price
+  const milestoneDragKey = milestoneGuides?.dragKey
+  const hasTrigger = milestoneGuides?.levels.some(level => level.field === 'trigger')
+  const hasLock = milestoneGuides?.levels.some(level => level.field === 'lock')
   useLayoutEffect(() => () => {
     if (isMilestoneField(drag.current?.field)) cancel()
-  }, [cancel, milestoneId, triggerPrice, lockPrice])
+  }, [cancel, milestoneDragKey, hasTrigger, hasLock])
 
   useEffect(() => {
     const escape = (event: KeyboardEvent) => { if (event.key === 'Escape' && drag.current) { event.preventDefault(); cancel() } }

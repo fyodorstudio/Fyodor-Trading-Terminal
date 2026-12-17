@@ -15,7 +15,7 @@ from pydantic import BaseModel, ConfigDict, Field, FiniteFloat, field_validator
 from .classic_clock import CLASSIC_SERVER
 
 from .currency_indices import SERVER, SYMBOLS
-from .live_strategy_rules import LiveStrategy, account_units_per_usd, uses_cash
+from .live_strategy_rules import LiveStrategy, account_units_per_usd, uses_cash, validate_independent_prices
 
 QUOTE_MAX_AGE = 20
 DISPATCH_MAX_AGE = 15
@@ -399,7 +399,7 @@ def _milestone_can_close(position, tick, buy, stop):
             and not (position.tp and (price - position.tp) * direction >= 0))
 
 
-def submit_trade(mt5, request, created_at, before_send=None):
+def submit_trade(mt5, request, created_at, before_send=None, *, working_limit_strategy=None):
     def rejected(message, **details):
         return outcome("rejected", message, **details)
 
@@ -575,6 +575,20 @@ def submit_trade(mt5, request, created_at, before_send=None):
     elif register and entry is None and not closing and not editing and request.get('strategy') and \
             account.margin_mode != mt5.ACCOUNT_MARGIN_MODE_RETAIL_HEDGING and mt5.positions_get(symbol=symbol) != ():
         return rejected('The net position changed before submission. Review the ticket again.')
+    milestone_strategy = None
+    if working_limit_strategy and editing_limit and entry != latest_order.price_open:
+        milestone_strategy = working_limit_strategy
+        milestone_volume = latest_order.volume_current
+    elif register and not (closing or editing or editing_limit):
+        milestone_strategy = request.get('strategy')
+        milestone_volume = volume
+    if milestone_strategy and milestone_strategy.get('independentSl'):
+        milestone_entry = entry if entry is not None else trade.get('price', latest_tick.ask if buy else latest_tick.bid)
+        try:
+            validate_independent_prices(info, symbol, milestone_entry, milestone_volume, milestone_strategy['settings'],
+                                        1 if buy else -1, account_units_per_usd(account.currency))
+        except (ValueError, ArithmeticError) as error:
+            return rejected(str(error))
     if before_send is not None and (message := before_send(trade, register)):
         return rejected(message)
     result = mt5.order_send(trade)

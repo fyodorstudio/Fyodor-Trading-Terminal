@@ -30,6 +30,8 @@ const btcQuote = { ...quote, bid: position.current, ask: position.current + 0.5,
 const submits = []
 let loseNextLimitReply = false
 let lostLimitRequest
+let loseNextStrategyReply = false
+let lostStrategyRequest
 let limits = []
 let activePositions = [position]
 let strategyExit
@@ -52,6 +54,11 @@ globalThis.fetch = async (url, options) => {
     if (url.endsWith('/strategy')) {
       activePositions = activePositions.map(row => row.identifier === payload.identifier ? { ...row, sl: payload.sl, tp: payload.tp, strategy: payload.strategy,
         strategy_revision: payload.strategy_revision + 1 } : row)
+      if (loseNextStrategyReply) {
+        loseNextStrategyReply = false
+        lostStrategyRequest = payload.request_id
+        throw new Error('Connection lost after saving the strategy')
+      }
       return response({ status: 'done', message: 'Position strategy saved.' })
     }
     if (url.endsWith('/stops')) return response({ status: 'done', message: 'Position levels updated.' })
@@ -79,6 +86,7 @@ globalThis.fetch = async (url, options) => {
   }
   if (url.startsWith('/api/v1/trading/receipts/')) {
     if (url.split('/').at(-1) === lostLimitRequest) return response({ status: 'done', message: 'Working limit order verified in MT5.', order: '789' })
+    if (url.split('/').at(-1) === lostStrategyRequest) return response({ status: 'done', message: 'Position strategy saved.' })
     return response({ status: 'partial', message: 'Partial fill verified in MT5.', volume: 0.01, price: quote.bid })
   }
   if (url.startsWith('/api/v1/trading/history?')) {
@@ -101,6 +109,17 @@ try {
   const onShowEntry = value => { entryPosition = value }
   const { TradeEntryDock } = await server.ssrLoadModule('./src/entry-trade/trade-entry/TradeEntryDock.tsx')
   const { formatProtectionAmount } = await server.ssrLoadModule('./src/entry-trade/trade-entry/trade-entry-model.ts')
+  const { draftRules, fixedStrategy, milestoneLadder, moveMilestone } = await server.ssrLoadModule('./src/entry-trade/trade-entry/trade-entry-rules.ts')
+  for (const [side, entry, price] of [['buy', 1.1, 1.2], ['sell', 1.2, 1.1]]) {
+    const basis = { symbol: 'EURUSD', side, entry, volume: .03,
+      format: { price_step: .00001, digits: 5, tick_profit: .123456789123, tick_loss: .123456789123 } }
+    const cashRules = draftRules({ enabled: true, unit: 'usd', levels: [{ trigger: 25, lock: 0 }], closeBeforeRollover: false, maExit: fixedStrategy.maExit })
+    const { id } = cashRules.levels[0]
+    const moved = moveMilestone(cashRules, id, 'trigger', price, basis, 'USD')
+    assert.equal(moved.levels[0].trigger, '37.0370367369')
+    const projected = milestoneLadder(moved, basis, 'USD', 1, id).guides.levels[0].price
+    assert.ok(Math.abs(projected - price) <= 2 * Number.EPSILON * Math.max(entry, price), 'The converted cash amount keeps the chosen tick')
+  }
   assert.deepEqual([-1.593408969, 4.057358826].map(value => formatProtectionAmount(value, 'usd')), ['-1.59', '4.06'])
   assert.equal(formatProtectionAmount(405.7358826, 'cnt'), '406')
   assert.notEqual(Number(formatProtectionAmount(0.0001, 'usd')), 0, 'A small nonzero estimate stays distinct from breakeven')
@@ -478,10 +497,26 @@ try {
   assert.equal(submits.at(-1).payload.strategy.chartTimeframe, 'M1')
   await click(tradeStrategy())
   assert.equal(milestoneField(1, 'profit trigger').value, '5')
+  await edit(milestoneField(1, 'profit trigger'), '6')
+  loseNextStrategyReply = true
+  await click(panelButton('Save Strategy'))
+  assert.ok(panel(), 'The editor stays open while the result is unknown')
+  assert.equal(panelButton('Save Strategy').disabled, true)
+  await click(button('Check MT5 result'))
+  assert.equal(panel(), null, 'Verifying the saved edit closes its original editor')
+  await click(tradeStrategy())
+  assert.equal(milestoneField(1, 'profit trigger').value, '6')
   await click(panelButton('Cancel'))
   strategyExit = { symbol: 'BTCUSD', ticket: position.ticket, frame: 'M15', time: position.time + 30, price: 46025.5, volume: .01 }
   await renderTradeEntry('BTCUSD', 18)
   assert.match(container.textContent, /MA crossover \(M15\) · MT5 fill 46025\.5 @/)
+  await click(headerStrategy())
+  await edit(milestoneField(1, 'profit trigger'), '100000000')
+  await edit(milestoneField(1, 'stop amount'), '-100000000')
+  await click(panelButton('Save defaults'))
+  assert.equal(button('Long · Ask 46000.50').disabled, true)
+  assert.equal(button('Short · Bid 46000.00').disabled, true)
+  assert.match(container.textContent, /Milestone 1 needs a trigger and stop within the symbol’s price range/)
   console.log('Trade Entry: account defaults, market and limit requests, row editing, MT5 refresh conflicts, and close/cancel passed.')
 } finally {
   await React.act(async () => root.unmount())

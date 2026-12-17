@@ -729,6 +729,8 @@ focus either chart handle and use the arrow keys. Use **Save Strategy** to apply
 the draft. The blue steps show where the live SL+ stop armed or tightened.
 Edits to future milestones keep an already armed SL+ stop when the reached
 rules and units stay the same. Editing a reached rule can reset the armed stop.
+While MT5 verifies a combined strategy and broker protection edit, an SL+ stop
+already armed for that entry can still close the position.
 Turning milestones off keeps the saved rows available.
 
 The bridge and MT5 must be connected for SL+ and **Force close one hour before

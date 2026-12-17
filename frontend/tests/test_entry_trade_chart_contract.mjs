@@ -176,6 +176,24 @@ try {
   assert.deepEqual(offscreen, [], 'An explicit fit clears the out-of-view indicator')
   await React.act(async () => root.render(null)); await paint()
 
+  const milestoneMoves = []
+  const milestoneGuides = { id: 'milestone-1', dragKey: 'original', amountAt: (_, value) => String(value),
+    onMove: (field, value) => milestoneMoves.push([field, value]),
+    levels: [{ field: 'trigger', price: 11, label: 'Milestone 1 trigger', amount: '+$5' }] }
+  await render({ entryPrice: undefined, slPrice: 0, tpPrice: 0, milestoneGuides })
+  const milestoneTrigger = () => handle('Milestone 1 trigger')
+  const triggerGrip = milestoneTrigger()
+  await pointer(triggerGrip, 'pointerdown', 30, Number(triggerGrip.getAttribute('y1')))
+  const repriced = { ...milestoneGuides, levels: [{ ...milestoneGuides.levels[0], price: 11.1 }] }
+  await render({ entryPrice: undefined, slPrice: 0, tpPrice: 0, milestoneGuides: repriced })
+  assert.equal(captures.size, 1, 'Changing tick values keeps the milestone drag active')
+  await pointer(milestoneTrigger().closest('svg'), 'pointerup', 30, price.priceToCoordinate(11.5))
+  assert.deepEqual(milestoneMoves, [['trigger', 11.5]])
+  await pointer(milestoneTrigger(), 'pointerdown', 30, Number(milestoneTrigger().getAttribute('y1')))
+  await render({ entryPrice: undefined, slPrice: 0, tpPrice: 0, milestoneGuides: { ...repriced, dragKey: 'changed trade basis' } })
+  assert.equal(captures.size, 0, 'Changing the trade basis cancels a pending drag')
+  await React.act(async () => root.render(null)); await paint()
+
   const { BacktestChartLayer } = await server.ssrLoadModule('./src/backtest/BacktestChartLayer.tsx')
   const { applyPaperLevelEdit, paperLadderEdit, paperMilestoneGuides } = await server.ssrLoadModule('./src/market-data/candlestick-chart/manual-replay-trades.ts')
   const entryTime = bars[2].time, through = bars[8].time

@@ -13,7 +13,7 @@ import { TradeEntryTable } from './TradeEntryTable'
 import { accountKey, defaultPrices, defaultsKey, forgetEntryPreferences, netPositionBasis, oneClickKey, protectionError,
   readDefaults, readOneClick, rememberEntryPreferences, rowKey, sameNetPosition, settleEntryPreferences, volumeIsValid, writeSetting,
   type ProtectionPreferences, type Quote, type Side, type TradeRow } from './trade-entry-model'
-import { fixedStrategy, strategyWithRules } from './trade-entry-rules'
+import { fixedStrategy, milestonePriceError, strategyWithRules } from './trade-entry-rules'
 import './trade-entry.css'
 
 type Editor = 'defaults' | 'settings' | { row: string } | { symbol: string; quote: Quote; volume: number }
@@ -119,7 +119,10 @@ function TradeEntryAccount({ account, symbol, timeframe, terminalId, synthetic, 
       if (netPosition.sl !== order.sl || netPosition.tp !== order.tp) return 'The net position’s protection changed. Review the order again.'
       return
     }
-    return protectionError(order, order.side, order.side === 'buy' ? quote.bid : quote.ask, quote)
+    const error = protectionError(order, order.side, order.side === 'buy' ? quote.bid : quote.ask, quote)
+    if (error || netPosition) return error
+    return milestonePriceError(defaults.rules, { symbol, side: order.side, entry: order.side === 'buy' ? quote.ask : quote.bid,
+      volume: order.volume, format: quote }, account.currency)
   }
 
   function submitEntry(order: EntryOrder, preferences: ProtectionPreferences, onStart?: () => void) {
@@ -230,7 +233,7 @@ function TradeEntryAccount({ account, symbol, timeframe, terminalId, synthetic, 
     {limit?.symbol === symbol && <TradeEntryLimit account={account} timeframe={timeframe} initialQuote={limit.quote} defaults={defaults} volume={limit.volume}
       locked={!canEnter} receipt={session.receipt} pending={session.pending} onChartDraft={onChartDraft} send={submitEntry} close={closeEditor} />}
     {selectedKey && <TradeEntryRowStrategy key={selectedKey} account={account} row={selected} timeframe={timeframe}
-      locked={!canTrade || synthetic} onChartDraft={onChartDraft} send={session.submit} close={closeEditor} />}
+      locked={!canTrade || synthetic} receipt={session.receipt} onChartDraft={onChartDraft} send={session.submit} close={closeEditor} />}
     {review && <TradeEntryPanel title={reviewTitle} close={closeReview}>
       {'volume' in review && <small>{review.volume} lots</small>}
       {'sl' in review && <small>SL {review.sl || 'Off'} · TP {review.tp || 'Off'}</small>}

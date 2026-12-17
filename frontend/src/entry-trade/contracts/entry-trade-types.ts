@@ -12,6 +12,7 @@ export type TradeMilestoneLadder = {
 export type TradeMilestoneField = 'trigger' | 'lock'
 export type TradeMilestoneGuides = {
   id: string
+  dragKey: string
   levels: { field: TradeMilestoneField; price: number; label: string; amount: string }[]
   amountAt: (field: TradeMilestoneField, price: number) => string | undefined
 }

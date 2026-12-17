@@ -18,7 +18,7 @@ from fyodor_bridge.trading import _broker_offset
 from fyodor_bridge.trade_receipts import TradeReceipts
 from fyodor_bridge.trade_history import closed_trade_history
 from fyodor_bridge.live_strategies import LiveStrategies, TRAIL_PAGES_PER_PASS, TRAIL_PAGE_SECONDS
-from fyodor_bridge.live_strategy_rules import LiveStrategy, active_rollover_cutoff, fixed_level, pending_milestone_levels
+from fyodor_bridge.live_strategy_rules import LiveStrategy, active_rollover_cutoff, fixed_level, independent_milestone, pending_milestone_levels
 from fyodor_bridge.trading import LimitOrder, MarketOrder, _magic, outcome, reconcile_trade, submit_trade, trade_snapshot
 
 
@@ -221,6 +221,52 @@ class TradingTest(unittest.TestCase):
         self.assertEqual(advanced['sl'], position.sl)
         self.mt5.order_send.assert_not_called()
 
+    def test_pending_combined_edit_keeps_the_armed_milestone_executable(self):
+        manager = self._strategies()
+        position = self._broker_position(self.order, 25, sl=1.0977, tp=0)
+        self.mt5.positions_get.return_value = (position,)
+        self._quote(1.1002)
+        strategy = self._independent_strategy()
+        self.assertEqual(manager.submit(self.mt5, self._strategy_edit(position, strategy, 0), time())['status'], 'done')
+        self._quote(1.1052)
+        manager.tick(self.mt5)
+        self.assertEqual(manager.snapshot(self.mt5, 'EURUSD')['positions'][0]['milestone_stop'], 1.1027)
+
+        strategy['settings']['trail']['milestones']['levels'][-1] = dict(trigger=30, lock=20)
+        edit = dict(self._strategy_edit(position, strategy, 1), tp=1.13,
+                    position_basis=dict(entry=position.price_open, volume=position.volume, side='buy'))
+        self.mt5.order_send.return_value.retcode = constants.TRADE_RETCODE_TIMEOUT
+        self.assertEqual(manager.submit(self.mt5, edit, time())['status'], 'unknown')
+        self._quote(1.116)
+        manager.tick(self.mt5)
+        row = manager.snapshot(self.mt5, 'EURUSD')['positions'][0]
+        self.assertEqual((row['strategy_revision'], row['milestone_stop']), (1, 1.1027))
+
+        self._quote(1.1026)
+        manager.tick(self.mt5)
+        self.assertEqual([call.args[0]['action'] for call in self.mt5.order_send.call_args_list],
+                         [constants.TRADE_ACTION_SLTP, constants.TRADE_ACTION_DEAL])
+        self.assertEqual(self.mt5.order_send.call_args.args[0]['comment'], 'Fyodor SL+ exit')
+        manager.tick(self.mt5)
+        self.assertEqual(self.mt5.order_send.call_count, 2, 'An unverified close is never submitted twice')
+        self.mt5.positions_get.return_value = None
+        self.assertIsNone(manager.reconcile(self.mt5, edit, time()), 'An unavailable snapshot cannot establish that the position closed')
+        self.mt5.positions_get.return_value = ()
+        receipt = manager.reconcile(self.mt5, edit, time())
+        self.assertEqual(receipt['status'], 'rejected')
+        self.assertIn('position closed', receipt['message'])
+
+    def test_cash_milestone_arms_on_the_tick_selected_in_trade_entry(self):
+        self.info.trade_tick_value_profit = self.info.trade_tick_value_loss = .123456789123
+        position = self._broker_position(self.order, 25, price_open=1.1, volume=.03)
+        strategy = self._independent_strategy()
+        # This cash amount is the chart conversion of 1.20000 for the same basis.
+        strategy['settings']['trail']['milestones']['levels'] = [dict(trigger=37.0370367369, lock=0)]
+        for price, armed in ((1.19999, False), (1.2, True)):
+            with self.subTest(price=price):
+                self.assertEqual(independent_milestone(self.info, position, strategy['settings'], 1, price - position.price_open, 0, 1)
+                                 is not None, armed)
+
     def test_rejects_unpriceable_independent_milestone_at_save(self):
         manager = self._strategies()
         position = self._broker_position(self.order, 25, sl=1.0977, tp=0)
@@ -236,6 +282,39 @@ class TradingTest(unittest.TestCase):
                 row = manager.snapshot(self.mt5, 'EURUSD')['positions'][0]
                 self.assertNotIn('strategy_revision', row)
         self.mt5.order_send.assert_not_called()
+
+    def test_entries_reject_unpriceable_milestones_before_dispatch(self):
+        manager = self._strategies()
+        strategy = self._independent_strategy()
+        strategy['settings']['trail']['milestones']['levels'] = [dict(trigger=5, lock=-5000)]
+        for terms in ({}, {'limit_price': 1.0995}):
+            with self.subTest(terms=terms):
+                request = dict(self.order, **terms, request_id=str(uuid4()), strategy=strategy)
+                result = manager.submit(self.mt5, request, time())
+                self.assertEqual(result['status'], 'rejected')
+                self.assertIn('Milestone 1', result['message'])
+                self.assertIsNone(manager._get(('Demo', '123'), 'entry', str(_magic(request))))
+        self.mt5.order_send.assert_not_called()
+
+    def test_price_only_limit_move_validates_the_saved_milestones(self):
+        manager = self._strategies()
+        strategy = self._independent_strategy('pips')
+        strategy['settings']['trail']['milestones']['levels'] = [dict(trigger=5, lock=-10974)]
+        self.mt5.orders_get.return_value = (SimpleNamespace(ticket=25, symbol='EURUSD', type=constants.ORDER_TYPE_BUY_LIMIT,
+            price_open=1.098, sl=0., tp=0., type_time=constants.ORDER_TIME_GTC, time_expiration=0,
+            volume_current=.02, volume_initial=.02, time_setup=int(time()) - 10, price_current=1.1, magic=0, comment=''),)
+        edit = dict(request_id=str(uuid4()), login='123', server='Demo', symbol='EURUSD', side='buy', order_ticket='25',
+                    previous_price=1.098, previous_sl=0., previous_tp=0., limit_price=1.098, sl=0., tp=0.)
+        save = dict(edit, strategy=strategy, limit_strategy_revision=0)
+        self.assertEqual(manager.submit(self.mt5, save, time())['status'], 'done')
+
+        rejected = manager.submit(self.mt5, dict(edit, request_id=str(uuid4()), limit_price=1.097), time())
+        self.assertEqual(rejected['status'], 'rejected')
+        self.assertIn('Milestone 1', rejected['message'])
+        self.mt5.order_send.assert_not_called()
+        self.assertEqual(manager.submit(self.mt5, dict(edit, request_id=str(uuid4()), limit_price=1.0978), time())['status'], 'done')
+        row = manager.snapshot(self.mt5, 'EURUSD')['limits'][0]
+        self.assertEqual(row['strategy'], strategy)
 
     def test_working_limit_strategy_recovers_a_lost_edit_and_follows_a_new_net_position(self):
         manager = self._strategies()

@@ -1,7 +1,7 @@
 import { chartTimeframes, type ChartTimeframe } from '../../market-data/contracts/ChartTimeframe'
 import { defaultPaperStrategy, type PaperStrategy, type PaperTrailMilestone, type StrategyUnit } from '../../market-data/candlestick-chart/paper-strategy'
 import type { TradeMilestoneField, TradeMilestoneGuides, TradeMilestoneLadder, TradeMilestoneStep } from '../contracts/entry-trade-types'
-import { accountUnitsPerUsd, cashStopsAvailable, snapTradePrice, strategyLevelAmount, strategyLevelFromAmount, type StopBasis } from '../dock/trade-stop-units'
+import { accountUnitsPerUsd, cashStopsAvailable, snapTradePrice, strategyAmountAtPrice, strategyLevelFromAmount, type StopBasis } from '../dock/trade-stop-units'
 import type { LiveStrategy } from '../dock/use-mt5-trading'
 
 export const fixedStrategy = { ...defaultPaperStrategy, closeBeforeRollover: false }
@@ -93,14 +93,12 @@ const amountLabel = (amount: string | number, unit: StrategyUnit) => {
   return unit === 'usd' ? `${sign}$${magnitude}` : `${sign}${magnitude} ${unit === 'cnt' ? 'CNT' : 'pips'}`
 }
 
-export function milestonePriceError(draft: EntryRulesDraft, basis: StopBasis, currency: string) {
-  if (!draft.enabled || !basis.format.price_step) return
-  if (draft.unit !== 'pips' && !cashStopsAvailable(basis.format)) return 'MT5 cash tick values are unavailable for SL+.'
+export function milestonePriceError(rules: EntryRules | undefined, basis: StopBasis, currency: string) {
+  if (!rules?.enabled || !basis.format.price_step) return
+  if (rules.unit !== 'pips' && !cashStopsAvailable(basis.format)) return 'MT5 cash tick values are unavailable for SL+.'
   const units = accountUnitsPerUsd(currency)
-  const rows = milestoneRows(draft)
-  for (const [index, row] of rows.entries()) {
-    if (row.invalidTrigger || row.invalidLock) continue
-    const prices = milestonePrices(draft.unit, row, basis, units)
+  for (const [index, row] of rules.levels.entries()) {
+    const prices = milestonePrices(rules.unit, row, basis, units)
     if (!Number.isFinite(prices.trigger) || !Number.isFinite(prices.lock)) return `Milestone ${index + 1} needs a trigger and stop within the symbol’s price range.`
   }
 }
@@ -123,7 +121,9 @@ export function milestoneLadder(draft: EntryRulesDraft, basis: StopBasis, curren
   const row = rows[index]
   if (!row) return { ladder }
   const prices = milestonePrices(draft.unit, row, basis, units)
-  const guides: TradeMilestoneGuides = { id: row.id, levels: (['trigger', 'lock'] as const).flatMap(field => Number.isFinite(prices[field]) ? [{
+  const { trigger, lock } = draft.levels[index]
+  const dragKey = JSON.stringify([row.id, draft.unit, trigger, lock, basis.side, basis.entry, basis.volume])
+  const guides: TradeMilestoneGuides = { id: row.id, dragKey, levels: (['trigger', 'lock'] as const).flatMap(field => Number.isFinite(prices[field]) ? [{
     field, price: prices[field], label: `Milestone ${index + 1} ${field === 'trigger' ? 'trigger' : 'stop'}`,
     amount: amountLabel(row[field], draft.unit),
   }] : []), amountAt: (field, price) => {
@@ -136,17 +136,27 @@ export function milestoneLadder(draft: EntryRulesDraft, basis: StopBasis, curren
 function milestoneMoveAmount(draft: EntryRulesDraft, id: string, field: TradeMilestoneField, price: number, basis: StopBasis, units?: number) {
   const row = draft.levels.find(level => level.id === id)
   if (!row) return
-  const text = strategyLevelAmount(price, draft.unit, basis, units)
-  const amount = readAmount(text)
+  let amount = strategyAmountAtPrice(price, draft.unit, basis, units)
+  if (!Number.isFinite(amount)) return
+  // Keep the shortest amount that projects back to the chosen tick within floating-point error.
+  const epsilon = Math.max(Math.abs(basis.entry), Math.abs(price)) * 2 * Number.EPSILON
+  for (let digits = 1; digits <= 16; digits += 1) {
+    const rounded = Number(amount.toPrecision(digits))
+    const projected = strategyLevelFromAmount(rounded, draft.unit, basis, units, false)
+    if (Math.abs(projected - price) <= epsilon) {
+      amount = rounded
+      break
+    }
+  }
   const trigger = field === 'trigger' ? amount : readAmount(row.trigger)
   const lock = field === 'lock' ? amount : readAmount(row.lock)
-  if (!Number.isFinite(amount) || (Number.isFinite(trigger) && (trigger <= 0 || lock >= trigger)) ||
+  if ((Number.isFinite(trigger) && (trigger <= 0 || lock >= trigger)) ||
       (field === 'trigger' && draft.levels.some(level => level.id !== id && readAmount(level.trigger) === trigger))) return
-  return text
+  return amount
 }
 
 export function moveMilestone(draft: EntryRulesDraft, id: string, field: TradeMilestoneField, price: number, basis: StopBasis, currency: string) {
-  const text = milestoneMoveAmount(draft, id, field, price, basis, accountUnitsPerUsd(currency))
-  if (text === undefined) return
-  return { ...draft, levels: draft.levels.map(level => level.id === id ? { ...level, [field]: text } : level) }
+  const amount = milestoneMoveAmount(draft, id, field, price, basis, accountUnitsPerUsd(currency))
+  if (amount === undefined) return
+  return { ...draft, levels: draft.levels.map(level => level.id === id ? { ...level, [field]: String(amount) } : level) }
 }

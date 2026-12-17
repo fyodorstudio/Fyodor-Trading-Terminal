@@ -19,10 +19,10 @@ export function isTradePriceAligned(price: number, step: number) {
   return step > 0 && Number.isFinite(ticks) && Math.abs(ticks - Math.round(ticks)) <= 0.000001
 }
 
-function distancePerUnit(unit: StopUnit, basis: StopBasis, field: StopField, sign: number) {
+function distancePerUnit(unit: StopUnit, basis: StopBasis, field: StopField, sign: number, scale = 1) {
   if (unit === 'pips') return 1 / getPipMultiplier(basis.symbol, basis.format.digits)
   const tickValue = (field === 'sl') === (sign >= 0) ? basis.format.tick_loss : basis.format.tick_profit
-  return tickValue && basis.volume > 0 && basis.format.price_step ? basis.format.price_step / (tickValue * basis.volume) : NaN
+  return tickValue && basis.volume > 0 && basis.format.price_step ? basis.format.price_step * scale / (tickValue * basis.volume) : NaN
 }
 
 const direction = (basis: StopBasis, field: StopField) => (basis.side === 'buy' ? 1 : -1) * (field === 'tp' ? 1 : -1)
@@ -67,11 +67,20 @@ export function strategyLevelAmount(price: number, unit: StrategyUnit, basis: St
   return amount && unit !== 'pips' ? String(Number((Number(amount) / strategyCashScale(unit, unitsPerUsd)).toPrecision(10))) : amount
 }
 
-export function strategyLevelFromAmount(amount: number, unit: StrategyUnit, basis: StopBasis, unitsPerUsd?: number, snap = true) {
+function strategyDistancePerUnit(unit: StrategyUnit, basis: StopBasis, move: number, unitsPerUsd?: number) {
   const distanceUnit = unit === 'pips' ? unit : 'cash'
-  const scaled = unit === 'pips' ? amount : amount * strategyCashScale(unit, unitsPerUsd)
-  if (!basis.format.price_step || !Number.isFinite(scaled)) return NaN
-  const raw = basis.entry + direction(basis, 'tp') * scaled * distancePerUnit(distanceUnit, basis, 'tp', scaled)
+  const scale = unit === 'pips' ? 1 : strategyCashScale(unit, unitsPerUsd)
+  return distancePerUnit(distanceUnit, basis, 'tp', move, scale)
+}
+
+export function strategyAmountAtPrice(price: number, unit: StrategyUnit, basis: StopBasis, unitsPerUsd?: number) {
+  const move = (price - basis.entry) * direction(basis, 'tp')
+  return move / strategyDistancePerUnit(unit, basis, move, unitsPerUsd)
+}
+
+export function strategyLevelFromAmount(amount: number, unit: StrategyUnit, basis: StopBasis, unitsPerUsd?: number, snap = true) {
+  if (!basis.format.price_step || !Number.isFinite(amount)) return NaN
+  const raw = basis.entry + direction(basis, 'tp') * amount * strategyDistancePerUnit(unit, basis, amount, unitsPerUsd)
   const price = snap ? snapTradePrice(raw, basis.format.price_step, basis.format.digits) : raw
   return price > 0 && Number.isFinite(price) ? price : NaN
 }

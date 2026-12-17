@@ -1,7 +1,7 @@
-import { useMemo, useState } from 'react'
+import { useCallback, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import type { ChartTimeframe } from '../../market-data/contracts/ChartTimeframe'
 import type { TradeChartDraft } from '../contracts/entry-trade-types'
-import type { PositionStrategyEdit, TradeSnapshot, WorkingLimitEdit } from '../dock/use-mt5-trading'
+import type { PositionStrategyEdit, TradeReceipt, TradeSnapshot, WorkingLimitEdit } from '../dock/use-mt5-trading'
 import { accountUnitsPerUsd } from '../dock/trade-stop-units'
 import { TradeEntryPanel } from './TradeEntryPanel'
 import { TradeProtectionPanel } from './TradeProtectionPanel'
@@ -13,15 +13,27 @@ import { limitError, positionNames, protectionError, readRowProtection, rowUnits
 
 type Draft = { original: TradeRow; entry: string; levels: Protection; rules?: EntryRulesDraft }
 
-export function TradeEntryRowStrategy({ account, row, timeframe, locked, onChartDraft, send, close }: {
+export function TradeEntryRowStrategy({ account, row, timeframe, locked, receipt, onChartDraft, send, close }: {
   account: TradeSnapshot; row: TradeRow | undefined; timeframe: ChartTimeframe; locked: boolean
+  receipt: TradeReceipt | null
   onChartDraft: (draft: TradeChartDraft | null) => void
-  send: (request: PositionStrategyEdit | WorkingLimitEdit) => Promise<{ status: string } | undefined>; close: () => void
+  send: (request: PositionStrategyEdit | WorkingLimitEdit, onStart: () => void) => Promise<{ status: string } | undefined>; close: () => void
 }) {
   const [draft, setDraft] = useState<Draft | null>(null)
   const [preferences, setPreferences] = useState<ProtectionPreferences>(() => row ? readRowProtection(account, row) : { sl: 'pips', tp: 'pips' })
   const [revision, setRevision] = useState(0)
   const [selectedMilestone, setSelectedMilestone] = useState<string>()
+  const submitted = useRef<{ id: string; key: string; preferences: ProtectionPreferences }>(null)
+  const complete = useCallback((id: string) => {
+    const request = submitted.current
+    if (request?.id !== id) return
+    submitted.current = null
+    writeSetting(request.key, request.preferences)
+    close()
+  }, [close])
+  useLayoutEffect(() => {
+    if (receipt?.status === 'done') complete(receipt.requestId)
+  }, [receipt, complete])
   const original = draft?.original ?? row
   const strategy = original?.trade.strategy
   const initial = useMemo(() => rulesForStrategy(account.currency, strategy), [account.currency, strategy])
@@ -51,7 +63,8 @@ export function TradeEntryRowStrategy({ account, row, timeframe, locked, onChart
   const levels = draft?.levels ?? trade
   const price = Number(entry)
   const basis = positionBasis ?? { symbol: trade.symbol, side: trade.side, entry: price, volume: trade.volume,
-    format: { ...trade, price_step: trade.price_step ?? quote?.price_step ?? null } }
+    format: { ...row.trade, price_step: row.trade.price_step ?? quote?.price_step ?? null,
+      tick_profit: row.trade.tick_profit ?? quote?.tick_profit, tick_loss: row.trade.tick_loss ?? quote?.tick_loss } }
   const changed = !sameRowTerms(original, row)
   const reference = limit ? price : (trade.side === 'buy' ? quote?.bid : quote?.ask) ?? 0
   const levelsChanged = levels.sl !== trade.sl || levels.tp !== trade.tp || price !== trade.entry
@@ -60,7 +73,7 @@ export function TradeEntryRowStrategy({ account, row, timeframe, locked, onChart
     : !quote?.fresh ? 'Waiting for a fresh MT5 quote for this trade.'
       : limit ? limitError(price, trade.side, levels, quote, account.netting, false)
         : protectionError(levels, trade.side, reference, quote, trade)
-  const milestoneError = (milestonesChanged || price !== trade.entry) && price > 0 ? milestonePriceError(ruleDraft, basis, account.currency) : undefined
+  const milestoneError = (milestonesChanged || price !== trade.entry) && price > 0 ? milestonePriceError(rules, basis, account.currency) : undefined
 
   function update(next: Partial<Omit<Draft, 'original'>>) {
     if (original) setDraft({ original, entry, levels, rules: draft?.rules, ...next })
@@ -68,6 +81,8 @@ export function TradeEntryRowStrategy({ account, row, timeframe, locked, onChart
 
   async function save() {
     if (!enabled || (levelsChanged && error) || milestoneError || !row || !original || !rules) return
+    const key = rowUnitsKey(account, row)
+    const savedPreferences = { ...preferences, side: trade.side }
     if (levelsChanged || rulesChanged) {
       const request = { request_id: crypto.randomUUID(), login: account.login, server: account.server, symbol: trade.symbol,
         sl: levels.sl, tp: levels.tp, previous_sl: trade.sl, previous_tp: trade.tp }
@@ -81,10 +96,11 @@ export function TradeEntryRowStrategy({ account, row, timeframe, locked, onChart
         : { ...request, ticket: trade.ticket, identifier: original.trade.identifier,
           position_basis: { entry: trade.entry, volume: trade.volume, side: trade.side },
           strategy_revision: original.trade.strategy_revision ?? 0,
-          strategy: nextStrategy })
-      if (result?.status !== 'done') return
+          strategy: nextStrategy }, () => { submitted.current = { id: request.request_id, key, preferences: savedPreferences } })
+      if (result?.status === 'done') complete(request.request_id)
+      return
     }
-    writeSetting(rowUnitsKey(account, row), { ...preferences, side: trade.side })
+    writeSetting(key, savedPreferences)
     close()
   }
 
@@ -108,7 +124,7 @@ export function TradeEntryRowStrategy({ account, row, timeframe, locked, onChart
     status={<>
       {armedStop ? <small>SL+ stop · {armedStop.toFixed(trade.digits)}</small> : null}
       {armedStop && milestonesChanged && <small>Changing a reached milestone, switching units, or turning SL+ off can reset the armed stop.</small>}
-      {trade.strategy_status && <small role="status">{trade.strategy_status}</small>}
+      {row.trade.strategy_status && <small role="status">{row.trade.strategy_status}</small>}
       {limit && account.netting && <small>If this limit fills into an existing net position, that position keeps its own SL+ and rollover rules.</small>}
       {strategy?.settings.trail.milestones.enabled && !strategy.independentSl && <small>
         {milestonesChanged || (limit && rulesChanged)
