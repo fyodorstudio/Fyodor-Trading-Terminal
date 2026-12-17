@@ -5,7 +5,7 @@ import type { ChartTimeframe } from '../contracts/ChartTimeframe'
 import type { OhlcBar } from '../contracts/OhlcBar'
 import { createMaCalculator } from '../indicators/ma/ma-calculation'
 import type { MaLine } from '../indicators/ma/ma-preferences'
-import { candleIndex } from './manual-replay-trades'
+import { candleIndex } from '../mt5-feed/market-snapshots'
 
 export type StrategyUnit = 'usd' | 'cnt' | 'pips'
 

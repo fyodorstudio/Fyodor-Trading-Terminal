@@ -15,7 +15,7 @@ import { alignPaperMaCrosses, defaultPaperStrategy, paperStrategyError, paperStr
   resolvePaperStrategy, type PaperStrategy, type PaperMaCrosses, type PaperMaRule } from './paper-strategy'
 import type { ReplayInstrument } from './replay-candle-frames'
 import type { useChartReplay } from './use-chart-replay'
-import { usePaperMaHistory, type PaperMaHistoryRequest } from './use-paper-ma-history'
+import { useMaHistory, type MaHistoryRequest } from '../indicators/ma/use-ma-history'
 
 const noOrders: ManualReplayOrder[] = []
 const noLimits: PaperLimit[] = []
@@ -96,7 +96,7 @@ export function useManualReplayTrades(open: boolean, scope: string, replay: Retu
   const observedThrough = replay.end ?? (livePartial ? Math.min(replay.observedTime, livePartial.time + chartStep) :
     lastClosed === undefined ? undefined : lastClosed + chartStep)
   const demands = useMemo(() => {
-    const requests = new Map<ChartTimeframe, PaperMaHistoryRequest>()
+    const requests = new Map<ChartTimeframe, MaHistoryRequest>()
     if (visibleTime === undefined || observedThrough === undefined) return []
     for (const order of orders) {
       const ma = order.crossover
@@ -110,7 +110,7 @@ export function useManualReplayTrades(open: boolean, scope: string, replay: Retu
     }
     return [...requests.values()]
   }, [orders, visibleTime, observedThrough, timeframe])
-  const { rows: maHistory, status: maHistoryStatus } = usePaperMaHistory(scope, symbol, generation, demands)
+  const { rows: maHistory, status: maHistoryStatus } = useMaHistory(scope, symbol, generation, demands)
   const maCrosses = useMemo(() => {
     if (!orders.some(order => order.crossover)) return noMaCrosses
     const rules = new Map<string, PaperMaCrosses>()

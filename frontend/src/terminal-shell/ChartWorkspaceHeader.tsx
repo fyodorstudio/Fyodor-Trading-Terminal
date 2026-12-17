@@ -69,7 +69,8 @@ type ChartWorkspaceHeaderProps = {
   onOpenRsiSettings?: () => void
   maEnabled?: boolean
   onToggleMa?: () => void
-  onOpenMaSettings?: () => void
+  onOpenMaSettings?: (trigger: HTMLButtonElement) => void
+  maSettingsOpen?: boolean
   macroEnabled?: boolean
   onToggleMacro?: () => void
   onOpenMacroSettings?: () => void
@@ -163,6 +164,7 @@ export function ChartWorkspaceHeader({
   maEnabled = false,
   onToggleMa,
   onOpenMaSettings,
+  maSettingsOpen,
   macroEnabled = false,
   onToggleMacro,
   onOpenMacroSettings,
@@ -288,7 +290,8 @@ export function ChartWorkspaceHeader({
     ma: onToggleMa && <div className="rsi-header-controls" role="group" aria-label="MA indicator">
       <button type="button" aria-pressed={maEnabled} onClick={onToggleMa}
         aria-label={maEnabled ? 'Hide MA' : 'Show MA'} title={maEnabled ? 'Hide MA' : 'Show MA'}>MA</button>
-      {onOpenMaSettings && <button type="button" onClick={onOpenMaSettings} aria-label="MA settings" title="MA settings" aria-haspopup="dialog">
+      {onOpenMaSettings && <button type="button" onClick={event => onOpenMaSettings(event.currentTarget)}
+        aria-label="MA settings" title="MA settings" aria-haspopup="dialog" aria-expanded={maSettingsOpen}>
         <IndicatorSettingsIcon />
       </button>}
     </div>,

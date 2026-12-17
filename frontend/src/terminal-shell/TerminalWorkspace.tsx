@@ -137,10 +137,12 @@ function TerminalWorkspaceContent() {
   const pctlSwingStrength = useDeferredValue(pctl.swingStrength)
   useEffect(() => { savePctlPreferences(pctl) }, [pctl])
   const [ma, setMa] = useState(readMaPreferences)
-  const [maSettingsOpen, setMaSettingsOpen] = useState(false)
+  const [maSettingsAnchor, setMaSettingsAnchor] = useState<HTMLButtonElement | null>(null)
   useEffect(() => { saveMaPreferences(ma) }, [ma])
-  const changeTechnicalMaLines = useCallback((update: (lines: MaLine[]) => MaLine[]) =>
-    setMa(current => ({ ...current, lines: update(current.lines) })), [])
+  const changeChartMaLines = useCallback((update: (lines: MaLine[]) => MaLine[]) => setMa(current => {
+    const lines = update(current.lines)
+    return { enabled: lines.length > 0, lines }
+  }), [])
   const [volumeProfileEnabled, setVolumeProfileEnabled] = useState(false)
   const [volumeProfileSettingsOpen, setVolumeProfileSettingsOpen] = useState(false)
   const [volumeProfile, setVolumeProfile] = useState(readVolumeProfilePreferences)
@@ -603,7 +605,8 @@ function TerminalWorkspaceContent() {
             onToggleMa={() => setMa(current => ({
               enabled: !current.enabled, lines: current.lines.length ? current.lines : [createMaLine(current.lines)],
             }))}
-            onOpenMaSettings={() => setMaSettingsOpen(true)}
+            maSettingsOpen={maSettingsAnchor !== null}
+            onOpenMaSettings={anchor => setMaSettingsAnchor(current => current ? null : anchor)}
             macroEnabled={macro.enabled}
             onToggleMacro={toggleMacro}
             onOpenMacroSettings={() => setMacroSettingsOpen(true)}
@@ -793,8 +796,8 @@ function TerminalWorkspaceContent() {
           {bottomDockWindow === 'activity' && (
             <ActivityDock timeDisplay={timeDisplay} />
           )}
-          <TechnicalDock visible={bottomDockWindow === 'technical'} symbol={activeSymbol} timeframe={timeframe} quotes={marketData.symbols}
-            lines={ma.lines} onChangeLines={changeTechnicalMaLines} onSelectChart={selectSymbol} />
+          <TechnicalDock visible={bottomDockWindow === 'technical'} symbol={activeSymbol} timeframe={timeframe}
+            quotes={marketData.symbols} onSelectChart={selectSymbol} />
           {bottomDockWindow === 'profile' && <ProfileDock brokerId={brokerId} generation={bridge.generation} connected={bridge.connected} quotes={marketData.symbols} />}
           {bottomDockWindow === 'alert' && <EventsDock brokerId={brokerId} focus={alertFocus} />}
           {tradeEntryOpen && <TradeEntryDock key={`${viewportScope}:${bridge.accountLogin}:${chartTabs.focused}`} symbol={activeSymbol} timeframe={timeframe}
@@ -872,8 +875,8 @@ function TerminalWorkspaceContent() {
       </LineIndicatorSettingsDialog>}
       {macroSettingsOpen && supportsMacro(activeSymbol) && <MacroSettingsDialog preferences={macroPreferences} onSave={changeMacro} onClose={closeMacroSettings} />}
       {rsiSettingsOpen && <RsiSettingsDialog preferences={rsi} onSave={changeRsi} onClose={closeRsiSettings} />}
-      {maSettingsOpen && <MaSettingsDialog lines={ma.lines} onSave={lines => setMa({ enabled: lines.length > 0, lines })}
-        onClose={() => setMaSettingsOpen(false)} />}
+      {maSettingsAnchor && <MaSettingsDialog anchor={maSettingsAnchor} lines={ma.lines}
+        onChange={changeChartMaLines} onClose={() => setMaSettingsAnchor(null)} />}
     </div>
     </LedgerProvider>
     </DisplayClockProvider>

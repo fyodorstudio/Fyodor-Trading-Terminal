@@ -1,6 +1,7 @@
 import { activeTradeStop, tradePriceMove, type TradeRisk } from '../../backtest/trade-risk'
 import type { BacktestRun } from '../../backtest/backtest-run'
 import type { OhlcBar } from '../contracts/OhlcBar'
+import { candleIndex } from '../mt5-feed/market-snapshots'
 import type { PaperMaCrosses, PaperMaExit, PaperMaRule, PaperMeasurement, PaperTrail, PaperTrailRepeat } from './paper-strategy'
 import type { CandleFrame } from './replay-candle-frames'
 import type { TradeMilestone } from '../../entry-trade/contracts/entry-trade-types'
@@ -68,16 +69,6 @@ function rangeAfterEntry(price: number, frames: CandleFrame[], from: number, thr
     low = Math.min(low, close, intervalLow ?? (bottom < (previous?.[2] ?? price) ? bottom : close))
   }
   return { open: price, high, low }
-}
-
-export function candleIndex(bars: readonly OhlcBar[], time: number) {
-  let left = 0, right = bars.length
-  while (left < right) {
-    const middle = (left + right) >>> 1
-    if (bars[middle].time < time) left = middle + 1
-    else right = middle
-  }
-  return left
 }
 
 export type PaperPartialBar = {

@@ -1,6 +1,16 @@
 import type { OhlcBar } from '../contracts/OhlcBar'
 import type { SymbolQuote } from '../contracts/SymbolQuote'
 
+export function candleIndex(bars: readonly { time: number }[], time: number) {
+  let left = 0, right = bars.length
+  while (left < right) {
+    const middle = (left + right) >>> 1
+    if (bars[middle].time < time) left = middle + 1
+    else right = middle
+  }
+  return left
+}
+
 const quoteFields = ['symbol', 'description', 'mt5Folder', 'synthetic', 'indexLevel', 'indexExpiresAt', 'tickChartTime', 'tickAt',
   'bid', 'ask', 'point', 'dailyRangePrice', 'dailyChange', 'precision', 'dailyHigh', 'dailyLow'] as const
 export function retainSymbolQuotes(current: SymbolQuote[], incoming: SymbolQuote[]) {

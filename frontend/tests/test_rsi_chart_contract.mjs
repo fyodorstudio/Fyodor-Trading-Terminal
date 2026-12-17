@@ -81,13 +81,16 @@ const host = document.createElement('div'), dialogHost = document.createElement(
 const root = createRoot(host), dialogRoot = createRoot(dialogHost)
 const close = (actual, expected, message) => assert.ok(Math.abs(actual - expected) < 1e-6, `${message}: ${actual} vs ${expected}`)
 const closeRange = (actual, expected, message = 'Chart dates remain unchanged') => assert.ok(Math.abs(actual.from - expected.from) < 1e-9 && Math.abs(actual.to - expected.to) < 1e-9, message)
-async function paint(inspect) {
-  await React.act(async () => {
-    for (let pass = 0; frames.size && pass < 20; pass++) {
-      const pending = [...frames]; frames.clear(); for (const [, fn] of pending) fn(performance.now())
-      inspect?.()
-    }
-  })
+async function paint(inspect, updates = 1) {
+  for (let update = 0; update < updates; update++) {
+    await React.act(async () => {
+      for (let pass = 0; frames.size && pass < 20; pass++) {
+        const pending = [...frames]; frames.clear(); for (const [, fn] of pending) fn(performance.now())
+        inspect?.()
+      }
+    })
+    if (!frames.size) break
+  }
   assert.equal(frames.size, 0, 'The pane, label and price overlays settle without a redraw loop')
 }
 const reactProps = element => element[Object.getOwnPropertyNames(element).find(key => key.startsWith('__reactProps$'))]
@@ -99,6 +102,7 @@ try {
   const { defaultAtrPreferences } = await server.ssrLoadModule('./src/market-data/indicators/atr/atr-preferences.ts')
   const { defaultEfficiencyRatioPreferences } = await server.ssrLoadModule('./src/market-data/indicators/efficiency-ratio/efficiency-ratio-preferences.ts')
   const { RsiSettingsDialog } = await server.ssrLoadModule('./src/market-data/indicators/rsi/RsiSettingsDialog.tsx')
+  const { BridgeConnectionContext } = await server.ssrLoadModule('./src/system-connectivity/bridge-status/bridge-status-context.ts')
   const { replaceRecentBars } = await server.ssrLoadModule('./src/market-data/mt5-feed/market-snapshots.ts')
   const makeBars = (start, step = 3600) => Array.from({ length: 100 }, (_, i) => ({ time: start + i * step,
     open: 100, high: 106, low: 94, close: 100 + Math.sin(i / 3) * 4 }))
@@ -109,7 +113,13 @@ try {
     timeDisplay: { mode: 'utc', utcOffsetMinutes: 0 }, timeframe: 'H1', activeDrawingTool: null, drawings: [], selectedDrawingId: null,
     onSelectDrawing() {}, onCreateDrawing() { return '' }, onUpdateDrawingPoint() {}, onUpdatePositionWidth() {},
     onExitDrawingMode() {}, onDataApplied() {}, hasOlderData: false, isLoadingOlderData: false, onRequestOlderData() {} }
-  const render = async (next = {}) => { props = { ...props, ...next }; await React.act(async () => root.render(React.createElement(MarketCandlestickChart, props))); await paint() }
+  let bridge = null
+  const render = async (next = {}) => {
+    props = { ...props, ...next }
+    const element = React.createElement(MarketCandlestickChart, props)
+    await React.act(async () => root.render(bridge ? React.createElement(BridgeConnectionContext.Provider, { value: bridge }, element) : element))
+    await paint(undefined, props.ma?.lines.some(line => line.timeframe) ? 4 : 1)
+  }
   await render()
   assert.equal(traces.length, 1, 'A scope change captures one post-paint trace')
   assert.ok(traces[0].samples.every(sample => sample.index === sample.logical && JSON.stringify(sample.ohlc) === JSON.stringify(sample.native)), 'The trace compares raw candles with native timeline samples')
@@ -245,6 +255,8 @@ try {
   assert.deepEqual(candles.data(), priceSnapshot)
   chart.timeScale().setVisibleLogicalRange(viewport); await paint()
   console.log('✓ MA real chart: independent SMA and EMA lines, live candle updates, replay rewind and removal')
+
+  const fixedMaBase = props
   rsi = { ...rsi, enabled: true }; await render({ rsi })
   assert.equal(creates, 1, 'Enabling RSI keeps the price chart instance')
   assert.equal(chart.panes().length, 2)
@@ -1785,6 +1797,96 @@ try {
   assert.equal(host.querySelectorAll('.macro-legend').length, 1, 'StrictMode leaves one MFDI pane and legend')
   console.log('✓ Volume real chart: raw/relative/native pane order, independent toggles, live volume-only updates, scope reset, settings and StrictMode cleanup')
   console.log('✓ RSI real chart: native panes/scale/time/crosshair, resize and gesture isolation, live/history/scope updates, style/empty/toggle, dialog drafts/validation/focus and StrictMode cleanup')
+
+  props = fixedMaBase
+  const fixedStart = 1_699_999_200
+  const fixedCount = 1500
+  const sourceM1 = Array.from({ length: fixedCount }, (_, index) => {
+    const close = 100 + index / 100 + Math.sin(index / 11) * 3
+    return { time: fixedStart + 60 * index, open: close, high: close + 1, low: close - 1, close }
+  })
+  const sourceH1 = Array.from({ length: 25 }, (_, index) => ({
+    time: fixedStart + index * 3600, open: 101, high: 130, low: 99, close: 101 + index,
+  }))
+  const displayBars = (step, first, count) => Array.from({ length: count }, (_, index) => ({
+    time: fixedStart + first * 60 + index * step, open: 100, high: 106, low: 94, close: 101,
+  }))
+  const m15 = displayBars(900, 900, 32)
+  const fixedColor = '#207a68'
+  const fixedEma = { ...ma.lines[1], color: fixedColor, timeframe: 'M1', length: 800 }
+  const fixed = { enabled: true, lines: [fixedEma, { ...ma.lines[0], timeframe: 'M1' }] }
+  const requests = []
+  const previousFetch = globalThis.fetch, previousNow = Date.now
+  const { setInterval: scheduleInterval, clearInterval: cancelInterval } = dom
+  let refreshFixed
+  dom.setInterval = (callback, delay, ...args) => {
+    if (callback.name !== 'refresh' || delay !== 1000) return scheduleInterval(callback, delay, ...args)
+    refreshFixed = callback
+    return -1
+  }
+  dom.clearInterval = timer => { if (timer !== -1) cancelInterval(timer) }
+  const fixedLine = () => chart.panes()[0].getSeries().find(series => series.options().color === fixedColor)
+  const reference = sourceM1.slice(0, 800).reduce((total, point) => total + point.close, 0) / 800
+  const referenceByClose = new Map([[sourceM1[799].time + 60, reference]])
+  let value = reference
+  for (const point of sourceM1.slice(800)) {
+    value += (point.close - value) * 2 / 801
+    referenceByClose.set(point.time + 60, value)
+  }
+  bridge = { connected: true, generation: 5, brokerId: null, brokerOffsetSeconds: 0, terminalId: 'fixture-terminal' }
+  let observed = m15.at(-1).time + 7 * 60 + 10
+  Date.now = () => observed * 1000
+  globalThis.fetch = async (url, options) => {
+    const request = new URL(url, document.URL)
+    if (request.pathname !== '/api/v1/technical/candles') return previousFetch(url, options)
+    const { symbol, timeframe, before, count } = Object.fromEntries(request.searchParams)
+    requests.push({ symbol, timeframe, before: Number(before), count: Number(count), terminal: options.headers['X-Fyodor-Terminal'] })
+    const eligible = (timeframe === 'M1' ? sourceM1 : sourceH1).filter(bar => bar.time < Number(before))
+    return new Response(JSON.stringify({ symbol, timeframe, source_generation: bridge.generation,
+      bars: eligible.slice(-Number(count)), has_older: eligible.length > Number(count) }))
+  }
+  try {
+    await render({ bars: m15, fitContentKey: 'EURUSD:M15', timeframe: 'M15', ma: fixed })
+    assert.ok(fixedLine().data().length)
+    assert.ok(requests.length > 0 && requests.every(request => request.symbol === 'EURUSD' && request.timeframe === 'M1' &&
+      request.count >= 800 && request.terminal === 'fixture-terminal'))
+    assert.equal(new Set(requests.map(request => request.before)).size, requests.length, 'Two fixed lines share one M1 history window')
+    assert.ok(fixedLine().data().every(point => m15.some(candle => candle.time === point.time)), 'Fixed M1 adds no slots to the M15 axis')
+    const target = fixedLine().data().at(-1)
+    close(target.value, referenceByClose.get(observed - 10), 'Live M15 shows the EMA 800 at the last completed M1 close')
+    const historical = fixedLine().data().at(-2)
+    close(historical.value, referenceByClose.get(historical.time + 900), 'Completed M15 samples the fixed EMA at its close')
+    observed += 60
+    await React.act(async () => refreshFixed())
+    await paint(undefined, 4)
+    close(fixedLine().data().at(-1).value, referenceByClose.get(observed - 10), 'The next M1 close updates the forming M15 candle')
+
+    const rewind = m15.slice(0, 19), cutoff = rewind.at(-1).time + 185
+    await render({ bars: rewind, replayEnd: cutoff })
+    assert.equal(fixedLine().data().at(-1).time, rewind.at(-1).time)
+    close(fixedLine().data().at(-1).value, referenceByClose.get(cutoff - 5), 'Replay excludes source candles that close after its cutoff')
+
+    const m5 = displayBars(300, 1040, 45)
+    observed = m5.at(-1).time + 160
+    await render({ bars: m5, replayEnd: null, fitContentKey: 'EURUSD:M5', timeframe: 'M5' })
+    assert.ok(fixedLine().data().every(point => m5.some(candle => candle.time === point.time)))
+    close(fixedLine().data().at(-1).value, referenceByClose.get(observed - 40), 'Switching the chart to M5 keeps the EMA on M1')
+    const higher = { enabled: true, lines: [{ ...ma.lines[0], color: fixedColor, timeframe: 'H1', length: 1 }] }
+    await render({ ma: higher })
+    assert.equal(fixedLine().options().lineType, library.LineType.WithSteps)
+    for (const point of fixedLine().data()) {
+      const through = Math.min(observed, point.time + 300)
+      const expected = sourceH1.findLast(source => source.time + 3600 <= through)
+      close(point.value, expected.close, 'Fixed H1 holds the last completed H1 value across M5 candles')
+    }
+  } finally {
+    bridge = null
+    Date.now = previousNow
+    globalThis.fetch = previousFetch
+    dom.setInterval = scheduleInterval
+    dom.clearInterval = cancelInterval
+  }
+  console.log('✓ Fixed MA chart: shared M1 warmup, EMA 800 on M15 and M5, replay cutoff and held H1 values')
 } catch (error) {
   console.error(error)
   throw error

@@ -307,20 +307,24 @@ removes them.
 ## MA
 
 Click **MA** in the chart header to show or hide its lines on the active price chart.
-Open the MA gear and click **+** to add a line. Choose **Simple** or **Exponential**
-and set **Length**, **Color**, and **Thickness** for each line, then click **Apply**.
-The default is Simple with a length of 20 and a thickness of 1 px. Both modes use
-closing prices, and Exponential starts with the simple average of its first full
-window. Settings and visibility are saved across reloads.
+Open the MA gear and click **Add line**. Choose **Simple** or **Exponential** and
+set **Length**, **Timeframe**, **Color**, and **Thickness**. Changes apply as you
+edit. Drag the panel by its title bar to move it. Its position, settings, and
+visibility are saved across reloads.
 
-Open **Technical** in the bottom dock. It shows each
-configured MA for every symbol and timeframe in its watchlist, including when the
-chart overlay is hidden. In **Edit**, type a symbol or description to search broker
+**Chart timeframe** follows the active chart. A fixed timeframe calculates
+from that timeframe's candles for the same symbol. For example, **EMA 800**
+with **M1** uses one-minute closes on an M15 chart. Each chart candle shows the
+latest source MA available by its close. During live or replay playback, a
+forming chart candle only uses source candles that have already closed.
+
+Open **Technical** in the bottom dock. It shows its own MA columns for every
+symbol and timeframe in its watchlist. In **Edit**, type a symbol or description to search broker
 Market Watch. Click a match to add it, or click **×** on a symbol row to remove it
 across all timeframes. Add or remove timeframes in the **Timeframes** controls.
 To add an MA, choose **EMA** or **SMA**, enter its period, and click **Add EMA** or **Add SMA**.
-Use the arrows in additional MA column headers to move those columns within the
-MA section. The watchlist and shared MA settings are saved across reloads.
+Use the arrows in additional MA column headers to move those columns and **×**
+to remove them. The dock saves its watchlist and custom columns across reloads.
 
 **ABOVE** and **BELOW** show the distance in pips from the latest candle price to
 the MA. **CONSOLIDATING** means the last 12 completed candles changed sides at
@@ -337,7 +341,8 @@ on the focused chart.
 
 **SMA 200** and **EMA 75** follow the symbol and timeframe. Any additional
 moving averages appear before **Crossover**, **Context**, and **Trend** on the right.
-Click a header to sort. **Crossover** starts with the newest confirmed cross and
+Click an MA header to sort by absolute distance in pips, **Farthest first** or
+**Closest first**. **Crossover** starts with the newest confirmed cross and
 reverses on the next click. Click **Context** or **Trend** to cycle which group
 comes first.
 The active header shows the sort order. Rows with no value for the selected
@@ -361,6 +366,9 @@ In **Edit**, use **Market Watch presets** to add one or more categories or
 broker folders by their Market Watch names. Each preset adds every symbol in
 that category. Remove a preset with its **×** button. Your selected timeframes
 apply to the whole list, including symbols added individually.
+Click **Exclude** next to a symbol to move it out of the main table across all
+timeframes. Click **Include** under **Excluded symbols** to restore it. Adding
+a preset includes all of its members. Saved exclusions apply to the table.
 **Alarm setting** opens a popover for desktop notifications, sound, and alert
 timeframes. Allow browser notifications when prompted and use **Test notification**
 to check delivery. For sound, choose or upload a tone, preview it, and adjust

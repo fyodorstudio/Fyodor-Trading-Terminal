@@ -34,7 +34,8 @@ export function TechnicalCalculationGuide({ id }: { id: string }) {
       <dd>
         SMA is the mean of the last N closes. EMA starts with that mean, then gives the latest close a weight of 2 ÷ (N + 1)
         and the previous EMA the remaining weight.
-        Above and Below show the latest price distance from the MA in pips. Consolidating in an individual MA column means
+        Above and Below show the latest price distance from the MA in pips. Sorting uses the absolute distance for either side.
+        Consolidating in an individual MA column means
         price closed on alternating sides of that average at least {rules.priceCrossMinimum} times in the last {rules.priceCrossWindow} completed candles
         and the latest price is within {rules.priceProximityInAtr} × ATR({rules.atrPeriod}) of it. Hover over an SMA 200 or EMA 75
         reading for the last completed candle whose high–low range included that MA's value at the close.

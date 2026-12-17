@@ -41,6 +41,7 @@ import type { TickDeltaLabels, VolumeLayer, VolumePreferences } from '../indicat
 import { createRsiPane } from '../indicators/rsi/rsi-pane'
 import { createMaOverlay } from '../indicators/ma/ma-overlay'
 import type { MaPreferences } from '../indicators/ma/ma-preferences'
+import { useFixedMaHistory } from '../indicators/ma/use-fixed-ma-history'
 import { createAtrPane } from '../indicators/atr/atr-pane'
 import type { AtrPreferences } from '../indicators/atr/atr-preferences'
 import { createEfficiencyRatioPane } from '../indicators/efficiency-ratio/efficiency-ratio-pane'
@@ -287,6 +288,8 @@ function MarketCandlestickChartComponent({
   const priceSpaceRef = useRef<ReturnType<typeof createChartPriceSpace> | null>(null)
   const lastRefocusRequest = useRef(refocusRequest)
   const [chartApi, setChartApi] = useState<IChartApi | null>(null)
+  const { rows: fixedMaRows, cutoff: fixedMaCutoff, from: fixedMaFrom, through: fixedMaThrough, chartStep: fixedMaStep,
+    status: fixedMaStatus } = useFixedMaHistory(chartApi, symbol, timeframe, bars, ma, replayEnd)
   const [seriesApi, setSeriesApi] = useState<ISeriesApi<'Candlestick', Time> | null>(null)
   const fittedKeyRef = useRef<string | null>(null)
   const prevBarsRef = useRef<OhlcBar[]>([])
@@ -1031,8 +1034,9 @@ function MarketCandlestickChartComponent({
   // symbol/timeframe timelines during restoration.
   useLayoutEffect(() => {
     if (!chartApi || chartApi !== chartRef.current) return
-    maOverlayRef.current?.sync(bars, ma, `${clock.brokerId}:${fitContentKey}`)
-  }, [chartApi, bars, ma, clock.brokerId, fitContentKey])
+    maOverlayRef.current?.sync(bars, ma, `${clock.brokerId}:${fitContentKey}`,
+      { rows: fixedMaRows, cutoff: fixedMaCutoff, from: fixedMaFrom, through: fixedMaThrough, chartStep: fixedMaStep })
+  }, [chartApi, bars, ma, clock.brokerId, fitContentKey, fixedMaRows, fixedMaCutoff, fixedMaFrom, fixedMaThrough, fixedMaStep])
 
   useLayoutEffect(() => {
     const chart = chartRef.current
@@ -1412,6 +1416,9 @@ function MarketCandlestickChartComponent({
       {missingViewportHistory && bars.length > 0 && !isLoadingOlderData && <div className="chart-viewport-notice" role="status">
         <span>{hasOlderData ? 'Older history could not reach the selected dates.' : 'MT5 history does not cover the selected dates.'}</span>
         {hasOlderData && <button type="button" onClick={onRequestOlderData}>Retry history</button>}
+      </div>}
+      {fixedMaStatus && !missingViewportHistory && <div className="chart-viewport-notice" role="status">
+        {fixedMaStatus === 'loading' ? 'Loading fixed-timeframe MA history…' : 'Waiting for fixed-timeframe MA history…'}
       </div>}
       {tickDelta && chartApi && <CandleActivityControls {...tickDelta} chart={chartApi} bars={bars} timeline={sharedTimeline} onPlot={plotTickDelta}
         legend={tickDeltaEnabled ? tickLegend : null} labelDisplay={tickLabelDisplay} key={tickKey} />}

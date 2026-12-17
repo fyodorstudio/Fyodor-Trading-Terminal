@@ -36,7 +36,7 @@ globalThis.fetch = async (source, { signal }) => {
   const params = new URL(source, document.URL).searchParams
   const { symbol, timeframe, count } = Object.fromEntries(params)
   const step = stepByTimeframe[timeframe]
-  const bars = scannerFixture?.(symbol, timeframe) ?? (symbol === 'USDJPY.a' ? fixture(150, 149.5, step) :
+  const bars = scannerFixture?.(symbol, timeframe) ?? (symbol === 'USDJPY.a' ? fixture(150, 149.2, step) :
     fixture(1.1, timeframe === 'H1' ? 1.095 : tick ? 1.106 : 1.105, step))
   requests.push({ symbol, timeframe, count: Number(count), signal })
   return new Response(JSON.stringify({ symbol, timeframe, bars: bars.slice(-Number(count)),
@@ -63,8 +63,11 @@ const type = (label, value) => React.act(async () => {
 })
 const headers = () => [...host.querySelectorAll('thead th button.technical-sort-button')].map(control => control.getAttribute('aria-label'))
 const scannerColumns = ['SMA 200', 'EMA 75', 'Crossover', 'Context', 'Trend']
-const tableRows = () => [...host.querySelectorAll('tbody tr')].map(row =>
-  [...row.cells].filter((_, index) => !scannerColumns.includes(headers()[index])).map(cell => cell.textContent.replace(/×$/, '')))
+const tableRows = () => [...host.querySelectorAll('tbody th[scope="row"]')].map(header => [
+  header.querySelector('.technical-symbol-cell').firstChild.textContent,
+  ...[...header.parentElement.cells].slice(1).filter((_, index) => !scannerColumns.includes(headers()[index + 1]))
+    .map(cell => cell.textContent),
+])
 const maColumns = () => headers().slice(2).filter(name => !scannerColumns.includes(name))
 const rowSymbols = () => tableRows().map(([symbol]) => symbol)
 const activeSortLabel = () => host.querySelector('.technical-sort-mode')?.textContent.trim()
@@ -85,25 +88,19 @@ try {
   const { TerminalStatusBar } = await server.ssrLoadModule('./src/terminal-shell/TerminalStatusBar.tsx')
   const { readMaPreferences, saveMaPreferences } = await server.ssrLoadModule('./src/market-data/indicators/ma/ma-preferences.ts')
 
-  const settings = [line(0, 'exponential', 3), line(1, 'simple', 2)]
+  const settings = [{ ...line(0, 'exponential', 800), timeframe: 'M1' }]
   const quote = (symbol, precision, description) => ({ symbol, precision, description, bid: 1, ask: 1, dailyChange: null })
   let quotes = [quote('AUDUSD', 5, 'Australian Dollar'), quote('USDJPY.a', 3, 'US Dollar / Japanese Yen')]
   const navigation = []
   saveMaPreferences({ enabled: false, lines: settings })
-  function Dock({ symbol, visible }) {
-    const [ma, setMa] = React.useState(readMaPreferences)
-    React.useEffect(() => { saveMaPreferences(ma) }, [ma])
-    return React.createElement(TechnicalDock, {
-      symbol, timeframe: 'M1', lines: ma.lines, quotes, visible, onSelectChart: (...selection) => navigation.push(selection),
-      onChangeLines: update => setMa(current => ({ ...current, lines: update(current.lines) })),
-    })
-  }
   const render = ({ key, connected = true, symbol = 'AUDUSD', visible = true, brokerId = null,
     preference = defaultTimeDisplayPreference } = {}) => React.act(async () => root.render(
     React.createElement(BridgeConnectionContext.Provider, {
       value: { connected, generation: 1, brokerId, brokerOffsetSeconds: 0 },
     }, React.createElement(DisplayClockProvider, { brokerId, brokerOffsetSeconds: 0, preference },
-      React.createElement(Dock, { key, symbol, visible }))),
+      React.createElement(TechnicalDock, {
+        key, symbol, timeframe: 'M1', quotes, visible, onSelectChart: (...selection) => navigation.push(selection),
+      }))),
   ))
 
   const docks = []
@@ -126,6 +123,16 @@ try {
   assert.deepEqual(docks, ['technical'])
 
   await render()
+  assert.deepEqual(headers(), ['Symbol', 'TF', ...scannerColumns], 'Saved chart MAs do not appear in Technical')
+  await click('Edit')
+  await type('Moving average period', '3')
+  await click('Add EMA')
+  await select('Moving average type', 'simple')
+  await type('Moving average period', '2')
+  await click('Add SMA')
+  await select('Moving average type', 'exponential')
+  await click('Done')
+  assert.deepEqual(readMaPreferences(), { enabled: false, lines: settings }, 'Dock columns do not edit chart preferences')
   assert.deepEqual(tableRows(), [['AUDUSD', 'M1', 'ABOVE (25)', 'ABOVE (25)']])
   assert.deepEqual(headers(), ['Symbol', 'TF', 'SMA 200', 'EMA 75', 'EMA 3', 'SMA 2', 'Crossover', 'Context', 'Trend'])
   const calculationGuide = button('How it’s calculated')
@@ -176,8 +183,8 @@ try {
   assert.deepEqual(tableRows(), [
     ['AUDUSD', 'M1', 'ABOVE (25)', 'ABOVE (40)', 'ABOVE (25)'],
     ['AUDUSD', 'H1', 'BELOW (25)', 'BELOW (40)', 'BELOW (25)'],
-    ['USDJPY.a', 'M1', 'BELOW (25)', 'BELOW (40)', 'BELOW (25)'],
-    ['USDJPY.a', 'H1', 'BELOW (25)', 'BELOW (40)', 'BELOW (25)'],
+    ['USDJPY.a', 'M1', 'BELOW (40)', 'BELOW (64)', 'BELOW (40)'],
+    ['USDJPY.a', 'H1', 'BELOW (40)', 'BELOW (64)', 'BELOW (40)'],
   ])
   assert.deepEqual(headers().slice(-3), ['Crossover', 'Context', 'Trend'], 'Extra MA columns stay to the left of the scanner summaries')
   await click('TF')
@@ -191,16 +198,22 @@ try {
   assert.equal(activeSortLabel(), '(Z–A)')
   assert.deepEqual(rowSymbols(), ['USDJPY.a', 'USDJPY.a', 'AUDUSD', 'AUDUSD'])
   await click('EMA 3')
-  assert.equal(activeSortLabel(), '(Low to high)')
-  assert.deepEqual(tableRows().map(row => row[2]), ['BELOW (25)', 'BELOW (25)', 'BELOW (25)', 'ABOVE (25)'])
+  assert.equal(activeSortLabel(), '(Farthest first)')
+  assert.deepEqual(rowSymbols().slice(0, 2), ['USDJPY.a', 'USDJPY.a'])
+  assert.equal(tableRows()[0][2], 'BELOW (40)', 'A large negative distance sorts by magnitude')
   await click('EMA 3')
-  assert.equal(activeSortLabel(), '(High to low)')
-  assert.equal(tableRows()[0][2], 'ABOVE (25)', 'MA sort reverses the signed price-to-MA distance')
+  assert.equal(activeSortLabel(), '(Closest first)')
+  assert.deepEqual(rowSymbols().slice(0, 2), ['AUDUSD', 'AUDUSD'])
+  await click('Exclude USDJPY.a')
+  assert.deepEqual(rowSymbols(), ['AUDUSD', 'AUDUSD'], 'Excluding a symbol hides every timeframe')
+  assert.equal(host.querySelectorAll('.technical-excluded li').length, 1)
   await render({ key: 'reopened', symbol: 'USDJPY.a' })
-  assert.equal(tableRows().length, 4, 'The watchlist is independent of the selected chart after reopening')
+  assert.deepEqual(rowSymbols(), ['AUDUSD', 'AUDUSD'], 'Manual exclusions survive reopening')
+  await click('Include USDJPY.a')
+  assert.equal(tableRows().length, 4, 'Including a symbol restores every timeframe')
   assert.deepEqual(maColumns(), ['EMA 3', 'EMA 9', 'SMA 2'], 'Column order survives reopening')
   await click('Edit')
-  assert.equal(button('Remove symbol AUDUSD').closest('th').textContent, 'AUDUSD×')
+  assert.equal(button('Remove symbol AUDUSD').closest('th').querySelector('.technical-chart-link').textContent, 'AUDUSD')
   assert.equal(host.querySelectorAll('tbody [aria-label="Remove symbol AUDUSD"]').length, 1)
   await click('Remove symbol AUDUSD')
   assert.equal(navigation.length, 2, 'Remove controls do not open the chart')
@@ -209,7 +222,10 @@ try {
   assert.equal(tableRows().filter(row => row[0] === 'AUDUSD').length, 2, 'Enter adds the matched symbol across the selected timeframes')
   await click('Remove symbol AUDUSD')
   await click('Remove timeframe M1')
-  assert.deepEqual(tableRows(), [['USDJPY.a', 'H1', 'BELOW (25)', 'BELOW (40)', 'BELOW (25)']])
+  assert.deepEqual(tableRows(), [['USDJPY.a', 'H1', 'BELOW (40)', 'BELOW (64)', 'BELOW (40)']])
+  await click('Remove EMA 9 column')
+  assert.deepEqual(maColumns(), ['EMA 3', 'SMA 2'])
+  assert.deepEqual(readMaPreferences(), { enabled: false, lines: settings })
   await click('Remove timeframe H1')
   assert.ok(button('Remove symbol USDJPY.a').closest('tbody'), 'A saved symbol can be removed with no timeframes selected')
   await render({ key: 'empty-list' })
@@ -508,7 +524,8 @@ try {
   await render({ ...nativeSettings, key: 'native-preset-migration' })
   assert.deepEqual(rowSymbols(), ['EURUSD', 'EURUSD.a', 'USDMXNc'], 'The migrated native folder includes every Market Watch symbol once')
   const watchlistPreference = () => JSON.parse(window.localStorage.getItem('fyodor.technical-watchlist.v1'))
-  assert.deepEqual(watchlistPreference(), { symbols: ['EURUSD'], timeframes: ['M1'], presets: [`folder:${nativeForex}`] })
+  assert.deepEqual(watchlistPreference(), { symbols: ['EURUSD'], excluded: [], timeframes: ['M1'],
+    presets: [`folder:${nativeForex}`], maLines: [] })
   await click('Edit')
   assert.ok(button('Remove Cent symbols › Forex preset'))
   const presetOptions = () => [...host.querySelector('select[aria-label="Market Watch category to add"]').options].slice(1)
@@ -519,9 +536,17 @@ try {
   assert.deepEqual(rowSymbols(), ['EURUSD', 'EURUSD.a', 'USDMXNc', 'AAPL.US'])
   await render({ ...nativeSettings, key: 'native-preset-reopened' })
   assert.deepEqual(rowSymbols(), ['EURUSD', 'EURUSD.a', 'USDMXNc', 'AAPL.US'])
+  await click('Exclude EURUSD')
+  await click('Exclude AAPL.US')
   await click('Edit')
   await click('Remove Cent symbols › Forex preset')
-  assert.deepEqual(rowSymbols(), ['EURUSD', 'AAPL.US'], 'Removing a preset preserves an individually added symbol')
+  assert.deepEqual(rowSymbols(), [])
+  await select('Market Watch category to add', `folder:${nativeForex}`)
+  await click('Add preset')
+  assert.deepEqual(rowSymbols(), ['EURUSD', 'EURUSD.a', 'USDMXNc'], 'Re-adding a preset includes all its members')
+  assert.ok(button('Include AAPL.US'), 'Adding a preset preserves exclusions outside the category')
+  await click('Remove Cent symbols › Forex preset')
+  assert.deepEqual(rowSymbols(), ['EURUSD'], 'Removing a preset preserves an individually added symbol')
 
   quotes = [inFolder('EURUSD', nativeForex), inFolder('EURUSD.a', nativeForex), inFolder('AUDJPY', nativeForex),
     { ...quote('USDX', 5, 'US Dollar Index'), synthetic: true }]

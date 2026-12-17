@@ -1,6 +1,9 @@
+import { chartTimeframes, type ChartTimeframe } from '../../contracts/ChartTimeframe'
+
 export const maLineWidths = [1, 2, 3, 4] as const
 
-export type MaLine = { id: number; mode: 'simple' | 'exponential'; length: number; color: string; lineWidth: (typeof maLineWidths)[number] }
+export type MaLine = { id: number; mode: 'simple' | 'exponential'; length: number; color: string;
+  lineWidth: (typeof maLineWidths)[number]; timeframe?: ChartTimeframe }
 export type MaPreferences = { enabled: boolean; lines: MaLine[] }
 
 const colors = ['#4079e2', '#cf7831', '#00a68b', '#b865ca', '#d34f75', '#87972c', '#2894b3', '#aa8356']
@@ -19,21 +22,28 @@ export function createMaLine(lines: readonly Pick<MaLine, 'id'>[]): MaLine {
   return { ...defaultLine, id, color: defaultColor(id) }
 }
 
+export function normalizeMaLines(value: unknown): MaLine[] {
+  if (!Array.isArray(value)) return []
+  const lines: MaLine[] = []
+  const used = new Set<number>()
+  for (const line of value) {
+    if (!Number.isSafeInteger(line?.id) || line.id < 0 || used.has(line.id)) continue
+    if (line.mode !== 'simple' && line.mode !== 'exponential') continue
+    if (!Number.isSafeInteger(line.length) || line.length < 1) continue
+    used.add(line.id)
+    const color = typeof line.color === 'string' && /^#[\da-f]{6}$/i.test(line.color) ? line.color : defaultColor(line.id)
+    const lineWidth = maLineWidths.find(width => width === line.lineWidth) ?? defaultLine.lineWidth
+    const timeframe = chartTimeframes.find(frame => frame === line.timeframe)
+    lines.push({ id: line.id, mode: line.mode, length: line.length, color, lineWidth, ...(timeframe && { timeframe }) })
+  }
+  return lines
+}
+
 export function readMaPreferences(): MaPreferences {
   try {
     const saved = JSON.parse(window.localStorage.getItem(storageKey) ?? 'null')
     if (!Array.isArray(saved?.lines)) return defaults
-    const lines: MaLine[] = []
-    const used = new Set<number>()
-    for (const line of saved.lines) {
-      if (!Number.isSafeInteger(line?.id) || line.id < 0 || used.has(line.id)) continue
-      if (line.mode !== 'simple' && line.mode !== 'exponential') continue
-      if (!Number.isSafeInteger(line.length) || line.length < 1) continue
-      used.add(line.id)
-      const color = typeof line.color === 'string' && /^#[\da-f]{6}$/i.test(line.color) ? line.color : defaultColor(line.id)
-      const lineWidth = maLineWidths.find(width => width === line.lineWidth) ?? defaultLine.lineWidth
-      lines.push({ id: line.id, mode: line.mode, length: line.length, color, lineWidth })
-    }
+    const lines = normalizeMaLines(saved.lines)
     if (!lines.length && saved.lines.length) return defaults
     return { enabled: saved.enabled === true && lines.length > 0, lines }
   } catch { return defaults }

@@ -4,7 +4,7 @@ import { getPipMultiplier } from '../../entry-trade/contracts/entry-trade-types'
 import { useBridgeConnection } from '../../system-connectivity/bridge-status/bridge-status-context'
 import { chartTimeframes, type ChartTimeframe } from '../contracts/ChartTimeframe'
 import type { SymbolQuote } from '../contracts/SymbolQuote'
-import { createMaLine, type MaLine } from '../indicators/ma/ma-preferences'
+import { createMaLine, normalizeMaLines, type MaLine } from '../indicators/ma/ma-preferences'
 import { marketCategories, type MarketWatchFilter } from '../market-watch/market-watch-preferences'
 import { hasMarketWatchFolders, isForexMajorOrCross, marketWatchCategory, marketWatchFilterLabel } from '../market-watch/symbol-classification'
 import { TechnicalAlarmPopover } from './TechnicalAlarmPopover'
@@ -19,8 +19,8 @@ const consolidationRule = `At least ${technicalRules.priceCrossMinimum} side cha
 const groupedSortValues = { context: technicalContexts, trend: technicalTrends }
 const presetCategories = marketCategories.filter(category => category !== 'all' && category !== 'favourites')
 type GroupedSortColumn = keyof typeof groupedSortValues
-type Watchlist = { symbols: string[]; timeframes: ChartTimeframe[]; presets: MarketWatchFilter[]; includeForex?: true }
-type UpdateLines = (update: (current: MaLine[]) => MaLine[]) => void
+type Watchlist = { symbols: string[]; excluded: string[]; timeframes: ChartTimeframe[]; presets: MarketWatchFilter[];
+  maLines: MaLine[]; includeForex?: true }
 type SelectChart = (symbol: string, timeframe: ChartTimeframe) => void
 type SortColumn = 'symbol' | 'timeframe' | 'sma200' | 'ema75' | 'crossover' | GroupedSortColumn | number
 type DockSort = { column: Exclude<SortColumn, GroupedSortColumn>; direction: 'ascending' | 'descending' } |
@@ -40,7 +40,7 @@ function sortLabel(sort: DockSort) {
     case 'symbol': return descending ? 'Z–A' : 'A–Z'
     case 'timeframe': return descending ? 'Longest first' : 'Shortest first'
     case 'crossover': return descending ? 'Newest' : 'Oldest'
-    default: return descending ? 'High to low' : 'Low to high'
+    default: return descending ? 'Farthest first' : 'Closest first'
   }
 }
 
@@ -68,11 +68,14 @@ function readWatchlist(): Watchlist | null {
     if (!Array.isArray(saved?.symbols) || !Array.isArray(saved?.timeframes)) return null
     const presets = Array.isArray(saved.presets) ? saved.presets.filter((value: unknown) =>
       typeof value === 'string' && (value.startsWith('folder:') || presetCategories.some(category => category === value))) : []
+    const symbolList = (value: unknown) => Array.isArray(value)
+      ? [...new Set(value.filter((item): item is string => typeof item === 'string' && /^[A-Za-z0-9._#-]{1,64}$/.test(item)))] : []
     return {
-      symbols: [...new Set<string>(saved.symbols.filter((value: unknown) =>
-        typeof value === 'string' && /^[A-Za-z0-9._#-]{1,64}$/.test(value)))],
+      symbols: symbolList(saved.symbols),
+      excluded: symbolList(saved.excluded),
       timeframes: [...new Set<ChartTimeframe>(saved.timeframes.filter((value: ChartTimeframe) => chartTimeframes.includes(value)))],
       presets: [...new Set<MarketWatchFilter>(presets)],
+      maLines: normalizeMaLines(saved.maLines).filter(line => !isTechnicalComparisonAverage(line)),
       includeForex: saved.includeForex === true ? true : undefined,
     }
   } catch { return null }
@@ -170,15 +173,15 @@ function TimeframeEditor({ selected, onChange }: {
   </fieldset>
 }
 
-function AddMovingAverage({ onChangeLines }: { onChangeLines: UpdateLines }) {
+function AddMovingAverage({ lines, onAdd }: { lines: readonly MaLine[]; onAdd: (mode: MaLine['mode'], length: number) => void }) {
   const [mode, setMode] = useState<MaLine['mode']>('exponential')
   const [period, setPeriod] = useState('')
   const length = Number(period)
-  const valid = Number.isSafeInteger(length) && length > 0
+  const valid = Number.isSafeInteger(length) && length > 0 && !lines.some(line => line.mode === mode && line.length === length)
   return <form onSubmit={event => {
     event.preventDefault()
     if (!valid) return
-    onChangeLines(current => [...current, { ...createMaLine(current), mode, length }])
+    onAdd(mode, length)
     setPeriod('')
   }}>
     <fieldset className="technical-watchlist">
@@ -242,10 +245,10 @@ function contextTitle(comparison: TechnicalReading['comparison'] | undefined) {
 }
 
 const TechnicalRow = memo(function TechnicalRow({ symbol, timeframe, lines, precision, data, message,
-  onRemoveSymbol, onSelectChart, active, now }: {
+  onRemoveSymbol, onExcludeSymbol, onSelectChart, active, now }: {
   symbol: string; timeframe: ChartTimeframe | null; lines: readonly MaLine[]; precision?: number
   data: TechnicalReading | undefined; message: string; now: number
-  onRemoveSymbol?: (symbol: string) => void; onSelectChart?: SelectChart; active: boolean
+  onRemoveSymbol?: (symbol: string) => void; onExcludeSymbol: (symbol: string) => void; onSelectChart?: SelectChart; active: boolean
 }) {
   const displayClock = useDisplayClock()
   const pipMultiplier = getPipMultiplier(symbol, precision ?? 5)
@@ -259,6 +262,8 @@ const TechnicalRow = memo(function TechnicalRow({ symbol, timeframe, lines, prec
     <th scope="row"><span className="technical-symbol-cell">
       {openChart ? <button type="button" className="technical-chart-link" aria-current={active || undefined}
         aria-label={`Open ${symbol} ${timeframe} chart`} onClick={openChart}>{symbol}</button> : symbol}
+      <button type="button" aria-label={`Exclude ${symbol}`} title={`Exclude ${symbol} across all timeframes`}
+        onClick={() => onExcludeSymbol(symbol)}>Exclude</button>
       {onRemoveSymbol && <button type="button" aria-label={`Remove symbol ${symbol}`}
         title={`Remove ${symbol} across all timeframes`} onClick={() => onRemoveSymbol(symbol)}>×</button>}
     </span></th>
@@ -292,13 +297,15 @@ const TechnicalRow = memo(function TechnicalRow({ symbol, timeframe, lines, prec
   </tr>
 })
 
-export function TechnicalDock({ symbol, timeframe, quotes, lines, onChangeLines, onSelectChart, visible = true }: {
-  symbol: string; timeframe: ChartTimeframe; quotes: SymbolQuote[]; lines: readonly MaLine[]; onChangeLines: UpdateLines
+export function TechnicalDock({ symbol, timeframe, quotes, onSelectChart, visible = true }: {
+  symbol: string; timeframe: ChartTimeframe; quotes: SymbolQuote[]
   onSelectChart: SelectChart; visible?: boolean
 }) {
   const { brokerId } = useBridgeConnection()
   const [saved, setSaved] = useState(readWatchlist)
-  const defaults: Watchlist = useMemo(() => ({ symbols: symbol ? [symbol] : [], timeframes: [timeframe], presets: [] }), [symbol, timeframe])
+  const defaults: Watchlist = useMemo(() => ({
+    symbols: symbol ? [symbol] : [], excluded: [], timeframes: [timeframe], presets: [], maLines: [],
+  }), [symbol, timeframe])
   if (visible && saved === null) setSaved(defaults)
   const watchlist = saved ?? defaults
   const [editing, setEditing] = useState(false)
@@ -333,8 +340,10 @@ export function TechnicalDock({ symbol, timeframe, quotes, lines, onChangeLines,
   }
   const presetSymbols = new Set(watchlist.presets.flatMap(category => groups.get(category) ?? []))
   const watchedSymbols = [...new Set([...watchlist.symbols, ...presetSymbols])]
+  const excluded = new Set(watchlist.excluded)
+  const excludedSymbols = watchedSymbols.filter(item => excluded.has(item))
   const available = watchedSymbols.filter(item => bySymbol.has(item)).join(' ')
-  const { columns, connected, rows, readings, alarm } = useTechnicalMonitor(visible, available, watchlist.timeframes, lines)
+  const { columns, connected, rows, readings, alarm } = useTechnicalMonitor(visible, available, watchlist.timeframes, watchlist.maLines)
   useEffect(() => {
     if (!saved) return
     try { window.localStorage.setItem(storageKey, JSON.stringify(saved)) }
@@ -350,23 +359,24 @@ export function TechnicalDock({ symbol, timeframe, quotes, lines, onChangeLines,
   const setWatchlist = (update: (current: Watchlist) => Watchlist) => setSaved(current => update(current ?? defaults))
   const removeSymbol = useCallback((symbol: string) => setSaved(current => current &&
     ({ ...current, symbols: current.symbols.filter(item => item !== symbol) })), [])
+  const excludeSymbol = useCallback((symbol: string) => setSaved(current => current && !current.excluded.includes(symbol)
+    ? { ...current, excluded: [...current.excluded, symbol] } : current), [])
   function moveLine(id: number, step: -1 | 1) {
-    onChangeLines(current => {
-      const movable = current.flatMap((line, index) => isTechnicalComparisonAverage(line) ? [] : [index])
-      const position = movable.findIndex(index => current[index].id === id)
-      const from = movable[position], to = movable[position + step]
-      if (from === undefined || to === undefined) return current
-      const next = [...current]
-      next[from] = current[to]
-      next[to] = current[from]
-      return next
+    setWatchlist(current => {
+      const from = current.maLines.findIndex(line => line.id === id), to = from + step
+      if (from < 0 || to < 0 || to >= current.maLines.length) return current
+      const maLines = [...current.maLines]
+      maLines[from] = current.maLines[to]
+      maLines[to] = current.maLines[from]
+      return { ...current, maLines }
     })
   }
   const hasTimeframes = watchlist.timeframes.length > 0
   const intervals = hasTimeframes ? watchlist.timeframes : [null]
   const showTable = editing || (watchedSymbols.length > 0 && hasTimeframes)
   const filterTrends = trendsOnly && !editing
-  const watchlistRows = watchedSymbols.flatMap(item => intervals.map((interval, index) => ({ item, interval, index, key: `${item}:${interval}` })))
+  const watchlistRows = watchedSymbols.filter(item => !excluded.has(item))
+    .flatMap(item => intervals.map((interval, index) => ({ item, interval, index, key: `${item}:${interval}` })))
   const visibleRows = filterTrends ? watchlistRows.filter(({ key }) => {
     const trend = readings[key]?.comparison?.trend
     return trend === 'Up' || trend === 'Down'
@@ -379,7 +389,7 @@ export function TechnicalDock({ symbol, timeframe, quotes, lines, onChangeLines,
     } else {
       const direction = activeSort?.column === column
         ? (activeSort.direction === 'ascending' ? 'descending' : 'ascending')
-        : column === 'crossover' ? 'descending' : 'ascending'
+        : column === 'symbol' || column === 'timeframe' ? 'ascending' : 'descending'
       setSort({ column, direction })
     }
   }
@@ -400,7 +410,7 @@ export function TechnicalDock({ symbol, timeframe, quotes, lines, onChangeLines,
         }
         default: {
           const distance = reading?.readings[maIndex]?.distance
-          return distance === undefined ? undefined : distance * getPipMultiplier(item, bySymbol.get(item)?.precision ?? 5)
+          return distance === undefined ? undefined : Math.abs(distance * getPipMultiplier(item, bySymbol.get(item)?.precision ?? 5))
         }
       }
     }
@@ -436,15 +446,20 @@ export function TechnicalDock({ symbol, timeframe, quotes, lines, onChangeLines,
       {showCalculations && <TechnicalCalculationGuide id={calculationsId} />}
       {editing && <div className="technical-editor">
         <PresetEditor groups={groups} available={availablePresets} selected={watchlist.presets}
-          onChange={presets => setWatchlist(current => ({
-            ...current, presets, includeForex: undefined,
-            timeframes: presets.length > current.presets.length && !current.timeframes.length ? ['H1'] : current.timeframes,
-          }))} />
+          onChange={presets => setWatchlist(current => {
+            const added = presets.find(category => !current.presets.includes(category))
+            const members = added && new Set(groups.get(added))
+            return { ...current, presets, includeForex: undefined,
+              excluded: members ? current.excluded.filter(item => !members.has(item)) : current.excluded,
+              timeframes: added && !current.timeframes.length ? ['H1'] : current.timeframes }
+          })} />
         <SymbolSearch quotes={quotes} selected={watchedSymbols} onAdd={symbol => setWatchlist(current =>
           current.symbols.includes(symbol) ? current : { ...current, symbols: [...current.symbols, symbol] })} />
         <TimeframeEditor selected={watchlist.timeframes}
           onChange={timeframes => setWatchlist(current => ({ ...current, timeframes }))} />
-        <AddMovingAverage onChangeLines={onChangeLines} />
+        <AddMovingAverage lines={columns.lines} onAdd={(mode, length) => setWatchlist(current => ({
+          ...current, maLines: [...current.maLines, { ...createMaLine(columns.lines), mode, length }],
+        }))} />
       </div>}
       {watchlist.presets.length > 0 && <div className="technical-coverage">
         {presetSymbols.size} {presetSymbols.size === 1 ? 'symbol' : 'symbols'} from Market Watch presets
@@ -458,12 +473,14 @@ export function TechnicalDock({ symbol, timeframe, quotes, lines, onChangeLines,
               {columns.lines.map((line, index) => {
                 const name = `${line.mode === 'exponential' ? 'EMA' : 'SMA'} ${line.length}`
                 const column = index === columns.pair.sma ? 'sma200' : index === columns.pair.ema ? 'ema75' : line.id
-                return <SortHeader key={column} column={column} label={name} title="Sort by price distance in pips" sort={activeSort} onSort={sortBy}>
+                return <SortHeader key={column} column={column} label={name} title="Sort by absolute price distance in pips" sort={activeSort} onSort={sortBy}>
                   {editing && typeof column === 'number' && <span className="technical-column-actions">
                     <button type="button" disabled={index === 2} aria-label={`Move ${name} left`} title={`Move ${name} left`}
                       onClick={() => moveLine(line.id, -1)}>←</button>
                     <button type="button" disabled={index === columns.lines.length - 1} aria-label={`Move ${name} right`} title={`Move ${name} right`}
                       onClick={() => moveLine(line.id, 1)}>→</button>
+                    <button type="button" aria-label={`Remove ${name} column`} title={`Remove ${name} column`}
+                      onClick={() => setWatchlist(current => ({ ...current, maLines: current.maLines.filter(item => item.id !== line.id) }))}>×</button>
                   </span>}
                 </SortHeader>
               })}
@@ -472,20 +489,28 @@ export function TechnicalDock({ symbol, timeframe, quotes, lines, onChangeLines,
               <SortHeader column="trend" label="Trend" title="Group rows by confirmed trend" sort={activeSort} onSort={sortBy} />
             </tr></thead>
             <tbody>
-              {filterTrends && visibleRows.length === 0 &&
-                <tr><td colSpan={columns.lines.length + 5}>No confirmed trends to show.</td></tr>}
+              {visibleRows.length === 0 && watchedSymbols.length > 0 &&
+                <tr><td colSpan={columns.lines.length + 5}>{watchlistRows.length ? 'No confirmed trends to show.' : 'No included symbols.'}</td></tr>}
               {visibleRows.map(({ item, interval, index, key }) => {
                 const quote = bySymbol.get(item)
                 const message = !interval ? 'No timeframe selected' : !connected ? 'Waiting for MT5…' : !quote ? 'Symbol unavailable' :
                   rows[key] === null ? 'Candle history unavailable' : 'Loading candles…'
                 return <TechnicalRow key={key} symbol={item} timeframe={interval} lines={columns.lines}
                   precision={quote?.precision} data={readings[key]} message={message} now={now}
-                  active={item === symbol && interval === timeframe} onSelectChart={quote ? onSelectChart : undefined}
+                  active={item === symbol && interval === timeframe} onSelectChart={quote ? onSelectChart : undefined} onExcludeSymbol={excludeSymbol}
                   onRemoveSymbol={editing && index === 0 && watchlist.symbols.includes(item) ? removeSymbol : undefined} />
               })}
             </tbody>
           </table>
       </>}
+      {excludedSymbols.length > 0 && <section className="technical-excluded" aria-label="Excluded symbols">
+        <h3>Excluded symbols</h3>
+        <ul>{excludedSymbols.map(item => <li key={item}>{item}
+          <button type="button" aria-label={`Include ${item}`} onClick={() => setWatchlist(current => ({
+            ...current, excluded: current.excluded.filter(symbol => symbol !== item),
+          }))}>Include</button>
+        </li>)}</ul>
+      </section>}
     </div>}
   </section>
 }

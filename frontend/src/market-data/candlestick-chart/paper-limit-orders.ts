@@ -1,6 +1,7 @@
 import type { BacktestRun } from '../../backtest/backtest-run'
 import type { OhlcBar } from '../contracts/OhlcBar'
-import { candleIndex, completedCandle, type ManualReplayOrder, type PaperLevels, type PaperPartialBar, type ReplayTradeMoment } from './manual-replay-trades'
+import { completedCandle, type ManualReplayOrder, type PaperLevels, type PaperPartialBar, type ReplayTradeMoment } from './manual-replay-trades'
+import { candleIndex } from '../mt5-feed/market-snapshots'
 import type { CandleFrame } from './replay-candle-frames'
 
 export type PaperLimitTerms = { time: number; price: number; levels: PaperLevels }
