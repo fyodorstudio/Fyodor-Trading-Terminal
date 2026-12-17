@@ -412,8 +412,26 @@ try {
   const invalidMa = { ...maRecord, id: 'invalid-ma', ma: { ...ma, length: 0 } }
   dom.localStorage.setItem(priceAlertStorageKey, JSON.stringify({ ...saved(), alerts: [legacyAlert, maRecord, invalidMa] }))
   assert.deepEqual(readPriceAlerts().alerts, [legacyAlert, maRecord], 'Saved MA settings restore alongside legacy alerts')
-  dom.localStorage.setItem(priceAlertStorageKey, JSON.stringify({ ...saved(), soundId: 'unknown' }))
+  dom.localStorage.setItem(priceAlertStorageKey, JSON.stringify({ ...saved(), alerts: [legacyAlert], soundId: 'unknown' }))
   assert.equal(readPriceAlerts().soundId, 'thin', 'Unknown sounds fall back safely')
+  const latestMaBar = Math.floor(Date.now() / 60_000) * 60
+  const emaBars = Array.from({ length: 5600 }, (_, i) => ({ time: latestMaBar - (5599 - i) * 60, open: 0.6, high: 0.61, low: 0.59, close: 0.6 }))
+  const requestedPages = []
+  globalThis.fetch = async url => {
+    const query = new URL(url, 'http://localhost')
+    assert.equal(query.pathname, '/api/v1/technical/candles')
+    const count = Number(query.searchParams.get('count')), before = Number(query.searchParams.get('before'))
+    requestedPages.push([count, before])
+    const available = before ? emaBars.filter(bar => bar.time < before) : emaBars
+    return { ok: true, json: async () => ({ symbol: 'CADCHF', timeframe: 'M1', source_generation: 0,
+      bars: available.slice(-count), has_older: available.length > count }) }
+  }
+  await render({ quotes: [{ ...quote('CADCHF', 0.61), tickAt: Date.now() + 1000, tickChartTime: latestMaBar + 1 }] })
+  let emaId
+  await command(() => { emaId = api.addMaAlert('CADCHF', { mode: 'exponential', length: 700, timeframe: 'M1' }) })
+  assert.deepEqual(requestedPages, [[5000, 0], [600, emaBars[600].time]], 'Long EMAs warm up across bridge pages')
+  assert.equal(api.maStatuses.get(emaId), 'Active')
+  await command(() => api.deleteAlert(emaId))
   await command(() => { api.addAlert('EURUSD', 1.2, 5) })
   const descriptor = Object.getOwnPropertyDescriptor(dom, 'localStorage')
   try {

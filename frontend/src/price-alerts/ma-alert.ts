@@ -19,7 +19,7 @@ export function validMaAlert(value: unknown): value is MaAlertSettings {
 }
 
 export function maAlertCandleCount({ mode, length }: MaAlertSettings) {
-  return mode === 'simple' ? Math.max(2, length) : Math.min(maxMaAlertPeriod, Math.max(800, length * 8))
+  return mode === 'simple' ? Math.max(2, length) : Math.max(800, length * 8)
 }
 
 export function maAlertCandleCovers(time: number, timeframe: ChartTimeframe, last?: OhlcBar) {

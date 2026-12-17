@@ -16,7 +16,8 @@ current chart's candle spacing. The Supply and Demand selector starts unset.
 
 MA Touch saves the symbol, timeframe, SMA or EMA, and period (1–5,000 candles).
 `useMaAlertCandles.ts` shares a background history window across armed alerts
-on the same symbol and timeframe. `ma-alert.ts` uses the chart's moving-average
+on the same symbol and timeframe and loads extra history to warm up EMAs.
+`ma-alert.ts` uses the chart's moving-average
 calculation and substitutes each fresh sampled Bid for the forming candle's
 close. A touch or a cross in either direction fires once. If a quote arrives
 ahead of the candles, it can be evaluated while it is still fresh once its

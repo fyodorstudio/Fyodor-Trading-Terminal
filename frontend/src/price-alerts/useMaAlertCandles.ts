@@ -2,16 +2,49 @@ import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import type { ChartTimeframe } from '../market-data/contracts/ChartTimeframe'
 import type { OhlcBar } from '../market-data/contracts/OhlcBar'
 import type { SymbolQuote } from '../market-data/contracts/SymbolQuote'
+import { mergeOlderBars, replaceRecentBars } from '../market-data/mt5-feed/market-snapshots'
 import { bridgeRequest } from '../system-connectivity/bridge-status/bridge-client'
 import { maAlertCandleCount, maAlertCandleCovers, maAlertTarget, type MaAlertTarget } from './ma-alert'
 import { priceAlertQuote, type PriceAlert } from './price-alert-store'
 import { maxTrendQuoteGapMs, trendAlertSample, type TrendSample } from './trend-alert'
 
-type CandlePage = { symbol: string; timeframe: ChartTimeframe; bars: OhlcBar[]; source_generation: number }
+type CandlePage = { symbol: string; timeframe: ChartTimeframe; bars: OhlcBar[]; source_generation: number; has_older: boolean }
 type CandleWatch = { symbol: string; timeframe: ChartTimeframe; count: number; length: number }
 type CandleWindow = { bars: OhlcBar[]; count: number }
 const emptyCandles = new Map<string, CandleWindow>()
 const candleKey = (symbol: string, timeframe: ChartTimeframe) => `${symbol}:${timeframe}`
+const candlePageSize = 5000
+
+async function readMaCandles(watch: CandleWatch, previous: CandleWindow | undefined, generation: number,
+  terminalId: string | null | undefined, signal: AbortSignal) {
+  const query = `/technical/candles?symbol=${encodeURIComponent(watch.symbol)}&timeframe=${watch.timeframe}`
+  async function request(count: number, before?: number) {
+    const page = await bridgeRequest<CandlePage>(`${query}&count=${count}${before === undefined ? '' : `&before=${before}`}`,
+      signal, 'GET', { terminalId })
+    signal.throwIfAborted()
+    if (page.symbol !== watch.symbol || page.timeframe !== watch.timeframe || page.source_generation !== generation || !page.bars.length) {
+      throw new Error('MA alert candles are unavailable')
+    }
+    return page
+  }
+  if (previous && previous.count >= watch.count && previous.bars.length >= watch.length) {
+    const tail = await request(3)
+    const last = previous.bars.at(-1)!
+    if (tail.bars.some(bar => bar.time === last.time)) {
+      const bars = replaceRecentBars(previous.bars, tail.bars)
+      return bars.length > watch.count + 200 ? bars.slice(-watch.count) : bars
+    }
+  }
+  let page = await request(Math.min(candlePageSize, watch.count)), bars = page.bars
+  // EMA needs enough history before the period to warm up even when it spans multiple pages.
+  while (page.has_older && bars.length < watch.count) {
+    page = await request(Math.min(candlePageSize, Math.max(2, watch.count - bars.length)), bars[0].time)
+    const merged = mergeOlderBars(bars, page.bars)
+    if (merged[0].time >= bars[0].time) break
+    bars = merged
+  }
+  return bars
+}
 
 export function useMaAlertCandles(alerts: PriceAlert[], quotes: SymbolQuote[], brokerId: string | null, live: boolean,
   generation: number, terminalId?: string | null) {
@@ -76,15 +109,13 @@ export function useMaAlertCandles(alerts: PriceAlert[], quotes: SymbolQuote[], b
           && (sample.chartTime < last.time || maAlertCandleCovers(sample.chartTime, watch.timeframe, last))) continue
 
         try {
-          const page = await bridgeRequest<CandlePage>(`/technical/candles?symbol=${encodeURIComponent(watch.symbol)}&timeframe=${watch.timeframe}&count=${watch.count}`,
-            signal, 'GET', { terminalId: scope.terminalId })
+          const bars = await readMaCandles(watch, previous, scope.generation, scope.terminalId, signal)
           if (signal.aborted) return
-          if (page.symbol === watch.symbol && page.timeframe === watch.timeframe && page.source_generation === scope.generation
-            && page.bars.length && (!last || page.bars.at(-1)!.time >= last.time)) {
-            candles.set(key, { bars: page.bars, count: watch.count })
+          if (bars !== previous?.bars && (!last || bars.at(-1)!.time >= last.time)) {
+            candles.set(key, { bars, count: watch.count })
             setResult({ scope, candles: new Map(candles) })
           }
-          retryAfter.set(key, Date.now() + (page.bars.length < watch.length ? 5_000 : 1_000))
+          retryAfter.set(key, Date.now() + (bars.length < watch.length ? 5_000 : 1_000))
         } catch {
           retryAfter.set(key, Date.now() + 1_000)
         }
