@@ -7,7 +7,7 @@ import { Window } from 'happy-dom'
 
 // Real chart API and production overlays; canvas painting is a no-op.
 const dom = new Window({ url: 'http://localhost:5173' })
-const globals = { window: dom, document: dom.document, HTMLElement: dom.HTMLElement, Node: dom.Node,
+const globals = { window: dom, document: dom.document, HTMLElement: dom.HTMLElement, Element: dom.Element, Node: dom.Node,
   navigator: dom.navigator, location: dom.location, ResizeObserver: dom.ResizeObserver,
   getComputedStyle: dom.getComputedStyle.bind(dom), IS_REACT_ACT_ENVIRONMENT: true }
 const old = new Map(Object.keys(globals).map(key => [key, Object.getOwnPropertyDescriptor(globalThis, key)]))
@@ -28,7 +28,7 @@ dom.HTMLCanvasElement.prototype.getContext = function () {
 }
 const server = await createServer({ root: path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..'), server: { middlewareMode: true, hmr: false } })
 const { createRoot } = await import('react-dom/client')
-const { createChart, CandlestickSeries } = await import('../node_modules/lightweight-charts/dist/lightweight-charts.development.mjs')
+const { createChart, CandlestickSeries, LineStyle } = await import('../node_modules/lightweight-charts/dist/lightweight-charts.development.mjs')
 const host = document.createElement('div'); document.body.append(host)
 const chartHost = document.createElement('div'), overlayHost = document.createElement('div'); host.append(chartHost, overlayHost)
 const root = createRoot(overlayHost)
@@ -46,6 +46,14 @@ try {
     layout: { colorParsers: [color => /^#[\da-f]{6}$/i.test(color) ? [1, 3, 5].map(index => parseInt(color.slice(index, index + 2), 16)).concat(1) : null] },
     crosshair: { mode: 0 }, localization: { locale: 'en-US' } })
   const price = chart.addSeries(CandlestickSeries)
+  const priceLines = new Map()
+  const createPriceLine = price.createPriceLine.bind(price), removePriceLine = price.removePriceLine.bind(price)
+  price.createPriceLine = options => {
+    const line = createPriceLine(options)
+    priceLines.set(line, options)
+    return line
+  }
+  price.removePriceLine = line => { priceLines.delete(line); removePriceLine(line) }
   const bars = Array.from({ length: 10 }, (_, index) => ({ time: 1791950400 + index * 60, open: 10, high: 12, low: 8, close: 11 }))
   price.setData(bars)
   chart.timeScale().setVisibleLogicalRange({ from: -1, to: 9 })
@@ -76,11 +84,16 @@ try {
   let selectedPosition
   const onSelect = position => { selectedPosition = selectedPosition === position ? undefined : position }
   let limit = { ...positions[0], ticket: '45', time: bars[5].time + 14, side: 'buy', entry: 7.9 }
+  const closed = [
+    { ...positions[0], ticket: '46', exit_deal: '50', time: bars[1].time, entry: 10, exit: 20 },
+    { ...positions[0], ticket: '47', exit_deal: '51', time: bars[6].time, entry: 9, exit: 9 },
+  ]
   const renderMarkers = async () => {
     const rows = positions.map(trade => ({ kind: 'position', trade }))
     if (limit) rows.push({ kind: 'limit', trade: limit })
+    rows.push(...closed.map(trade => ({ kind: 'closed', trade })))
     await React.act(async () => root.render(React.createElement(TradeEntryMarkers, { chart, series: price, rows, bars, step: 60,
-      onToggle: onSelect, expanded: new Set(selectedPosition ? [selectedPosition.ticket] : []) })))
+      onToggle: onSelect, expanded: new Set(selectedPosition ? [selectedPosition.ticket] : []), closedInteractive: true })))
     await paint()
   }
   await renderMarkers()
@@ -124,6 +137,29 @@ try {
   await clickMarker('42')
   assert.equal(liveMarker('42').getAttribute('aria-pressed'), 'true')
   await clickMarker('42')
+  const shownLines = () => [...priceLines.values()].map(({ title, price, lineStyle }) => [title, price, lineStyle])
+  assert.deepEqual(shownLines(), [], 'Closed arrows alone do not place price lines')
+  assert.equal(liveMarker('50').getAttribute('aria-pressed'), 'false')
+  await clickMarker('50')
+  assert.equal(liveMarker('50').getAttribute('aria-pressed'), 'true')
+  assert.deepEqual(shownLines(), [['Entry', 10, LineStyle.Solid], ['Exit', 20, LineStyle.Dashed]])
+  assert.ok(chart.priceScale('right').getVisibleRange().to > 20, 'Opening the arrow brings the exit price into view')
+  assert.deepEqual(chart.timeScale().getVisibleLogicalRange(), markerTimeRange)
+  await clickMarker('51')
+  assert.equal(liveMarker('50').getAttribute('aria-pressed'), 'false')
+  assert.equal(liveMarker('51').getAttribute('aria-pressed'), 'true')
+  assert.deepEqual(shownLines(), [['Entry / Exit', 9, LineStyle.Solid]], 'A single line labels both prices at breakeven')
+  assert.deepEqual(chart.priceScale('right').getVisibleRange(), markerRange, 'Switching arrows restores the price scale before fitting the new trade')
+  await React.act(async () => canvas.dispatchEvent(new dom.MouseEvent('click', { bubbles: true })))
+  await paint()
+  assert.equal(liveMarker('51').getAttribute('aria-pressed'), 'false')
+  assert.deepEqual(shownLines(), [], 'A click outside the arrow removes the guides')
+  await clickMarker('50')
+  closed.shift()
+  await renderMarkers()
+  assert.equal(liveMarker('50'), null)
+  assert.deepEqual(shownLines(), [], 'Unchecking a selected arrow removes its price lines')
+  assert.deepEqual(chart.priceScale('right').getVisibleRange(), markerRange)
   paintedText.length = 0
   const handle = label => overlayHost.querySelector(`[aria-label="Drag ${label} price"]`)
   await render()

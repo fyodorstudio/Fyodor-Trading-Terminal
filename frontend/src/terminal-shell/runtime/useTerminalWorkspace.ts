@@ -79,7 +79,7 @@ export function useTerminalWorkspace() {
   const bridge = useBridgeConnection()
   const mt5Connected = bridge.connected
   const marketData = useMt5MarketData(mt5Connected, bridge.generation, selectedSymbol, timeframe, bridge.brokerId, bridge.brokerOffsetSeconds,
-    chartTabs, !marketWatch.collapsed && leftDockTab === 'market-watch' && marketWatch.metric === 'daily', bridge.terminalId)
+    chartTabs, !marketWatch.collapsed && leftDockTab === 'market-watch' && marketWatch.metric === 'daily', bridge.terminalId, chartAppearance.candleHistory)
   const activeSymbol = marketData.activeSymbol
   const bars = marketData.bars
   const brokerId = bridge.brokerId

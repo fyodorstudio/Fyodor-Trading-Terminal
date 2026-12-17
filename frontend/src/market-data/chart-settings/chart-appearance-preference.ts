@@ -1,6 +1,7 @@
 import readme from '../../../../README.md?raw'
 import type { ColorTheme } from '../../appearance/color-theme/color-theme-preference'
 import { forexSessionNames, type ForexSessionName } from '../market-watch/forex-sessions'
+import { defaultCandleHistory, isCandleCount, type CandleHistoryPreference } from './candle-history-preference'
 
 const notice = readme.match(/^## Chart attribution\r?\n\r?\n([^\r\n]+)\r?\n\r?\n([^\r\n]+) <(https:\/\/www\.tradingview\.com\/)>/m)
 export const chartAttribution = notice ? { name: notice[1], copyright: notice[2], url: notice[3] } : null
@@ -21,6 +22,7 @@ export type ChartAppearance = {
   sessionBreakSessions?: readonly ForexSessionName[]
   sessionBreakColors?: Partial<Record<ForexSessionName, string>>
   vpPreloadTimeout?: number
+  candleHistory: CandleHistoryPreference
   barSpacing: number
   scrollbarStyle: ScrollbarStyle
 }
@@ -41,6 +43,7 @@ export const defaultChartAppearance: ChartAppearance = {
   showSessionCursor: false,
   showSessionBreaks: false,
   sessionBreakSessions: forexSessionNames,
+  candleHistory: defaultCandleHistory,
   barSpacing: 7,
   scrollbarStyle: 'adaptive',
 }
@@ -51,7 +54,7 @@ const colorPattern = /^#[0-9a-f]{6}$/i
 export function readChartAppearance(): ChartAppearance {
   try {
     const parsed = JSON.parse(window.localStorage.getItem(storageKey) ?? '{}') as Partial<ChartAppearance>
-    const { sessionBreakSessions } = parsed
+    const { sessionBreakSessions, candleHistory } = parsed
     const priceLineColors: ChartAppearance['priceLineColors'] = {}
     for (const line of ['close', 'bid', 'ask'] as const) {
       const color = parsed.priceLineColors?.[line]
@@ -81,6 +84,10 @@ export function readChartAppearance(): ChartAppearance {
       sessionBreakColors,
       vpPreloadTimeout: Number.isInteger(parsed.vpPreloadTimeout) && parsed.vpPreloadTimeout! >= 1 && parsed.vpPreloadTimeout! <= 600
         ? parsed.vpPreloadTimeout : undefined,
+      candleHistory: {
+        initialCandles: isCandleCount(candleHistory?.initialCandles) ? candleHistory.initialCandles : defaultCandleHistory.initialCandles,
+        olderCandlesPerLoad: isCandleCount(candleHistory?.olderCandlesPerLoad) ? candleHistory.olderCandlesPerLoad : defaultCandleHistory.olderCandlesPerLoad,
+      },
       barSpacing: typeof parsed.barSpacing === 'number' && parsed.barSpacing >= 3 && parsed.barSpacing <= 16
         ? parsed.barSpacing
         : defaultChartAppearance.barSpacing,

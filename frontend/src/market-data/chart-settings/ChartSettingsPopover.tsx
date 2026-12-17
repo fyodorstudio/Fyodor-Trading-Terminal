@@ -14,6 +14,7 @@ import { BottomDockSettings } from '../../workspace-docking/bottom-dock/BottomDo
 import type { BottomDockLayout } from '../../workspace-docking/bottom-dock/bottom-dock-layout'
 import { symbolLabelSuffixLimit } from '../candlestick-chart/chart-tabs'
 import { forexSessionColors, forexSessionNames } from '../market-watch/forex-sessions'
+import { isCandleCount, maximumCandleCount, minimumCandleCount } from './candle-history-preference'
 import {
   chartAttribution,
   chartPriceLineColor,
@@ -47,6 +48,23 @@ type ChartSettingsPopoverProps = {
 
 const offsetOptions = Array.from({ length: 53 }, (_, index) => -720 + index * 30)
 const priceLineLabels = { close: 'Close line', bid: 'Bid line', ask: 'Ask line' } satisfies Record<PriceLine, string>
+
+function CandleCountSetting({ label, detail, value, onChange }: {
+  label: string; detail: string; value: number; onChange: (count: number) => void
+}) {
+  const [draft, setDraft] = useState<string>()
+  return <label className="select-setting candle-count-setting">
+    <span><strong>{label}</strong><small>{detail}</small></span>
+    <input type="number" aria-label={label} min={minimumCandleCount} max={maximumCandleCount} step={1} value={draft ?? value}
+      onChange={event => setDraft(event.currentTarget.value)}
+      onBlur={event => {
+        const count = event.currentTarget.valueAsNumber
+        setDraft(undefined)
+        if (isCandleCount(count) && count !== value) onChange(count)
+      }}
+      onKeyDown={event => { if (event.key === 'Enter') event.currentTarget.blur() }} />
+  </label>
+}
 
 function SymbolLabelSettings({ position, labelRef, target, onPositionChange, onSuffixChange }: {
   position: SymbolLabelPosition; labelRef: RefObject<HTMLDivElement | null>; target?: SymbolLabelTarget
@@ -160,6 +178,12 @@ export function ChartSettingsPopover({
               })} />
             </label>)}
           </div>
+          <CandleCountSetting label="Initial candles" detail="When an MT5 symbol or timeframe loads"
+            value={appearance.candleHistory.initialCandles}
+            onChange={initialCandles => onChange({ ...appearance, candleHistory: { ...appearance.candleHistory, initialCandles } })} />
+          <CandleCountSetting label="Older candles per load" detail="When an MT5 chart needs more history"
+            value={appearance.candleHistory.olderCandlesPerLoad}
+            onChange={olderCandlesPerLoad => onChange({ ...appearance, candleHistory: { ...appearance.candleHistory, olderCandlesPerLoad } })} />
         </div>
 
         <div className="chart-settings-section">

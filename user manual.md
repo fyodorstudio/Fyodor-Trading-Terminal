@@ -47,6 +47,10 @@ In **Settings → Candles**, choose a **Price line mode**. Set the **Close line*
 color for the newest plotted candle’s close, or set separate **Bid line** and
 **Ask line** colors for the live spread. The chart uses the Close line during
 replay or when a live spread is unavailable. Colors are saved on this device.
+**Initial candles** sets how many MT5 candles to request when a symbol or
+timeframe loads. **Older candles per load** sets the size of the next history
+request when you pan or zoom back. The defaults are 800 and 5,000 respectively.
+Both settings are saved on this device.
 Fyodor displays time in Jakarta (UTC+07:00) by default. Change the display clock
 or theme in Settings. For brokers other than Pepperstone, Market Watch groups
 visible instruments by their MT5 folders when the terminal provides them.
@@ -801,6 +805,9 @@ time. Closed Trade includes the opening source, exit time, price and reason.
 In **Closed Trade**, use a row’s **Show arrow** checkbox to mark its entry on the
 chart. **Show entry** checks the box and jumps to the opening candle, switching
 symbols or loading older candles if needed.
+Click a closed-trade arrow to highlight it and show full-width **Entry** and
+**Exit** price lines. Click elsewhere to clear the lines, or click another
+closed-trade arrow to show its prices.
 
 ## News Flow notifications
 

@@ -21,7 +21,7 @@ export function useRevealTradePrices(chart: IChartApi, series: ISeriesApi<'Candl
 
   useEffect(() => {
     if (!reveal || revealed.current === reveal || height <= 0) return
-    const levels = prices.filter(price => Number.isFinite(price) && price > 0)
+    const levels = prices.filter(Number.isFinite)
     if (!levels.length) return
     const id = window.requestAnimationFrame(() => {
       const scale = chart.priceScale('right')

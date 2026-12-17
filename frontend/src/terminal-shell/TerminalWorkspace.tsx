@@ -476,7 +476,7 @@ function TerminalWorkspaceContent() {
     {renderChartOverlay(chartApi, chartReplayEnd === null ? undefined : { bars: chartBars, end: chartReplayEnd, pause: chartPause })}
     {tradeChartLive && focusedTradeRows.length > 0 && <TradeEntryMarkers key={tradeLadderScope}
       chart={chartApi} series={seriesApi} rows={focusedTradeRows} bars={chartBars} step={tradeStep}
-      expanded={tradeEntryExpanded} onToggle={liveLadderInteractive ? selectChartTrade : undefined} />}
+      expanded={tradeEntryExpanded} onToggle={liveLadderInteractive ? selectChartTrade : undefined} closedInteractive={liveLadderInteractive} />}
     {activeTradeDraft && <TradeChartLevels key={`${brokerId}:${activeSymbol}:${timeframe}:${activeTradeDraft.entryPrice === undefined ? 'position' : 'limit'}:${activeTradeDraft.ticket ?? 'draft'}`}
       chartApi={chartApi} seriesApi={seriesApi} draft={activeTradeDraft} dragEnabled={tradeDragEnabled} milestoneCandle={milestoneCandle} />}
     {backtestChartRun && !!backtestChartTrades?.length && backtestChartThrough !== undefined && !activeDrawingTool &&

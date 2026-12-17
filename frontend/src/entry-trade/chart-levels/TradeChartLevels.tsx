@@ -36,7 +36,7 @@ export function TradeChartLevels({ chartApi, seriesApi, draft, dragEnabled, mile
   const viewport = useDrawingViewport(chartApi, seriesApi, overlay)
   useRevealTradePrices(chartApi, seriesApi, [...levels.map(level => level.price),
     ...milestoneLadder?.bands.flatMap(band => [band.start, band.end]) ?? [], milestoneLadder?.armedStop ?? 0,
-    ...milestoneGuides?.levels.map(level => level.price) ?? []],
+    ...milestoneGuides?.levels.map(level => level.price) ?? []].filter(price => price > 0),
     reveal, viewport.height, viewport.revision)
   useEffect(() => {
     if (!onOffscreenLevels || viewport.height <= 0) return

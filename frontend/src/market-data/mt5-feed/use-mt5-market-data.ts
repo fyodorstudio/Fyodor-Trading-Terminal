@@ -1,10 +1,11 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type RefObject } from 'react'
 import type { UTCTimestamp } from 'lightweight-charts'
 import { brokerClockProfile, chartClockToUtc, utcToChartClock, type ChartClockScope } from '../../appearance/time-display/chart-clock'
 import { BridgeRequestError, bridgeRequest } from '../../system-connectivity/bridge-status/bridge-client'
 import { useActivityActions } from '../../system-observability/activity-log/use-activity-log'
 import { mergeOlderBars, replaceRecentBars } from './market-snapshots'
 import type { ChartSlot, ChartTab, ChartTabsState } from '../candlestick-chart/chart-tabs'
+import { defaultCandleHistory, type CandleHistoryPreference } from '../chart-settings/candle-history-preference'
 import type { ChartTimeframe } from '../contracts/ChartTimeframe'
 import type { OhlcBar } from '../contracts/OhlcBar'
 import type { SymbolQuote } from '../contracts/SymbolQuote'
@@ -203,7 +204,8 @@ function useMarketWatchFeed(connected: boolean, sourceGeneration: number, select
 }
 
 function useTabCandleFeed(connected: boolean, sourceGeneration: number, symbols: SymbolQuote[], tab: ChartTab | undefined,
-  visible: boolean, focused: boolean, clock: ChartClockScope, terminalId?: string | null, fallback = false): ChartFeed {
+  visible: boolean, focused: boolean, clock: ChartClockScope, candleHistory: RefObject<CandleHistoryPreference>,
+  terminalId?: string | null, fallback = false): ChartFeed {
   const { appendActivity } = useActivityActions()
   const [bars, setBars] = useState<OhlcBar[]>([])
   const [chartStatus, setChartStatus] = useState<FeedStatus>('waiting')
@@ -253,7 +255,8 @@ function useTabCandleFeed(connected: boolean, sourceGeneration: number, symbols:
       setHistoryState({ key: requestedChartKey, loading: true, complete: false })
       olderController = new AbortController()
       const requestedStart = page.nextHistoryStart
-      const pagination = synthetic ? `before=${page.nextBefore}&count=800` : `start_pos=${requestedStart}&count=5000`
+      const pagination = synthetic ? `before=${page.nextBefore}&count=800`
+        : `start_pos=${requestedStart}&count=${candleHistory.current.olderCandlesPerLoad}`
       try {
         const response = await bridgeRequest<OhlcResponse>(
           `${endpoint}?symbol=${encodeURIComponent(activeSymbol)}&timeframe=${timeframe}${paneParam}&${pagination}${priority()}`,
@@ -311,7 +314,8 @@ function useTabCandleFeed(connected: boolean, sourceGeneration: number, symbols:
       setChartAttemptKey(requestedChartKey)
       const firstLoad = chartDataKeyRef.current !== requestedChartKey
       const reconciliation = !firstLoad && Date.now() - lastFullFetchAtRef.current >= (synthetic ? 300_000 : 60_000)
-      const requestedBarCount = firstLoad ? 800 : reconciliation ? 800 : 3
+      const initialCount = synthetic ? 800 : candleHistory.current.initialCandles
+      const requestedBarCount = firstLoad ? initialCount : reconciliation ? 800 : 3
       try {
         const response = await bridgeRequest<OhlcResponse>(
           `${endpoint}?symbol=${encodeURIComponent(activeSymbol)}&timeframe=${timeframe}${paneParam}&start_pos=0&count=${requestedBarCount}${priority()}`,
@@ -322,7 +326,12 @@ function useTabCandleFeed(connected: boolean, sourceGeneration: number, symbols:
         const receivedBars = toBars(response, clockRef.current)
         if (!firstLoad && (receivedBars.at(-1)?.time ?? 0) < (barsRef.current.at(-1)?.time ?? 0))
           throw new Error('MT5 returned a candle window older than the chart')
-        const nextBars = firstLoad ? receivedBars : replaceRecentBars(barsRef.current, receivedBars)
+        const firstLoadedTime = barsRef.current[0]?.time
+        // A live refresh can repair the loaded window. History paging owns its older edge.
+        const recentBars = !firstLoad && !synthetic && firstLoadedTime !== undefined && receivedBars[0]?.time < firstLoadedTime
+          ? receivedBars.filter(bar => bar.time >= firstLoadedTime)
+          : receivedBars
+        const nextBars = firstLoad ? receivedBars : replaceRecentBars(barsRef.current, recentBars)
         if (nextBars !== barsRef.current) {
           barsRef.current = nextBars
           setBars(nextBars)
@@ -366,7 +375,8 @@ function useTabCandleFeed(connected: boolean, sourceGeneration: number, symbols:
       if (olderLoading) setHistoryState(current => current.key === requestedChartKey && current.loading ? { ...current, loading: false } : current)
       if (timer) window.clearTimeout(timer)
     }
-  }, [activeSymbol, appendActivity, connected, visible, requestedChartKey, sourceGeneration, synthetic, timeframe, endpoint, paneParam, pane, terminalId])
+  }, [activeSymbol, appendActivity, connected, visible, requestedChartKey, sourceGeneration, synthetic, timeframe, endpoint, paneParam, pane,
+    terminalId, candleHistory])
 
   const chartIsCurrent = connected && chartDataKey === requestedChartKey
   const chartFailureIsCurrent = chartAttemptKey === requestedChartKey && chartStatus === 'unavailable'
@@ -393,19 +403,23 @@ export function useMt5MarketData(
   chartTabs?: ChartTabsState,
   enrichCatalog = true,
   terminalId?: string | null,
+  candleHistory = defaultCandleHistory,
 ): Mt5MarketData {
   const clock = useMemo(() => ({ brokerId, brokerOffsetSeconds }), [brokerId, brokerOffsetSeconds])
+  const candleHistoryRef = useRef(candleHistory)
+  // Read the new counts at request time so editing settings keeps each pane's loaded history.
+  useLayoutEffect(() => { candleHistoryRef.current = candleHistory }, [candleHistory])
   const marketWatch = useMarketWatchFeed(connected, sourceGeneration, selectedSymbol, brokerId, brokerOffsetSeconds, enrichCatalog, terminalId)
   const visible = chartTabs?.panes.slice(0, chartTabs.layout) ?? [1]
   const focused = chartTabs?.focused ?? 1
   const first = chartTabs ? chartTabs.tabs.find(tab => tab.id === 1) : { id: 1 as const, symbol: selectedSymbol, timeframe }
   const fallback = !chartTabs || (chartTabs.tabs.length === 1 && first?.symbol === 'EURUSD')
-  const firstFeed = useTabCandleFeed(connected, sourceGeneration, marketWatch.symbols, first, visible.includes(1), focused === 1, clock, terminalId, fallback)
-  const secondFeed = useTabCandleFeed(connected, sourceGeneration, marketWatch.symbols, chartTabs?.tabs.find(tab => tab.id === 2), visible.includes(2), focused === 2, clock, terminalId)
-  const thirdFeed = useTabCandleFeed(connected, sourceGeneration, marketWatch.symbols, chartTabs?.tabs.find(tab => tab.id === 3), visible.includes(3), focused === 3, clock, terminalId)
-  const fourthFeed = useTabCandleFeed(connected, sourceGeneration, marketWatch.symbols, chartTabs?.tabs.find(tab => tab.id === 4), visible.includes(4), focused === 4, clock, terminalId)
-  const fifthFeed = useTabCandleFeed(connected, sourceGeneration, marketWatch.symbols, chartTabs?.tabs.find(tab => tab.id === 5), visible.includes(5), focused === 5, clock, terminalId)
-  const sixthFeed = useTabCandleFeed(connected, sourceGeneration, marketWatch.symbols, chartTabs?.tabs.find(tab => tab.id === 6), visible.includes(6), focused === 6, clock, terminalId)
+  const firstFeed = useTabCandleFeed(connected, sourceGeneration, marketWatch.symbols, first, visible.includes(1), focused === 1, clock, candleHistoryRef, terminalId, fallback)
+  const secondFeed = useTabCandleFeed(connected, sourceGeneration, marketWatch.symbols, chartTabs?.tabs.find(tab => tab.id === 2), visible.includes(2), focused === 2, clock, candleHistoryRef, terminalId)
+  const thirdFeed = useTabCandleFeed(connected, sourceGeneration, marketWatch.symbols, chartTabs?.tabs.find(tab => tab.id === 3), visible.includes(3), focused === 3, clock, candleHistoryRef, terminalId)
+  const fourthFeed = useTabCandleFeed(connected, sourceGeneration, marketWatch.symbols, chartTabs?.tabs.find(tab => tab.id === 4), visible.includes(4), focused === 4, clock, candleHistoryRef, terminalId)
+  const fifthFeed = useTabCandleFeed(connected, sourceGeneration, marketWatch.symbols, chartTabs?.tabs.find(tab => tab.id === 5), visible.includes(5), focused === 5, clock, candleHistoryRef, terminalId)
+  const sixthFeed = useTabCandleFeed(connected, sourceGeneration, marketWatch.symbols, chartTabs?.tabs.find(tab => tab.id === 6), visible.includes(6), focused === 6, clock, candleHistoryRef, terminalId)
   const chartFeeds = { 1: firstFeed, 2: secondFeed, 3: thirdFeed, 4: fourthFeed, 5: fifthFeed, 6: sixthFeed }
   return { ...marketWatch, ...chartFeeds[focused], chartFeeds }
 }

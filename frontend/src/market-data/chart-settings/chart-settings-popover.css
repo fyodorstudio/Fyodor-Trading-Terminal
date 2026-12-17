@@ -104,6 +104,7 @@
 .session-break-options input { margin: 0; accent-color: var(--accent); }
 .session-break-options input[type='color'] { width: 24px; height: 20px; padding: 2px; border: 1px solid var(--border-strong); border-radius: 4px; background: var(--surface-raised); cursor: pointer; }
 .select-setting select,
+.candle-count-setting input,
 .symbol-label-suffix input {
   box-sizing: border-box;
   min-width: 0;
@@ -117,6 +118,7 @@
   font-size: 10px;
 }
 .select-setting select { max-width: 62%; cursor: pointer; }
+.candle-count-setting input { width: 68px; font-variant-numeric: tabular-nums; }
 .price-line-setting { flex-direction: column; align-items: stretch; gap: 5px; padding: 8px 0; }
 .price-line-setting select { max-width: 100%; }
 .price-line-colors { display: grid; grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr); gap: 10px; }

@@ -82,8 +82,9 @@ try {
   const { DisplayClockProvider } = await server.ssrLoadModule('./src/appearance/time-display/DisplayClock.tsx')
   const { defaultChartAppearance } = await server.ssrLoadModule('./src/market-data/chart-settings/chart-appearance-preference.ts')
   const appearance = defaultChartAppearance, display = { mode: 'utc', utcOffsetMinutes: 0 }, noop = () => {}
+  let candleHistory
   function Harness({ symbol, timeframe, viewportMemory, timeViewportRef }) {
-    const feed = useMt5MarketData(true, 1, symbol, timeframe)
+    const feed = useMt5MarketData(true, 1, symbol, timeframe, null, 0, undefined, true, undefined, candleHistory)
     return React.createElement(MarketCandlestickChart, { bars: feed.bars, fitContentKey: `${symbol}:${timeframe}`, precision: 5, theme: 'light', appearance,
       hasDailyCloseHistory: feed.bars.some(bar => bar.closeOnly),
       timeDisplay: display, timeframe, viewportMemory, timeViewportRef, activeDrawingTool: null, drawings: [], selectedDrawingId: null, onSelectDrawing: noop, onCreateDrawing: noop,
@@ -92,7 +93,10 @@ try {
   }
   const render = (symbol, timeframe = 'H1', broker = 'A', viewportMemory, timeViewportRef) => React.act(async () => root.render(React.createElement(ActivityLogProvider, null,
     React.createElement(DisplayClockProvider, { brokerId: broker, brokerOffsetSeconds: 0, preference: display }, React.createElement(Harness, { symbol, timeframe, viewportMemory, timeViewportRef })))))
-  await render('EURUSD'); await reply(pending()[0], make(0, 1, 2, 3, 4, 5))
+  const params = request => new URL(request.url, 'http://localhost').searchParams
+  await render('EURUSD')
+  assert.equal(params(pending()[0]).get('count'), '800', 'The initial history default is preserved')
+  await reply(pending()[0], make(0, 1, 2, 3, 4, 5))
   assert.equal(fitted, 1)
   const futureEnd = Math.floor(plotted.at(-1).time / 86400) * 86400 + 91 * 86400
   assert.equal(future.length, Math.ceil((futureEnd - plotted.at(-1).time) / 3600) - 1)
@@ -114,17 +118,40 @@ try {
 
   // Historical window beyond the new symbol initial page: load serially until covered.
   pan({ from: -4, to: -1 })
-  await render('GBPUSD'); await reply(pending()[0], make(0, 1, 2, 3, 4, 5), true)
+  candleHistory = { initialCandles: 6, olderCandlesPerLoad: 2 }
+  await render('GBPUSD')
+  assert.equal(params(pending()[0]).get('count'), '6', 'A new symbol uses the configured initial count')
+  await reply(pending()[0], make(0, 1, 2, 3, 4, 5), true)
   let older = pending()[0]
-  assert.equal(new URL(older.url, 'http://localhost').searchParams.get('start_pos'), '6')
+  assert.equal(params(older).get('start_pos'), '6')
+  assert.equal(params(older).get('count'), '2')
+  const beforeCountChange = { ...range }
+  candleHistory = { initialCandles: 7, olderCandlesPerLoad: 3 }
+  await render('GBPUSD')
+  assert.deepEqual(range, beforeCountChange, 'Editing the counts does not change the viewport')
+  assert.deepEqual(pending(), [older], 'Changing counts keeps the current page request in flight')
   await reply(older, make(-2, -1), true)
   assert.equal(pending().length, 1, 'A second page is requested only after the first advances history')
+  assert.deepEqual([params(pending()[0]).get('start_pos'), params(pending()[0]).get('count')], ['8', '3'],
+    'The next older page uses the new count and resumes at the server cursor')
   await reply(pending()[0], make(-5, -4, -3), true)
   assert.deepEqual(captureDateWindow(range, plotted, 3600), { from: base - 4.5 * 3600, to: base - 0.5 * 3600 })
   assert.equal(pending().length, 0, 'Backfill stops as soon as the date window is covered')
   assert.equal(fitted, 1)
+  const [liveTimer, livePoll] = [...timers].find(([, timer]) => timer.delay === 2000)
+  timers.delete(liveTimer)
+  const realNow = Date.now
+  try {
+    Date.now = () => realNow() + 61_000
+    await React.act(async () => { void livePoll.fn() })
+    await reply(pending()[0], make(-6, -5, -4, -3, -2, -1, 0, 1, 2, 3, 4, 5, 6), true)
+  } finally { Date.now = realNow }
+  assert.equal(plotted[0].time, base - 5 * 3600, 'Live reconciliation leaves older candles to the history pager')
+  assert.equal(plotted.at(-1).time, base + 6 * 3600, 'Live reconciliation still appends newly closed candles')
 
+  candleHistory = undefined
   await render('AUDUSD'); await reply(pending()[0], make(0, 1, 2, 3, 4, 5), true)
+  assert.equal(params(pending()[0]).get('count'), '5000', 'Older requests retain the existing default')
   await reply(pending()[0], [], true, false)
   assert.equal(pending().length, 0, 'Failed history must not spin automatic requests')
   assert.match(container.textContent, /Older history could not reach/)

@@ -9,6 +9,7 @@
 .live-trade-arrow { fill: currentColor; stroke: var(--surface-panel); stroke-linejoin: round; }
 .live-trade-entry[data-kind="limit"] .live-trade-arrow { fill: var(--surface-panel); stroke: currentColor; stroke-width: 1.5; }
 .live-trade-entry[data-kind="closed"] .live-trade-arrow { fill-opacity: .55; stroke: currentColor; }
+.live-trade-entry[data-kind="closed"][aria-pressed="true"] .live-trade-arrow { fill-opacity: 1; stroke: var(--surface-panel); }
 .live-trade-entry-point { fill: currentColor; stroke: var(--surface-panel); }
 .live-trade-caption-line { stroke: currentColor; stroke-opacity: .65; }
 .live-trade-entry text { fill: currentColor; font-size: 11px; stroke: var(--surface-panel); stroke-width: 2; paint-order: stroke; }
