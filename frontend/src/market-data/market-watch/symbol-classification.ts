@@ -1,6 +1,6 @@
 import catalog from '../../../../config/broker-symbol-groups.json'
 import type { SymbolQuote } from '../contracts/SymbolQuote'
-import type { MarketCategory } from './market-watch-preferences'
+import type { MarketCategory, MarketWatchFilter } from './market-watch-preferences'
 
 export const categoryLabels: Record<MarketCategory, string> = {
   all: 'All', favourites: '★ Favourites', majors: 'Forex · Majors',
@@ -8,6 +8,18 @@ export const categoryLabels: Record<MarketCategory, string> = {
   metals: 'Metals', commodities: 'Energy', softs: 'Soft commodities', indices: 'Stock indices',
   'currency-indices': 'Currency indices', crypto: 'Crypto', stocks: 'Stocks', etfs: 'ETFs',
   forwards: 'Forwards', perps: 'Perp CFDs',
+}
+
+export function marketWatchFilterLabel(filter: MarketWatchFilter) {
+  return filter.startsWith('folder:') ? filter.slice(7).split('\\').join(' › ') || 'Ungrouped' : categoryLabels[filter as MarketCategory]
+}
+
+export function hasMarketWatchFolders(quotes: readonly SymbolQuote[], brokerId?: string | null) {
+  return !!brokerId && !brokerId.startsWith('Pepperstone-') && quotes.some(quote => quote.mt5Folder)
+}
+
+export function marketWatchCategory(quote: SymbolQuote, nativeFolders: boolean, brokerId?: string | null): MarketWatchFilter {
+  return nativeFolders ? `folder:${quote.mt5Folder ?? ''}` : getSymbolCategory(quote.symbol, brokerId)
 }
 
 function folderCategory(folder: string): MarketCategory {
@@ -47,19 +59,10 @@ export function isNdfSymbol(symbol: string, brokerId?: string | null) {
   return brokerId === catalog.server && catalog.groups['Markets\\Forex\\NDFs'].includes(symbol)
 }
 
-export function forexMajorsAndCrosses(quotes: readonly SymbolQuote[], brokerId: string | null) {
-  const byPair = new Map<string, string>()
-  for (const quote of quotes) {
-    const category = getSymbolCategory(quote.symbol, brokerId)
-    const forexFolder = /(?:^|\\)(?:Forex|FX)\\(?:Majors|Crosses|Minors)(?:\\|$)/i.test(quote.mt5Folder ?? '')
-    if (category !== 'majors' && category !== 'crosses' && !(category === 'all' && forexFolder)) continue
-    const pair = quote.symbol.slice(0, 6).toUpperCase()
-    if (!byPair.has(pair) || quote.symbol === pair) byPair.set(pair, quote.symbol)
-  }
-  const missing = brokerId === catalog.server ? [...capturedCategories.entries()]
-    .filter(([symbol]) => ['majors', 'crosses'].includes(getSymbolCategory(symbol, brokerId)) && !byPair.has(symbol))
-    .map(([symbol]) => symbol).sort() : []
-  return { symbols: [...byPair.values()].sort(), missing }
+export function isForexMajorOrCross(quote: SymbolQuote, brokerId: string | null) {
+  const category = getSymbolCategory(quote.symbol, brokerId)
+  return category === 'majors' || category === 'crosses'
+    || (category === 'all' && /(?:^|\\)(?:Forex|FX)\\(?:Majors|Crosses|Minors)(?:\\|$)/i.test(quote.mt5Folder ?? ''))
 }
 
 function classifyFallback(rawSymbol: string): MarketCategory {

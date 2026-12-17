@@ -14,11 +14,10 @@ export function TechnicalCalculationGuide({ id }: { id: string }) {
       </dd>
       <dt>Context</dt>
       <dd>
-        Take the absolute gap |EMA 75 − SMA 200| at the latest close, subtract the absolute gap {rules.gapLookback} closes earlier,
-        then divide by ATR({rules.atrPeriod}) at the latest close. The averages must stay in the same strict order at every close in that span.
-        <strong> Expanding</strong> means the result is at least {rules.gapChangeInAtr.toFixed(2)}.
-        <strong> Contracting</strong> means it is at most −{rules.gapChangeInAtr.toFixed(2)}.
-        A dash indicates a smaller move, a tie or change in MA order, or unavailable volatility or history.
+        Subtract the absolute gap |EMA 75 − SMA 200| {rules.gapLookback} closes earlier from the absolute gap at the latest close.
+        A positive change is <strong>Expanding</strong> and a negative change is <strong>Contracting</strong>.
+        A dash indicates an unchanged gap, a tie or change in MA order during the interval, or insufficient history.
+        When sorting by Context, each group shows the largest changes first, measured as |Gap change| ÷ ATR({rules.atrPeriod}) at the latest close.
       </dd>
       <dt>ATR</dt>
       <dd>

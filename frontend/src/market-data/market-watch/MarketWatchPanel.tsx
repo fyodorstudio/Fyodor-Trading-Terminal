@@ -1,9 +1,9 @@
 import { memo, useCallback, useEffect, useMemo, useState } from 'react'
 import type { SymbolQuote } from '../contracts/SymbolQuote'
 import type { FeedStatus } from '../mt5-feed/use-mt5-market-data'
-import { marketCategories, readMarketWatchPreferences, saveMarketWatchPreferences, toggleMarketFavourite, updateFavouriteSections, type FavouriteSection, type FavouriteSectionAction, type MarketCategory, type MarketSort, type MarketWatchFilter } from './market-watch-preferences'
+import { marketCategories, readMarketWatchPreferences, saveMarketWatchPreferences, toggleMarketFavourite, updateFavouriteSections, type FavouriteSection, type FavouriteSectionAction, type MarketSort, type MarketWatchFilter } from './market-watch-preferences'
 import { FavouriteSections } from './FavouriteSections'
-import { categoryLabels, getSymbolCategory } from './symbol-classification'
+import { hasMarketWatchFolders, marketWatchCategory, marketWatchFilterLabel } from './symbol-classification'
 import { sortMarketQuotes } from './market-watch-sort'
 import './market-watch-panel.css'
 import { MarketWatchDate } from './MarketWatchDate'
@@ -23,10 +23,6 @@ type MarketWatchPanelProps = {
   brokerId?: string | null
   generation?: number
   searchRequest?: { query: string; revision: number } | null
-}
-
-function filterLabel(filter: MarketWatchFilter) {
-  return filter.startsWith('folder:') ? filter.slice(7).split('\\').join(' › ') || 'Ungrouped' : categoryLabels[filter as MarketCategory]
 }
 
 export const MarketWatchPanel = memo(function MarketWatchPanel(props: MarketWatchPanelProps) {
@@ -79,9 +75,9 @@ function MarketWatchContents({ symbols: liveSymbols, selectedSymbol, status, err
   const dailyAvailable = !showSpread && Boolean(brokerClockProfile(brokerId ?? null))
   const { quotes: symbols, message: historyMessage, retry } = useMarketWatchHistory(liveSymbols, dailyAvailable ? date : null, brokerId, generation, selectedSymbol)
   const sort = showSpread && savedSort === 'biggest' ? 'highest' : savedSort
-  const nativeFolders = !!brokerId && !brokerId.startsWith('Pepperstone-') && symbols.some(quote => quote.mt5Folder)
-  const categoryForQuote = useCallback((quote: SymbolQuote): MarketWatchFilter => nativeFolders
-    ? `folder:${quote.mt5Folder ?? ''}` : getSymbolCategory(quote.symbol, brokerId), [nativeFolders, brokerId])
+  const nativeFolders = hasMarketWatchFolders(symbols, brokerId)
+  const categoryForQuote = useCallback((quote: SymbolQuote) =>
+    marketWatchCategory(quote, nativeFolders, brokerId), [nativeFolders, brokerId])
   const categoryCounts = useMemo(() => {
     const counts = new Map<MarketWatchFilter, number>([['all', symbols.length], ['favourites', 0]])
     const increment = (category: MarketWatchFilter) => counts.set(category, (counts.get(category) ?? 0) + 1)
@@ -179,7 +175,7 @@ function MarketWatchContents({ symbols: liveSymbols, selectedSymbol, status, err
           onChange={(event) => onCategoryChange(event.target.value as MarketWatchFilter)}
         >
           {availableCategories.map((cat) => (
-            <option key={cat} value={cat}>{filterLabel(cat)} ({categoryCounts.get(cat) ?? 0})</option>
+            <option key={cat} value={cat}>{marketWatchFilterLabel(cat)} ({categoryCounts.get(cat) ?? 0})</option>
           ))}
         </select>
       </div>
@@ -222,7 +218,7 @@ function MarketWatchContents({ symbols: liveSymbols, selectedSymbol, status, err
           : groupedSymbols ? availableCategories.map(category => {
             const group = groupedSymbols.get(category)
             if (!group) return null
-            const label = filterLabel(category)
+            const label = marketWatchFilterLabel(category)
             return <div key={category} role="group" aria-label={label}>
               <div className="market-watch-folder-heading">{label}</div>
               {group.map(renderRow)}

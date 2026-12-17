@@ -772,7 +772,7 @@ function TerminalWorkspaceContent() {
           {bottomDockWindow === 'activity' && (
             <ActivityDock timeDisplay={timeDisplay} />
           )}
-          <TechnicalDock visible={bottomDockWindow === 'technical'} symbol={activeSymbol} timeframe={timeframe} quotes={marketData.brokerSymbols}
+          <TechnicalDock visible={bottomDockWindow === 'technical'} symbol={activeSymbol} timeframe={timeframe} quotes={marketData.symbols}
             lines={ma.lines} onChangeLines={changeTechnicalMaLines} onSelectChart={selectSymbol} />
           {bottomDockWindow === 'profile' && <ProfileDock brokerId={brokerId} generation={bridge.generation} connected={bridge.connected} quotes={marketData.symbols} />}
           {bottomDockWindow === 'alert' && <EventsDock brokerId={brokerId} focus={alertFocus} />}

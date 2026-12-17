@@ -5,7 +5,8 @@ import { useBridgeConnection } from '../../system-connectivity/bridge-status/bri
 import { chartTimeframes, type ChartTimeframe } from '../contracts/ChartTimeframe'
 import type { SymbolQuote } from '../contracts/SymbolQuote'
 import { createMaLine, type MaLine } from '../indicators/ma/ma-preferences'
-import { forexMajorsAndCrosses } from '../market-watch/symbol-classification'
+import { marketCategories, type MarketWatchFilter } from '../market-watch/market-watch-preferences'
+import { hasMarketWatchFolders, isForexMajorOrCross, marketWatchCategory, marketWatchFilterLabel } from '../market-watch/symbol-classification'
 import { TechnicalAlarmPopover } from './TechnicalAlarmPopover'
 import { TechnicalCalculationGuide } from './TechnicalCalculationGuide'
 import { isTechnicalComparisonAverage, technicalContexts, technicalRules, technicalTrends } from './technical-readings'
@@ -16,8 +17,9 @@ const storageKey = 'fyodor.technical-watchlist.v1'
 const pipFormat = new Intl.NumberFormat('en', { maximumFractionDigits: 1, useGrouping: false })
 const consolidationRule = `At least ${technicalRules.priceCrossMinimum} side changes in the last ${technicalRules.priceCrossWindow} completed candles, with price within ${technicalRules.priceProximityInAtr} ATR(${technicalRules.atrPeriod}) of the moving average.`
 const groupedSortValues = { context: technicalContexts, trend: technicalTrends }
+const presetCategories = marketCategories.filter(category => category !== 'all' && category !== 'favourites')
 type GroupedSortColumn = keyof typeof groupedSortValues
-type Watchlist = { symbols: string[]; timeframes: ChartTimeframe[]; includeForex: boolean }
+type Watchlist = { symbols: string[]; timeframes: ChartTimeframe[]; presets: MarketWatchFilter[]; includeForex?: true }
 type UpdateLines = (update: (current: MaLine[]) => MaLine[]) => void
 type SelectChart = (symbol: string, timeframe: ChartTimeframe) => void
 type SortColumn = 'symbol' | 'timeframe' | 'sma200' | 'ema75' | 'crossover' | GroupedSortColumn | number
@@ -64,11 +66,14 @@ function readWatchlist(): Watchlist | null {
   try {
     const saved = JSON.parse(window.localStorage.getItem(storageKey) ?? 'null')
     if (!Array.isArray(saved?.symbols) || !Array.isArray(saved?.timeframes)) return null
+    const presets = Array.isArray(saved.presets) ? saved.presets.filter((value: unknown) =>
+      typeof value === 'string' && (value.startsWith('folder:') || presetCategories.some(category => category === value))) : []
     return {
       symbols: [...new Set<string>(saved.symbols.filter((value: unknown) =>
         typeof value === 'string' && /^[A-Za-z0-9._#-]{1,64}$/.test(value)))],
       timeframes: [...new Set<ChartTimeframe>(saved.timeframes.filter((value: ChartTimeframe) => chartTimeframes.includes(value)))],
-      includeForex: saved.includeForex === true,
+      presets: [...new Set<MarketWatchFilter>(presets)],
+      includeForex: saved.includeForex === true ? true : undefined,
     }
   } catch { return null }
 }
@@ -106,6 +111,37 @@ function SymbolSearch({ quotes, selected, onAdd }: {
       {!matches.length && <p role="status">{quotes.length ? 'No matching symbols to add.' : 'Waiting for MT5 symbols.'}</p>}
       {matches.length > 10 && <p>Type more to narrow the results.</p>}
     </div>}
+  </fieldset>
+}
+
+function PresetEditor({ groups, available, selected, onChange }: {
+  groups: ReadonlyMap<MarketWatchFilter, string[]>; available: readonly MarketWatchFilter[]
+  selected: MarketWatchFilter[]; onChange: (presets: MarketWatchFilter[]) => void
+}) {
+  const [pending, setPending] = useState('')
+  const options = available.filter(category => !selected.includes(category))
+  const selection = options.find(category => category === pending)
+  return <fieldset className="technical-watchlist">
+    <legend>Market Watch presets</legend>
+    <div className="technical-watchlist-controls">
+      {selected.map(category => {
+        const label = marketWatchFilterLabel(category)
+        return <button key={category} type="button" aria-label={`Remove ${label} preset`}
+          onClick={() => onChange(selected.filter(item => item !== category))}>{label} ({groups.get(category)?.length ?? 0}) ×</button>
+      })}
+      <select aria-label="Market Watch category to add" value={selection ?? ''} disabled={!options.length}
+        onChange={event => setPending(event.currentTarget.value)}>
+        <option value="">Select category</option>
+        {options.map(category => <option key={category} value={category}>
+          {marketWatchFilterLabel(category)} ({groups.get(category)?.length ?? 0})
+        </option>)}
+      </select>
+      <button type="button" aria-label="Add preset" disabled={!selection} onClick={() => {
+        if (!selection) return
+        onChange([...selected, selection])
+        setPending('')
+      }}>Add</button>
+    </div>
   </fieldset>
 }
 
@@ -198,6 +234,13 @@ function trendTitle(comparison: TechnicalReading['comparison'] | undefined) {
   return `Price and the averages need to align for ${technicalRules.trendCloses} completed candles.`
 }
 
+function contextTitle(comparison: TechnicalReading['comparison'] | undefined) {
+  if (!comparison?.context) return undefined
+  const direction = comparison.context === 'Expanding' ? 'widened' : 'narrowed'
+  const amount = comparison.contextStrength === null ? '' : ` by ${comparison.contextStrength.toPrecision(2)} × ATR(${technicalRules.atrPeriod})`
+  return `Gap ${direction}${amount} over ${technicalRules.gapLookback} completed candle intervals.`
+}
+
 const TechnicalRow = memo(function TechnicalRow({ symbol, timeframe, lines, precision, data, message,
   onRemoveSymbol, onSelectChart, active, now }: {
   symbol: string; timeframe: ChartTimeframe | null; lines: readonly MaLine[]; precision?: number
@@ -243,7 +286,7 @@ const TechnicalRow = memo(function TechnicalRow({ symbol, timeframe, lines, prec
           </span>
         </> : 'Insufficient history'}
       </td>
-      <td>{comparison?.context ?? '—'}</td>
+      <td title={contextTitle(comparison)}>{comparison?.context ?? '—'}</td>
       <td data-trend={comparison?.trend ?? undefined} title={trendTitle(comparison)}>{comparison?.trend ?? '—'}</td>
     </> : <td colSpan={lines.length + 3}>{message}</td>}
   </tr>
@@ -255,7 +298,7 @@ export function TechnicalDock({ symbol, timeframe, quotes, lines, onChangeLines,
 }) {
   const { brokerId } = useBridgeConnection()
   const [saved, setSaved] = useState(readWatchlist)
-  const defaults: Watchlist = useMemo(() => ({ symbols: symbol ? [symbol] : [], timeframes: [timeframe], includeForex: false }), [symbol, timeframe])
+  const defaults: Watchlist = useMemo(() => ({ symbols: symbol ? [symbol] : [], timeframes: [timeframe], presets: [] }), [symbol, timeframe])
   if (visible && saved === null) setSaved(defaults)
   const watchlist = saved ?? defaults
   const [editing, setEditing] = useState(false)
@@ -266,8 +309,30 @@ export function TechnicalDock({ symbol, timeframe, quotes, lines, onChangeLines,
   const [sort, setSort] = useState<DockSort | null>(null)
   const [now, setNow] = useState(Date.now)
   const bySymbol = useMemo(() => new Map(quotes.map(quote => [quote.symbol, quote])), [quotes])
-  const forex = useMemo(() => forexMajorsAndCrosses(quotes, brokerId), [quotes, brokerId])
-  const watchedSymbols = [...new Set([...watchlist.symbols, ...(watchlist.includeForex ? forex.symbols : [])])]
+  const { groups, availablePresets, migratedPresets } = useMemo(() => {
+    const nativeFolders = hasMarketWatchFolders(quotes, brokerId)
+    const groups = new Map<MarketWatchFilter, string[]>()
+    const migratedPresets = new Set<MarketWatchFilter>()
+    if (watchlist.includeForex && !nativeFolders && quotes.length) {
+      migratedPresets.add('majors')
+      migratedPresets.add('crosses')
+    }
+    for (const quote of quotes) {
+      const category = marketWatchCategory(quote, nativeFolders, brokerId)
+      if (category === 'all') continue
+      const group = groups.get(category)
+      if (group) group.push(quote.symbol)
+      else groups.set(category, [quote.symbol])
+      if (watchlist.includeForex && nativeFolders && isForexMajorOrCross(quote, brokerId)) migratedPresets.add(category)
+    }
+    const availablePresets = nativeFolders ? [...groups.keys()] : presetCategories.filter(category => groups.has(category))
+    return { groups, availablePresets, migratedPresets }
+  }, [quotes, brokerId, watchlist.includeForex])
+  if (saved?.includeForex && migratedPresets.size) {
+    setSaved({ ...saved, presets: [...new Set([...saved.presets, ...migratedPresets])], includeForex: undefined })
+  }
+  const presetSymbols = new Set(watchlist.presets.flatMap(category => groups.get(category) ?? []))
+  const watchedSymbols = [...new Set([...watchlist.symbols, ...presetSymbols])]
   const available = watchedSymbols.filter(item => bySymbol.has(item)).join(' ')
   const { columns, connected, rows, readings, alarm } = useTechnicalMonitor(visible, available, watchlist.timeframes, lines)
   useEffect(() => {
@@ -341,7 +406,12 @@ export function TechnicalDock({ symbol, timeframe, quotes, lines, onChangeLines,
     }
     const descending = 'direction' in activeSort && activeSort.direction === 'descending'
     const values = new Map(visibleRows.map(row => [row.key, sortValue(row)]))
-    visibleRows.sort((a, b) => compareSortValues(values.get(a.key), values.get(b.key), descending))
+    visibleRows.sort((a, b) => {
+      const order = compareSortValues(values.get(a.key), values.get(b.key), descending)
+      if (order || activeSort.column !== 'context') return order
+      return compareSortValues(readings[a.key]?.comparison?.contextStrength ?? undefined,
+        readings[b.key]?.comparison?.contextStrength ?? undefined, true)
+    })
   }
 
   return <section className="technical-dock" aria-label="Technical" hidden={!visible}>
@@ -365,26 +435,19 @@ export function TechnicalDock({ symbol, timeframe, quotes, lines, onChangeLines,
     {visible && <div className="technical-dock-body" ref={body}>
       {showCalculations && <TechnicalCalculationGuide id={calculationsId} />}
       {editing && <div className="technical-editor">
-        <fieldset className="technical-watchlist">
-          <legend>Forex preset</legend>
-          <label><input type="checkbox" checked={watchlist.includeForex} onChange={event => {
-            const includeForex = event.currentTarget.checked
-            setWatchlist(current => ({ ...current, includeForex,
-              timeframes: includeForex && !current.timeframes.length ? ['H1'] : current.timeframes }))
-          }} /> FX majors &amp; crosses</label>
-        </fieldset>
+        <PresetEditor groups={groups} available={availablePresets} selected={watchlist.presets}
+          onChange={presets => setWatchlist(current => ({
+            ...current, presets, includeForex: undefined,
+            timeframes: presets.length > current.presets.length && !current.timeframes.length ? ['H1'] : current.timeframes,
+          }))} />
         <SymbolSearch quotes={quotes} selected={watchedSymbols} onAdd={symbol => setWatchlist(current =>
           current.symbols.includes(symbol) ? current : { ...current, symbols: [...current.symbols, symbol] })} />
         <TimeframeEditor selected={watchlist.timeframes}
           onChange={timeframes => setWatchlist(current => ({ ...current, timeframes }))} />
         <AddMovingAverage onChangeLines={onChangeLines} />
       </div>}
-      {watchlist.includeForex && <div className="technical-coverage">
-        <span>{forex.symbols.length} FX pairs visible in MT5 Market Watch</span>
-        {forex.missing.length > 0 && <details>
-          <summary>{forex.missing.length} missing from Market Watch</summary>
-          <p>{forex.missing.join(', ')}</p>
-        </details>}
+      {watchlist.presets.length > 0 && <div className="technical-coverage">
+        {presetSymbols.size} {presetSymbols.size === 1 ? 'symbol' : 'symbols'} from Market Watch presets
       </div>}
       {(!watchedSymbols.length || !hasTimeframes) && <p>Add a symbol and timeframe in Edit.</p>}
       {showTable && <>
@@ -405,7 +468,7 @@ export function TechnicalDock({ symbol, timeframe, quotes, lines, onChangeLines,
                 </SortHeader>
               })}
               <SortHeader column="crossover" label="Crossover" title="Sort by the last confirmed crossover" sort={activeSort} onSort={sortBy} />
-              <SortHeader column="context" label="Context" title="Group rows by change in the MA gap" sort={activeSort} onSort={sortBy} />
+              <SortHeader column="context" label="Context" title="Group by MA gap direction and rank the largest changes first" sort={activeSort} onSort={sortBy} />
               <SortHeader column="trend" label="Trend" title="Group rows by confirmed trend" sort={activeSort} onSort={sortBy} />
             </tr></thead>
             <tbody>

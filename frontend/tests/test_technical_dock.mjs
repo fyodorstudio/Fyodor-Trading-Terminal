@@ -138,7 +138,7 @@ try {
   const guide = document.getElementById(calculationGuide.getAttribute('aria-controls'))
   assert.match(guide.textContent, /Close > EMA 75 > SMA 200/)
   assert.match(guide.textContent, /last 20 completed candles/)
-  assert.match(guide.textContent, /at least 0.10/)
+  assert.match(guide.textContent, /A positive change is Expanding and a negative change is Contracting/)
   await click('How it’s calculated')
   assert.equal(calculationGuide.getAttribute('aria-expanded'), 'false')
   assert.equal(document.getElementById(guide.id), null)
@@ -254,13 +254,17 @@ try {
   assert.equal(compare(descending).comparison.trend, 'Down')
   assert.equal(compare(descending).comparison.context, 'Expanding', 'Context uses gap magnitude in either trend direction')
   assert.equal(compare(flat).comparison.trend, 'Consolidation')
+  assert.equal(compare(flat).comparison.context, null)
+  const steady = candles(rise.map((_, index) => 1.1 + index * 1e-7))
+  assert.equal(compare(steady).comparison.context, null, 'Floating-point residue in a steady gap does not get a label')
   const contracting = candles([...rise, ...repeated(70, rise.at(-1))].map(price => 3 - price))
   assert.equal(compare(contracting).comparison.context, 'Contracting')
   assert.equal(compare(contracting).comparison.trend, 'Down', 'A contracting gap can still have directional alignment')
   const slowRise = candles(rise.map(price => 1 + price / 10))
   assert.notEqual(compare(slowRise).comparison.gap, compare(slowRise.slice(0, -3)).comparison.gap)
-  assert.equal(compare(slowRise).comparison.context, null, 'A small change relative to ATR does not get a Context group')
-  assert.equal(compare(slowRise).comparison.trend, 'Up', 'Trend does not depend on Context')
+  assert.equal(compare(slowRise).comparison.context, 'Expanding', 'A small widening still gets a Context group')
+  assert.ok(compare(slowRise).comparison.contextStrength < 0.1)
+  assert.equal(compare(slowRise).comparison.trend, 'Up', 'Trend does not depend on gap strength')
 
   const between = candles([...rise, 1.134])
   const formingReversal = compare(between, rising.length)
@@ -335,8 +339,9 @@ try {
   assert.match(host.querySelector('.technical-crossover').textContent, /No cross in historyGap \+/)
   assert.equal(button('Recent crosses'), undefined)
   await click('Edit')
-  await changeCheckbox('FX majors & crosses')
-  assert.match(host.textContent, /2 FX pairs visible in MT5 Market Watch/)
+  await select('Market Watch category to add', 'majors')
+  await click('Add preset')
+  assert.match(host.textContent, /2 symbols from Market Watch presets/)
   await click('Done')
   await click('Alarm setting')
   assert.equal(alarmSetting().getAttribute('role'), 'dialog')
@@ -482,7 +487,54 @@ try {
   assert.match(host.textContent, /No confirmed trends to show/)
   await changeCheckbox('Trends only')
   assert.deepEqual(rowSymbols(), ['USDCHF', 'EURUSD'])
-  console.log('✓ Technical dock calculations, guide, trends filter, sorting, crossover timestamps and alerts')
+
+  Object.assign(bySymbol, { AUDUSD: slowRise, EURUSD: rising })
+  window.localStorage.setItem('fyodor.technical-watchlist.v1', JSON.stringify({ symbols: ['AUDUSD', 'EURUSD'], timeframes: ['M1'] }))
+  await render({ key: 'context-strength' })
+  await click('Context')
+  assert.deepEqual(rowValues('Context'), ['Expanding', 'Expanding'])
+  assert.deepEqual(rowSymbols(), ['EURUSD', 'AUDUSD'], 'The stronger widening ranks first within its group')
+  assert.match(host.querySelector('td[title^="Gap widened"]').title, /× ATR\(14\)/)
+
+  const inFolder = (symbol, mt5Folder) => ({ ...quote(symbol, 5, symbol), mt5Folder })
+  const nativeForex = 'Cent symbols\\Forex'
+  const nativeStocks = 'Cent symbols\\Stocks'
+  quotes = [inFolder('EURUSD', nativeForex), inFolder('EURUSD.a', nativeForex), inFolder('USDMXNc', nativeForex),
+    inFolder('AAPL.US', nativeStocks)]
+  window.localStorage.setItem('fyodor.technical-watchlist.v1', JSON.stringify({
+    symbols: ['EURUSD'], timeframes: ['M1'], includeForex: true,
+  }))
+  const nativeSettings = { brokerId: 'EGlobalTrade-Classic', connected: false }
+  await render({ ...nativeSettings, key: 'native-preset-migration' })
+  assert.deepEqual(rowSymbols(), ['EURUSD', 'EURUSD.a', 'USDMXNc'], 'The migrated native folder includes every Market Watch symbol once')
+  const watchlistPreference = () => JSON.parse(window.localStorage.getItem('fyodor.technical-watchlist.v1'))
+  assert.deepEqual(watchlistPreference(), { symbols: ['EURUSD'], timeframes: ['M1'], presets: [`folder:${nativeForex}`] })
+  await click('Edit')
+  assert.ok(button('Remove Cent symbols › Forex preset'))
+  const presetOptions = () => [...host.querySelector('select[aria-label="Market Watch category to add"]').options].slice(1)
+    .map(option => [option.value, option.textContent])
+  assert.deepEqual(presetOptions(), [[`folder:${nativeStocks}`, 'Cent symbols › Stocks (1)']])
+  await select('Market Watch category to add', `folder:${nativeStocks}`)
+  await click('Add preset')
+  assert.deepEqual(rowSymbols(), ['EURUSD', 'EURUSD.a', 'USDMXNc', 'AAPL.US'])
+  await render({ ...nativeSettings, key: 'native-preset-reopened' })
+  assert.deepEqual(rowSymbols(), ['EURUSD', 'EURUSD.a', 'USDMXNc', 'AAPL.US'])
+  await click('Edit')
+  await click('Remove Cent symbols › Forex preset')
+  assert.deepEqual(rowSymbols(), ['EURUSD', 'AAPL.US'], 'Removing a preset preserves an individually added symbol')
+
+  quotes = [inFolder('EURUSD', nativeForex), inFolder('EURUSD.a', nativeForex), inFolder('AUDJPY', nativeForex),
+    { ...quote('USDX', 5, 'US Dollar Index'), synthetic: true }]
+  window.localStorage.setItem('fyodor.technical-watchlist.v1', JSON.stringify({ symbols: [], timeframes: [] }))
+  await render({ brokerId: 'Pepperstone-Demo', connected: false, key: 'normalized-presets' })
+  await click('Edit')
+  assert.deepEqual(presetOptions(), [
+    ['majors', 'Forex · Majors (2)'], ['crosses', 'Forex · Crosses (1)'], ['currency-indices', 'Currency indices (1)'],
+  ])
+  await select('Market Watch category to add', 'crosses')
+  await click('Add preset')
+  assert.deepEqual(tableRows().map(row => row.slice(0, 2)), [['AUDJPY', 'H1']], 'Presets start on H1 when no timeframe is saved')
+  console.log('✓ Technical calculations, guide, trends filter, Context sorting, Market Watch presets and crossover alerts')
 } finally {
   Date.now = originalNow
   await React.act(async () => root.unmount())

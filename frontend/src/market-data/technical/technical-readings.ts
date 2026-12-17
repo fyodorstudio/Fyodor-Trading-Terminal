@@ -12,15 +12,14 @@ export const technicalRules = {
   trendCrossWindow: 20,
   trendCrossLimit: 2,
   gapLookback: 3,
-  gapChangeInAtr: 0.10,
 } as const
 export const technicalContexts = ['Expanding', 'Contracting'] as const
 export const technicalTrends = ['Up', 'Down', 'Consolidation'] as const
 
-function priceDistance(price: number, average: number) {
+function priceDistance(price: number, average: number, reference = average) {
   const difference = price - average
   // A rolling sum can leave a floating-point residue on a flat series.
-  return Math.abs(difference) <= Math.abs(average) * 1e-12 ? 0 : difference
+  return Math.abs(difference) <= Math.abs(reference) * 1e-12 ? 0 : difference
 }
 
 export function technicalHistoryCount(lines: readonly MaLine[]) {
@@ -128,10 +127,13 @@ export function calculateTechnicalSnapshot(bars: OhlcBar[], closedCount: number,
     sameOrder = Math.sign(spread(index) ?? 0) === closedSide
   }
   let context: (typeof technicalContexts)[number] | null = null
-  if (sameOrder && closedAtr > 0) {
-    const change = (Math.abs(closedGap) - Math.abs(earlierGap)) / closedAtr
-    if (change >= technicalRules.gapChangeInAtr) context = 'Expanding'
-    if (change <= -technicalRules.gapChangeInAtr) context = 'Contracting'
+  let contextStrength: number | null = null
+  if (sameOrder) {
+    const change = priceDistance(Math.abs(closedGap), Math.abs(earlierGap), bars[latestClosed].close)
+    if (change !== 0) {
+      context = change > 0 ? 'Expanding' : 'Contracting'
+      if (closedAtr > 0) contextStrength = Math.abs(change) / closedAtr
+    }
   }
 
   let trend: (typeof technicalTrends)[number] | null = null
@@ -148,5 +150,5 @@ export function calculateTechnicalSnapshot(bars: OhlcBar[], closedCount: number,
       if (aligned) trend = closedSide > 0 ? 'Up' : 'Down'
     }
   }
-  return { readings, comparison: { gap, cross, context, trend, recentCrosses } }
+  return { readings, comparison: { gap, cross, context, contextStrength, trend, recentCrosses } }
 }

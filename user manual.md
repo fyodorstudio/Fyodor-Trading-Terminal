@@ -327,9 +327,11 @@ The active header shows the sort order. Rows with no value for the selected
 column stay at the bottom.
 
 **Context** shows **Expanding** or **Contracting** if the absolute gap between
-EMA 75 and SMA 200 widens or narrows by at least 0.10 × ATR(14) over three
-completed candle intervals. The average order must hold at every close in
-that span. A dash marks an unavailable or inconclusive reading.
+EMA 75 and SMA 200 widens or narrows over three completed candle intervals.
+The average order must hold at every close in that span. A dash marks an
+unchanged gap, a tie or crossover during the interval, or insufficient history.
+Each Context sort group puts the largest changes relative to ATR(14) first.
+Hover over a reading to see its gap change in ATR units.
 
 **Trend** shows **Up** when the close is above EMA 75 and EMA 75 is above SMA
 200 for the last three completed candles. **Down** requires the reverse order.
@@ -338,8 +340,10 @@ candles. **Consolidation** means no confirmed trend, and a dash indicates
 insufficient history. Enable **Trends only** to show **Up** and **Down** rows.
 Open **How it’s calculated** beside **Alarm setting** for the formulas.
 
-In **Edit**, enable **FX majors & crosses** to include eligible symbols visible
-in MT5 Market Watch. Your selected timeframes apply to the whole list.
+In **Edit**, use **Market Watch presets** to add one or more categories or
+broker folders by their Market Watch names. Each preset adds every symbol in
+that category. Remove a preset with its **×** button. Your selected timeframes
+apply to the whole list, including symbols added individually.
 **Alarm setting** opens a popover for desktop notifications, sound, and alert
 timeframes. Allow browser notifications when prompted and use **Test notification**
 to check delivery. For sound, choose or upload a tone, preview it, and adjust
