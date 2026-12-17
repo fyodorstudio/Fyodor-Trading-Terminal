@@ -1,4 +1,4 @@
-import { Fragment, useId, useState, type ReactNode } from 'react'
+import { Fragment, useId, useState, type ReactNode, type Ref } from 'react'
 import type { ChartFollowMode } from '../market-data/candlestick-chart/chart-tabs'
 import { chartTimeframes, type ChartTimeframe } from '../market-data/contracts/ChartTimeframe'
 import type { SymbolQuote } from '../market-data/contracts/SymbolQuote'
@@ -21,7 +21,7 @@ const eventIconLabels: Record<EventIconMode, string> = {
 }
 const chartFollowLabels: Record<ChartFollowMode, string> = { off: 'Off', horizontal: 'Horizontal only', both: 'Both' }
 
-const utilityButtons = new Set<ChartHeaderButton>(['eventIcons', 'drawingToolbar', 'recentEvents', 'detail', 'ranking', 'news'])
+const utilityButtons = new Set<ChartHeaderButton>(['eventIcons', 'drawingToolbar', 'recentEvents', 'detail', 'ranking', 'news', 'dailyRange'])
 
 type ChartWorkspaceHeaderProps = {
   marketWatch?: MarketWatchDock
@@ -83,6 +83,9 @@ type ChartWorkspaceHeaderProps = {
   onToggleNews?: () => void
   detailOpen?: boolean
   onToggleDetail?: () => void
+  dailyRangeOpen?: boolean
+  dailyRangeTrigger?: Ref<HTMLButtonElement>
+  onToggleDailyRange?: () => void
 }
 
 function PaintbrushIcon() {
@@ -173,6 +176,9 @@ export function ChartWorkspaceHeader({
   onToggleNews,
   detailOpen = false,
   onToggleDetail,
+  dailyRangeOpen = false,
+  dailyRangeTrigger,
+  onToggleDailyRange,
 }: ChartWorkspaceHeaderProps) {
   const [headerLayout, setHeaderLayout] = useState(readChartHeaderLayout)
   const [showLookbackSlider, setShowLookbackSlider] = useState(false)
@@ -351,6 +357,14 @@ export function ChartWorkspaceHeader({
       aria-label={newsOpen ? 'Hide News Flow' : 'Show News Flow'} title="News Flow"
       aria-expanded={newsOpen} aria-controls="news-flow-panel" onClick={onToggleNews}>
       <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M7 8h4v4H7zM14 8h3M14 12h3M7 16h10"/></svg>
+    </button>,
+    dailyRange: onToggleDailyRange && <button ref={dailyRangeTrigger} type="button" className={`chart-detail-toggle${dailyRangeOpen ? ' active' : ''}`}
+      aria-label={dailyRangeOpen ? 'Hide Daily Range' : 'Show Daily Range'} title="Daily Range"
+      aria-expanded={dailyRangeOpen} aria-controls="daily-range-panel" onClick={onToggleDailyRange}>
+      <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" aria-hidden="true">
+        <path d="M5 3v5m0 8v5m7-18v3m0 8v7m7-18v7m0 8v3" />
+        <path d="M3 8h4v8H3zM10 6h4v8h-4zM17 10h4v8h-4z" />
+      </svg>
     </button>,
   }
   const visibleActions = headerLayout.filter(({ id, visible }) => visible && actions[id])

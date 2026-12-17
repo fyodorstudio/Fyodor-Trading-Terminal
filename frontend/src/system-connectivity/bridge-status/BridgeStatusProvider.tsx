@@ -24,12 +24,13 @@ export function BridgeStatusProvider({ children }: { children: ReactNode }) {
   const processRunning = mt5?.process_running === true
   const generation = mt5?.generation ?? 0, brokerId = mt5?.account_server ?? null
   const terminalLabel = terminal?.label ?? brokerId, accountLogin = mt5?.account_login ?? null
+  const accountCurrency = mt5?.account_currency ?? null
   const brokerOffsetSeconds = mt5?.clock_offset_seconds ??
     (bridge.health?.mt5_terminals ? 0 : bridge.health?.calendar.server_utc_offset_seconds ?? 0)
   const connection = useMemo(() => ({ reachable, connected, processRunning, generation, brokerId, brokerOffsetSeconds,
-    terminalId, terminalLabel, terminals, selectTerminal, accountLogin }),
+    terminalId, terminalLabel, terminals, selectTerminal, accountLogin, accountCurrency }),
   [reachable, connected, processRunning, generation, brokerId, brokerOffsetSeconds,
-    terminalId, terminalLabel, terminals, selectTerminal, accountLogin])
+    terminalId, terminalLabel, terminals, selectTerminal, accountLogin, accountCurrency])
   return <UtcClockCorrectionContext.Provider value={correction}>
     <BridgeConnectionContext.Provider value={connection}>
       <BridgeTelemetryContext.Provider value={bridge}>{children}</BridgeTelemetryContext.Provider>

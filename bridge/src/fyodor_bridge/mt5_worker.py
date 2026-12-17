@@ -41,6 +41,7 @@ class Mt5Status:
     package_version: str | None = None
     account_login: int | None = None
     account_server: str | None = None
+    account_currency: str | None = None
     clock_offset_seconds: int | None = None
 
 
@@ -290,6 +291,7 @@ class Mt5Worker:
             self._status.package_version = ready.get("package_version")
             self._status.account_login = ready.get("account_login")
             self._status.account_server = ready.get("account_server")
+            self._status.account_currency = ready.get("account_currency")
             self._status.clock_offset_seconds = ready.get("clock_offset_seconds")
         self._retry_not_before = 0.0
         self._activity.append(
@@ -395,6 +397,7 @@ class Mt5Worker:
             self._status.last_error = "MT5 terminal process is not running"
             self._status.account_login = None
             self._status.account_server = None
+            self._status.account_currency = None
         self._stop_adapter()
         if changed:
             self._activity.append("MT5", "Terminal not running", severity="warning")

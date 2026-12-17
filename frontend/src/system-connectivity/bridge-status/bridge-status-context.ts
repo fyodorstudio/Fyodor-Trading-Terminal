@@ -10,13 +10,14 @@ export type BridgeConnection = {
   brokerId: string | null
   brokerOffsetSeconds: number
   accountLogin: number | null
+  accountCurrency: string | null
   terminalId: string | null
   terminalLabel: string | null
   terminals: readonly Mt5Terminal[]
   selectTerminal: (id: string) => void
 }
 const waiting: BridgeConnection = { reachable: false, connected: false, processRunning: false,
-  generation: 0, brokerId: null, brokerOffsetSeconds: 0, accountLogin: null,
+  generation: 0, brokerId: null, brokerOffsetSeconds: 0, accountLogin: null, accountCurrency: null,
   terminalId: null, terminalLabel: null, terminals: [], selectTerminal: () => {} }
 export const BridgeConnectionContext = createContext(waiting)
 export const BridgeTelemetryContext = createContext<BridgeStatusState | null>(null)

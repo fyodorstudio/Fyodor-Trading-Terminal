@@ -9,6 +9,7 @@ from . import trading
 from .candle_activity import CandleTickReader, read_candle_replay, read_currency_activity, read_reaction_quotes
 from .classic_clock import CLASSIC_SERVER, ClassicClock
 from .currency_indices import SERVER, SYMBOLS, CurrencyIndexHistory
+from .daily_range import estimate_daily_ranges, read_daily_ranges
 from .market_data import read_market_watch, read_ohlc
 from .live_strategies import LiveStrategies
 from .trade_history import closed_trade_history
@@ -89,6 +90,7 @@ def run_mt5_adapter(
                 "package_version": getattr(mt5, "__version__", None),
                 "account_login": int(account_info.login),
                 "account_server": str(account_info.server),
+                "account_currency": str(account_info.currency).upper(),
                 "clock_offset_seconds": refresh_clock(),
             },
         )
@@ -125,6 +127,10 @@ def run_mt5_adapter(
                     else:
                         result = read_ohlc(mt5, symbol, timeframe, int(arguments["start_pos"]), count,
                                            arguments.get("native_before"))
+                elif operation == "daily-range-candles":
+                    result = read_daily_ranges(mt5, account_info, **arguments)
+                elif operation == "daily-range-estimate":
+                    result = estimate_daily_ranges(mt5, account_info, **arguments)
                 elif operation == "candle-ticks":
                     result = tick_reader.read(mt5, **arguments)
                 elif operation == "candle-replay":

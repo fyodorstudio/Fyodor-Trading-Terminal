@@ -1,0 +1,48 @@
+.daily-range-panel {
+  --daily-range-live: #806100;
+  flex: 0 0 min(100%, clamp(280px, 40vw, 440px));
+  min-width: 0;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  border-left: 1px solid var(--border-strong);
+  color: var(--text);
+  background: var(--surface-panel);
+  font-size: 12px;
+}
+:root[data-theme='dark'] .daily-range-panel { --daily-range-live: #facc15; }
+.daily-range-panel > header, .daily-range-controls, .daily-range-week {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+.daily-range-panel > header { padding: 8px 10px; border-bottom: 1px solid var(--border); }
+.daily-range-panel h2 { margin: 0; font-size: 13px; color: var(--text-strong); }
+.daily-range-body { min-height: 0; overflow: auto; padding: 10px; }
+.daily-range-controls { justify-content: flex-start; flex-wrap: wrap; }
+.daily-range-controls strong { margin-right: auto; overflow-wrap: anywhere; }
+.daily-range-controls label { display: flex; gap: 4px; align-items: center; }
+.daily-range-panel button, .daily-range-panel input, .daily-range-panel select {
+  min-height: 28px;
+  padding: 3px 6px;
+  border: 1px solid var(--border-strong);
+  border-radius: 4px;
+  color: var(--text);
+  background: var(--surface-inset);
+  font: inherit;
+}
+.daily-range-panel input { width: 62px; }
+.daily-range-panel button { min-width: 28px; cursor: pointer; }
+.daily-range-panel button:disabled { cursor: default; opacity: .5; }
+.daily-range-panel button:hover:not(:disabled) { background: var(--surface-hover); }
+.daily-range-panel :focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.daily-range-week { margin: 12px 0 8px; color: var(--text-strong); font-weight: 600; text-align: center; }
+.daily-range-panel table { width: 100%; border-collapse: collapse; table-layout: fixed; text-align: center; }
+.daily-range-panel th, .daily-range-panel td { padding: 7px 2px; border: 1px solid var(--border); overflow-wrap: anywhere; }
+.daily-range-panel th { color: var(--text-muted); font-weight: 600; }
+.daily-range-panel td { font-variant-numeric: tabular-nums; font-weight: 650; }
+.daily-range-panel td[data-state='up'] { color: var(--positive); }
+.daily-range-panel td[data-state='down'] { color: var(--negative); }
+.daily-range-panel td[data-state='live'] { color: var(--daily-range-live); }
+.daily-range-panel p { margin: 8px 0; color: var(--text-muted); }

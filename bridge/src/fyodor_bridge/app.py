@@ -14,11 +14,13 @@ from fastapi.concurrency import run_in_threadpool
 from fastapi.exception_handlers import http_exception_handler
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import StreamingResponse
+from pydantic import FiniteFloat
 
 from .calendar_ingestion import CalendarStore
 from .candle_activity import MAX_TICK_HISTORY_CANDLES, MAX_TICK_HISTORY_SECONDS
 from .contracts import CalendarIngestPayload
 from .currency_indices import SERVER, STEPS
+from .daily_range import FIRST_MONDAY, WEEK
 from .market_data import TIMEFRAME_NAMES
 from .mt5_worker import Mt5UnavailableError, Mt5Worker, SupersededRequest
 from .mt5_terminals import Mt5Terminals
@@ -407,6 +409,34 @@ def get_technical_candles(
     before: int | None = Query(default=None, ge=1, le=253402300799),
 ) -> dict[str, object]:
     return _read_ohlc(symbol, timeframe, 0, count, before, background=True)
+
+
+@app.get("/api/v1/daily-range")
+def get_daily_range(
+    symbol: Annotated[str, Query(min_length=1, max_length=64, pattern=r"^[A-Za-z0-9._#-]+$")],
+    week_start: Annotated[int, Query(ge=FIRST_MONDAY, le=253401782399)],
+    lots: Annotated[FiniteFloat, Query(gt=0)],
+    generation: Annotated[int, Query(ge=0)],
+    sizing_generation: Annotated[int | None, Query(ge=0)] = None,
+    sizing_terminal: Annotated[str | None, Query(pattern=r"^[0-9a-f]{24}$")] = None,
+) -> dict[str, object]:
+    if (week_start - FIRST_MONDAY) % WEEK:
+        raise HTTPException(status_code=422, detail={"code": "invalid-week", "message": "Select a broker Monday."})
+    try:
+        source = active_worker()
+        sizing = terminals.workers.get(sizing_terminal) if sizing_terminal else source
+        expected = generation if sizing_generation is None else sizing_generation
+        if sizing is None or source.snapshot()['generation'] != generation or sizing.snapshot()['generation'] != expected:
+            raise Mt5UnavailableError("The MT5 chart or sizing account changed.")
+        candles = source.submit(source_category('daily-range-candles'), 'daily-range-candles',
+                                dict(symbol=symbol, week_start=week_start), priority=9)
+        result = sizing.submit(source_category('daily-range-estimate'), 'daily-range-estimate',
+                               dict(symbol=symbol, lots=lots, **candles), priority=9)
+        if source.snapshot()['generation'] != generation or sizing.snapshot()['generation'] != expected:
+            raise Mt5UnavailableError("The MT5 chart or sizing account changed during the read.")
+        return result
+    except Exception as error:
+        raise bridge_error(error) from error
 
 
 @app.get("/api/v1/candle-replay")

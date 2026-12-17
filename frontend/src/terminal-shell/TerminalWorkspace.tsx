@@ -28,6 +28,7 @@ import { ActivityDock, InspectorDock, LiveTerminalStatusBar } from './LiveTermin
 import { useTerminalWorkspace } from './runtime/useTerminalWorkspace'
 import './terminal-shell.layout.css'
 import { RecentEventsPanel } from '../recent-events/RecentEventsPanel'
+import { DailyRangePanel } from '../market-data/daily-range/DailyRangePanel'
 import { CurrencyDetailPanel } from '../currency-details/CurrencyDetailPanel'
 import { EventsDock } from '../events-alarms/EventsDock'
 import { TradeEntryDock } from '../entry-trade/trade-entry/TradeEntryDock'
@@ -116,6 +117,7 @@ function TerminalWorkspaceContent() {
   const [refocusRequests, setRefocusRequests] = useState<Partial<Record<ChartSlot, { scope: string; revision: number }>>>({})
   const [viewportsByGroup, setViewportsByGroup] = useState<Record<number, Record<ChartSlot, ChartViewportMemory>>>({})
   const [chartPopup, setChartPopup] = useState<ChartTabPopup>(null)
+  const dailyRangeTrigger = useRef<HTMLButtonElement>(null)
   const [bottomDockLayout, setBottomDockLayout] = useState(readBottomDockLayout)
   const changeBottomDockLayout = (layout: BottomDockLayout) => {
     setBottomDockLayout(layout)
@@ -163,9 +165,12 @@ function TerminalWorkspaceContent() {
     selectSymbol, selectTimeframe, recordChartData, changeTheme, changeChartAppearance, changeTimeDisplay,
     createDrawing, chooseDrawingTool, selectCrosshair, deletePairDrawings, toggleBottomDock, exitDrawingMode,
     toggleDrawingToolbar, renderChartOverlay, sourceState, sourceLabel,
-    recentEventsOpen, toggleRecentEvents, closeRecentEvents, alertFocus, viewReleaseInAlert,
-    rankingOpen, toggleRanking, closeRanking, newsOpen, toggleNews, closeNews, openNews, detailOpen, toggleDetail, closeDetail, openDetail, viewLedgerEvent, viewMacroRelease, returnToLedger,
+    alertFocus, viewReleaseInAlert, rightPanel, toggleRightPanel, closeRightPanel, openNews, openDetail,
+    viewLedgerEvent, viewMacroRelease, returnToLedger,
     priceAlerts, leftDockTab, setLeftDockTab } = useTerminalWorkspace()
+  const recentEventsOpen = rightPanel === 'events', rankingOpen = rightPanel === 'ranking'
+  const detailOpen = rightPanel === 'detail', newsOpen = rightPanel === 'news', dailyRangeOpen = rightPanel === 'daily-range'
+  const closeRanking = useCallback(() => closeRightPanel('ranking'), [closeRightPanel])
   const toggleChartSettings = () => setSettingsOpen(current => !current)
   const settingsButtonHidden = bottomDockLayout.some(button => button.id === 'settings' && !button.visible)
   const groupId = chartGroups.activeGroupId
@@ -605,13 +610,16 @@ function TerminalWorkspaceContent() {
             drawingToolbarVisible={drawingToolbarVisible}
             onToggleDrawingToolbar={toggleDrawingToolbar}
             recentEventsOpen={recentEventsOpen}
-            onToggleRecentEvents={toggleRecentEvents}
+            onToggleRecentEvents={() => toggleRightPanel('events')}
             rankingOpen={rankingOpen}
-            onToggleRanking={toggleRanking}
+            onToggleRanking={() => toggleRightPanel('ranking')}
             newsOpen={newsOpen}
-            onToggleNews={toggleNews}
+            onToggleNews={() => toggleRightPanel('news')}
             detailOpen={detailOpen}
-            onToggleDetail={toggleDetail}
+            onToggleDetail={() => toggleRightPanel('detail')}
+            dailyRangeOpen={dailyRangeOpen}
+            dailyRangeTrigger={dailyRangeTrigger}
+            onToggleDailyRange={() => toggleRightPanel('daily-range')}
           />
           <ChartTabStrip state={chartTabs} chartGroups={chartGroups} paneFocused={paneFocused} symbols={marketData.symbols}
             popup={chartPopup} setPopup={setChartPopup} onFocus={focusPane} onLayout={selectChartLayout}
@@ -741,13 +749,17 @@ function TerminalWorkspaceContent() {
                   <button type="button" onClick={event => { addChartTrigger.current = event.currentTarget; setChartPopup('add') }}>+ Add chart</button>
                 </div>)}
             </div>
-            {recentEventsOpen && <RecentEventsPanel brokerId={brokerId} symbol={activeSymbol} onClose={closeRecentEvents} />}
+            {recentEventsOpen && <RecentEventsPanel brokerId={brokerId} symbol={activeSymbol} onClose={() => closeRightPanel('events')} />}
             {rankingOpen && <aside id="heatmap-ranking-panel" className="heatmap-ranking-slot" aria-label="Heatmap Ranking" onKeyDown={e=>{if(e.key==='Escape'){e.stopPropagation();closeRanking()}}}>
               <header><strong>Heatmap Ranking</strong><button type="button" aria-label="Close Heatmap Ranking" autoFocus onClick={closeRanking}>×</button></header>
               <div ref={setRankingTarget}/>
             </aside>}
-            {detailOpen && <CurrencyDetailPanel brokerId={brokerId} symbol={activeSymbol} onClose={closeDetail} />}
-            {newsOpen && <NewsFlowPanel onClose={closeNews} />}
+            {detailOpen && <CurrencyDetailPanel brokerId={brokerId} symbol={activeSymbol} onClose={() => closeRightPanel('detail')} />}
+            {newsOpen && <NewsFlowPanel onClose={() => closeRightPanel('news')} />}
+            {dailyRangeOpen && <DailyRangePanel symbol={activeSymbol} synthetic={quote?.synthetic === true} onClose={() => {
+              closeRightPanel('daily-range')
+              dailyRangeTrigger.current?.focus()
+            }} />}
           </div>
         </section>
       </main>

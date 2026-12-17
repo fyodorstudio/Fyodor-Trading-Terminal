@@ -226,7 +226,7 @@ for (const currency of ['USD','EUR','GBP','JPY','CHF','CAD','AUD','NZD']) {
 }
 let calendarRevision = 1
 const health = () => ({ api_version: '1', bridge: { status: 'running', started_at: 1, now: now + clockOffset },
-  mt5: { connected, process_running: true, generation, account_server: broker },
+  mt5: { connected, process_running: true, generation, account_server: broker, account_currency: 'USD' },
   calendar: { status: 'live', instance_id: 'fixture', server_utc_offset_seconds: 10800 }, operations: {} })
 let wildcardFixture = { schema: 1, revision: 0, items: [] }
 let holdProfileRange = false, finishProfileRange, profileLivePeak = 111000
@@ -245,6 +245,14 @@ const preloadSymbolGroups = {
 }
 globalThis.fetch = (url, options = {}) => {
   const u = String(url); requests.push(u)
+  if (u.startsWith('/api/v1/daily-range?')) {
+    const query = new URL(u, 'http://localhost').searchParams
+    const monday = Number(query.get('week_start')), lots = Number(query.get('lots'))
+    return Promise.resolve({ ok: true, json: async () => ({ currency: 'USD', sizing_symbol: query.get('symbol'), volume_min: .01, volume_max: 10, volume_step: .01,
+      volume_valid: true, days: [{ day: monday, direction: 'up', amount: 256 * lots },
+        { day: monday + 86400, direction: 'down', amount: 600 * lots },
+        { day: monday + 3 * 86400, direction: 'up', amount: 750 * lots }] }) })
+  }
   if (u === '/api/v1/technical/candles?symbol=CADCHFc&timeframe=M1&count=175') {
     return Promise.resolve({ ok: true, json: async () => ({ symbol: 'CADCHFc', timeframe: 'M1', source_generation: generation, bars: maAlertCandles }) })
   }
@@ -4042,6 +4050,28 @@ try {
   await click(container.querySelector('[aria-label="Show Detail"]')); await flush()
   assert.equal(container.querySelector('#heatmap-ranking-panel'),null,'Detail and ranking use the shared right panel')
   await click(container.querySelector('[aria-label="Hide Detail"]')); await flush()
+
+  const dailyRange = () => container.querySelector('#daily-range-panel')
+  const cashCells = () => [...dailyRange().querySelectorAll('td')]
+  const rangeRequest = () => new URL(requests.filter(url => url.startsWith('/api/v1/daily-range?')).at(-1), 'http://localhost').searchParams
+  await click(container.querySelector('[aria-label="Show Heatmap Ranking"]'))
+  await click(container.querySelector('[aria-label="Show Daily Range"]')); await flush()
+  assert.equal(container.querySelector('#heatmap-ranking-panel'), null)
+  assert.equal(container.querySelector('[aria-label="Hide Daily Range"]').getAttribute('aria-expanded'), 'true')
+  assert.deepEqual(cashCells().map(cell => cell.dataset.state), ['up', 'down', undefined, 'live', undefined])
+  assert.deepEqual(cashCells().map(cell => cell.textContent), ['$256.00', '$600.00', '—', '$750.00', '—'])
+  assert.equal(rangeRequest().get('symbol'), container.querySelector('.market-title-row h1').textContent)
+  await change(dailyRange().querySelector('input'), '0.25')
+  assert.equal(cashCells()[0].textContent, '$64.00')
+  const currentWeek = Number(rangeRequest().get('week_start'))
+  await click(dailyRange().querySelector('[aria-label="Previous week"]'))
+  assert.equal(Number(rangeRequest().get('week_start')), currentWeek - 7 * 86400)
+  assert.equal(cashCells()[3].dataset.state, 'up', 'A past Thursday uses its candle direction')
+  await click(dailyRange().querySelector('[aria-label="Next week"]'))
+  assert.equal(cashCells()[3].dataset.state, 'live')
+  await React.act(async () => dailyRange().querySelector('button').dispatchEvent(new dom.KeyboardEvent('keydown', { key: 'Escape', bubbles: true })))
+  assert.equal(dailyRange(), null)
+  assert.equal(document.activeElement.getAttribute('aria-label'), 'Show Daily Range')
 
   const rankingButton = container.querySelector('[aria-label="Show Heatmap Ranking"]')
   assert.equal(rankingButton.nextElementSibling.getAttribute('aria-label'), 'Show News Flow', 'News button is immediately right of Heatmap Ranking')

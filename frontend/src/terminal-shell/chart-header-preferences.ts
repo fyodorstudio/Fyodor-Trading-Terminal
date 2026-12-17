@@ -18,6 +18,7 @@ export const chartHeaderButtonLabels = {
   detail: 'Currency Detail',
   ranking: 'Heatmap Ranking',
   news: 'News Flow',
+  dailyRange: 'Daily Range',
 }
 
 export type ChartHeaderButton = keyof typeof chartHeaderButtonLabels

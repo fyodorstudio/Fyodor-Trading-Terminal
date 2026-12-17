@@ -51,10 +51,7 @@ export function useTerminalWorkspace() {
   const [chartAppearance, setChartAppearance] = useState<ChartAppearance>(readChartAppearance)
   const [timeDisplay, setTimeDisplay] = useState<TimeDisplayPreference>(readTimeDisplayPreference)
   const [activeDrawingTool, setActiveDrawingTool] = useState<DrawingToolId | null>(null)
-  const [recentEventsOpen, setRecentEventsOpen] = useState(false)
-  const [detailOpen, setDetailOpen] = useState(false)
-  const [rankingOpen, setRankingOpen] = useState(false)
-  const [newsOpen, setNewsOpen] = useState(false)
+  const [rightPanel, setRightPanel] = useState<'events' | 'detail' | 'ranking' | 'news' | 'daily-range' | null>(null)
   const [inspectorFromLedger, setInspectorFromLedger] = useState(false)
   const [selectedDrawingId, setSelectedDrawingId] = useState<string | null>(null)
   const [drawingToolbarVisible, setDrawingToolbarVisible] = useState<boolean>(readDrawingToolbarVisible)
@@ -332,39 +329,14 @@ export function useTerminalWorkspace() {
     })
     setActiveDrawingTool(null)
   }, [appendActivity])
-  const closeRecentEvents = useCallback(() => setRecentEventsOpen(false), [])
-  const toggleRecentEvents = useCallback(() => {
-    setNewsOpen(false)
-    setRecentEventsOpen(current => !current)
-    setDetailOpen(false)
-    setRankingOpen(false)
+  const toggleRightPanel = useCallback((panel: NonNullable<typeof rightPanel>) => {
+    setRightPanel(current => current === panel ? null : panel)
   }, [])
-  const closeDetail = useCallback(() => setDetailOpen(false), [])
-  const openDetail = useCallback(() => {
-    setNewsOpen(false)
-    setDetailOpen(true)
-    setRankingOpen(false)
-    setRecentEventsOpen(false)
+  const closeRightPanel = useCallback((panel: NonNullable<typeof rightPanel>) => {
+    setRightPanel(current => current === panel ? null : current)
   }, [])
-  const toggleDetail = useCallback(() => {
-    setNewsOpen(false)
-    setDetailOpen(current => !current)
-    setRankingOpen(false)
-    setRecentEventsOpen(false)
-  }, [])
-  const closeRanking = useCallback(() => setRankingOpen(false), [])
-  const toggleRanking = useCallback(() => {
-    setNewsOpen(false)
-    setRankingOpen(current => !current); setRecentEventsOpen(false); setDetailOpen(false)
-  }, [])
-  const closeNews = useCallback(() => setNewsOpen(false), [])
-  const openNews = useCallback(() => {
-    setNewsOpen(true); setRankingOpen(false); setRecentEventsOpen(false); setDetailOpen(false)
-  }, [])
-  const toggleNews = useCallback(() => {
-    setNewsOpen(current => !current)
-    setRankingOpen(false); setRecentEventsOpen(false); setDetailOpen(false)
-  }, [])
+  const openDetail = useCallback(() => setRightPanel('detail'), [])
+  const openNews = useCallback(() => setRightPanel('news'), [])
   const setReleaseSelection = inspector.selectRelease
   const selectMarkerRelease = inspector.selectMarkerRelease
   const focusInspectorEvent = inspector.focusEvent
@@ -422,7 +394,7 @@ export function useTerminalWorkspace() {
     recordChartData, changeTheme, changeChartAppearance, changeTimeDisplay, createDrawing, chooseDrawingTool,
     selectCrosshair, deletePairDrawings, toggleBottomDock, exitDrawingMode, toggleDrawingToolbar,
     renderChartOverlay, sourceState, sourceLabel,
-    recentEventsOpen, toggleRecentEvents, closeRecentEvents, alertFocus, viewReleaseInAlert,
-    rankingOpen, toggleRanking, closeRanking, newsOpen, toggleNews, closeNews, openNews, detailOpen, toggleDetail, closeDetail, openDetail, viewLedgerEvent, viewMacroRelease, returnToLedger: inspectorFromLedger ? returnToLedger : undefined,
+    alertFocus, viewReleaseInAlert, rightPanel, toggleRightPanel, closeRightPanel, openNews, openDetail,
+    viewLedgerEvent, viewMacroRelease, returnToLedger: inspectorFromLedger ? returnToLedger : undefined,
     priceAlerts, leftDockTab, setLeftDockTab }
 }

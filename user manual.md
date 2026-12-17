@@ -82,6 +82,19 @@ continues along the following line until the next actual release. The lane after
 the next forecast box is gray. Forecast markers without a comparison are gray.
 **Custom Color** restores your saved styling.
 
+## Daily Range
+
+Open **Daily Range** from the chart header to see the focused symbol’s D1
+high–low range in cash for a hypothetical lot size. Use the arrows to browse
+broker weeks. Green means the candle closed up, red means it closed down, and
+yellow marks the candle in progress. A dash means the candle or its estimate
+is unavailable.
+
+**Sizing account** uses the connected MT5 account’s lot specifications. Select
+**$** or **CNT** when a matching account is connected and offers the instrument.
+For forex pairs the panel shows the sizing symbol if the broker uses a different
+suffix. Estimates use current conversion rates and exclude trading costs.
+
 ## News Flow
 
 Click the newspaper button immediately right of **Heatmap Ranking** in the chart

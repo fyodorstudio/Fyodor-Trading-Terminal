@@ -22,6 +22,7 @@ export type Mt5Status = {
   package_version: string | null
   account_login: number | null
   account_server: string | null
+  account_currency?: string | null
   clock_offset_seconds?: number | null
 }
 
