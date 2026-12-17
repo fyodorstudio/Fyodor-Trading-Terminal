@@ -9,7 +9,7 @@ const chartFields = { sl: 'slPrice', tp: 'tpPrice' } as const
 
 export function TradeProtectionPanel({ title, currency, entry, entryLabel, protectionLineWidth, basis, ticket, levels, preferences, reference, distance, locked,
   error, status, canSave, saveLabel, guides, entryControl, sideAtEntry, onEntryMove, onLevelMove, onPreferencesChange,
-  onChartDraft, save, close, milestones, maExit, rollover, ladder, milestoneGuides, onMilestoneMove }: {
+  onChartDraft, save, close, milestones, maExit, maTouch, rollover, ladder, milestoneGuides, onMilestoneMove }: {
   title: string; currency: string; entry?: number; entryLabel?: string; basis: StopBasis | null; ticket?: string
   protectionLineWidth?: TradeChartDraft['protectionLineWidth']
   levels: Protection; preferences: ProtectionPreferences; reference: number; distance: number; locked: boolean
@@ -17,7 +17,7 @@ export function TradeProtectionPanel({ title, currency, entry, entryLabel, prote
   entryControl?: (preview: number | undefined) => ReactNode; sideAtEntry?: (price: number) => Side; onEntryMove?: (price: number) => void
   onLevelMove: (field: StopField, price: number) => void; onPreferencesChange: (preferences: ProtectionPreferences) => void
   onChartDraft: (draft: TradeChartDraft | null) => void; save: () => void; close: () => void
-  milestones?: ReactNode; maExit?: ReactNode; rollover?: ReactNode; ladder?: TradeMilestoneLadder
+  milestones?: ReactNode; maExit?: ReactNode; maTouch?: ReactNode; rollover?: ReactNode; ladder?: TradeMilestoneLadder
   milestoneGuides?: TradeMilestoneGuides; onMilestoneMove?: (field: TradeMilestoneField, price: number) => void
 }) {
   const [inputs, setInputs] = useState<Partial<Record<StopField, { text: string; invalid: boolean; volume: number }>>>({})
@@ -140,6 +140,8 @@ export function TradeProtectionPanel({ title, currency, entry, entryLabel, prote
     })}
     {milestones}
     {maExit}
+    {maTouch}
+    {rollover}
     {(invalid || error) && <small role="status">{invalid ? 'Enter a valid SL or TP amount.' : error}</small>}
     {status}
     <footer>
@@ -149,6 +151,5 @@ export function TradeProtectionPanel({ title, currency, entry, entryLabel, prote
       <button type="button" onClick={close}>Cancel</button>
       <button type="button" disabled={locked || !!preview || milestoneDragging || invalid || !!error || !canSave} onClick={save}>{saveLabel}</button>
     </footer>
-    {rollover}
   </TradeEntryPanel>
 }

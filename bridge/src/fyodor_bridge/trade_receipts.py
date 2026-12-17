@@ -98,8 +98,7 @@ class TradeReceipts:
             if (*scope, magic) in open_magic or (*scope, order) in open_orders:
                 row['opened_from'] = 'fyodor'
             if exits := row.pop('exit_fills', None):
-                labels = [f"MA crossover ({fill['frame']})" if fill.get('frame') else
-                          'Manual · Fyodor' if (row['symbol'], fill['magic']) in close_magic else fill['reason']
+                labels = ['Manual · Fyodor' if (row['symbol'], fill['magic']) in close_magic else fill['reason']
                           for fill in exits]
                 row['exit_reason'] = ' / '.join(dict.fromkeys(labels))
         return snapshot

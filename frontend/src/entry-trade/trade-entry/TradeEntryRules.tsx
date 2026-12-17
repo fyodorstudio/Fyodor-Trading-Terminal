@@ -1,8 +1,9 @@
 import { useId } from 'react'
 import { cashUnitFactor } from '../../market-data/candlestick-chart/paper-strategy'
 import { chartTimeframes, type ChartTimeframe } from '../../market-data/contracts/ChartTimeframe'
+import type { MaTouchLevel, MaTouchRule } from '../dock/use-mt5-trading'
 import { ProtectionUnit } from './TradeEntryPanel'
-import { milestoneRows, parseRules, validMaExit, type EntryRulesDraft, type MaExit } from './trade-entry-rules'
+import { milestoneRows, parseRules, validMaExit, validMaTouch, validMaTouchLevel, type EntryRulesDraft, type MaExit } from './trade-entry-rules'
 
 export function TradeEntryMilestones({ draft, change, cashAvailable, disabled, chartSelection }: {
   draft: EntryRulesDraft; change: (draft: EntryRulesDraft) => void; cashAvailable: boolean; disabled?: boolean
@@ -45,9 +46,43 @@ export function TradeEntryMilestones({ draft, change, cashAvailable, disabled, c
         chartSelection?.select(id)
       }}>+</button>
     </>}
-    {validMaExit(draft.maExit) && !parseRules(draft) &&
+    {validMaExit(draft.maExit) && validMaTouch(draft.maTouch) && !parseRules(draft) &&
       <small role="status">Use distinct positive profit triggers and a stop below each trigger. Zero is breakeven.</small>}
   </div>
+}
+
+export function TradeEntryMaTouch({ rule, timeframe, change, disabled }: {
+  rule: MaTouchRule; timeframe: ChartTimeframe; change: (rule: MaTouchRule) => void; disabled?: boolean
+}) {
+  const update = (index: number, edit: Partial<MaTouchLevel>) =>
+    change({ ...rule, levels: rule.levels.map((level, row) => row === index ? { ...level, ...edit } : level) })
+  return <fieldset className="trade-entry-ma-exit" disabled={disabled}>
+    <label><input type="checkbox" checked={rule.enabled} onChange={event => {
+      const enabled = event.currentTarget.checked
+      change({ enabled, levels: enabled ? rule.levels : rule.levels.filter(validMaTouchLevel) })
+    }} /> Force close when price reach MA</label>
+    {rule.enabled && <>
+      {rule.levels.map((level, index) => <div className="trade-entry-ma-touch-fields" key={index}>
+        <label>MA type<select aria-label={`MA touch ${index + 1} type`} value={level.mode}
+          onChange={event => update(index, { mode: event.currentTarget.value as MaTouchLevel['mode'] })}>
+          <option value="simple">SMA</option><option value="exponential">EMA</option>
+        </select></label>
+        <label>Period<input type="number" min="1" max="4998" step="1" aria-label={`MA touch ${index + 1} period`}
+          value={Number.isNaN(level.length) ? '' : level.length} aria-invalid={!validMaTouchLevel(level) || undefined}
+          onChange={event => update(index, { length: event.currentTarget.valueAsNumber })} /></label>
+        <label>Fixed timeframe<select aria-label={`MA touch ${index + 1} timeframe`} value={level.timeframe}
+          onChange={event => update(index, { timeframe: event.currentTarget.value as ChartTimeframe })}>
+          {chartTimeframes.map(frame => <option key={frame}>{frame}</option>)}
+        </select></label>
+        <button type="button" aria-label={`Remove MA touch ${index + 1}`}
+          onClick={() => change({ ...rule, levels: rule.levels.filter((_, row) => row !== index) })}>×</button>
+      </div>)}
+      <div><button type="button" aria-label="Add MA touch" onClick={() =>
+        change({ ...rule, levels: [...rule.levels, { mode: 'exponential', length: 200, timeframe }] })}>+</button></div>
+      <small>Closes at market when any MA is reached. Uses Bid for longs, Ask for shorts, and MAs calculated from closed candles.</small>
+      {!validMaTouch(rule) && <small role="status">Add at least one MA with a whole period from 1 to 4,998.</small>}
+    </>}
+  </fieldset>
 }
 
 export function TradeEntryMaExit({ rule, timeframe, change, disabled }: {

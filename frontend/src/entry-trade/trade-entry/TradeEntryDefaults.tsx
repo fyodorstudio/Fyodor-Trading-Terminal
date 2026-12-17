@@ -6,7 +6,7 @@ import type { TradeSnapshot } from '../dock/use-mt5-trading'
 import { ProtectionUnit, TradeEntryPanel } from './TradeEntryPanel'
 import { stopFields, type EntryDefaults } from './trade-entry-model'
 import { draftRules, parseRules } from './trade-entry-rules'
-import { TradeEntryMaExit, TradeEntryMilestones, TradeEntryRollover } from './TradeEntryRules'
+import { TradeEntryMaExit, TradeEntryMaTouch, TradeEntryMilestones, TradeEntryRollover } from './TradeEntryRules'
 
 export function TradeEntryDefaults({ account, defaults, timeframe, save, close }: {
   account: TradeSnapshot; defaults: EntryDefaults; timeframe: ChartTimeframe; save: (defaults: EntryDefaults) => boolean; close: () => void
@@ -51,6 +51,8 @@ export function TradeEntryDefaults({ account, defaults, timeframe, save, close }
     })}
     <TradeEntryMilestones draft={draft} change={setDraft} cashAvailable={!!accountUnitsPerUsd(account.currency)} />
     <TradeEntryMaExit rule={draft.maExit} timeframe={timeframe} change={maExit => setDraft({ ...draft, maExit })} />
+    <TradeEntryMaTouch rule={draft.maTouch} timeframe={timeframe} change={maTouch => setDraft({ ...draft, maTouch })} />
+    <TradeEntryRollover checked={draft.closeBeforeRollover} change={closeBeforeRollover => setDraft({ ...draft, closeBeforeRollover })} />
     {failed && <small role="status">Could not save the Strategy defaults.</small>}
     <footer><button type="button" onClick={close}>Cancel</button>
       <button type="button" disabled={!valid || !rules} onClick={() => {
@@ -58,6 +60,5 @@ export function TradeEntryDefaults({ account, defaults, timeframe, save, close }
         if (save({ sl: { ...values.sl, amount: sl }, tp: { ...values.tp, amount: tp }, rules })) close()
         else setFailed(true)
       }}>Save defaults</button></footer>
-    <TradeEntryRollover checked={draft.closeBeforeRollover} change={closeBeforeRollover => setDraft({ ...draft, closeBeforeRollover })} />
   </TradeEntryPanel>
 }

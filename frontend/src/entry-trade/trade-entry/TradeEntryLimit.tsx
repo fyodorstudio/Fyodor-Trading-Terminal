@@ -4,8 +4,8 @@ import type { TradeChartDraft } from '../contracts/entry-trade-types'
 import { accountUnitsPerUsd, seedTradeStop, type StopBasis } from '../dock/trade-stop-units'
 import type { EntryOrder, TradeReceipt, TradeSnapshot } from '../dock/use-mt5-trading'
 import { TradeProtectionPanel } from './TradeProtectionPanel'
-import { TradeEntryMaExit, TradeEntryMilestones, TradeEntryRollover } from './TradeEntryRules'
-import { draftRules, milestonePriceError, parseRules, strategyWithRules } from './trade-entry-rules'
+import { TradeEntryMaExit, TradeEntryMaTouch, TradeEntryMilestones, TradeEntryRollover } from './TradeEntryRules'
+import { draftRules, hasEntryRules, milestonePriceError, parseRules, strategyWithRules } from './trade-entry-rules'
 import { defaultPrices, isEntryAccepted, limitError, limitNames, sideAtLimit, volumeIsValid,
   type EntryDefaults, type ProtectionPreferences, type Quote, type Side } from './trade-entry-model'
 
@@ -61,9 +61,11 @@ export function TradeEntryLimit({ account, timeframe, initialQuote, defaults, in
     distance={format.stop_distance ?? 0} locked={rulesLocked} error={error} canSave={validSide && !!rules} guides={guides}
     milestones={<TradeEntryMilestones draft={draft} change={setDraft} cashAvailable={!!accountUnitsPerUsd(currency)} disabled={rulesLocked} />}
     maExit={<TradeEntryMaExit rule={draft.maExit} timeframe={timeframe} disabled={rulesLocked} change={maExit => setDraft({ ...draft, maExit })} />}
+    maTouch={<TradeEntryMaTouch rule={draft.maTouch} timeframe={timeframe} disabled={rulesLocked}
+      change={maTouch => setDraft({ ...draft, maTouch })} />}
     rollover={<TradeEntryRollover checked={draft.closeBeforeRollover} disabled={rulesLocked}
       change={closeBeforeRollover => setDraft({ ...draft, closeBeforeRollover })} />}
-    status={account.netting && <small>If this limit fills into an existing net position, that position keeps its own SL+ and rollover rules.</small>}
+    status={account.netting && <small>If this limit fills into an existing net position, that position keeps its own exit rules.</small>}
     sideAtEntry={price => quote ? sideAtLimit(price, quote) ?? side : side}
     entryControl={preview => <div className="trade-entry-limit-fields">
       <label>Limit entry <input type="number" step={format.price_step} min="0"
@@ -79,8 +81,7 @@ export function TradeEntryLimit({ account, timeframe, initialQuote, defaults, in
     save={() => {
       if (locked || finished || error || !validSide || !rules) return
       const request_id = crypto.randomUUID()
-      const strategy = rules.enabled || rules.levels.length || rules.closeBeforeRollover || rules.maExit.enabled
-        ? strategyWithRules(rules, timeframe) : undefined
+      const strategy = hasEntryRules(rules) ? strategyWithRules(rules, timeframe) : undefined
       void send({ request_id, login: account.login, server: account.server, symbol,
         side, volume, comment: '', limit_price: price, ...levels, strategy }, preferences, () => setSubmittedId(request_id))
     }} />

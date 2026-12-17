@@ -11,11 +11,11 @@ from uuid import uuid4
 import numpy as np
 
 from .candle_activity import read_ticks
-from .live_strategy_rules import (FRAME_SECONDS, account_units_per_usd, active_rollover_cutoff, fixed_level,
+from .live_strategy_rules import (FRAME_SECONDS, account_units_per_usd, active_rollover_cutoff, fixed_level, latest_ma,
                                   independent_milestone, level_amount, ma_crosses, milestone_stop,
                                   pending_milestone_levels, same_reached_milestones, uses_cash, validate_independent_prices)
 from .market_data import TIMEFRAME_NAMES
-from .trading import (_account, _broker_offset, _clock_ready, _fresh_tick, _limit_terms, _magic, _matches,
+from .trading import (QUOTE_MAX_AGE, _account, _broker_offset, _clock_ready, _fresh_tick, _limit_terms, _magic, _matches,
                       _milestone_can_close, _position, _trade_block, _working_limit,
                       outcome, reconcile_close, reconcile_trade, submit_trade, trade_snapshot)
 from .trade_history import closed_trade_history
@@ -39,6 +39,7 @@ class LiveStrategies:
                 server TEXT, login TEXT, kind TEXT, id TEXT, data TEXT,
                 PRIMARY KEY (server, login, kind, id))''')
         self.ma_cache = {}
+        self.ma_touch_samples = {}
 
     @contextmanager
     def _account_write(self, scope, *, timeout=0):
@@ -151,6 +152,7 @@ class LiveStrategies:
                                         sl=position.sl, tp=position.tp)
         state = dict(strategy=strategy, symbol=position.symbol, side=pending['side'], revision=1,
                      since=position.time, sl=position.sl, baseline=position.sl, best=0,
+                     ma_touch_since=getattr(position, 'time_msc', position.time * 1000),
                      chart_initial_sl=position.sl, chart_fixed_sl=position.sl,
                      trail_since=getattr(position, 'time_msc', position.time * 1000),
                      ticket=str(position.ticket), entry_magic=str(position.magic))
@@ -458,6 +460,7 @@ class LiveStrategies:
         broker_now = now + _broker_offset(account.server, now)
         next_state = dict(strategy=strategy, symbol=position.symbol, side=side, revision=request['strategy_revision'] + 1,
                           since=broker_now, trail_since=int(broker_now * 1000), sl=sl, baseline=sl, best=0,
+                          ma_touch_since=int(broker_now * 1000),
                           ticket=str(position.ticket), edit_id=request['request_id'], chart_initial_sl=sl, chart_fixed_sl=fixed_sl)
         next_state['trail_basis'] = self._trail_basis(position, next_state)
         keep_independent_trail = bool(state and independent and was_independent and (
@@ -477,7 +480,13 @@ class LiveStrategies:
                 next_state['chart_stop_steps'] = state['chart_stop_steps']
             if new['maExit'] == old['maExit'] and strategy['chartTimeframe'] == state['strategy']['chartTimeframe']:
                 next_state['since'] = state['since']
-                for field in ('signal', 'exit_fills', 'ma_retry_at'):
+                for field in ('signal', 'ma_retry_at'):
+                    if field in state:
+                        next_state[field] = state[field]
+            if 'exit_fills' in state:
+                next_state['exit_fills'] = state['exit_fills']
+            if new.get('maTouch') == old.get('maTouch'):
+                for field in ('ma_touch_since', 'ma_touch_signal', 'ma_touch_retry_at'):
                     if field in state:
                         next_state[field] = state[field]
             if keep_independent_trail or (same_trail and not independent and sl == position.sl and strategy['slPaused'] == state['strategy']['slPaused']):
@@ -567,11 +576,14 @@ class LiveStrategies:
         closes = self._rows(scope, 'manual_close')
         limits = self._rows(scope, 'limit')
         if not entries and not states and not closes and not limits:
+            self.ma_touch_samples.clear()
             return
         rows = mt5.positions_get()
         if rows is None:
             return
         positions = {str(position.identifier): position for position in rows}
+        self.ma_touch_samples = {identity: sample for identity, sample in self.ma_touch_samples.items()
+                                 if identity[0] == scope and identity[1] in positions}
         for key, saved in limits.items():
             if saved.get('pending'):
                 try:
@@ -604,6 +616,7 @@ class LiveStrategies:
                         self._remove(scope, 'entry', magic)
         quotes = {}
         tick_windows = {}
+        ma_levels = {}
         units_per_usd = account_units_per_usd(account.currency)
         blocked = _trade_block(terminal, account)
         now = time()
@@ -654,10 +667,12 @@ class LiveStrategies:
             if blocked:
                 continue
             strategy = state['strategy']
+            settings = strategy['settings']
             rollover_due = (broker_cutoff is not None and strategy['settings'].get('closeBeforeRollover') and
                             position.time < broker_cutoff and state.get('rollover_since', 0) < cutoff)
-            if not rollover_due and not strategy['settings']['maExit']['enabled'] and (strategy['slPaused'] or
-                    not strategy['settings']['trail']['milestones']['enabled']):
+            touch_enabled = (settings.get('maTouch') or {}).get('enabled')
+            if not rollover_due and not touch_enabled and not settings['maExit']['enabled'] and (strategy['slPaused'] or
+                    not settings['trail']['milestones']['enabled']):
                 continue
             if position.symbol not in quotes:
                 quotes[position.symbol] = mt5.symbol_info_tick(position.symbol)
@@ -674,7 +689,7 @@ class LiveStrategies:
                             active_rollover_cutoff(time()) == cutoff):
                         self._close(mt5, scope, key, state, position, None, broker_cutoff, rollover_cutoff=cutoff)
                 else:
-                    self._manage(mt5, scope, key, state, position, quote, tick_windows, units_per_usd)
+                    self._manage(mt5, scope, key, state, position, quote, tick_windows, units_per_usd, ma_levels)
             elif not pending and 'auto_sl' not in state:
                 self._status(scope, key, state, 'Strategy is waiting for a fresh MT5 quote.')
 
@@ -700,6 +715,81 @@ class LiveStrategies:
             cached = int(rates[-1]['time']), ma_crosses(rates, first, second, step)
             self.ma_cache[cache_key] = cached
         return next(((stamp, sign) for stamp, sign in reversed(cached[1]) if since < stamp <= through), None)
+
+    def _ma_touch_level(self, mt5, symbol, rule, through, cache_key):
+        frame, length = rule['timeframe'], rule['length']
+        native_frame = getattr(mt5, TIMEFRAME_NAMES[frame])
+        latest = mt5.copy_rates_from_pos(symbol, native_frame, 1, 1)
+        if latest is None or not len(latest):
+            return None
+        latest_time = int(latest[-1]['time'])
+        confirmed_at = latest_time + FRAME_SECONDS[frame]
+        if confirmed_at > through:
+            return None
+        cached = self.ma_cache.get(cache_key)
+        if cached and cached[0] == latest_time:
+            return confirmed_at, cached[1]
+        count = length if rule['mode'] == 'simple' else min(5000, length * 3)
+        rates = latest if count == 1 else mt5.copy_rates_from_pos(symbol, native_frame, 1, count)
+        if rates is None or not len(rates) or int(rates[-1]['time']) != latest_time:
+            return None
+        value = latest_ma(rates, rule)
+        if value is not None:
+            if len(self.ma_cache) >= 128:
+                self.ma_cache.clear()
+            self.ma_cache[cache_key] = latest_time, value
+            return confirmed_at, value
+        return None
+
+    def _touched_ma(self, mt5, scope, key, state, position, quote, direction, levels, ma_levels, tick_windows):
+        since = state.get('ma_touch_since', int(state['since'] * 1000))
+        identity = scope, key
+        timestamp = quote.time_msc
+        if timestamp < since:
+            return None
+        field = 'bid' if direction == 1 else 'ask'
+        price = getattr(quote, field)
+        previous = self.ma_touch_samples.get(identity)
+        if previous and previous[0] == since and timestamp < previous[1]:
+            return None
+        self.ma_touch_samples[identity] = since, timestamp, price
+        info = mt5.symbol_info(position.symbol)
+        if info is None:
+            return None
+        tolerance = (info.trade_tick_size or info.point) / 2
+        through = timestamp / 1000
+        previous_is_fresh = (previous and previous[0] == since and 0 <= timestamp - previous[1] <= QUOTE_MAX_AGE * 1000)
+        for rule in levels:
+            cache_key = (*scope, position.symbol, rule['timeframe'], rule['mode'], rule['length'])
+            if cache_key not in ma_levels:
+                ma_levels[cache_key] = self._ma_touch_level(mt5, position.symbol, rule, through, cache_key)
+            target = ma_levels[cache_key]
+            if target is None:
+                continue
+            confirmed_at, level = target
+            reached = abs(price - level) <= tolerance
+            crossed = (previous_is_fresh and previous[1] >= confirmed_at * 1000 and
+                       (previous[2] - level) * (price - level) < 0)
+            if reached or crossed:
+                return dict(frame=rule['timeframe'], time=through)
+            if not previous_is_fresh or previous[1] == timestamp:
+                continue
+            # Recover a touch that bounced back between fresh strategy polls.
+            window = position.symbol, previous[1] // 1000, timestamp // 1000 + 1
+            if window not in tick_windows:
+                try:
+                    tick_windows[window] = read_ticks(mt5, *window)
+                except RuntimeError:
+                    tick_windows[window] = None
+            ticks = tick_windows[window]
+            if ticks is None or not len(ticks):
+                continue
+            stamps, prices = ticks['time_msc'], ticks[field]
+            valid = ((max(previous[1], confirmed_at * 1000) <= stamps) & (stamps <= timestamp) &
+                     np.isfinite(ticks['bid']) & np.isfinite(ticks['ask']) & (ticks['bid'] > 0) & (ticks['ask'] >= ticks['bid']))
+            if np.any(valid & ((prices >= level - tolerance) if price < level else (prices <= level + tolerance))):
+                return dict(frame=rule['timeframe'], time=through)
+        return None
 
     @staticmethod
     def _auto_stop(state):
@@ -780,10 +870,18 @@ class LiveStrategies:
             return 'SL+ is catching up on MT5 quote history after reconnect.'
         return None
 
-    def _manage(self, mt5, scope, key, state, position, quote, tick_windows, units_per_usd):
+    def _manage(self, mt5, scope, key, state, position, quote, tick_windows, units_per_usd, ma_levels):
         strategy = state['strategy']
         settings = strategy['settings']
         direction = 1 if state['side'] == 'buy' else -1
+        touch = settings.get('maTouch') or {}
+        if touch.get('enabled'):
+            signal = state.get('ma_touch_signal') or self._touched_ma(
+                mt5, scope, key, state, position, quote, direction, touch['levels'], ma_levels, tick_windows)
+            if signal and time() >= state.get('ma_touch_retry_at', 0):
+                state['ma_touch_signal'] = signal
+                self._close(mt5, scope, key, state, position, signal['frame'], signal['time'], ma_touch=True)
+                return
         ma = settings['maExit']
         if ma['enabled']:
             frame = ma['timeframe'] if ma['fixed'] else strategy['chartTimeframe']
@@ -881,10 +979,12 @@ class LiveStrategies:
             return True
         return False
 
-    def _close(self, mt5, scope, key, state, position, frame, signal, *, rollover_cutoff=None, milestone=None):
+    def _close(self, mt5, scope, key, state, position, frame, signal, *, rollover_cutoff=None, milestone=None, ma_touch=False):
         magic = uuid4().int & ((1 << 63) - 1) or 1
         managed = dict(state, signal=signal)
         details = dict(reason='milestone') if milestone is not None else dict(reason='rollover') if frame is None else dict(frame=frame)
+        if ma_touch:
+            details['reason'] = 'ma_touch'
         attempt = dict(magic=magic, volume=position.volume, **details)
         label, retry_key = self._close_reason(details)
         request = dict(login=scope[1], server=scope[0], symbol=position.symbol, ticket=str(position.ticket), identifier=key,
@@ -917,7 +1017,8 @@ class LiveStrategies:
 
     @staticmethod
     def _close_reason(details):
-        return {'rollover': ('scheduled close', 'rollover_retry_at'), 'milestone': ('SL+ exit', 'milestone_retry_at')}.get(
+        return {'rollover': ('scheduled close', 'rollover_retry_at'), 'milestone': ('SL+ exit', 'milestone_retry_at'),
+                'ma_touch': ('MA price-touch exit', 'ma_touch_retry_at')}.get(
             details.get('reason'), ('MA exit', 'ma_retry_at'))
 
     def _settle_close(self, mt5, scope, key, state, position):
@@ -937,7 +1038,7 @@ class LiveStrategies:
         total = dict(volume=previous['volume'] + volume, value=previous['value'] + sum(deal.price * deal.volume for deal in fills))
         last = max(fills, key=lambda deal: deal.time_msc)
         if position is None:
-            details = dict(reason=attempt['reason']) if 'reason' in attempt else dict(frame=attempt['frame'])
+            details = {field: attempt[field] for field in ('reason', 'frame') if field in attempt}
             record = dict(symbol=state['symbol'], ticket=state['ticket'], signalTime=state['signal'],
                           time=last.time_msc / 1000, price=total['value'] / total['volume'], volume=total['volume'], **details)
             self._put(scope, 'exit', str(last.ticket), record)

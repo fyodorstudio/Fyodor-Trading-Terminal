@@ -756,7 +756,7 @@ Change **Lots** inside the draft to compare cash risk and profit at the selected
 entry, SL, and TP prices. The chart labels update as you size the order, and
 **Place limit** uses the draft’s lot size.
 
-The header’s **Strategy** saves SL, TP, milestone, MA crossover and rollover defaults for new orders on that
+The header’s **Strategy** saves SL, TP, milestone, MA crossover, MA price-touch and rollover defaults for new orders on that
 MT5 account. The account currency sets the initial unit. USD accounts start in dollars and
 CNT accounts start in cents. Each amount has its own dollar, CNT and pip selector.
 Enter losses as negative amounts and profit targets as positive amounts.
@@ -802,6 +802,12 @@ adjusts the chart’s price range if needed to bring the limit into view. Use
 or the chart timeframe saved with the order. A cross below exits a long and a
 cross above exits a short while the bridge and MT5 are connected. Verified automated exits show the MT5 fill and fill
 time. Closed Trade includes the opening source, exit time, price and reason.
+Enable **Force close when price reach MA** and select **+** to add an SMA or EMA,
+its period, and a fixed timeframe. For EMA 800 on M5, choose **EMA**, enter **800**,
+and select **M5**. Each MA uses closed candles on its own timeframe. When a fresh
+quote touches or crosses any configured MA, the bridge requests a market close.
+It uses Bid for longs and Ask for shorts. The execution price comes from the
+verified MT5 fill.
 In **Closed Trade**, use a row’s **Show arrow** checkbox to mark its entry on the
 chart. **Show entry** checks the box and jumps to the opening candle, switching
 symbols or loading older candles if needed.

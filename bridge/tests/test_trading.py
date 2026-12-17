@@ -822,6 +822,66 @@ with manager._account_write(('Demo', '123')) as held:
         record = restarted.snapshot(self.mt5, 'GBPUSD')['strategy_exit']
         self.assertEqual((record['frame'], record['signalTime'], record['time'], record['price']), ('M15', close_time, close_time + 3, 1.10004))
 
+    def test_ma_price_touch_uses_closed_ema800_m5_and_verifies_market_close(self):
+        manager = self._strategies()
+        strategy = self._strategy()
+        strategy['settings']['maTouch'] = dict(enabled=True, levels=[dict(mode='exponential', length=800, timeframe='M5')])
+        opened = dict(self.order, strategy=LiveStrategy.model_validate(strategy).model_dump(mode='json', exclude_none=True))
+        self.assertEqual(manager.submit(self.mt5, opened, time())['status'], 'done')
+        position = self._broker_position(opened, 25)
+        self.mt5.positions_get.return_value = (position,)
+        last_closed = self.tick.time_msc // 300_000 * 300 - 300
+        rates = [dict(time=last_closed - (799 - index) * 300, close=1.101) for index in range(800)]
+
+        def candles(symbol, frame, start, count):
+            self.assertEqual((symbol, frame, start), ('EURUSD', constants.TIMEFRAME_M5, 1))
+            return rates[-count:]
+
+        self.mt5.copy_rates_from_pos.side_effect = candles
+        self._quote(1.1006)
+        manager.tick(self.mt5)
+        self.assertEqual(self.mt5.order_send.call_count, 1, 'The first quote away from the EMA arms the rule')
+        observed_before = self.tick.time_msc
+        self._quote(1.1007)
+        self.mt5.copy_ticks_range.return_value = np.array([(observed_before + 1, 1.101, 1.1011)],
+                                                         dtype=[('time_msc', 'i8'), ('bid', 'f8'), ('ask', 'f8')])
+        self.mt5.order_send.return_value.retcode = constants.TRADE_RETCODE_TIMEOUT
+        self.mt5.history_deals_get.return_value = ()
+        manager.tick(self.mt5)
+        request = self.mt5.order_send.call_args.args[0]
+        self.assertEqual((request['position'], request['type'], request['comment']),
+                         (25, constants.ORDER_TYPE_SELL, 'Fyodor MA touch'))
+        self.assertEqual(self.mt5.order_send.call_count, 2, 'A quote touch between polls closes even after a bounce back')
+        restarted = self._restart_strategies(manager)
+        restarted.tick(self.mt5)
+        self.assertEqual(self.mt5.order_send.call_count, 2, 'An unverified MA touch close is not sent again')
+        self.mt5.positions_get.return_value = ()
+        self.mt5.history_deals_get.return_value = (SimpleNamespace(ticket=92, magic=request['magic'], entry=constants.DEAL_ENTRY_OUT,
+            time_msc=self.tick.time_msc + 100, volume=.02, price=1.10137),)
+        restarted.tick(self.mt5)
+        exit_record = restarted.snapshot(self.mt5, 'EURUSD')['strategy_exit']
+        self.assertEqual((exit_record['reason'], exit_record['frame'], exit_record['price']), ('ma_touch', 'M5', 1.10137))
+
+    def test_ma_price_touch_checks_ask_for_existing_short(self):
+        manager = self._strategies()
+        position = self._broker_position(self.order, 25, type=constants.POSITION_TYPE_SELL, sl=0, tp=0)
+        self.mt5.positions_get.return_value = (position,)
+        strategy = self._strategy()
+        strategy['independentSl'] = True
+        strategy['settings']['stop']['amount'] = 0
+        strategy['settings']['target']['amount'] = 0
+        strategy['settings']['maTouch'] = dict(enabled=True, levels=[dict(mode='simple', length=1, timeframe='M5')])
+        self.assertEqual(manager.submit(self.mt5, self._strategy_edit(position, strategy, 0), time())['status'], 'done')
+        self.mt5.copy_rates_from_pos.return_value = [dict(time=self.tick.time_msc // 1000 - 600, close=1.101)]
+        self._quote(1.1008)
+        manager.tick(self.mt5)
+        self.mt5.order_send.assert_not_called()
+        self._quote(1.1009)
+        manager.tick(self.mt5)
+        request = self.mt5.order_send.call_args.args[0]
+        self.assertEqual((request['position'], request['type']), (25, constants.ORDER_TYPE_BUY))
+        self.assertEqual(request['comment'], 'Fyodor MA touch')
+
     def test_rollover_cutoff_tracks_new_york_daylight_time_and_weekdays(self):
         def epoch(value):
             return datetime.fromisoformat(value).timestamp()

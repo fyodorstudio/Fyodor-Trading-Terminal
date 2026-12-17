@@ -13,7 +13,7 @@ import { TradeEntryTable } from './TradeEntryTable'
 import { accountKey, defaultPrices, defaultsKey, forgetEntryPreferences, netPositionBasis, oneClickKey, protectionError,
   readDefaults, readOneClick, rememberEntryPreferences, rowKey, sameNetPosition, settleEntryPreferences, volumeIsValid, writeSetting,
   type ProtectionPreferences, type Quote, type Side, type TradeEntryChartRow, type TradeEntryChartRows, type TradeRow } from './trade-entry-model'
-import { fixedStrategy, milestonePriceError, strategyWithRules } from './trade-entry-rules'
+import { fixedStrategy, hasEntryRules, milestonePriceError, strategyWithRules } from './trade-entry-rules'
 import './trade-entry.css'
 
 type Editor = 'defaults' | 'settings' | { row: string } | { symbol: string; quote: Quote; volume: number }
@@ -48,7 +48,8 @@ export function TradeEntryDock({ symbol, timeframe, generation, terminalId, acco
     </div>}
     {exit && <span className="trade-entry-status" role="status">
       {exit.symbol} #{exit.ticket} · {exit.reason === 'rollover' ? 'Scheduled close' : exit.reason === 'milestone' ? 'SL+ milestone'
-        : exit.frame ? `MA crossover (${exit.frame})` : 'MA crossover'} · MT5 fill {exit.price} @ {clock.chart(exit.time * 1000, 'date-time-seconds')}
+        : exit.reason === 'ma_touch' ? `MA price touch (${exit.frame})`
+          : exit.frame ? `MA crossover (${exit.frame})` : 'MA crossover'} · MT5 fill {exit.price} @ {clock.chart(exit.time * 1000, 'date-time-seconds')}
     </span>}
     {(session.receipt || session.pending) && <div className="trade-entry-toolbar trade-entry-status">
       <span role="status">{session.receipt?.message ?? 'A trade request is awaiting verification.'}</span>
@@ -143,7 +144,7 @@ function TradeEntryAccount({ account, rows, symbol, timeframe, terminalId, synth
     const order = market(side)
     if (!order || marketError(order)) return
     const rules = defaults.rules
-    const strategy = !netPosition && (rules.enabled || rules.levels.length || rules.closeBeforeRollover || rules.maExit.enabled)
+    const strategy = !netPosition && hasEntryRules(rules)
       ? strategyWithRules(rules, timeframe)
       : account.netting ? { settings: fixedStrategy, slPaused: false, chartTimeframe: timeframe } : undefined
     const request = { ...order, request_id: crypto.randomUUID(), strategy,

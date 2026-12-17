@@ -2,7 +2,7 @@ import { chartTimeframes, type ChartTimeframe } from '../../market-data/contract
 import { defaultPaperStrategy, type PaperStrategy, type PaperTrailMilestone, type StrategyUnit } from '../../market-data/candlestick-chart/paper-strategy'
 import type { TradeMilestoneField, TradeMilestoneGuides, TradeMilestoneLadder, TradeMilestoneStep } from '../contracts/entry-trade-types'
 import { accountUnitsPerUsd, cashStopsAvailable, snapTradePrice, strategyAmountAtPrice, strategyLevelFromAmount, type StopBasis } from '../dock/trade-stop-units'
-import type { LiveStrategy } from '../dock/use-mt5-trading'
+import type { LiveStrategy, MaTouchLevel, MaTouchRule } from '../dock/use-mt5-trading'
 
 export const fixedStrategy = { ...defaultPaperStrategy, closeBeforeRollover: false }
 export function nativeUnit(currency: string): StrategyUnit {
@@ -11,19 +11,21 @@ export function nativeUnit(currency: string): StrategyUnit {
 }
 
 export type MaExit = PaperStrategy['maExit']
-export type EntryRules = { enabled: boolean; unit: StrategyUnit; levels: PaperTrailMilestone[]; closeBeforeRollover: boolean; maExit: MaExit }
+const defaultMaTouch: MaTouchRule = { enabled: false, levels: [] }
+export type EntryRules = { enabled: boolean; unit: StrategyUnit; levels: PaperTrailMilestone[]; closeBeforeRollover: boolean; maExit: MaExit; maTouch: MaTouchRule }
 type MilestoneRowDraft = Record<TradeMilestoneField, string> & { id: string }
 export type EntryRulesDraft = Omit<EntryRules, 'levels'> & { levels: MilestoneRowDraft[] }
 
 export function rulesForStrategy(currency: string, strategy?: LiveStrategy): EntryRules {
-  const { closeBeforeRollover = false, maExit = fixedStrategy.maExit } = strategy?.settings ?? fixedStrategy
-  if (!strategy?.independentSl) return { enabled: false, unit: nativeUnit(currency), levels: [], closeBeforeRollover, maExit }
+  const { closeBeforeRollover = false, maExit = fixedStrategy.maExit, maTouch = defaultMaTouch } = strategy?.settings ?? {}
+  if (!strategy?.independentSl) return { enabled: false, unit: nativeUnit(currency), levels: [], closeBeforeRollover, maExit, maTouch }
   const { stop, trail } = strategy.settings
-  return { ...trail.milestones, unit: stop.unit, closeBeforeRollover, maExit }
+  return { ...trail.milestones, unit: stop.unit, closeBeforeRollover, maExit, maTouch }
 }
 
 export function draftRules(rules: EntryRules): EntryRulesDraft {
-  return { ...rules, levels: rules.levels.map((level, index) => ({ id: `saved-${index}`, trigger: String(level.trigger), lock: String(level.lock) })) }
+  return { ...rules, maTouch: rules.maTouch ?? defaultMaTouch,
+    levels: rules.levels.map((level, index) => ({ id: `saved-${index}`, trigger: String(level.trigger), lock: String(level.lock) })) }
 }
 
 const readAmount = (text: string) => text.trim() ? Number(text) : NaN
@@ -40,9 +42,30 @@ export function milestoneRows(draft: EntryRulesDraft) {
 
 export function parseRules(draft: EntryRulesDraft): EntryRules | undefined {
   const rows = milestoneRows(draft).filter((_, index) => draft.enabled || draft.levels[index].trigger !== '' || draft.levels[index].lock !== '0')
-  if (!validMaExit(draft.maExit) || (draft.enabled && !rows.length) || rows.some(row => row.invalidTrigger || row.invalidLock)) return
+  if (!validMaExit(draft.maExit) || !validMaTouch(draft.maTouch) ||
+    (draft.enabled && !rows.length) || rows.some(row => row.invalidTrigger || row.invalidLock)) return
   return { ...draft, levels: rows.map(({ trigger, lock }) => ({ trigger, lock })) }
 }
+
+export function validMaTouchLevel(level: MaTouchLevel) {
+  return !!level && (level.mode === 'simple' || level.mode === 'exponential') && Number.isInteger(level.length) &&
+    level.length >= 1 && level.length <= 4998 && chartTimeframes.includes(level.timeframe)
+}
+
+export function validMaTouch(rule?: MaTouchRule): rule is MaTouchRule {
+  return !!rule && typeof rule.enabled === 'boolean' && Array.isArray(rule.levels) &&
+    (!rule.enabled || rule.levels.length > 0) && rule.levels.every(validMaTouchLevel)
+}
+
+export function sameMaTouch(first: MaTouchRule, second: MaTouchRule) {
+  return first.enabled === second.enabled && first.levels.length === second.levels.length && first.levels.every((level, index) => {
+    const other = second.levels[index]
+    return level.mode === other.mode && level.length === other.length && level.timeframe === other.timeframe
+  })
+}
+
+export const hasEntryRules = (rules: EntryRules) =>
+  rules.enabled || rules.levels.length > 0 || rules.closeBeforeRollover || rules.maExit.enabled || rules.maTouch.enabled
 
 export function validMaExit(rule?: MaExit) {
   return !!rule && typeof rule.enabled === 'boolean' && typeof rule.fixed === 'boolean' &&
@@ -69,7 +92,7 @@ export function sameMilestones(a: EntryRules, b: EntryRules) {
 export function strategyWithRules(rules: EntryRules, timeframe: ChartTimeframe, original?: LiveStrategy): LiveStrategy {
   const settings = original?.settings ?? fixedStrategy
   return { independentSl: true, slPaused: false, chartTimeframe: maFrameForStrategy(rules.maExit, timeframe, original), settings: {
-    ...settings, stop: { amount: 0, unit: rules.unit }, closeBeforeRollover: rules.closeBeforeRollover, maExit: rules.maExit,
+    ...settings, stop: { amount: 0, unit: rules.unit }, closeBeforeRollover: rules.closeBeforeRollover, maExit: rules.maExit, maTouch: rules.maTouch,
     trail: { milestones: { enabled: rules.enabled, levels: rules.levels }, repeat: fixedStrategy.trail.repeat },
   } }
 }

@@ -442,7 +442,8 @@ def submit_trade(mt5, request, created_at, before_send=None, *, working_limit_st
         if filling is None:
             return rejected("The broker has no supported fill policy for closing this position.")
         comment = ('Fyodor manual close' if manual_close else
-                   {'rollover': 'Fyodor scheduled close', 'milestone': 'Fyodor SL+ exit'}.get(request.get('close_reason'), 'Fyodor MA exit'))
+                   {'rollover': 'Fyodor scheduled close', 'milestone': 'Fyodor SL+ exit',
+                    'ma_touch': 'Fyodor MA touch'}.get(request.get('close_reason'), 'Fyodor MA exit'))
         trade = {"action": mt5.TRADE_ACTION_DEAL, "position": position.ticket, "symbol": symbol,
                  "volume": position.volume, "type": mt5.ORDER_TYPE_BUY if buy else mt5.ORDER_TYPE_SELL,
                  "type_filling": filling, "magic": _magic(request) if manual_close else request['close_magic'],

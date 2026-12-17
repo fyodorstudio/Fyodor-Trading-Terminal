@@ -80,11 +80,27 @@ class MaExit(Rule):
         return self
 
 
+class MaTouchLevel(Average):
+    timeframe: Frame
+
+
+class MaTouch(Rule):
+    enabled: bool
+    levels: list[MaTouchLevel]
+
+    @model_validator(mode='after')
+    def check_levels(self):
+        if self.enabled and not self.levels:
+            raise ValueError('Add at least one MA for the price-touch exit.')
+        return self
+
+
 class StrategySettings(Rule):
     stop: Distance
     target: Distance
     trail: Trail
     maExit: MaExit
+    maTouch: MaTouch | None = None
     closeBeforeRollover: bool = False
 
 
@@ -330,3 +346,13 @@ def ma_crosses(rates, first, second, step):
                 crosses.append((int(rates[index]['time']) + step, sign))
             previous = sign
     return crosses
+
+
+def latest_ma(rates, rule):
+    length = rule['length']
+    if rates is None or len(rates) < length:
+        return None
+    value = None
+    for value in _average([float(row['close']) for row in rates], rule['mode'], length):
+        pass
+    return value if value is not None and isfinite(value) else None

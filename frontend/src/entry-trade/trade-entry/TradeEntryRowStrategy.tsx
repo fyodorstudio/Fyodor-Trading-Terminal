@@ -5,8 +5,8 @@ import type { PositionStrategyEdit, TradeReceipt, TradeSnapshot, WorkingLimitEdi
 import { accountUnitsPerUsd } from '../dock/trade-stop-units'
 import { TradeEntryPanel } from './TradeEntryPanel'
 import { TradeProtectionPanel } from './TradeProtectionPanel'
-import { TradeEntryMaExit, TradeEntryMilestones, TradeEntryRollover } from './TradeEntryRules'
-import { draftRules, fixedStrategy, maFrameForStrategy, milestoneLadder, milestonePriceError, moveMilestone, parseRules, rulesForStrategy, sameMaExit, sameMilestones, strategyWithRules,
+import { TradeEntryMaExit, TradeEntryMaTouch, TradeEntryMilestones, TradeEntryRollover } from './TradeEntryRules'
+import { draftRules, fixedStrategy, maFrameForStrategy, milestoneLadder, milestonePriceError, moveMilestone, parseRules, rulesForStrategy, sameMaExit, sameMaTouch, sameMilestones, strategyWithRules,
   type EntryRulesDraft } from './trade-entry-rules'
 import { limitError, positionNames, protectionError, readRowProtection, rowUnitsKey, sameRowTerms, writeSetting,
   type Protection, type ProtectionPreferences, type TradeRow } from './trade-entry-model'
@@ -40,7 +40,8 @@ export function TradeEntryRowStrategy({ account, row, timeframe, locked, receipt
   const ruleDraft = useMemo(() => draft?.rules ?? draftRules(initial), [draft?.rules, initial])
   const rules = useMemo(() => parseRules(ruleDraft), [ruleDraft])
   const milestonesChanged = !!rules && !sameMilestones(rules, initial)
-  const rulesChanged = !!rules && (milestonesChanged || rules.closeBeforeRollover !== initial.closeBeforeRollover || !sameMaExit(rules.maExit, initial.maExit))
+  const rulesChanged = !!rules && (milestonesChanged || rules.closeBeforeRollover !== initial.closeBeforeRollover ||
+    !sameMaExit(rules.maExit, initial.maExit) || !sameMaTouch(rules.maTouch, initial.maTouch))
   const currentPosition = row?.kind === 'position' ? row.trade : undefined
   const armedStop = currentPosition?.milestone_stop
   const steps = currentPosition?.milestone_steps
@@ -88,7 +89,7 @@ export function TradeEntryRowStrategy({ account, row, timeframe, locked, receipt
         sl: levels.sl, tp: levels.tp, previous_sl: trade.sl, previous_tp: trade.tp }
       const nextStrategy = rulesChanged ? (!limit && strategy && !strategy.independentSl && !milestonesChanged
         ? { ...strategy, chartTimeframe: maFrameForStrategy(rules.maExit, timeframe, strategy),
-          settings: { ...strategy.settings, closeBeforeRollover: rules.closeBeforeRollover, maExit: rules.maExit } }
+          settings: { ...strategy.settings, closeBeforeRollover: rules.closeBeforeRollover, maExit: rules.maExit, maTouch: rules.maTouch } }
         : strategyWithRules(rules, timeframe, strategy)) : strategy ?? { settings: fixedStrategy, slPaused: false, chartTimeframe: timeframe }
       const result = await send(original.kind === 'limit'
         ? { ...request, order_ticket: trade.ticket, side: trade.side, limit_price: price, previous_price: trade.entry,
@@ -119,13 +120,15 @@ export function TradeEntryRowStrategy({ account, row, timeframe, locked, receipt
       cashAvailable={!!accountUnitsPerUsd(account.currency)} />}
     maExit={<TradeEntryMaExit rule={ruleDraft.maExit} timeframe={maFrameForStrategy(ruleDraft.maExit, timeframe, strategy)}
       disabled={!enabled} change={maExit => update({ rules: { ...ruleDraft, maExit } })} />}
+    maTouch={<TradeEntryMaTouch rule={ruleDraft.maTouch} timeframe={timeframe} disabled={!enabled}
+      change={maTouch => update({ rules: { ...ruleDraft, maTouch } })} />}
     rollover={<TradeEntryRollover checked={ruleDraft.closeBeforeRollover} disabled={!enabled}
       change={closeBeforeRollover => update({ rules: { ...ruleDraft, closeBeforeRollover } })} />}
     status={<>
       {armedStop ? <small>SL+ stop · {armedStop.toFixed(trade.digits)}</small> : null}
       {armedStop && milestonesChanged && <small>Changing a reached milestone, switching units, or turning SL+ off can reset the armed stop.</small>}
       {row.trade.strategy_status && <small role="status">{row.trade.strategy_status}</small>}
-      {limit && account.netting && <small>If this limit fills into an existing net position, that position keeps its own SL+ and rollover rules.</small>}
+      {limit && account.netting && <small>If this limit fills into an existing net position, that position keeps its own exit rules.</small>}
       {strategy?.settings.trail.milestones.enabled && !strategy.independentSl && <small>
         {milestonesChanged || (limit && rulesChanged)
           ? 'Saving these rules replaces the legacy SL+ rules. The current broker stop is kept unless you edit it.'

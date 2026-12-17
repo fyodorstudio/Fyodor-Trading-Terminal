@@ -123,6 +123,8 @@
 }
 .trade-entry-ma-fields { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; }
 .trade-entry-ma-fields :is(input, select) { display: block; width: 100%; }
+.trade-entry-ma-touch-fields { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)) auto; gap: 6px; align-items: end; }
+.trade-entry-ma-touch-fields :is(input, select) { display: block; width: 100%; }
 .trade-entry-rollover {
   display: flex;
   align-items: center;

@@ -21,14 +21,16 @@ export type Position = LimitRow & PriceFormat & {
   milestone_stop?: number | null
   milestone_steps?: TradeMilestoneStep[]
 }
-export type LiveStrategy = { settings: PaperStrategy; chartTimeframe: ChartTimeframe; slPaused: boolean; independentSl?: boolean }
+export type MaTouchLevel = PaperStrategy['maExit']['first'] & { timeframe: ChartTimeframe }
+export type MaTouchRule = { enabled: boolean; levels: MaTouchLevel[] }
+export type LiveStrategy = { settings: PaperStrategy & { maTouch?: MaTouchRule }; chartTimeframe: ChartTimeframe; slPaused: boolean; independentSl?: boolean }
 export type TradeSnapshot = Account & {
   currency: string; netting: boolean; can_trade: boolean; can_cancel_order?: boolean; trade_block?: string | null; symbol: string
   quote: PriceFormat & { bid: number; ask: number; price_step: number; fresh: boolean; volume_min: number; volume_max: number; volume_step: number;
     buy: boolean; sell: boolean; limit_time?: 'gtc' | 'day' | null; stop_distance?: number; freeze_distance?: number } | null
   positions: Position[]
   limits?: LimitRow[] | null
-  strategy_exit?: { symbol: string; ticket: string; frame?: ChartTimeframe; reason?: 'rollover' | 'milestone'; signalTime: number; time: number; price: number; volume: number } | null
+  strategy_exit?: { symbol: string; ticket: string; frame?: ChartTimeframe; reason?: 'rollover' | 'milestone' | 'ma_touch'; signalTime: number; time: number; price: number; volume: number } | null
 }
 type TradeRequest = Account & { request_id: string; symbol: string; sl: number; tp: number }
 export type NetPositionBasis = Pick<Position, 'ticket' | 'identifier' | 'side' | 'entry' | 'volume' | 'sl' | 'tp'>
