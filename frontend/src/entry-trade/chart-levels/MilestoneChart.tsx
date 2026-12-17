@@ -4,9 +4,9 @@ import type { TradeMilestoneLadder } from '../contracts/entry-trade-types'
 
 export type MilestoneCandle = (time: number) => number | 'before-history' | undefined
 
-export function MilestoneChart({ ladder, candleAt, scale, series, width, height }: {
+export function MilestoneChart({ ladder, candleAt, scale, series, width, height, selectedId }: {
   ladder: TradeMilestoneLadder; candleAt: MilestoneCandle; scale: ITimeScaleApi<Time>
-  series: ISeriesApi<'Candlestick', Time>; width: number; height: number
+  series: ISeriesApi<'Candlestick', Time>; width: number; height: number; selectedId?: string
 }) {
   const entry = useMemo(() => candleAt(ladder.time), [candleAt, ladder.time])
   const anchors = useMemo(() => ladder.steps?.map(step => ({ ...step, candle: candleAt(step.time) })), [ladder.steps, candleAt])
@@ -25,15 +25,17 @@ export function MilestoneChart({ ladder, candleAt, scale, series, width, height 
   const path = points.map(({ x, y }, index) => index ? `H ${x} V ${y}` : `M ${x} ${y}`).join(' ')
   const armedY = ladder.armedStop ? series.priceToCoordinate(ladder.armedStop) : null
   const bands = []
-  for (const [index, { start, end, label }] of ladder.bands.entries()) {
+  for (const [index, { id, start, end, label }] of ladder.bands.entries()) {
     const from = series.priceToCoordinate(start), to = series.priceToCoordinate(end)
     if (from === null || to === null) continue
     const top = Math.max(0, Math.min(from, to)), bottom = Math.min(height, Math.max(from, to))
     const labelY = Math.min(height - 4, Math.max(12, to + (to < from ? 12 : -4)))
-    const showLabel = to >= 0 && to <= height && width - startX >= 52 && Math.abs(labelY - lastLabel) >= 13
+    const triggerVisible = to >= 0 && to <= height
+    const showLabel = id !== selectedId && triggerVisible && width - startX >= 52 && Math.abs(labelY - lastLabel) >= 13
     if (showLabel) lastLabel = labelY
-    bands.push(<g key={label}>
+    bands.push(<g key={id}>
       {bottom > top && <rect data-alternate={index % 2 === 1 || undefined} x={startX} y={top} width={width - startX} height={bottom - top} />}
+      {id !== selectedId && triggerVisible && bottom - top < 2 && <line className="trade-milestone-edge" x1={startX} x2={width} y1={to} y2={to} />}
       {showLabel && <text x={width - 8} y={labelY} textAnchor="end">{label}</text>}
     </g>)
   }

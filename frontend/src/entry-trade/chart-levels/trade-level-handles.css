@@ -17,8 +17,15 @@
 .trade-milestone-ladder rect[data-alternate] { fill-opacity: .2; }
 .trade-milestone-steps, .trade-milestone-guide { fill: none; stroke: #60a5fa; stroke-width: 1.5; }
 .trade-milestone-guide { stroke-dasharray: 6 4; }
-.trade-milestone-ladder text {
+.trade-milestone-edge { stroke: currentColor; stroke-opacity: .6; stroke-width: 1; }
+.trade-milestone-draft { color: var(--text-strong); }
+.trade-milestone-draft[data-field="lock"] { color: #fbbf24; }
+[data-theme="light"] .trade-milestone-draft[data-field="lock"] { color: #92400e; }
+.trade-milestone-draft line { stroke: currentColor; stroke-width: 1.5; }
+.trade-milestone-draft[data-field="lock"] line { stroke-dasharray: 5 4; }
+.trade-milestone-ladder text, .trade-milestone-draft text {
   fill: var(--text-strong); font-size: 11px;
   stroke: var(--surface-panel); stroke-width: 3; paint-order: stroke;
 }
+.trade-milestone-draft text { fill: currentColor; }
 .trade-milestone-ladder .trade-milestone-stop-label { fill: #60a5fa; }

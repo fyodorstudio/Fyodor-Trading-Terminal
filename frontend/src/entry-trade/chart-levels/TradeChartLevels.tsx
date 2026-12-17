@@ -2,8 +2,8 @@ import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, typ
 import { LineStyle, type IChartApi, type IPriceLine, type ISeriesApi, type Time } from 'lightweight-charts'
 import { useDrawingCrosshair } from '../../market-data/chart-drawings/useDrawingCrosshair'
 import { useDrawingViewport } from '../../market-data/chart-drawings/useDrawingViewport'
-import type { TradeChartDraft, TradePriceField, TradePricePreview } from '../contracts/entry-trade-types'
-import { stopCashLabel } from '../dock/trade-stop-units'
+import type { TradeChartDraft, TradeMilestoneField, TradePriceField } from '../contracts/entry-trade-types'
+import { snapTradePrice, stopCashLabel } from '../dock/trade-stop-units'
 import { MilestoneChart, type MilestoneCandle } from './MilestoneChart'
 import { useRevealTradePrices } from './use-reveal-trade-prices'
 import './trade-level-handles.css'
@@ -13,12 +13,15 @@ const fields = [
   { field: 'tpPrice', label: 'Take Profit', color: '#10b981', style: LineStyle.Dashed },
   { field: 'slPrice', label: 'Stop Loss', color: '#e11d48', style: LineStyle.Dashed },
 ] as const
+type ChartField = TradePriceField | TradeMilestoneField
+const isMilestoneField = (field?: ChartField): field is TradeMilestoneField => field === 'trigger' || field === 'lock'
+
 export function TradeChartLevels({ chartApi, seriesApi, draft, dragEnabled, milestoneCandle }: {
   chartApi: IChartApi; seriesApi: ISeriesApi<'Candlestick', Time>; draft: TradeChartDraft; dragEnabled: boolean
   milestoneCandle?: MilestoneCandle
 }) {
   const { entryPrice = 0, entryLabel, entryLineWidth = 1, slPrice, tpPrice, stopLabels, side, ticket, priceStep, precision, draggable, onPriceChange, onPreview, reveal, cash,
-    slGuide, tpGuide, onOffscreenLevels, milestoneLadder } = draft
+    slGuide, tpGuide, onOffscreenLevels, milestoneLadder, milestoneGuides, onMilestoneDrag } = draft
   const lines = useRef(new Map<TradePriceField, IPriceLine>())
   const levels = useMemo(() => {
     const prices = { entryPrice, slPrice, tpPrice }
@@ -32,7 +35,8 @@ export function TradeChartLevels({ chartApi, seriesApi, draft, dragEnabled, mile
   const overlay = useRef<SVGSVGElement>(null)
   const viewport = useDrawingViewport(chartApi, seriesApi, overlay)
   useRevealTradePrices(chartApi, seriesApi, [...levels.map(level => level.price),
-    ...milestoneLadder?.bands.flatMap(band => [band.start, band.end]) ?? [], milestoneLadder?.armedStop ?? 0],
+    ...milestoneLadder?.bands.flatMap(band => [band.start, band.end]) ?? [], milestoneLadder?.armedStop ?? 0,
+    ...milestoneGuides?.levels.map(level => level.price) ?? []],
     reveal, viewport.height, viewport.revision)
   useEffect(() => {
     if (!onOffscreenLevels || viewport.height <= 0) return
@@ -43,9 +47,9 @@ export function TradeChartLevels({ chartApi, seriesApi, draft, dragEnabled, mile
     }))
   }, [levels, onOffscreenLevels, seriesApi, viewport])
   const crosshair = useDrawingCrosshair(chartApi)
-  const [preview, setPreview] = useState<TradePricePreview | null>(null)
+  const [preview, setPreview] = useState<{ field: ChartField; price: number } | null>(null)
   const frame = useRef<number | null>(null)
-  const drag = useRef<{ element: SVGSVGElement; pointerId: number; field: TradePriceField; original: number;
+  const drag = useRef<{ element: SVGSVGElement; pointerId: number; field: ChartField; original: number;
     startY: number; startClientY: number; clientY: number } | null>(null)
   const enabled = draggable && dragEnabled && Number.isFinite(priceStep) && priceStep > 0
   const title = useCallback((field: TradePriceField, value: number) => {
@@ -67,15 +71,24 @@ export function TradeChartLevels({ chartApi, seriesApi, draft, dragEnabled, mile
     const current = drag.current
     drag.current = null
     if (!current) return
-    setLevel(current.field, current.original)
-    onPreview(null)
+    if (isMilestoneField(current.field)) onMilestoneDrag?.(false)
+    else {
+      setLevel(current.field, current.original)
+      onPreview(null)
+    }
     if (current.element.hasPointerCapture(current.pointerId)) current.element.releasePointerCapture(current.pointerId)
     if (render) setPreview(null)
-  }, [onPreview, setLevel])
+  }, [onMilestoneDrag, onPreview, setLevel])
 
   useLayoutEffect(() => {
     return () => { cancel() }
   }, [cancel, entryPrice, slPrice, tpPrice, slGuide, tpGuide, enabled, priceStep, seriesApi])
+  const milestoneId = milestoneGuides?.id
+  const triggerPrice = milestoneGuides?.levels.find(level => level.field === 'trigger')?.price
+  const lockPrice = milestoneGuides?.levels.find(level => level.field === 'lock')?.price
+  useLayoutEffect(() => () => {
+    if (isMilestoneField(drag.current?.field)) cancel()
+  }, [cancel, milestoneId, triggerPrice, lockPrice])
 
   useEffect(() => {
     const escape = (event: KeyboardEvent) => { if (event.key === 'Escape' && drag.current) { event.preventDefault(); cancel() } }
@@ -113,7 +126,13 @@ export function TradeChartLevels({ chartApi, seriesApi, draft, dragEnabled, mile
     }
   }, [seriesApi])
 
-  const round = (value: number) => Number((Math.round(value / priceStep) * priceStep).toFixed(precision))
+  const round = (value: number) => snapTradePrice(value, priceStep, precision)
+  const canMove = (field: ChartField, price: number) => price > 0 &&
+    (!isMilestoneField(field) || milestoneGuides?.amountAt(field, price) !== undefined)
+  const commit = (field: ChartField, price: number) => {
+    if (isMilestoneField(field)) milestoneGuides?.onMove(field, price)
+    else onPriceChange(field, price)
+  }
   const priceAt = () => {
     const current = drag.current
     if (!current) return null
@@ -121,7 +140,7 @@ export function TradeChartLevels({ chartApi, seriesApi, draft, dragEnabled, mile
     const value = seriesApi.coordinateToPrice(y)
     if (value === null || !Number.isFinite(value)) return null
     const price = round(value)
-    return price > 0 ? price : null
+    return canMove(current.field, price) ? price : null
   }
   const move = (event: PointerEvent<SVGSVGElement>) => {
     crosshair.move(event)
@@ -134,11 +153,17 @@ export function TradeChartLevels({ chartApi, seriesApi, draft, dragEnabled, mile
     frame.current = window.requestAnimationFrame(() => {
       frame.current = null
       const price = priceAt()
-      if (price === null) return
-      const value = { field: current.field, price }
-      setLevel(value.field, price)
+      if (price === null) {
+        if (isMilestoneField(current.field)) setPreview(null)
+        return
+      }
+      const { field } = current
+      const value = { field, price }
+      if (!isMilestoneField(field)) {
+        setLevel(field, price)
+        onPreview({ field, price })
+      }
       setPreview(value)
-      onPreview(value)
     })
   }
   const finish = (event: PointerEvent<SVGSVGElement>) => {
@@ -149,26 +174,53 @@ export function TradeChartLevels({ chartApi, seriesApi, draft, dragEnabled, mile
     current.clientY = event.clientY
     const price = priceAt()
     cancel()
-    if (price !== null && price !== current.original && current.clientY !== current.startClientY) onPriceChange(current.field, price)
+    const original = isMilestoneField(current.field) ? round(current.original) : current.original
+    if (price !== null && price !== original && current.clientY !== current.startClientY) commit(current.field, price)
   }
 
-  const handles = enabled ? levels.flatMap(({ field, label, color, price }) => {
+  const guides = milestoneGuides?.levels.flatMap(({ field, label, price, amount }) => {
+    const candidate = preview?.field === field ? preview.price : undefined
+    const value = candidate ?? price
+    const y = seriesApi.priceToCoordinate(value)
+    return y !== null && y >= 0 && y <= viewport.height ? [{ field, label, value, y,
+      amount: candidate === undefined ? amount : milestoneGuides.amountAt(field, value) ?? amount }] : []
+  }) ?? []
+  const handles: { field: ChartField; label: string; color: string; value: number; y: number }[] = enabled ? levels.flatMap(({ field, label, color, price }) => {
     if (draft.draggableFields && !draft.draggableFields.includes(field)) return []
     const value = preview?.field === field ? preview.price : price
     const y = value > 0 ? seriesApi.priceToCoordinate(value) : null
     return y !== null && y >= 0 && y <= viewport.height ? [{ field, label, color, value, y }] : []
   }) : []
+  if (enabled) handles.push(...guides.map(guide => ({ ...guide, color: 'var(--text-strong)' })))
+  const hitAreas = handles.map((handle, index) => {
+    const crowded = handles.some(other => handle.field !== other.field && Math.abs(handle.y - other.y) < 10)
+    const width = crowded ? viewport.width / handles.length : viewport.width
+    const left = crowded ? index * width : 0
+    return { ...handle, crowded, left, right: left + width }
+  })
+  let ladder = milestoneLadder
+  if (ladder && preview?.field === 'trigger' && ladder.bands.some(band => band.id === milestoneId)) {
+    const entry = ladder.bands[0].start
+    const bands = ladder.bands.map(band => band.id === milestoneId ? { ...band, end: preview.price } : band)
+      .sort((a, b) => Math.abs(a.end - entry) - Math.abs(b.end - entry))
+    ladder = { ...ladder, bands: bands.map((band, index) => ({ ...band, start: bands[index - 1]?.end ?? entry })) }
+  }
   return <svg ref={overlay} className="trade-level-handles" width={viewport.width} height={viewport.height}
     onPointerMove={move} onPointerLeave={crosshair.leave} onPointerUp={finish} onPointerCancel={() => cancel()} onLostPointerCapture={() => cancel()}>
-    {milestoneLadder && milestoneCandle && <MilestoneChart ladder={milestoneLadder} candleAt={milestoneCandle}
+    {ladder && milestoneCandle && <MilestoneChart ladder={ladder} candleAt={milestoneCandle} selectedId={milestoneId}
       scale={chartApi.timeScale()} series={seriesApi} width={viewport.width} height={viewport.height} />}
-    {handles.map(({ field, label, color, value, y }, index) => {
-      const crowded = handles.some(other => field !== other.field && Math.abs(y - other.y) < 10)
-      const width = crowded ? viewport.width / handles.length : viewport.width
-      const left = crowded ? index * width : 0
-      return <line key={field} className="trade-level-handle" x1={left} x2={left + width} y1={y} y2={y}
+    {guides.map(({ field, label, amount, y }) => {
+      const hit = hitAreas.find(handle => handle.field === field)
+      const labelY = Math.max(12, Math.min(viewport.height - 4, y + (field === 'trigger' ? -5 : 13)))
+      return <g key={field} className="trade-milestone-draft" data-field={field}>
+        <line x1={0} x2={viewport.width} y1={y} y2={y} />
+        <text x={(hit?.right ?? viewport.width) - 8} y={labelY} textAnchor="end">{label} · {amount}</text>
+      </g>
+    })}
+    {hitAreas.map(({ field, label, color, value, y, left, right, crowded }) => {
+      return <line key={field} className="trade-level-handle" x1={left} x2={right} y1={y} y2={y}
         data-crowded={crowded || undefined} color={color}
-        role="slider" tabIndex={0} aria-label={`Drag ${label} price`} aria-valuenow={value} aria-valuemin={0}
+        role="slider" tabIndex={0} aria-label={`Drag ${label} price`} aria-valuenow={value} aria-valuemin={0} aria-orientation="vertical"
         onPointerDown={event => {
           if (event.button !== 0 || !overlay.current) return
           event.preventDefault()
@@ -177,13 +229,14 @@ export function TradeChartLevels({ chartApi, seriesApi, draft, dragEnabled, mile
           drag.current = { element: overlay.current, pointerId: event.pointerId, field, startY: y,
             startClientY: event.clientY, clientY: event.clientY, original: value }
           overlay.current.setPointerCapture(event.pointerId)
+          if (isMilestoneField(field)) onMilestoneDrag?.(true)
         }}
         onKeyDown={event => {
           if (event.key !== 'ArrowUp' && event.key !== 'ArrowDown') return
           event.preventDefault()
           event.stopPropagation()
           const price = round(value + (event.key === 'ArrowUp' ? priceStep : -priceStep))
-          if (price > 0) onPriceChange(field, price)
+          if (canMove(field, price)) commit(field, price)
         }} />
     })}
   </svg>

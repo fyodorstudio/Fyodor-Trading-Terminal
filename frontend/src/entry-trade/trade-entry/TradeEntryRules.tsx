@@ -2,12 +2,14 @@ import { useId } from 'react'
 import { cashUnitFactor } from '../../market-data/candlestick-chart/paper-strategy'
 import { chartTimeframes, type ChartTimeframe } from '../../market-data/contracts/ChartTimeframe'
 import { ProtectionUnit } from './TradeEntryPanel'
-import { parseRules, validMaExit, type EntryRulesDraft, type MaExit } from './trade-entry-rules'
+import { milestoneRows, parseRules, validMaExit, type EntryRulesDraft, type MaExit } from './trade-entry-rules'
 
-export function TradeEntryMilestones({ draft, change, cashAvailable, disabled }: {
+export function TradeEntryMilestones({ draft, change, cashAvailable, disabled, chartSelection }: {
   draft: EntryRulesDraft; change: (draft: EntryRulesDraft) => void; cashAvailable: boolean; disabled?: boolean
+  chartSelection?: { id?: string; select: (id: string) => void }
 }) {
   const unitLabel = { usd: '$', cnt: 'CNT', pips: 'pips' }[draft.unit]
+  const rows = milestoneRows(draft)
   return <div className="trade-entry-milestones">
     <label><input type="checkbox" checked={draft.enabled} disabled={disabled}
       onChange={event => change({ ...draft, enabled: event.target.checked })} /> SL+ Milestones</label>
@@ -16,14 +18,20 @@ export function TradeEntryMilestones({ draft, change, cashAvailable, disabled }:
         const bothCash = unit !== 'pips' && draft.unit !== 'pips'
         const factor = cashUnitFactor(draft.unit, unit)
         const convert = (text: string) => bothCash && text ? String(Number((Number(text) * factor).toPrecision(12))) : text
-        change({ ...draft, unit, levels: draft.levels.map(level => ({ trigger: convert(level.trigger), lock: convert(level.lock) })) })
+        change({ ...draft, unit, levels: draft.levels.map(level => ({ ...level, trigger: convert(level.trigger), lock: convert(level.lock) })) })
       }} />
       <table aria-label="SL+ Milestones">
-        <thead><tr><th scope="col">When profit reaches ({unitLabel})</th><th scope="col">Move stop to ({unitLabel})</th><td /></tr></thead>
-        <tbody>{draft.levels.map((level, index) => <tr key={index}>
+        <thead><tr>{chartSelection && <th className="trade-milestone-number" scope="col">Chart</th>}
+          <th scope="col">When profit reaches ({unitLabel})</th><th scope="col">Move stop to ({unitLabel})</th><td /></tr></thead>
+        <tbody>{draft.levels.map((level, index) => <tr key={level.id}>
+          {chartSelection && <td className="trade-milestone-number"><button type="button" disabled={disabled}
+            aria-pressed={chartSelection.id === level.id} aria-label={`Show milestone ${index + 1} on chart`}
+            onClick={() => chartSelection.select(level.id)}>{index + 1}</button></td>}
           {(['trigger', 'lock'] as const).map(field => <td key={field}>
             <input type="number" step="any" disabled={disabled} value={level[field]}
               aria-label={`Milestone ${index + 1} ${field === 'trigger' ? 'profit trigger' : 'stop amount'}`}
+              aria-invalid={(field === 'trigger' ? rows[index].invalidTrigger : rows[index].invalidLock) || undefined}
+              onFocus={() => chartSelection?.select(level.id)}
               onChange={event => change({ ...draft, levels: draft.levels.map((row, rowIndex) =>
                 rowIndex === index ? { ...row, [field]: event.target.value } : row) })} />
           </td>)}
@@ -31,8 +39,11 @@ export function TradeEntryMilestones({ draft, change, cashAvailable, disabled }:
             onClick={() => change({ ...draft, levels: draft.levels.filter((_, rowIndex) => rowIndex !== index) })}>×</button></td>
         </tr>)}</tbody>
       </table>
-      <button type="button" disabled={disabled} aria-label="Add milestone"
-        onClick={() => change({ ...draft, levels: [...draft.levels, { trigger: '', lock: '0' }] })}>+</button>
+      <button type="button" disabled={disabled} aria-label="Add milestone" onClick={() => {
+        const id = crypto.randomUUID()
+        change({ ...draft, levels: [...draft.levels, { id, trigger: '', lock: '0' }] })
+        chartSelection?.select(id)
+      }}>+</button>
     </>}
     {validMaExit(draft.maExit) && !parseRules(draft) &&
       <small role="status">Use distinct positive profit triggers and a stop below each trigger. Zero is breakeven.</small>}

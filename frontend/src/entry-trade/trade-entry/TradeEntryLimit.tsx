@@ -5,7 +5,7 @@ import { accountUnitsPerUsd, seedTradeStop, type StopBasis } from '../dock/trade
 import type { EntryOrder, TradeReceipt, TradeSnapshot } from '../dock/use-mt5-trading'
 import { TradeProtectionPanel } from './TradeProtectionPanel'
 import { TradeEntryMaExit, TradeEntryMilestones, TradeEntryRollover } from './TradeEntryRules'
-import { draftRules, parseRules, strategyWithRules } from './trade-entry-rules'
+import { draftRules, milestonePriceError, parseRules, strategyWithRules } from './trade-entry-rules'
 import { defaultPrices, isEntryAccepted, limitError, limitNames, sideAtLimit, volumeIsValid,
   type EntryDefaults, type ProtectionPreferences, type Quote, type Side } from './trade-entry-model'
 
@@ -44,7 +44,8 @@ export function TradeEntryLimit({ account, timeframe, initialQuote, defaults, vo
   const rulesLocked = locked || finished || !quote?.fresh
   const error = !quote?.fresh ? 'Waiting for a fresh MT5 quote.'
     : !quote.limit_time ? 'This symbol currently does not accept limit orders.'
-      : !volumeIsValid(volume, quote) ? 'Check the lot size.' : limitError(price, side, levels, quote, account.netting, true)
+      : !volumeIsValid(volume, quote) ? 'Check the lot size.'
+        : limitError(price, side, levels, quote, account.netting, true) ?? milestonePriceError(draft, basis, currency)
 
   function moveEntry(text: string) {
     if (!quote?.fresh) return

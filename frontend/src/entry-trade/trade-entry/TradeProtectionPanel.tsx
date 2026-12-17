@@ -1,5 +1,5 @@
 import { useCallback, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react'
-import type { TradeChartDraft, TradeMilestoneLadder, TradePriceField, TradePricePreview } from '../contracts/entry-trade-types'
+import type { TradeChartDraft, TradeMilestoneField, TradeMilestoneGuides, TradeMilestoneLadder, TradePriceField, TradePricePreview } from '../contracts/entry-trade-types'
 import { accountUnitsPerUsd, cashStopsAvailable, liveStopLabels, seedTradeStop, strategyLevelAmount, strategyLevelFromAmount,
   tradeCash, type StopBasis, type StopField } from '../dock/trade-stop-units'
 import { ProtectionUnit, TradeEntryPanel } from './TradeEntryPanel'
@@ -9,7 +9,7 @@ const chartFields = { sl: 'slPrice', tp: 'tpPrice' } as const
 
 export function TradeProtectionPanel({ title, currency, entry, entryLabel, basis, ticket, levels, preferences, reference, distance, locked,
   error, status, canSave, saveLabel, guides, entryControl, sideAtEntry, onEntryMove, onLevelMove, onPreferencesChange,
-  onChartDraft, save, close, milestones, maExit, rollover, ladder }: {
+  onChartDraft, save, close, milestones, maExit, rollover, ladder, milestoneGuides, onMilestoneMove }: {
   title: string; currency: string; entry?: number; entryLabel?: string; basis: StopBasis | null; ticket?: string
   levels: Protection; preferences: ProtectionPreferences; reference: number; distance: number; locked: boolean
   error?: string; status?: ReactNode; canSave: boolean; saveLabel: string; guides?: Protection
@@ -17,9 +17,11 @@ export function TradeProtectionPanel({ title, currency, entry, entryLabel, basis
   onLevelMove: (field: StopField, price: number) => void; onPreferencesChange: (preferences: ProtectionPreferences) => void
   onChartDraft: (draft: TradeChartDraft | null) => void; save: () => void; close: () => void
   milestones?: ReactNode; maExit?: ReactNode; rollover?: ReactNode; ladder?: TradeMilestoneLadder
+  milestoneGuides?: TradeMilestoneGuides; onMilestoneMove?: (field: TradeMilestoneField, price: number) => void
 }) {
   const [inputs, setInputs] = useState<Partial<Record<StopField, { text: string; invalid: boolean }>>>({})
   const [preview, setPreview] = useState<TradePricePreview | null>(null)
+  const [milestoneDragging, setMilestoneDragging] = useState(false)
   const [reveal, setReveal] = useState(guides ? 1 : 0)
   const [offscreen, setOffscreen] = useState<readonly TradePriceField[]>([])
   const unitsPerUsd = accountUnitsPerUsd(currency)
@@ -38,8 +40,9 @@ export function TradeProtectionPanel({ title, currency, entry, entryLabel, basis
   }), [currency, cashEntry, volume, digits, step, profit, loss])
   const cashAvailable = !!unitsPerUsd && cashStopsAvailable(basis?.format)
   const invalid = stopFields.some(field => inputs[field]?.invalid)
-  const actions = useRef({ onLevelMove, onEntryMove })
-  useLayoutEffect(() => { actions.current = { onLevelMove, onEntryMove } }, [onLevelMove, onEntryMove])
+  const actions = useRef({ onLevelMove, onEntryMove, onMilestoneMove })
+  useLayoutEffect(() => { actions.current = { onLevelMove, onEntryMove, onMilestoneMove } }, [onLevelMove, onEntryMove, onMilestoneMove])
+  const moveMilestone = useCallback((field: TradeMilestoneField, price: number) => actions.current.onMilestoneMove?.(field, price), [])
   const move = useCallback((field: StopField, price: number) => {
     actions.current.onLevelMove(field, price)
     setInputs(previous => ({ ...previous, [field]: undefined }))
@@ -65,8 +68,10 @@ export function TradeProtectionPanel({ title, currency, entry, entryLabel, basis
       entryPrice: entry, entryLabel, entryLineWidth: 3, ticket, symbol, side: chartSide, precision: digits, priceStep: step,
       slPrice: sl, tpPrice: tp, slGuide, tpGuide, stopLabels: { ...liveStopLabels, sl: stopLabel }, cash, draggable: !locked, reveal,
       onPriceChange: moveChart, onPreview: setPreview, onOffscreenLevels: updateOffscreen, milestoneLadder: ladder,
+      milestoneGuides: milestoneGuides && { ...milestoneGuides, onMove: moveMilestone }, onMilestoneDrag: setMilestoneDragging,
     } : null)
-  }, [onChartDraft, symbol, chartSide, step, entry, entryLabel, ticket, digits, sl, tp, slGuide, tpGuide, stopLabel, cash, locked, reveal, moveChart, updateOffscreen, ladder])
+  }, [onChartDraft, symbol, chartSide, step, entry, entryLabel, ticket, digits, sl, tp, slGuide, tpGuide, stopLabel, cash, locked,
+    reveal, moveChart, updateOffscreen, ladder, milestoneGuides, moveMilestone])
 
   return <TradeEntryPanel title={title} close={close} movable>
     {entryControl?.(previewEntry)}
@@ -136,10 +141,11 @@ export function TradeProtectionPanel({ title, currency, entry, entryLabel, basis
     {(invalid || error) && <small role="status">{invalid ? 'Enter a valid SL or TP amount.' : error}</small>}
     {status}
     <footer>
-      <button type="button" disabled={!!preview || !basis || !(entry || levels.sl || levels.tp || slGuide || tpGuide || ladder?.bands.length || ladder?.armedStop)}
+      <button type="button" disabled={!!preview || milestoneDragging || !basis ||
+        !(entry || levels.sl || levels.tp || slGuide || tpGuide || ladder?.bands.length || ladder?.armedStop || milestoneGuides?.levels.length)}
         onClick={() => setReveal(value => value + 1)}>Fit levels on chart</button>
       <button type="button" onClick={close}>Cancel</button>
-      <button type="button" disabled={locked || !!preview || invalid || !!error || !canSave} onClick={save}>{saveLabel}</button>
+      <button type="button" disabled={locked || !!preview || milestoneDragging || invalid || !!error || !canSave} onClick={save}>{saveLabel}</button>
     </footer>
     {rollover}
   </TradeEntryPanel>

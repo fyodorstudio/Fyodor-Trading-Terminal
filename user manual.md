@@ -722,9 +722,13 @@ Drag the Strategy window by its title. Opening it preserves chart zoom. Use
 **SL+ Milestones** show a table of profit triggers and stop amounts. Reaching a
 $20 trigger with a $15 stop arms that stop for a retracement to $15. Maximum Loss
 is a separate broker stop. If you move it to $18 while the trade is above $18,
-it triggers before the $15 milestone stop. The chart labels each shaded band
-with its profit trigger. The blue stop steps begin on the candle where SL+
-armed or tightened.
+it triggers before the $15 milestone stop. In an open position’s Strategy,
+select a milestone using its **Chart** button or either amount field. Drag the
+solid trigger line or dashed stop line to change that amount. You can also
+focus either chart handle and use the arrow keys. Use **Save Strategy** to apply
+the draft. The blue steps show where the live SL+ stop armed or tightened.
+Edits to future milestones keep an already armed SL+ stop when the reached
+rules and units stay the same. Editing a reached rule can reset the armed stop.
 Turning milestones off keeps the saved rows available.
 
 The bridge and MT5 must be connected for SL+ and **Force close one hour before

@@ -5,9 +5,15 @@ export type TradeMilestone = { index: number; trigger: number; stop: number; sta
 export type TradeMilestoneStep = { time: number; price: number }
 export type TradeMilestoneLadder = {
   time: number
-  bands: { start: number; end: number; label: string }[]
+  bands: { id: string; start: number; end: number; label: string }[]
   armedStop?: number | null
   steps?: readonly TradeMilestoneStep[]
+}
+export type TradeMilestoneField = 'trigger' | 'lock'
+export type TradeMilestoneGuides = {
+  id: string
+  levels: { field: TradeMilestoneField; price: number; label: string; amount: string }[]
+  amountAt: (field: TradeMilestoneField, price: number) => string | undefined
 }
 
 export type TradeChartDraft = {
@@ -32,6 +38,8 @@ export type TradeChartDraft = {
   onOffscreenLevels?: (fields: readonly TradePriceField[]) => void
   draggableFields?: readonly TradePriceField[]
   milestoneLadder?: TradeMilestoneLadder
+  milestoneGuides?: TradeMilestoneGuides & { onMove: (field: TradeMilestoneField, price: number) => void }
+  onMilestoneDrag?: (dragging: boolean) => void
 }
 
 export function getPipMultiplier(symbol: string, precision: number): number {

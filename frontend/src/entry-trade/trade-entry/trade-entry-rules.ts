@@ -1,7 +1,7 @@
 import { chartTimeframes, type ChartTimeframe } from '../../market-data/contracts/ChartTimeframe'
 import { defaultPaperStrategy, type PaperStrategy, type PaperTrailMilestone, type StrategyUnit } from '../../market-data/candlestick-chart/paper-strategy'
-import type { TradeMilestoneLadder, TradeMilestoneStep } from '../contracts/entry-trade-types'
-import { accountUnitsPerUsd, strategyLevelFromAmount, type StopBasis } from '../dock/trade-stop-units'
+import type { TradeMilestoneField, TradeMilestoneGuides, TradeMilestoneLadder, TradeMilestoneStep } from '../contracts/entry-trade-types'
+import { accountUnitsPerUsd, cashStopsAvailable, snapTradePrice, strategyLevelAmount, strategyLevelFromAmount, type StopBasis } from '../dock/trade-stop-units'
 import type { LiveStrategy } from '../dock/use-mt5-trading'
 
 export const fixedStrategy = { ...defaultPaperStrategy, closeBeforeRollover: false }
@@ -12,7 +12,8 @@ export function nativeUnit(currency: string): StrategyUnit {
 
 export type MaExit = PaperStrategy['maExit']
 export type EntryRules = { enabled: boolean; unit: StrategyUnit; levels: PaperTrailMilestone[]; closeBeforeRollover: boolean; maExit: MaExit }
-export type EntryRulesDraft = Omit<EntryRules, 'levels'> & { levels: { trigger: string; lock: string }[] }
+type MilestoneRowDraft = Record<TradeMilestoneField, string> & { id: string }
+export type EntryRulesDraft = Omit<EntryRules, 'levels'> & { levels: MilestoneRowDraft[] }
 
 export function rulesForStrategy(currency: string, strategy?: LiveStrategy): EntryRules {
   const { closeBeforeRollover = false, maExit = fixedStrategy.maExit } = strategy?.settings ?? fixedStrategy
@@ -22,19 +23,25 @@ export function rulesForStrategy(currency: string, strategy?: LiveStrategy): Ent
 }
 
 export function draftRules(rules: EntryRules): EntryRulesDraft {
-  return { ...rules, levels: rules.levels.map(level => ({ trigger: String(level.trigger), lock: String(level.lock) })) }
+  return { ...rules, levels: rules.levels.map((level, index) => ({ id: `saved-${index}`, trigger: String(level.trigger), lock: String(level.lock) })) }
+}
+
+const readAmount = (text: string) => text.trim() ? Number(text) : NaN
+
+export function milestoneRows(draft: EntryRulesDraft) {
+  const rows = draft.levels.map(({ id, trigger, lock }) => ({ id, trigger: readAmount(trigger), lock: readAmount(lock) }))
+  const triggers = new Map<number, number>()
+  for (const { trigger } of rows) triggers.set(trigger, (triggers.get(trigger) ?? 0) + 1)
+  return rows.map(row => ({ ...row,
+    invalidTrigger: !Number.isFinite(row.trigger) || row.trigger <= 0 || triggers.get(row.trigger) !== 1,
+    invalidLock: !Number.isFinite(row.lock) || row.lock >= row.trigger,
+  }))
 }
 
 export function parseRules(draft: EntryRulesDraft): EntryRules | undefined {
-  const rows = draft.enabled ? draft.levels : draft.levels.filter(level => level.trigger !== '' || level.lock !== '0')
-  const levels = rows.map(level => ({
-    trigger: level.trigger.trim() ? Number(level.trigger) : NaN,
-    lock: level.lock.trim() ? Number(level.lock) : NaN,
-  }))
-  if (!validMaExit(draft.maExit) || (draft.enabled && !levels.length) ||
-      levels.some(({ trigger, lock }) => !Number.isFinite(trigger) || !Number.isFinite(lock) || trigger <= 0 || lock >= trigger) ||
-      new Set(levels.map(level => level.trigger)).size !== levels.length) return
-  return { ...draft, levels }
+  const rows = milestoneRows(draft).filter((_, index) => draft.enabled || draft.levels[index].trigger !== '' || draft.levels[index].lock !== '0')
+  if (!validMaExit(draft.maExit) || (draft.enabled && !rows.length) || rows.some(row => row.invalidTrigger || row.invalidLock)) return
+  return { ...draft, levels: rows.map(({ trigger, lock }) => ({ trigger, lock })) }
 }
 
 export function validMaExit(rule?: MaExit) {
@@ -67,17 +74,79 @@ export function strategyWithRules(rules: EntryRules, timeframe: ChartTimeframe, 
   } }
 }
 
-export function milestoneLadder(rules: EntryRules | undefined, basis: StopBasis, currency: string, time: number,
-  armedStop?: number | null, steps?: readonly TradeMilestoneStep[]): TradeMilestoneLadder | undefined {
-  if (!rules?.enabled) return
+function milestonePrices(unit: StrategyUnit, row: Pick<PaperTrailMilestone, 'trigger' | 'lock'>, basis: StopBasis, units?: number) {
+  const { price_step: step, digits } = basis.format
+  if (!step || (unit !== 'pips' && !cashStopsAvailable(basis.format))) return { trigger: NaN, lock: NaN }
+  const trigger = row.trigger > 0 ? strategyLevelFromAmount(row.trigger, unit, basis, units, false) : NaN
+  let lock = row.lock === 0 ? basis.entry : strategyLevelFromAmount(row.lock, unit, basis, units)
+  const direction = basis.side === 'buy' ? 1 : -1
+  const epsilon = Math.max(Math.abs(basis.entry), Math.abs(trigger)) * 2e-15
+  if (row.lock && row.lock < row.trigger && (lock - trigger) * direction >= -epsilon) {
+    lock = snapTradePrice(lock - direction * step, step, digits)
+  }
+  return { trigger, lock: lock > 0 ? lock : NaN }
+}
+
+const amountLabel = (amount: string | number, unit: StrategyUnit) => {
+  const sign = Number(amount) > 0 ? '+' : Number(amount) < 0 ? '−' : ''
+  const magnitude = String(amount).replace(/^-/, '')
+  return unit === 'usd' ? `${sign}$${magnitude}` : `${sign}${magnitude} ${unit === 'cnt' ? 'CNT' : 'pips'}`
+}
+
+export function milestonePriceError(draft: EntryRulesDraft, basis: StopBasis, currency: string) {
+  if (!draft.enabled || !basis.format.price_step) return
+  if (draft.unit !== 'pips' && !cashStopsAvailable(basis.format)) return 'MT5 cash tick values are unavailable for SL+.'
+  const units = accountUnitsPerUsd(currency)
+  const rows = milestoneRows(draft)
+  for (const [index, row] of rows.entries()) {
+    if (row.invalidTrigger || row.invalidLock) continue
+    const prices = milestonePrices(draft.unit, row, basis, units)
+    if (!Number.isFinite(prices.trigger) || !Number.isFinite(prices.lock)) return `Milestone ${index + 1} needs a trigger and stop within the symbol’s price range.`
+  }
+}
+
+export function milestoneLadder(draft: EntryRulesDraft, basis: StopBasis, currency: string, time: number,
+  selectedId?: string, armedStop?: number | null, steps?: readonly TradeMilestoneStep[]) {
   const bands: TradeMilestoneLadder['bands'] = []
+  if (!draft.enabled) return { ladder: armedStop || steps?.length ? { time, bands, armedStop, steps } : undefined }
+  const units = accountUnitsPerUsd(currency)
+  const rows = milestoneRows(draft)
   let start = basis.entry
-  for (const amount of rules.levels.map(level => level.trigger).sort((a, b) => a - b)) {
-    const end = strategyLevelFromAmount(amount, rules.unit, basis, accountUnitsPerUsd(currency), false)
-    if (!Number.isFinite(end) || end === start) continue
-    const label = rules.unit === 'usd' ? `+$${amount}` : `+${amount} ${rules.unit === 'cnt' ? 'CNT' : 'pips'}`
-    bands.push({ start, end, label })
+  for (const row of rows.filter(row => !row.invalidTrigger && !row.invalidLock).sort((a, b) => a.trigger - b.trigger)) {
+    const { trigger: end, lock } = milestonePrices(draft.unit, row, basis, units)
+    if (!Number.isFinite(end) || !Number.isFinite(lock) || end === start) continue
+    bands.push({ id: row.id, start, end, label: amountLabel(row.trigger, draft.unit) })
     start = end
   }
-  return { time, bands, armedStop, steps }
+  const ladder: TradeMilestoneLadder = { time, bands, armedStop, steps }
+  const index = rows.findIndex(row => row.id === selectedId)
+  const row = rows[index]
+  if (!row) return { ladder }
+  const prices = milestonePrices(draft.unit, row, basis, units)
+  const guides: TradeMilestoneGuides = { id: row.id, levels: (['trigger', 'lock'] as const).flatMap(field => Number.isFinite(prices[field]) ? [{
+    field, price: prices[field], label: `Milestone ${index + 1} ${field === 'trigger' ? 'trigger' : 'stop'}`,
+    amount: amountLabel(row[field], draft.unit),
+  }] : []), amountAt: (field, price) => {
+    const amount = milestoneMoveAmount(draft, row.id, field, price, basis, units)
+    return amount === undefined ? undefined : amountLabel(amount, draft.unit)
+  } }
+  return { ladder, guides }
+}
+
+function milestoneMoveAmount(draft: EntryRulesDraft, id: string, field: TradeMilestoneField, price: number, basis: StopBasis, units?: number) {
+  const row = draft.levels.find(level => level.id === id)
+  if (!row) return
+  const text = strategyLevelAmount(price, draft.unit, basis, units)
+  const amount = readAmount(text)
+  const trigger = field === 'trigger' ? amount : readAmount(row.trigger)
+  const lock = field === 'lock' ? amount : readAmount(row.lock)
+  if (!Number.isFinite(amount) || (Number.isFinite(trigger) && (trigger <= 0 || lock >= trigger)) ||
+      (field === 'trigger' && draft.levels.some(level => level.id !== id && readAmount(level.trigger) === trigger))) return
+  return text
+}
+
+export function moveMilestone(draft: EntryRulesDraft, id: string, field: TradeMilestoneField, price: number, basis: StopBasis, currency: string) {
+  const text = milestoneMoveAmount(draft, id, field, price, basis, accountUnitsPerUsd(currency))
+  if (text === undefined) return
+  return { ...draft, levels: draft.levels.map(level => level.id === id ? { ...level, [field]: text } : level) }
 }

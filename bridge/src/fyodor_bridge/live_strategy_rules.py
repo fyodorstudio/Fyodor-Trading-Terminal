@@ -238,21 +238,61 @@ def milestone_stop(info, position, settings, direction, best, baseline, units_pe
     return _snap(info, position.price_open + direction * lock * (gain if lock >= 0 else loss))
 
 
+def _reached_milestones(settings, entry, direction, best, gain):
+    epsilon = max(abs(entry), abs(entry + direction * best)) * 2e-15
+    return [level for level in settings['trail']['milestones']['levels'] if level['trigger'] * gain <= best + epsilon]
+
+
+def _independent_stop(info, entry, direction, level, gain, loss):
+    trigger_move = level['trigger'] * gain
+    trigger_price = entry + direction * trigger_move
+    if not isfinite(trigger_price) or trigger_price <= 0:
+        raise ValueError('The SL+ trigger is outside the symbol price range.')
+    amount = level['lock']
+    stop = entry if amount == 0 else _snap(info, entry + direction * amount * (gain if amount > 0 else loss))
+    epsilon = max(abs(entry), abs(trigger_price)) * 2e-15
+    # A sub-tick gap between trigger and lock still needs room for a retracement.
+    if amount and (stop - entry) * direction >= trigger_move - epsilon:
+        stop = _snap(info, stop - direction * (info.trade_tick_size or info.point))
+    if stop <= 0:
+        raise ValueError('The SL+ stop is outside the symbol price range.')
+    return stop
+
+
+def validate_independent_prices(info, symbol, entry, volume, settings, direction, units_per_usd):
+    milestones = settings['trail']['milestones']
+    if not milestones['enabled']:
+        return
+    gain, loss = _rates(info, symbol, volume, settings['stop']['unit'], units_per_usd)
+    for index, level in enumerate(milestones['levels'], start=1):
+        try:
+            _independent_stop(info, entry, direction, level, gain, loss)
+        except (ValueError, ArithmeticError) as error:
+            raise ValueError(f'Milestone {index} needs a trigger and stop within the symbol price range.') from error
+
+
+def same_reached_milestones(info, position, old, new, direction, best, previous_trigger, units_per_usd):
+    if (old['stop']['unit'] != new['stop']['unit'] or not old['trail']['milestones']['enabled'] or
+            not new['trail']['milestones']['enabled']):
+        return False
+    gain, _ = _rates(info, position.symbol, position.volume, new['stop']['unit'], units_per_usd)
+    # Keep previously armed rows in this comparison even if cash per tick has changed.
+    best = max(best, previous_trigger * gain)
+    entry = position.price_open
+    before = _reached_milestones(old, entry, direction, best, gain)
+    after = _reached_milestones(new, entry, direction, best, gain)
+    return {level['trigger']: level['lock'] for level in before} == {level['trigger']: level['lock'] for level in after}
+
+
 def independent_milestone(info, position, settings, direction, best, previous_trigger, units_per_usd):
     gain, loss = _rates(info, position.symbol, position.volume, settings['stop']['unit'], units_per_usd)
     entry = position.price_open
-    epsilon = max(abs(entry), abs(entry + direction * best)) * 2e-15
-    reached = [level for level in settings['trail']['milestones']['levels'] if level['trigger'] * gain <= best + epsilon]
+    reached = _reached_milestones(settings, entry, direction, best, gain)
     trigger = max((level['trigger'] for level in reached), default=0)
     if trigger <= previous_trigger:
         return None
     lock = max(reached, key=lambda level: level['lock'])
-    amount = lock['lock']
-    stop = entry if amount == 0 else _snap(info, entry + direction * amount * (gain if amount > 0 else loss))
-    # A sub-tick gap between trigger and lock still needs room for a retracement.
-    if amount and (stop - entry) * direction >= lock['trigger'] * gain - epsilon:
-        stop = _snap(info, stop - direction * (info.trade_tick_size or info.point))
-    return trigger, stop
+    return trigger, _independent_stop(info, entry, direction, lock, gain, loss)
 
 
 def _average(closes, mode, length):

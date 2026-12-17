@@ -443,13 +443,32 @@ try {
   await edit(milestoneField(2, 'profit trigger'), '20')
   await edit(milestoneField(2, 'stop amount'), '15')
   const ladder = draft.milestoneLadder
-  assert.deepEqual(ladder.bands, [
+  assert.deepEqual(ladder.bands.map(({ start, end, label }) => ({ start, end, label })), [
     { start: 45908.86, end: 45911.36, label: '+$5' }, { start: 45911.36, end: 45918.86, label: '+$20' },
   ])
   await edit(unit('SL'), 'usd')
   await React.act(async () => draft.onPriceChange('slPrice', 45917.86))
   assert.deepEqual(draft.milestoneLadder, ladder, 'Moving the broker stop leaves the profit-trigger bands in place')
   assert.equal(Number(control('Maximum Loss').value), 18)
+
+  const milestoneUnits = panel().querySelector('[aria-label="Milestone units"]')
+  await edit(milestoneUnits, 'cnt')
+  await edit(milestoneField(1, 'stop amount'), '500')
+  assert.equal(milestoneField(1, 'stop amount').getAttribute('aria-invalid'), 'true')
+  assert.equal(panelButton('Save Strategy').disabled, true)
+  assert.deepEqual(draft.milestoneLadder.bands.map(band => band.label), ['+2000 CNT'], 'An invalid row leaves other milestones on the chart')
+  await edit(milestoneField(1, 'profit trigger'), '501')
+  assert.equal(draft.milestoneLadder.bands[0].label, '+501 CNT')
+  await edit(milestoneField(1, 'profit trigger'), '499')
+  assert.equal(panelButton('Save Strategy').disabled, true)
+  await edit(milestoneField(1, 'stop amount'), '0')
+  assert.equal(draft.milestoneLadder.bands[0].label, '+499 CNT')
+  assert.equal(panelButton('Save Strategy').disabled, false)
+  await edit(milestoneField(1, 'stop amount'), '-100000000')
+  assert.equal(panelButton('Save Strategy').disabled, true, 'A stop outside the price range is blocked')
+  await edit(milestoneField(1, 'stop amount'), '0')
+  await edit(milestoneField(1, 'profit trigger'), '500')
+  await edit(milestoneUnits, 'usd')
   await click(panelButton('Save Strategy'))
   assert.equal(submits.at(-1).payload.strategy.independentSl, true)
   assert.deepEqual(submits.at(-1).payload.strategy.settings.trail.milestones.levels, [{ trigger: 5, lock: 0 }, { trigger: 20, lock: 15 }])

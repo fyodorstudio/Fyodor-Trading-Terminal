@@ -193,6 +193,50 @@ class TradingTest(unittest.TestCase):
         trade = self.mt5.order_send.call_args.args[0]
         self.assertEqual((trade['type'], trade['position']), (constants.ORDER_TYPE_BUY, 25))
 
+    def test_editing_future_milestones_preserves_armed_stop_and_steps(self):
+        manager = self._strategies()
+        position = self._broker_position(self.order, 25, sl=1.0977, tp=0)
+        self.mt5.positions_get.return_value = (position,)
+        self._quote(1.1002)
+        strategy = self._independent_strategy()
+        self.assertEqual(manager.submit(self.mt5, self._strategy_edit(position, strategy, 0), time())['status'], 'done')
+        self._quote(1.1102)
+        manager.tick(self.mt5)
+        armed = manager.snapshot(self.mt5, 'EURUSD')['positions'][0]
+        self.assertEqual(armed['milestone_stop'], 1.1077)
+
+        self._quote(1.108)
+        levels = strategy['settings']['trail']['milestones']['levels']
+        levels.append(dict(trigger=25, lock=20))
+        self.assertEqual(manager.submit(self.mt5, self._strategy_edit(position, strategy, 1), time())['status'], 'done')
+        saved = manager.snapshot(self.mt5, 'EURUSD')['positions'][0]
+        self.assertEqual(saved['milestone_stop'], armed['milestone_stop'])
+        self.assertEqual(saved['milestone_steps'], armed['milestone_steps'])
+
+        self._quote(1.113)
+        manager.tick(self.mt5)
+        advanced = manager.snapshot(self.mt5, 'EURUSD')['positions'][0]
+        self.assertEqual(advanced['milestone_stop'], 1.1102)
+        self.assertEqual(advanced['milestone_steps'][:-1], armed['milestone_steps'])
+        self.assertEqual(advanced['sl'], position.sl)
+        self.mt5.order_send.assert_not_called()
+
+    def test_rejects_unpriceable_independent_milestone_at_save(self):
+        manager = self._strategies()
+        position = self._broker_position(self.order, 25, sl=1.0977, tp=0)
+        self.mt5.positions_get.return_value = (position,)
+        for side, trigger, lock in ((constants.POSITION_TYPE_BUY, 5, -5000), (constants.POSITION_TYPE_SELL, 5000, 0)):
+            with self.subTest(side=side):
+                position.type = side
+                strategy = self._independent_strategy()
+                strategy['settings']['trail']['milestones']['levels'] = [dict(trigger=trigger, lock=lock)]
+                result = manager.submit(self.mt5, self._strategy_edit(position, strategy, 0), time())
+                self.assertEqual(result['status'], 'rejected')
+                self.assertIn('Milestone 1', result['message'])
+                row = manager.snapshot(self.mt5, 'EURUSD')['positions'][0]
+                self.assertNotIn('strategy_revision', row)
+        self.mt5.order_send.assert_not_called()
+
     def test_working_limit_strategy_recovers_a_lost_edit_and_follows_a_new_net_position(self):
         manager = self._strategies()
         self.account.margin_mode = constants.ACCOUNT_MARGIN_MODE_RETAIL_NETTING

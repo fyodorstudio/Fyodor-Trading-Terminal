@@ -105,6 +105,9 @@
 .trade-entry-milestones table { width: 100%; border-collapse: collapse; table-layout: fixed; }
 .trade-entry-milestones :is(th, td) { text-align: start; padding: 3px; border-bottom: 1px solid var(--border); }
 .trade-entry-milestones :is(th, td):last-child { width: 28px; }
+.trade-entry-milestones .trade-milestone-number { width: 34px; }
+.trade-milestone-number button { padding-inline: 6px; }
+.trade-milestone-number button[aria-pressed="true"] { border-color: var(--accent); color: var(--text-strong); background: var(--surface-inset); }
 .trade-entry-milestones input[type="number"] { width: 100%; }
 .trade-entry-ma-exit {
   display: grid;

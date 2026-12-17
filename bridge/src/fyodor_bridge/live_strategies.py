@@ -13,7 +13,7 @@ import numpy as np
 from .candle_activity import read_ticks
 from .live_strategy_rules import (FRAME_SECONDS, account_units_per_usd, active_rollover_cutoff, fixed_level,
                                   independent_milestone, level_amount, ma_crosses, milestone_stop,
-                                  pending_milestone_levels, uses_cash)
+                                  pending_milestone_levels, same_reached_milestones, uses_cash, validate_independent_prices)
 from .market_data import TIMEFRAME_NAMES
 from .trading import (_account, _broker_offset, _clock_ready, _fresh_tick, _limit_terms, _magic, _matches,
                       _milestone_can_close, _position, _trade_block, _working_limit,
@@ -237,6 +237,12 @@ class LiveStrategies:
 
         def remember(trade, register):
             if register:
+                if strategy.get('independentSl') and 'limit_price' in request:
+                    _, account = _account(mt5)
+                    if not _matches(account, request):
+                        return 'The MT5 account changed before submission.'
+                    if error := self._limit_milestone_error(mt5, account, request, request['volume'], strategy['settings']):
+                        return error
                 self._put(scope, 'entry', key, dict(strategy=strategy, symbol=request['symbol'], side=request['side'], since=created_at))
 
         result = submit_trade(mt5, request, created_at, remember)
@@ -245,6 +251,21 @@ class LiveStrategies:
         elif result.get('order') and (pending := self._get(scope, 'entry', key)):
             self._put(scope, 'entry', key, dict(pending, order=result['order']))
         return result
+
+    @staticmethod
+    def _limit_milestone_error(mt5, account, request, volume, settings):
+        if not settings['trail']['milestones']['enabled']:
+            return None
+        symbol = request['symbol']
+        info = mt5.symbol_info(symbol)
+        if info is None:
+            return 'MT5 symbol data is unavailable.'
+        try:
+            validate_independent_prices(info, symbol, request['limit_price'], volume, settings,
+                                        1 if request['side'] == 'buy' else -1, account_units_per_usd(account.currency))
+        except (ValueError, ArithmeticError) as error:
+            return str(error)
+        return None
 
     def _manual_close(self, mt5, scope, request, created_at):
         key = request['identifier']
@@ -286,6 +307,13 @@ class LiveStrategies:
         revision = saved.get('revision', 0) if saved else 0
         if revision != request['limit_strategy_revision'] or (saved and saved.get('pending')):
             return outcome('rejected', 'The working limit strategy changed. Reopen Strategy.')
+        current = saved or self._get(scope, 'entry', str(order.magic)) or {}
+        old = (current.get('strategy') or {}).get('settings', {})
+        new = strategy['settings']
+        if (request['limit_price'] != order.price_open or new['trail'] != old.get('trail') or
+                new['stop']['unit'] != old.get('stop', {}).get('unit')):
+            if error := self._limit_milestone_error(mt5, account, request, order.volume_current, new):
+                return outcome('rejected', error)
         next_state = dict(strategy=strategy, revision=revision + 1, symbol=request['symbol'], side=request['side'],
                           since=order.time_setup - _broker_offset(scope[0], created_at), order=key, edit_id=request['request_id'],
                           edited_at=time())
@@ -397,7 +425,11 @@ class LiveStrategies:
             return outcome('rejected', 'MT5 symbol data is unavailable.')
         sl, tp = position.sl, position.tp
         fixed_sl = state.get('chart_fixed_sl', state.get('chart_initial_sl', sl)) if state else sl
+        same_trail = bool(state and independent == was_independent and new['stop']['unit'] == old['stop']['unit'] and
+                          new['trail'] == old['trail'])
         try:
+            if independent and not same_trail:
+                validate_independent_prices(info, position.symbol, position.price_open, position.volume, new, direction, units_per_usd)
             if broker_prices:
                 if basis is not None:
                     sl, tp = request['sl'], request['tp']
@@ -420,8 +452,10 @@ class LiveStrategies:
                           since=broker_now, trail_since=int(broker_now * 1000), sl=sl, baseline=sl, best=0,
                           ticket=str(position.ticket), edit_id=request['request_id'], chart_initial_sl=sl, chart_fixed_sl=fixed_sl)
         next_state['trail_basis'] = self._trail_basis(position, next_state)
-        same_trail = bool(state and independent == was_independent and new['stop']['unit'] == old['stop']['unit'] and
-                          new['trail'] == old['trail'])
+        keep_independent_trail = bool(state and independent and was_independent and (
+            same_trail or (state.get('trail_basis') == next_state['trail_basis'] and
+                           same_reached_milestones(info, position, old, new, direction, state['best'],
+                                                   state.get('milestone_trigger', 0), units_per_usd))))
         if new.get('closeBeforeRollover'):
             if old.get('closeBeforeRollover'):
                 for field in ('rollover_since', 'rollover_retry_at'):
@@ -438,7 +472,7 @@ class LiveStrategies:
                 for field in ('signal', 'exit_fills', 'ma_retry_at'):
                     if field in state:
                         next_state[field] = state[field]
-            if same_trail and (independent or (sl == position.sl and strategy['slPaused'] == state['strategy']['slPaused'])):
+            if keep_independent_trail or (same_trail and not independent and sl == position.sl and strategy['slPaused'] == state['strategy']['slPaused']):
                 for field in TRAIL_STATE_FIELDS:
                     if field in state:
                         next_state[field] = state[field]
