@@ -106,6 +106,7 @@
   font-size: 9px;
   cursor: pointer;
 }
+.price-line-setting { flex-direction: column; align-items: stretch; gap: 5px; padding: 8px 0; }
 .range-setting { min-height: 67px; align-items: stretch; flex-direction: column; justify-content: center; }
 .range-setting > span { flex-direction: row; justify-content: space-between; }
 .range-setting input { width: 100%; accent-color: var(--accent); }

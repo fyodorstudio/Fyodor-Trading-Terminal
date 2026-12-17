@@ -79,7 +79,12 @@ const scale = {
   }, setVisibleRange: next => { range = next }, fitContent: () => {},
 }
 let candlePriceLineColor
-const series = { applyOptions: options => { if (options.priceLineColor) candlePriceLineColor = options.priceLineColor },
+const closeGuide = { priceLineVisible: true, lastValueVisible: true }
+const series = { applyOptions: options => {
+    if (options.priceLineColor) candlePriceLineColor = options.priceLineColor
+    if (options.priceLineVisible !== undefined) closeGuide.priceLineVisible = options.priceLineVisible
+    if (options.lastValueVisible !== undefined) closeGuide.lastValueVisible = options.lastValueVisible
+  },
   setData: bars => { count('setData'); plotted = [...bars] },
   update: bar => { count('update'); if (plotted.at(-1)?.time === bar.time) plotted[plotted.length - 1] = bar; else plotted.push(bar) },
   priceToCoordinate: price => price * 100 + priceShift, coordinateToPrice: coordinate => { pointerPrices.push(coordinate); return (coordinate - priceShift) / 100 },
@@ -141,7 +146,7 @@ globalThis.__terminalProbe = { count, clocks, createChart: () => { count('chartC
 globalThis.Worker = class { constructor() { count('workerCreated'); throw new Error('Lite must not create calculation workers') } }
 
 const canvasModule = `export const CandlestickSeries = {type:'candle'}, HistogramSeries = {type:'histogram'}, LineSeries = {type:'line'}, ColorType = { Solid: 'solid' }, CrosshairMode = { Normal: 0 },
-  TickMarkType = { Year: 0, Month: 1, DayOfMonth: 2, Time: 3, TimeWithSeconds: 4 }, LineStyle = { Dotted: 1, Dashed: 2 }, LineType = { Simple: 0 };
+  TickMarkType = { Year: 0, Month: 1, DayOfMonth: 2, Time: 3, TimeWithSeconds: 4 }, LineStyle = { Solid: 0, Dotted: 1, Dashed: 2 }, LineType = { Simple: 0 };
   export const createChart = (...args) => globalThis.__terminalProbe.createChart(...args);`
 const server = await createServer({ root: path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..'),
   ssr: { noExternal: ['lightweight-charts'] },
@@ -943,6 +948,41 @@ try {
   await React.act(async () => scale.setVisibleLogicalRange(beforeProfileRange))
   assert.equal(profileControls(), null)
   assert.equal(primitives.size, beforeProfilePrimitives.size, 'Hiding VP removes its chart primitives')
+  const closeChartSettings = () => click(container.querySelector('[aria-label="Close chart settings"]'))
+  const priceLineMode = () => container.querySelector('.price-line-setting select')
+  const selectPriceLineMode = value => React.act(async () => {
+    const select = priceLineMode()
+    select.value = value
+    select.dispatchEvent(new dom.Event('change', { bubbles: true }))
+  })
+  const spreadLines = () => [...tradeLines].filter(line => ['Bid', 'Ask'].includes(line.options.title))
+  await click(button('Settings'))
+  assert.equal(priceLineMode().value, 'close')
+  assert.equal(spreadLines().length, 0)
+  await selectPriceLineMode('spread')
+  assert.equal(JSON.parse(localStorage.getItem('fyodor.chart-appearance.v1')).priceLineMode, 'spread')
+  assert.deepEqual(closeGuide, { priceLineVisible: false, lastValueVisible: false })
+  const [bidLine, askLine] = spreadLines()
+  assert.deepEqual(spreadLines().map(({ options }) => [options.title, options.price]), [['Bid', quotes[0].bid], ['Ask', quotes[0].ask]])
+  const originalQuote = quotes[0]
+  quotes[0] = { ...originalQuote, ask: 1.25 }
+  const beforeQuoteUpdate = [counters.setData, counters.update]
+  await tick('poll', 2500); await reply('watch')
+  assert.deepEqual(spreadLines(), [bidLine, askLine], 'An Ask update reuses both guides')
+  assert.equal(askLine.options.price, 1.25)
+  assert.deepEqual([counters.setData, counters.update], beforeQuoteUpdate, 'Updating the spread leaves candle data alone')
+  quotes[0] = { ...originalQuote, ask: 0 }
+  await tick('poll', 2500); await reply('watch')
+  assert.equal(spreadLines().length, 0, 'Invalid quotes restore the candle-close guide')
+  assert.deepEqual(closeGuide, { priceLineVisible: true, lastValueVisible: true })
+  quotes[0] = originalQuote
+  await tick('poll', 2500); await reply('watch')
+  assert.equal(spreadLines().length, 2)
+  await selectPriceLineMode('close')
+  assert.equal(spreadLines().length, 0)
+  assert.deepEqual(closeGuide, { priceLineVisible: true, lastValueVisible: true })
+  await selectPriceLineMode('spread')
+  await closeChartSettings()
   const liveEnd = plotted.at(-1).time
   await click(container.querySelector('[aria-label="Show MFDI"]'))
   const replayMacroLegend = container.querySelector('.macro-legend')
@@ -981,6 +1021,12 @@ try {
   assert.deepEqual(priceRange, beforeAnchorPrice, 'Picking an anchor preserves the price viewport')
   await React.act(async () => props(playhead).onChange({ target: { valueAsNumber: replayIndex } }))
   assert.equal(plotted.at(-1).time, bars[replayIndex].time, 'Replay hides candles after the playhead')
+  assert.equal(spreadLines().length, 0, 'Live Bid and Ask do not leak into historical replay')
+  assert.deepEqual(closeGuide, { priceLineVisible: true, lastValueVisible: true })
+  await click(button('Settings'))
+  assert.equal(priceLineMode().value, 'spread', 'Replay fallback preserves the selected mode')
+  await selectPriceLineMode('close')
+  await closeChartSettings()
   assert.ok(container.querySelector('[aria-label="Rectangle"]'), 'The drawing toolbar stays available in replay')
   assert.equal(container.querySelector('.macro-legend'), replayMacroLegend, 'MFDI stays mounted after seeking into replay')
 
@@ -2921,7 +2967,6 @@ try {
   Object.defineProperties(watermark, { clientWidth: { get: () => watermarkWidth }, clientHeight: { get: () => watermarkHeight } })
   Object.defineProperties(watermark.querySelector('.chart-watermark-text'), { offsetWidth: { value: 140 }, offsetHeight: { value: 40 } })
   const labelSlider = axis => container.querySelector(`[aria-label="Symbol label from ${axis}"]`)
-  const closeChartSettings = () => click(container.querySelector('[aria-label="Close chart settings"]'))
   await click(button('Settings'))
   assert.ok(container.querySelector('[aria-label="Chart settings"]'))
   assert.equal(container.querySelector('.workspace-transfer'), null)

@@ -11,6 +11,7 @@ export type ChartAppearance = {
   upCandleColor: string
   downCandleColor: string
   priceLineColor: string
+  priceLineMode: 'close' | 'spread'
   showGrid: boolean
   showTradingViewLogo: boolean
   showSessionCursor?: boolean
@@ -30,6 +31,7 @@ export const defaultChartAppearance: ChartAppearance = {
   upCandleColor: '#18a77d',
   downCandleColor: '#e45462',
   priceLineColor: '#6478ef',
+  priceLineMode: 'close',
   showGrid: true,
   showTradingViewLogo: true,
   showSessionCursor: false,
@@ -59,6 +61,7 @@ export function readChartAppearance(): ChartAppearance {
       upCandleColor: colorPattern.test(parsed.upCandleColor ?? '') ? parsed.upCandleColor! : defaultChartAppearance.upCandleColor,
       downCandleColor: colorPattern.test(parsed.downCandleColor ?? '') ? parsed.downCandleColor! : defaultChartAppearance.downCandleColor,
       priceLineColor: colorPattern.test(parsed.priceLineColor ?? '') ? parsed.priceLineColor! : defaultChartAppearance.priceLineColor,
+      priceLineMode: parsed.priceLineMode === 'spread' ? 'spread' : defaultChartAppearance.priceLineMode,
       showGrid: typeof parsed.showGrid === 'boolean' ? parsed.showGrid : defaultChartAppearance.showGrid,
       showTradingViewLogo: parsed.showTradingViewLogo !== false || chartAttribution === null,
       showSessionCursor: parsed.showSessionCursor === true,

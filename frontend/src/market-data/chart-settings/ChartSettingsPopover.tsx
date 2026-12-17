@@ -140,9 +140,17 @@ export function ChartSettingsPopover({
             <input type="color" value={appearance.downCandleColor} onChange={(event) => onChange({ ...appearance, downCandleColor: event.target.value })} />
           </label>
           <label className="color-setting">
-            <span><strong>Current price line</strong><small>{theme === 'dark' ? 'White in dark mode' : 'Latest candle guide'}</small></span>
+            <span><strong>Current price line</strong><small>{theme === 'dark' ? 'White in dark mode' : 'Bid or candle-close color'}</small></span>
             <input type="color" disabled={theme === 'dark'} value={currentPriceLineColor(appearance, theme)}
               onChange={(event) => onChange({ ...appearance, priceLineColor: event.target.value })} />
+          </label>
+          <label className="select-setting price-line-setting">
+            <span><strong>Price line mode</strong></span>
+            <select value={appearance.priceLineMode}
+              onChange={event => onChange({ ...appearance, priceLineMode: event.target.value === 'spread' ? 'spread' : 'close' })}>
+              <option value="close">Newest plotted candle’s close</option>
+              <option value="spread">Bid and Ask Spread</option>
+            </select>
           </label>
           <SymbolLabelSettings key={symbolLabelTarget?.key} position={symbolLabelPosition} labelRef={symbolLabelRef} target={symbolLabelTarget}
             onPositionChange={onSymbolLabelPositionChange} onSuffixChange={onSymbolLabelSuffixChange} />

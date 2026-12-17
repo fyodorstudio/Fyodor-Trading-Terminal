@@ -3,9 +3,11 @@ import { useDisplayClock } from '../../appearance/time-display/useDisplayClock'
 import {
   CandlestickSeries,
   LineSeries,
+  LineStyle,
   TickMarkType,
   createChart,
   type IChartApi,
+  type IPriceLine,
   type ISeriesApi,
   type MouseEventParams,
   type Time,
@@ -88,6 +90,8 @@ export type ChartViewport = {
 type MarketCandlestickChartProps = {
   symbol?: string
   bars: OhlcBar[]
+  liveBid?: number
+  liveAsk?: number
   replayEnd?: number | null
   replaySeekRevision?: number | null
   replayFocusRevision?: number | null
@@ -164,6 +168,8 @@ type MarketCandlestickChartProps = {
 function MarketCandlestickChartComponent({
   symbol,
   bars,
+  liveBid,
+  liveAsk,
   replayEnd,
   replaySeekRevision = null,
   replayFocusRevision = replaySeekRevision,
@@ -242,6 +248,7 @@ function MarketCandlestickChartComponent({
   const initialTimeDisplayRef = useRef(timeDisplay)
   const chartRef = useRef<IChartApi | null>(null)
   const seriesRef = useRef<ISeriesApi<'Candlestick', Time> | null>(null)
+  const spreadLinesRef = useRef<[bid: IPriceLine, ask: IPriceLine] | null>(null)
   const dailyCloseSeriesRef = useRef<ISeriesApi<'Line', Time> | null>(null)
   const lastReplaySeek = useRef<number | null>(null)
   const lastReplayFocus = useRef<number | null>(null)
@@ -595,6 +602,8 @@ function MarketCandlestickChartComponent({
       sessionBreaksRef.current = null
       tickLabelsRef.current?.destroy()
       tickLabelsRef.current = null
+      spreadLinesRef.current?.forEach(line => priceSpace.overlaySeries.removePriceLine(line))
+      spreadLinesRef.current = null
       priceSpaceRef.current?.destroy()
       priceSpaceRef.current = null
       chart.timeScale().unsubscribeVisibleLogicalRangeChange(handleLogicalRangeChange)
@@ -694,6 +703,34 @@ function MarketCandlestickChartComponent({
       }
     }
   }, [appearance, theme, timeDisplay, clock, readLogicalRange, setLogicalRange, updateAxisYear])
+
+  const priceLineColor = currentPriceLineColor(appearance, theme)
+  const showSpread = bars.length > 0 && liveBid !== undefined && liveAsk !== undefined &&
+    Number.isFinite(liveBid) && Number.isFinite(liveAsk) && liveBid > 0 && liveAsk >= liveBid
+  useLayoutEffect(() => {
+    if (!seriesApi || seriesApi !== seriesRef.current) return
+    const lines = spreadLinesRef.current
+    if (!showSpread) {
+      if (lines) {
+        lines.forEach(line => seriesApi.removePriceLine(line))
+        spreadLinesRef.current = null
+        seriesApi.applyOptions({ priceLineVisible: true, lastValueVisible: true })
+      }
+      return
+    }
+    const bid = { price: liveBid, color: priceLineColor }
+    const ask = { price: liveAsk, color: '#d97706' }
+    if (lines) {
+      lines[0].applyOptions(bid)
+      lines[1].applyOptions(ask)
+    } else {
+      seriesApi.applyOptions({ priceLineVisible: false, lastValueVisible: false })
+      spreadLinesRef.current = [
+        seriesApi.createPriceLine({ ...bid, title: 'Bid', lineWidth: 1, lineStyle: LineStyle.Solid }),
+        seriesApi.createPriceLine({ ...ask, title: 'Ask', lineWidth: 1, lineStyle: LineStyle.Dotted }),
+      ]
+    }
+  }, [seriesApi, showSpread, liveBid, liveAsk, priceLineColor])
 
   useLayoutEffect(() => {
     const series = seriesRef.current

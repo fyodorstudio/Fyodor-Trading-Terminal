@@ -624,6 +624,8 @@ function TerminalWorkspaceContent() {
                 const paneTimeframe = tab.timeframe
                 const paneQuote = focused ? quote : marketData.symbols.find(item => item.symbol === symbol)
                 const paneBars = focused ? chartBars : feed.bars
+                const spreadQuote = chartAppearance.priceLineMode === 'spread' && marketData.marketWatchStatus === 'live' &&
+                  feed.chartStatus === 'live' && (!focused || chartReplayEnd === null) && !paneQuote?.synthetic ? paneQuote : undefined
                 const refocus = refocusRequests[id]
                 const focusedControls = focused ? {
                   replayEnd: chartReplayEnd, replaySeekRevision: trueReplay?.focus ?? replay.seekRevision,
@@ -671,6 +673,7 @@ function TerminalWorkspaceContent() {
                 return <ChartFrame key={`${groupId}:${id}`} focused={focused && paneFocused} onFocus={() => focusPane(id)}
                   onError={error => appendActivity('Chart', 'Chart error caught', error.message, { severity: 'error' })}
                   chart={{ ...focusedControls, symbol, bars: paneBars, timeframe: paneTimeframe,
+                    liveBid: spreadQuote?.bid, liveAsk: spreadQuote?.ask,
                     volumeProfile: volumeProfileEnabled && (!focused || !trueReplay) ? {
                       symbol, scope: `${brokerId}:${bridge.generation}:${groupId}:${id}:${symbol}`, generation: bridge.generation, precision: paneQuote?.precision ?? 5,
                       connected: bridge.connected, brokerOffset: brokerOffsetSeconds, replayEnd: focused ? replay.end : null,
