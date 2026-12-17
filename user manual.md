@@ -307,7 +307,9 @@ MA section. The watchlist and shared MA settings are saved across reloads.
 
 **ABOVE** and **BELOW** show the distance in pips from the latest candle price to
 the MA. **CONSOLIDATING** means the last 12 completed candles changed sides at
-least three times and the latest price is within 0.25 ATR(14) of the MA.
+least three times and the latest price is within 0.25 ATR(14) of the MA. Hover
+over an **SMA 200** or **EMA 75** reading to see when a completed candle last
+touched that average.
 
 **Crossover** shows the live EMA 75 minus SMA 200 gap in pips and the last
 confirmed cross. A positive gap puts EMA 75 above SMA 200. A cross confirms when
@@ -317,18 +319,24 @@ includes the date for earlier days. Click a row to open its symbol and timeframe
 on the focused chart.
 
 **SMA 200** and **EMA 75** follow the symbol and timeframe. Any additional
-moving averages appear before **Crossover** and **Context** on the right.
+moving averages appear before **Crossover**, **Context**, and **Trend** on the right.
 Click a header to sort. **Crossover** starts with the newest confirmed cross and
-reverses on the next click. Click **Context** to cycle which group comes first.
+reverses on the next click. Click **Context** or **Trend** to cycle which group
+comes first.
 The active header shows the sort order. Rows with no value for the selected
 column stay at the bottom.
 
-**Context** shows **Consolidating** if price is consolidating around either MA.
-**Gap Expanding** or **Gap Contracting** compares the absolute gap at the latest
-close with the gap three closed candles earlier, when both gaps put the averages
-in the same order. Beside those labels, **Trending up** means EMA 75 was above
-SMA 200 at the latest candle close, and **Trending down** means it was below.
-A dash means none of these conditions applies.
+**Context** shows **Expanding** or **Contracting** if the absolute gap between
+EMA 75 and SMA 200 widens or narrows by at least 0.10 × ATR(14) over three
+completed candle intervals. The average order must hold at every close in
+that span. A dash marks an unavailable or inconclusive reading.
+
+**Trend** shows **Up** when the close is above EMA 75 and EMA 75 is above SMA
+200 for the last three completed candles. **Down** requires the reverse order.
+Both require fewer than two confirmed MA-to-MA crosses in the last 20 completed
+candles. **Consolidation** means no confirmed trend, and a dash indicates
+insufficient history. Enable **Trends only** to show **Up** and **Down** rows.
+Open **How it’s calculated** beside **Alarm setting** for the formulas.
 
 In **Edit**, enable **FX majors & crosses** to include eligible symbols visible
 in MT5 Market Watch. Your selected timeframes apply to the whole list.

@@ -62,7 +62,7 @@ const type = (label, value) => React.act(async () => {
   reactProps.onChange({ currentTarget: { value } })
 })
 const headers = () => [...host.querySelectorAll('thead th button.technical-sort-button')].map(control => control.getAttribute('aria-label'))
-const scannerColumns = ['SMA 200', 'EMA 75', 'Crossover', 'Context']
+const scannerColumns = ['SMA 200', 'EMA 75', 'Crossover', 'Context', 'Trend']
 const tableRows = () => [...host.querySelectorAll('tbody tr')].map(row =>
   [...row.cells].filter((_, index) => !scannerColumns.includes(headers()[index])).map(cell => cell.textContent.replace(/×$/, '')))
 const maColumns = () => headers().slice(2).filter(name => !scannerColumns.includes(name))
@@ -127,7 +127,21 @@ try {
 
   await render()
   assert.deepEqual(tableRows(), [['AUDUSD', 'M1', 'ABOVE (25)', 'ABOVE (25)']])
-  assert.deepEqual(headers(), ['Symbol', 'TF', 'SMA 200', 'EMA 75', 'EMA 3', 'SMA 2', 'Crossover', 'Context'])
+  assert.deepEqual(headers(), ['Symbol', 'TF', 'SMA 200', 'EMA 75', 'EMA 3', 'SMA 2', 'Crossover', 'Context', 'Trend'])
+  const calculationGuide = button('How it’s calculated')
+  assert.equal(button('Alarm setting').nextElementSibling, calculationGuide)
+  assert.equal(calculationGuide.getAttribute('aria-expanded'), 'false')
+  const dockBody = host.querySelector('.technical-dock-body')
+  dockBody.scrollTop = 100
+  await click('How it’s calculated')
+  assert.equal(dockBody.scrollTop, 0, 'The guide is visible even after scrolling down the table')
+  const guide = document.getElementById(calculationGuide.getAttribute('aria-controls'))
+  assert.match(guide.textContent, /Close > EMA 75 > SMA 200/)
+  assert.match(guide.textContent, /last 20 completed candles/)
+  assert.match(guide.textContent, /at least 0.10/)
+  await click('How it’s calculated')
+  assert.equal(calculationGuide.getAttribute('aria-expanded'), 'false')
+  assert.equal(document.getElementById(guide.id), null)
   await click('Open AUDUSD M1 chart')
   await React.act(async () => host.querySelector('tbody tr td').click())
   assert.deepEqual(navigation, [['AUDUSD', 'M1'], ['AUDUSD', 'M1']], 'The chart link and row each navigate once')
@@ -165,7 +179,7 @@ try {
     ['USDJPY.a', 'M1', 'BELOW (25)', 'BELOW (40)', 'BELOW (25)'],
     ['USDJPY.a', 'H1', 'BELOW (25)', 'BELOW (40)', 'BELOW (25)'],
   ])
-  assert.deepEqual(headers().slice(-2), ['Crossover', 'Context'], 'Extra MA columns stay to the left of the event and context')
+  assert.deepEqual(headers().slice(-3), ['Crossover', 'Context', 'Trend'], 'Extra MA columns stay to the left of the scanner summaries')
   await click('TF')
   assert.equal(activeSortLabel(), '(Shortest first)')
   await click('TF')
@@ -225,24 +239,59 @@ try {
   const snapshot = count => calculateTechnicalSnapshot(touching, count, comparisonLines, { ema: 0, sma: 1 }).comparison
   assert.equal(snapshot(3).cross, null, 'A touch does not count as a cross')
   assert.equal(snapshot(3).gap, -1.5, 'The gap uses the two live MA values')
-  assert.equal(snapshot(3).context, '', 'A touch with no usable lookback has no context label')
+  assert.equal(snapshot(3).context, null, 'A touch with no usable lookback has no context label')
   assert.deepEqual(snapshot(4).cross, { time: touching[3].time, direction: 'up' })
   assert.deepEqual(snapshot(5).cross, { time: touching[4].time, direction: 'down' })
-  const between = [20, 18, 16, 14, 12, 8, 4, 5.95].map((price, index) => candle(price, index))
-  const gapContext = closedCount => calculateTechnicalSnapshot(between, closedCount,
-    [line(0, 'exponential', 2), line(1, 'simple', 3)], { ema: 0, sma: 1 })
-  const expanding = gapContext(7)
-  assert.ok(expanding.readings[0].distance > 0 && expanding.readings[1].distance < 0)
-  assert.equal(expanding.comparison.context, 'Gap Expanding', 'Price between the MAs does not override the closed gap')
-  assert.equal(expanding.comparison.trend, 'down')
-  const formingReversal = calculateTechnicalSnapshot([...between.slice(0, -1), candle(30, 7)], 7,
-    [line(0, 'exponential', 2), line(1, 'simple', 3)], { ema: 0, sma: 1 }).comparison
-  assert.ok(formingReversal.gap > 0, 'The forming candle has moved EMA above SMA')
-  assert.equal(formingReversal.trend, 'down', 'Trend direction uses the latest completed candle')
-  assert.equal(gapContext(8).comparison.context, 'Gap Contracting', 'The live contraction is labeled after its candle closes')
-  const chopContext = bars => calculateTechnicalSnapshot(bars, bars.length - 1, lengths, { ema: 1, sma: 0 }).comparison.context
-  assert.equal(chopContext(breakout), 'Gap Contracting')
-  assert.equal(chopContext(choppy), 'Consolidating', 'Chop around the comparison averages wins over the same contracting gap')
+  const comparisonColumns = technicalColumns([])
+  const compare = (bars, count = bars.length) => calculateTechnicalSnapshot(bars, count, comparisonColumns.lines, comparisonColumns.pair)
+  const candles = prices => prices.map((price, index) => candle(price, index))
+  const rise = Array.from({ length: 240 }, (_, index) => 1.1 + index ** 2 / 1e6)
+  const rising = candles(rise)
+  const descending = candles(rise.map(price => 3 - price))
+  assert.equal(compare(rising, 218).comparison.trend, null, 'Trend needs 20 completed closes with both MA values')
+  assert.equal(compare(rising, 219).comparison.trend, 'Up')
+  assert.equal(compare(rising).comparison.trend, 'Up')
+  assert.equal(compare(descending).comparison.trend, 'Down')
+  assert.equal(compare(descending).comparison.context, 'Expanding', 'Context uses gap magnitude in either trend direction')
+  assert.equal(compare(flat).comparison.trend, 'Consolidation')
+  const contracting = candles([...rise, ...repeated(70, rise.at(-1))].map(price => 3 - price))
+  assert.equal(compare(contracting).comparison.context, 'Contracting')
+  assert.equal(compare(contracting).comparison.trend, 'Down', 'A contracting gap can still have directional alignment')
+  const slowRise = candles(rise.map(price => 1 + price / 10))
+  assert.notEqual(compare(slowRise).comparison.gap, compare(slowRise.slice(0, -3)).comparison.gap)
+  assert.equal(compare(slowRise).comparison.context, null, 'A small change relative to ATR does not get a Context group')
+  assert.equal(compare(slowRise).comparison.trend, 'Up', 'Trend does not depend on Context')
+
+  const between = candles([...rise, 1.134])
+  const formingReversal = compare(between, rising.length)
+  assert.ok(formingReversal.readings[0].distance > 0 && formingReversal.readings[1].distance < 0)
+  assert.equal(formingReversal.comparison.trend, 'Up')
+  assert.equal(formingReversal.comparison.context, 'Expanding')
+  assert.equal(compare(between).comparison.trend, 'Consolidation', 'A completed close between the averages invalidates trend')
+
+  const fall = Array.from({ length: 231 }, (_, index) => 1.3 - index * 0.001)
+  const countertrend = compare(candles([...fall, 1.2, 1.2, 1.2]))
+  assert.ok(countertrend.readings.every(reading => reading.distance > 0))
+  assert.ok(countertrend.comparison.gap < 0)
+  assert.equal(countertrend.comparison.trend, 'Consolidation', 'A bounce above both averages needs the matching MA order')
+  const breakoutBars = candles([...fall, 6, 7, 8])
+  assert.equal(compare(breakoutBars, fall.length + 1).comparison.trend, 'Consolidation')
+  assert.equal(compare(breakoutBars, fall.length + 2).comparison.trend, 'Consolidation')
+  assert.equal(compare(breakoutBars).comparison.trend, 'Up', 'One crossover can confirm after three aligned closes')
+
+  const whipsaw = candles([...fall, 4.03, 1.08, 5, 7, 8, 9, ...repeated(20, 9)])
+  assert.equal(compare(whipsaw, fall.length + 4).comparison.context, null, 'Matching endpoint order is insufficient if the averages crossed inside the interval')
+  assert.equal(compare(whipsaw, fall.length + 6).comparison.context, 'Expanding')
+  assert.equal(compare(whipsaw, fall.length + 6).comparison.trend, 'Consolidation', 'Widening and aligned closes do not clear a whipsaw')
+  assert.equal(compare(whipsaw, fall.length + 21).comparison.recentCrosses, 2)
+  assert.equal(compare(whipsaw, fall.length + 21).comparison.trend, 'Consolidation')
+  assert.equal(compare(whipsaw, fall.length + 22).comparison.recentCrosses, 1)
+  assert.equal(compare(whipsaw, fall.length + 22).comparison.trend, 'Up', 'A cross ceases to count when its confirming candle leaves the window')
+
+  const wickTouch = rising.with(rising.length - 2, { ...rising.at(-2), low: 1.1 })
+  const liveTouch = [...wickTouch, candle(rise.at(-1), rising.length, 60, 0.1)]
+  assert.deepEqual(compare(liveTouch, rising.length).readings.map(reading => reading.barsSinceTouch), [1, 1])
+  assert.deepEqual(compare(liveTouch).readings.map(reading => reading.barsSinceTouch), [0, 0])
   const reordered = technicalColumns([line(0, 'exponential', 75), line(1, 'simple', 20), line(2, 'simple', 200)])
   assert.deepEqual(reordered.lines.map(column => column.id), [2, 0, 1], 'The scanner places the comparison MAs first regardless of chart order')
   assert.deepEqual(reordered.pair, { ema: 1, sma: 0 }, 'Column order does not change the EMA minus SMA comparison')
@@ -388,22 +437,52 @@ try {
   assert.equal(sorted('Crossover'), 'ascending')
   assert.equal(activeSortLabel(), '(Oldest)')
   assert.deepEqual(rowSymbols(), ['AUDUSD', 'USDJPY.a', 'EURUSD', 'USDCHF'], 'Rows without a cross stay at the bottom')
-  const contextBySymbol = { AUDUSD: 'Gap Expanding | Trending up', 'USDJPY.a': 'Gap Contracting | Trending down',
-    EURUSD: 'Consolidating', USDCHF: '—' }
+  Object.assign(bySymbol, { AUDUSD: rising, 'USDJPY.a': contracting, EURUSD: choppy })
+  Date.now = () => (start + 400 * 60) * 1000
+  await render({ key: 'group-sorting' })
+  const contextBySymbol = { AUDUSD: 'Expanding', 'USDJPY.a': 'Contracting', EURUSD: '—', USDCHF: '—' }
+  const trendBySymbol = { AUDUSD: 'Up', 'USDJPY.a': 'Down', EURUSD: 'Consolidation', USDCHF: '—' }
+  const rowValues = label => [...host.querySelectorAll('tbody tr')].map(row => row.cells[headers().indexOf(label)].textContent)
+  assert.match(host.querySelector('tbody tr:nth-child(2) td[title*="MA touch"]').title, /No MA touch in the available closed candles/)
+  assert.match(host.querySelector('td[data-trend="Consolidation"]').title, /crossed \d+ times in the last 20 completed candles/)
   for (const [first, symbols] of [
-    ['Gap Expanding', ['AUDUSD', 'USDJPY.a', 'EURUSD', 'USDCHF']],
-    ['Gap Contracting', ['USDJPY.a', 'EURUSD', 'AUDUSD', 'USDCHF']],
-    ['Consolidating', ['EURUSD', 'AUDUSD', 'USDJPY.a', 'USDCHF']],
+    ['Expanding', ['AUDUSD', 'USDJPY.a', 'USDCHF', 'EURUSD']],
+    ['Contracting', ['USDJPY.a', 'AUDUSD', 'USDCHF', 'EURUSD']],
+    ['Expanding', ['AUDUSD', 'USDJPY.a', 'USDCHF', 'EURUSD']],
   ]) {
     await click('Context')
     assert.equal(sorted('Context'), 'other')
     assert.equal(activeSortLabel(), `(${first} first)`)
     assert.equal(host.querySelectorAll('.technical-sort-mode').length, 1)
     assert.deepEqual(rowSymbols(), symbols)
-    assert.deepEqual([...host.querySelectorAll('tbody tr td:last-child')].map(cell => cell.textContent),
-      symbols.map(symbol => contextBySymbol[symbol]))
+    assert.deepEqual(rowValues('Context'), symbols.map(symbol => contextBySymbol[symbol]))
   }
-  console.log('✓ Technical dock sorting, crossover timestamps, alarm popover, sound and opt-in desktop notifications')
+  for (const [first, symbols] of [
+    ['Up', ['AUDUSD', 'USDJPY.a', 'EURUSD', 'USDCHF']],
+    ['Down', ['USDJPY.a', 'EURUSD', 'AUDUSD', 'USDCHF']],
+    ['Consolidation', ['EURUSD', 'AUDUSD', 'USDJPY.a', 'USDCHF']],
+  ]) {
+    await click('Trend')
+    assert.equal(sorted('Trend'), 'other')
+    assert.equal(activeSortLabel(), `(${first} first)`)
+    assert.equal(sorted('Context'), null)
+    assert.deepEqual(rowSymbols(), symbols)
+    assert.deepEqual(rowValues('Trend'), symbols.map(symbol => trendBySymbol[symbol]))
+  }
+  await changeCheckbox('Trends only')
+  assert.deepEqual(rowSymbols(), ['AUDUSD', 'USDJPY.a'])
+  await click('Context')
+  await click('Context')
+  assert.deepEqual(rowSymbols(), ['USDJPY.a', 'AUDUSD'], 'Context sorts the confirmed trends while the filter is active')
+  await click('Edit')
+  assert.ok(button('Remove symbol EURUSD'), 'Editing still exposes the full watchlist')
+  await click('Remove symbol AUDUSD')
+  await click('Remove symbol USDJPY.a')
+  await click('Done')
+  assert.match(host.textContent, /No confirmed trends to show/)
+  await changeCheckbox('Trends only')
+  assert.deepEqual(rowSymbols(), ['USDCHF', 'EURUSD'])
+  console.log('✓ Technical dock calculations, guide, trends filter, sorting, crossover timestamps and alerts')
 } finally {
   Date.now = originalNow
   await React.act(async () => root.unmount())

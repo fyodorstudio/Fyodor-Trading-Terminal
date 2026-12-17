@@ -20,6 +20,21 @@
 .technical-dock-header h2 { margin: 0; color: var(--text-strong); font-size: 14px; }
 .technical-dock-body { flex: 1; min-height: 0; padding: 10px 16px; overflow: auto; }
 .technical-dock-body p { margin: 0; color: var(--text-muted); }
+.technical-trends-filter { display: inline-flex; align-items: center; gap: 4px; padding-right: 6px; }
+.technical-trends-filter input { margin: 0; accent-color: var(--accent); }
+.technical-calculation-guide {
+  max-width: 52rem;
+  margin-bottom: 12px;
+  padding: 10px 12px;
+  border: 1px solid var(--border);
+  border-radius: 5px;
+  background: var(--surface-raised);
+}
+.technical-calculation-guide h3 { margin: 0 0 8px; font-size: 13px; color: var(--text-strong); }
+.technical-calculation-guide dl { margin: 0; line-height: 1.5; }
+.technical-calculation-guide dt { font-weight: 600; color: var(--text-strong); }
+.technical-calculation-guide dt:not(:first-child) { margin-top: 6px; }
+.technical-calculation-guide dd { margin: 0; color: var(--text-muted); }
 .technical-alarm-popover > header { border-bottom: 1px solid var(--border); }
 .technical-alarm-popover-body { display: grid; gap: 10px; padding: 10px 14px; }
 .technical-alarm-popover-body p { margin: 0; color: var(--text-muted); }
@@ -89,8 +104,9 @@
 .technical-dock-header button[aria-haspopup="dialog"][aria-expanded="true"] { border-color: var(--accent); color: var(--accent); }
 .technical-gap, .technical-cross-event { display: block; }
 .technical-gap { color: var(--text-muted); }
-.technical-dock :is(.technical-cross-event, .technical-trend)[data-direction="up"] { color: var(--positive); }
-.technical-dock :is(.technical-cross-event, .technical-trend)[data-direction="down"] { color: var(--negative); }
+.technical-dock .technical-cross-event[data-direction="up"], .technical-dock td[data-trend="Up"] { color: var(--positive); }
+.technical-dock .technical-cross-event[data-direction="down"], .technical-dock td[data-trend="Down"] { color: var(--negative); }
+.technical-dock td[data-trend="Consolidation"] { color: var(--warning); }
 .technical-dock td[data-status="ABOVE"] { color: var(--positive); }
 .technical-dock td[data-status="BELOW"] { color: var(--negative); }
 .technical-dock td[data-status="CONSOLIDATING"] { color: var(--warning); }
