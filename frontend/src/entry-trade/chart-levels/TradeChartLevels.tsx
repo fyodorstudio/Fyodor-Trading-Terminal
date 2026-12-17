@@ -20,7 +20,7 @@ export function TradeChartLevels({ chartApi, seriesApi, draft, dragEnabled, mile
   chartApi: IChartApi; seriesApi: ISeriesApi<'Candlestick', Time>; draft: TradeChartDraft; dragEnabled: boolean
   milestoneCandle?: MilestoneCandle
 }) {
-  const { entryPrice = 0, entryLabel, entryLineWidth = 1, slPrice, tpPrice, stopLabels, side, ticket, priceStep, precision, draggable, onPriceChange, onPreview, reveal, cash,
+  const { entryPrice = 0, entryLabel, entryLineWidth = 1, protectionLineWidth = 2, slPrice, tpPrice, stopLabels, side, ticket, priceStep, precision, draggable, onPriceChange, onPreview, reveal, cash,
     slGuide, tpGuide, onOffscreenLevels, milestoneLadder, milestoneGuides, onMilestoneDrag } = draft
   const lines = useRef(new Map<TradePriceField, IPriceLine>())
   const levels = useMemo(() => {
@@ -111,14 +111,14 @@ export function TradeChartLevels({ chartApi, seriesApi, draft, dragEnabled, mile
     }
     for (const { field, price, color, style } of visible) {
       const line = lines.current.get(field)
-      const lineWidth = field === 'entryPrice' ? entryLineWidth : 2
+      const lineWidth = field === 'entryPrice' ? entryLineWidth : protectionLineWidth
       if (line) {
         if (field !== drag.current?.field) line.applyOptions({ price, color, lineWidth, lineStyle: style, title: title(field, price) })
       }
       else lines.current.set(field, seriesApi.createPriceLine({ price, color, lineWidth,
         lineStyle: style, axisLabelVisible: true, lineVisible: true, title: title(field, price) }))
     }
-  }, [levels, seriesApi, entryLineWidth, title])
+  }, [levels, seriesApi, entryLineWidth, protectionLineWidth, title])
   useEffect(() => {
     const currentLines = lines.current
     return () => {

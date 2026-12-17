@@ -109,6 +109,7 @@ try {
   const onShowEntry = value => { entryPosition = value }
   const { TradeEntryDock } = await server.ssrLoadModule('./src/entry-trade/trade-entry/TradeEntryDock.tsx')
   const { formatProtectionAmount } = await server.ssrLoadModule('./src/entry-trade/trade-entry/trade-entry-model.ts')
+  const { stopCashLabel } = await server.ssrLoadModule('./src/entry-trade/dock/trade-stop-units.ts')
   const { draftRules, fixedStrategy, milestoneLadder, moveMilestone } = await server.ssrLoadModule('./src/entry-trade/trade-entry/trade-entry-rules.ts')
   for (const [side, entry, price] of [['buy', 1.1, 1.2], ['sell', 1.2, 1.1]]) {
     const basis = { symbol: 'EURUSD', side, entry, volume: .03,
@@ -159,6 +160,7 @@ try {
   await click(clock())
   assert.deepEqual([draft.slPrice, draft.tpPrice], [0, 0])
   assert.equal(draft.entryLineWidth, 3)
+  assert.equal(draft.protectionLineWidth, 3)
   assert.ok(draft.slGuide < draft.entryPrice && draft.tpGuide > draft.entryPrice)
   const draggedGuide = draft.slGuide
   await React.act(async () => draft.onPriceChange('slPrice', draft.slGuide))
@@ -210,6 +212,30 @@ try {
 
   await click(clock())
   assert.match(panel().textContent, /Buy Limit/)
+  assert.equal(Number(control('Lots').value), .01)
+  await edit(control('Maximum Loss'), '-5')
+  const plannedPrices = [draft.entryPrice, draft.slPrice, draft.tpPrice]
+  const cashFor = field => stopCashLabel(draft[field], draft.side, draft.priceStep, draft.cash)
+  assert.equal(cashFor('slPrice'), '−$5.00 (−CNT 500.00)')
+  await edit(control('Lots'), '0.015')
+  assert.equal(panelButton('Place Buy Limit').disabled, true)
+  assert.equal(draft.cash, undefined, 'Invalid lots clear the cash estimate without resetting the chart')
+  assert.deepEqual([draft.entryPrice, draft.slPrice, draft.tpPrice], plannedPrices)
+  await edit(control('Lots'), '0.10')
+  assert.equal(control('Maximum Loss').value, '-50.00')
+  assert.equal(control('Maximum Profit').value, '20', 'The pip target is tied to the price distance')
+  assert.equal(cashFor('slPrice'), '−$50.00 (−CNT 5,000.00)')
+  assert.equal(cashFor('tpPrice'), '+$20.00 (+CNT 2,000.00)')
+  assert.deepEqual([draft.entryPrice, draft.slPrice, draft.tpPrice], plannedPrices)
+  await click(panelButton('Place Buy Limit'))
+  const { volume, limit_price: entryPrice, sl, tp } = submits.at(-1).payload
+  assert.equal(volume, .1)
+  assert.deepEqual([entryPrice, sl, tp], plannedPrices)
+  await click(button('Cancel limit'))
+  await click(panelButton('Confirm cancellation'))
+
+  await click(clock())
+  assert.equal(Number(control('Lots').value), .01, 'Limit draft lots are seeded from the entry toolbar')
   const originalPrices = [draft.slPrice, draft.tpPrice]
   const tickFactor = brokerTickFactor
   brokerTickFactor *= 2

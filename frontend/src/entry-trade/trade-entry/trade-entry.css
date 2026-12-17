@@ -88,6 +88,8 @@
 }
 .trade-entry-panel-grip:active { cursor: grabbing; }
 .trade-entry-panel [aria-invalid="true"] { border-color: var(--negative); }
+.trade-entry-limit-fields { display: grid; grid-template-columns: minmax(0, 2fr) minmax(0, 1fr); gap: 6px; }
+.trade-entry-limit-fields input { display: block; width: 100%; margin-top: 4px; }
 .trade-entry-protection {
   display: grid;
   grid-template-columns: minmax(0, 1fr) auto auto;

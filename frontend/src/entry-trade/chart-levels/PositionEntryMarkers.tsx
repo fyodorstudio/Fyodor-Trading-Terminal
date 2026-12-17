@@ -6,6 +6,28 @@ import type { Position } from '../dock/use-mt5-trading'
 import { positionEntryCandle } from './position-entry-candle'
 import './trade-level-handles.css'
 
+type CaptionBounds = { left: number; right: number; top: number; bottom: number }
+const captionHeight = 16
+
+function placeCaption(placed: CaptionBounds[], x: number, y: number, buy: boolean, text: string, width: number, height: number) {
+  const halfWidth = Math.min(width / 2, Math.max(12, text.length * 3.5))
+  const center = Math.max(halfWidth, Math.min(width - halfWidth, x))
+  const left = center - halfWidth, right = center + halfWidth
+  const nearby = placed.filter(item => item.left < right && item.right > left)
+  const arrowTop = y - (buy ? 3 : 18), arrowBottom = y + (buy ? 18 : 3)
+  const preferredTop = buy ? arrowBottom : arrowTop - captionHeight - 1
+  const top = [preferredTop, arrowBottom, arrowTop - captionHeight,
+    ...nearby.flatMap(item => [item.top - captionHeight - 3, item.bottom + 3])]
+    .filter(candidate => candidate >= 0 && candidate + captionHeight <= height)
+    .sort((a, b) => Math.abs(a - preferredTop) - Math.abs(b - preferredTop))
+    .find(candidate => (candidate >= arrowBottom || candidate + captionHeight <= arrowTop) &&
+      nearby.every(item => candidate >= item.bottom || candidate + captionHeight <= item.top))
+  if (top === undefined) return
+  const bounds = { left, right, top, bottom: top + captionHeight }
+  placed.push(bounds)
+  return { ...bounds, center, shifted: Math.abs(center - x) > 1 || Math.abs(top - preferredTop) > 1 }
+}
+
 export function PositionEntryMarkers({ chart, series, positions, bars, step, expanded, onToggle }: {
   chart: IChartApi; series: ISeriesApi<'Candlestick', Time>; positions: readonly Position[]; bars: OhlcBar[]; step: number
   expanded: ReadonlySet<string>
@@ -14,35 +36,19 @@ export function PositionEntryMarkers({ chart, series, positions, bars, step, exp
   const overlay = useRef<SVGSVGElement>(null)
   const { width, height } = useDrawingViewport(chart, series, overlay)
   const scale = chart.timeScale()
-  const placed: { left: number; right: number; top: number; bottom: number }[] = []
+  const placed: CaptionBounds[] = []
 
   return <svg ref={overlay} className="live-position-markers" width={width} height={height} aria-label="Trade Entry positions">
     {positions.map(position => {
       const bar = positionEntryCandle(bars, position.time, step)
       if (!bar) return null
       const x = scale.timeToCoordinate(bar.time as UTCTimestamp)
-      const high = series.priceToCoordinate(bar.high), low = series.priceToCoordinate(bar.low)
-      if (x === null || x < 0 || x >= width || high === null || low === null) return null
+      const y = series.priceToCoordinate(position.entry)
+      if (x === null || x < 0 || x >= width || y === null || !Number.isFinite(y) || y < 0 || y > height) return null
       const buy = position.side === 'buy'
       const side = buy ? 'Long' : 'Short'
-      const direction = buy ? 1 : -1
-      const edge = buy ? Math.max(high, low) : Math.min(high, low)
       const caption = `${side} ${position.entry.toFixed(position.digits)}`
-      const halfWidth = Math.max(12, caption.length * 3.5)
-      const hitTop = buy ? -3 : -35
-      const hitHeight = 38
-      let y = edge + direction * 5
-      const bounds = { left: x - halfWidth, right: x + halfWidth, top: y + hitTop, bottom: y + hitTop + hitHeight }
-      // Offset overlapping targets vertically so nearby fills keep their own click area and candle alignment.
-      while (bounds.bottom >= 0 && bounds.top <= height && placed.some(item =>
-        item.left < bounds.right && item.right > bounds.left && item.top < bounds.bottom && item.bottom > bounds.top)) {
-        const offset = direction * (hitHeight + 2)
-        y += offset
-        bounds.top += offset
-        bounds.bottom += offset
-      }
-      if (bounds.bottom < 0 || bounds.top > height) return null
-      placed.push(bounds)
+      const label = placeCaption(placed, x, y, buy, caption, width, height)
       return <g key={position.ticket} className="live-position-entry" data-side={position.side}
         transform={`translate(${x} ${y})`} role={onToggle ? 'button' : 'img'} tabIndex={onToggle ? 0 : undefined}
         aria-label={`${side} ${position.symbol} entry at ${position.entry.toFixed(position.digits)}, position #${position.ticket}`}
@@ -55,9 +61,16 @@ export function PositionEntryMarkers({ chart, series, positions, bars, step, exp
           event.stopPropagation()
           onToggle(position)
         } : undefined}>
-        <rect className="live-position-entry-hit" x={-halfWidth} y={hitTop} width={halfWidth * 2} height={hitHeight} rx={3} />
+        {label?.shifted &&
+          <line className="live-position-caption-line" x1={0} y1={0} x2={label.center - x}
+            y2={(label.top >= y ? label.top : label.bottom) - y} />}
         <path className="live-position-arrow" transform={buy ? undefined : 'rotate(180)'} d="M 0 0 L 8 9 H 3.5 V 18 H -3.5 V 9 H -8 Z" />
-        <text x={0} y={buy ? 30 : -23} textAnchor="middle" aria-hidden="true">{caption}</text>
+        <circle className="live-position-entry-point" r={2} />
+        {label && <>
+          <rect className="live-position-entry-hit" x={label.left - x} y={label.top - y}
+            width={label.right - label.left} height={captionHeight} rx={3} />
+          <text x={label.center - x} y={label.top - y + 12} textAnchor="middle" aria-hidden="true">{caption}</text>
+        </>}
       </g>
     })}
   </svg>

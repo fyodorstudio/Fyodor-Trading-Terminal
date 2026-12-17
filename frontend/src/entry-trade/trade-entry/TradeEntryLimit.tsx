@@ -11,13 +11,15 @@ import { defaultPrices, isEntryAccepted, limitError, limitNames, sideAtLimit, vo
 
 type Send = (order: EntryOrder, preferences: ProtectionPreferences, onStart: () => void) => Promise<unknown>
 
-export function TradeEntryLimit({ account, timeframe, initialQuote, defaults, volume, locked, receipt, pending, onChartDraft, send, close }: {
-  account: TradeSnapshot; timeframe: ChartTimeframe; initialQuote: Quote; defaults: EntryDefaults; volume: number; locked: boolean
+export function TradeEntryLimit({ account, timeframe, initialQuote, defaults, initialVolume, locked, receipt, pending, onChartDraft, send, close }: {
+  account: TradeSnapshot; timeframe: ChartTimeframe; initialQuote: Quote; defaults: EntryDefaults; initialVolume: number; locked: boolean
   receipt: TradeReceipt | null; pending: string | null
   onChartDraft: (draft: TradeChartDraft | null) => void; send: Send; close: () => void
 }) {
   const { currency, symbol } = account
   const quote = account.quote
+  const [lots, setLots] = useState(() => String(initialVolume))
+  const volume = Number(lots)
   const [{ entry, side }, setEntry] = useState<{ entry: string; side: Side }>(() => {
     const seed = (side: Side, reference: number) => seedTradeStop('sl', side, reference, symbol,
       initialQuote.price_step, initialQuote.digits, initialQuote.stop_distance ?? 0)
@@ -27,7 +29,7 @@ export function TradeEntryLimit({ account, timeframe, initialQuote, defaults, vo
   })
   const price = Number(entry)
   const [levels, setLevels] = useState(() =>
-    defaultPrices(defaults, { format: initialQuote, entry: price, volume, symbol, side }, accountUnitsPerUsd(currency)))
+    defaultPrices(defaults, { format: initialQuote, entry: price, volume: initialVolume, symbol, side }, accountUnitsPerUsd(currency)))
   const [guides] = useState(() => ({
     sl: seedTradeStop('sl', side, price, symbol, initialQuote.price_step, initialQuote.digits, initialQuote.stop_distance ?? 0),
     tp: seedTradeStop('tp', side, price, symbol, initialQuote.price_step, initialQuote.digits, initialQuote.stop_distance ?? 0),
@@ -39,12 +41,13 @@ export function TradeEntryLimit({ account, timeframe, initialQuote, defaults, vo
   const finished = !!submittedId && (receipt?.requestId === submittedId && isEntryAccepted(receipt.status) || !receipt && !pending)
   useLayoutEffect(() => { if (finished) close() }, [finished, close])
   const format = quote ?? initialQuote
-  const basis: StopBasis = { format, entry: price, volume, symbol, side }
+  const validVolume = lots !== '' && volumeIsValid(volume, format)
+  const basis: StopBasis = { format, entry: price, volume: validVolume ? volume : 0, symbol, side }
   const validSide = !!quote && sideAtLimit(price, quote) === side
   const rulesLocked = locked || finished || !quote?.fresh
   const error = !quote?.fresh ? 'Waiting for a fresh MT5 quote.'
     : !quote.limit_time ? 'This symbol currently does not accept limit orders.'
-      : !volumeIsValid(volume, quote) ? 'Check the lot size.'
+      : !validVolume ? 'Enter a lot size that matches the broker’s minimum and increment.'
         : limitError(price, side, levels, quote, account.netting, true) ?? milestonePriceError(rules, basis, currency)
 
   function moveEntry(text: string) {
@@ -53,16 +56,22 @@ export function TradeEntryLimit({ account, timeframe, initialQuote, defaults, vo
   }
 
   return <TradeProtectionPanel title={`${validSide ? limitNames[side] : 'Limit draft'} · ${symbol}`} currency={currency}
-    entry={price} entryLabel={validSide ? undefined : 'LIMIT DRAFT'} basis={basis} levels={levels} preferences={preferences} reference={price}
-    distance={format.stop_distance ?? 0} locked={locked || finished || !quote?.fresh} error={error} canSave={validSide && !!rules} guides={guides}
+    entry={price} entryLabel={validSide ? undefined : 'LIMIT DRAFT'} protectionLineWidth={3}
+    basis={basis} levels={levels} preferences={preferences} reference={price}
+    distance={format.stop_distance ?? 0} locked={rulesLocked} error={error} canSave={validSide && !!rules} guides={guides}
     milestones={<TradeEntryMilestones draft={draft} change={setDraft} cashAvailable={!!accountUnitsPerUsd(currency)} disabled={rulesLocked} />}
     maExit={<TradeEntryMaExit rule={draft.maExit} timeframe={timeframe} disabled={rulesLocked} change={maExit => setDraft({ ...draft, maExit })} />}
     rollover={<TradeEntryRollover checked={draft.closeBeforeRollover} disabled={rulesLocked}
       change={closeBeforeRollover => setDraft({ ...draft, closeBeforeRollover })} />}
     status={account.netting && <small>If this limit fills into an existing net position, that position keeps its own SL+ and rollover rules.</small>}
     sideAtEntry={price => quote ? sideAtLimit(price, quote) ?? side : side}
-    entryControl={preview => <label>Limit entry <input type="number" step={format.price_step} min="0"
-      disabled={locked || !quote?.fresh || preview !== undefined} value={preview ?? entry} onChange={event => moveEntry(event.target.value)} /></label>}
+    entryControl={preview => <div className="trade-entry-limit-fields">
+      <label>Limit entry <input type="number" step={format.price_step} min="0"
+        disabled={rulesLocked || preview !== undefined} value={preview ?? entry} onChange={event => moveEntry(event.target.value)} /></label>
+      <label>Lots <input type="number" min={format.volume_min} max={format.volume_max} step={format.volume_step}
+        disabled={rulesLocked || preview !== undefined} aria-invalid={!validVolume || undefined}
+        value={lots} onChange={event => setLots(event.target.value)} /></label>
+    </div>}
     onEntryMove={price => moveEntry(String(price))} onLevelMove={(field, level) => {
       setLevels(previous => ({ ...previous, [field]: level }))
     }} onPreferencesChange={setPreferences}

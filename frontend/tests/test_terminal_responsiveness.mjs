@@ -3238,7 +3238,7 @@ try {
   assert.ok(entryStrategy, 'The chart arrow opens Trade Entry’s row Strategy')
   assert.deepEqual(priceRange, beforeEntryArrow, 'The Trade Entry arrow preserves chart zoom')
   assert.equal(entryStrategy.querySelectorAll('.trade-entry-protection').length, 2)
-  assert.ok([...tradeLines].some(line => line.options.title.startsWith('Maximum Loss (SL):')))
+  assert.equal([...tradeLines].find(line => line.options.title.startsWith('Maximum Loss (SL):'))?.options.lineWidth, 2)
   const milestoneLayer = container.querySelector('.trade-milestone-ladder')
   const milestoneBands = [...milestoneLayer.querySelectorAll('rect')]
   const entryX = Math.max(0, scale.timeToCoordinate(tradeEntryTime))
@@ -3309,6 +3309,19 @@ try {
   await click(container.querySelector('section[aria-label="Trade Entry"] [aria-label="Limit order"]'))
   await flush()
   assert.equal([...tradeLines].find(line => line.options.title.startsWith('BUY LIMIT DRAFT'))?.options.lineWidth, 3)
+  const limitPanel = document.querySelector('.trade-entry-panel')
+  const protectionLines = ['Maximum Loss (SL)', 'Maximum Profit (TP)'].map(title =>
+    [...tradeLines].find(line => line.options.title.startsWith(title)))
+  assert.deepEqual(protectionLines.map(line => line.options.lineWidth), [3, 3])
+  for (const field of ['SL', 'TP']) {
+    await click(limitPanel.querySelector(`[aria-label="Turn ${field} on"]`))
+  }
+  const stopPrices = protectionLines.map(line => line.options.price)
+  assert.deepEqual(protectionLines.map(line => line.options.title.split(' · ').at(-1)), ['−$0.11', '+$0.11'])
+  const draftLots = [...limitPanel.querySelectorAll('label')].find(label => label.textContent.trim() === 'Lots').querySelector('input')
+  await React.act(async () => props(draftLots).onChange({ target: { value: '0.10' } }))
+  assert.deepEqual(protectionLines.map(line => line.options.price), stopPrices)
+  assert.deepEqual(protectionLines.map(line => line.options.title.split(' · ').at(-1)), ['−$1.10', '+$1.10'])
   await click(button('Alert'))
   assert.equal(entryStrategy.isConnected, false)
   assert.equal(liveMarker(), null)

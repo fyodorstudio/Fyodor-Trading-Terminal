@@ -7,10 +7,11 @@ import { formatProtectionAmount, signedMove, stopFields, type Protection, type P
 
 const chartFields = { sl: 'slPrice', tp: 'tpPrice' } as const
 
-export function TradeProtectionPanel({ title, currency, entry, entryLabel, basis, ticket, levels, preferences, reference, distance, locked,
+export function TradeProtectionPanel({ title, currency, entry, entryLabel, protectionLineWidth, basis, ticket, levels, preferences, reference, distance, locked,
   error, status, canSave, saveLabel, guides, entryControl, sideAtEntry, onEntryMove, onLevelMove, onPreferencesChange,
   onChartDraft, save, close, milestones, maExit, rollover, ladder, milestoneGuides, onMilestoneMove }: {
   title: string; currency: string; entry?: number; entryLabel?: string; basis: StopBasis | null; ticket?: string
+  protectionLineWidth?: TradeChartDraft['protectionLineWidth']
   levels: Protection; preferences: ProtectionPreferences; reference: number; distance: number; locked: boolean
   error?: string; status?: ReactNode; canSave: boolean; saveLabel: string; guides?: Protection
   entryControl?: (preview: number | undefined) => ReactNode; sideAtEntry?: (price: number) => Side; onEntryMove?: (price: number) => void
@@ -19,7 +20,7 @@ export function TradeProtectionPanel({ title, currency, entry, entryLabel, basis
   milestones?: ReactNode; maExit?: ReactNode; rollover?: ReactNode; ladder?: TradeMilestoneLadder
   milestoneGuides?: TradeMilestoneGuides; onMilestoneMove?: (field: TradeMilestoneField, price: number) => void
 }) {
-  const [inputs, setInputs] = useState<Partial<Record<StopField, { text: string; invalid: boolean }>>>({})
+  const [inputs, setInputs] = useState<Partial<Record<StopField, { text: string; invalid: boolean; volume: number }>>>({})
   const [preview, setPreview] = useState<TradePricePreview | null>(null)
   const [milestoneDragging, setMilestoneDragging] = useState(false)
   const [reveal, setReveal] = useState(guides ? 1 : 0)
@@ -65,12 +66,12 @@ export function TradeProtectionPanel({ title, currency, entry, entryLabel, basis
   useLayoutEffect(() => () => onChartDraft(null), [onChartDraft])
   useLayoutEffect(() => {
     onChartDraft(symbol && chartSide && step > 0 ? {
-      entryPrice: entry, entryLabel, entryLineWidth: 3, ticket, symbol, side: chartSide, precision: digits, priceStep: step,
+      entryPrice: entry, entryLabel, entryLineWidth: 3, protectionLineWidth, ticket, symbol, side: chartSide, precision: digits, priceStep: step,
       slPrice: sl, tpPrice: tp, slGuide, tpGuide, stopLabels: { ...liveStopLabels, sl: stopLabel }, cash, draggable: !locked, reveal,
       onPriceChange: moveChart, onPreview: setPreview, onOffscreenLevels: updateOffscreen, milestoneLadder: ladder,
       milestoneGuides: milestoneGuides && { ...milestoneGuides, onMove: moveMilestone }, onMilestoneDrag: setMilestoneDragging,
     } : null)
-  }, [onChartDraft, symbol, chartSide, step, entry, entryLabel, ticket, digits, sl, tp, slGuide, tpGuide, stopLabel, cash, locked,
+  }, [onChartDraft, symbol, chartSide, step, entry, entryLabel, protectionLineWidth, ticket, digits, sl, tp, slGuide, tpGuide, stopLabel, cash, locked,
     reveal, moveChart, updateOffscreen, ladder, milestoneGuides, moveMilestone])
 
   return <TradeEntryPanel title={title} close={close} movable>
@@ -87,14 +88,15 @@ export function TradeProtectionPanel({ title, currency, entry, entryLabel, basis
       const locksProfit = entry === undefined && field === 'sl' && displayPrice > 0 && side && signedMove(displayPrice, basisEntry, side) > 0
       const amount = breakeven ? '0' : amountBasis && displayPrice > 0 ? strategyLevelAmount(displayPrice, unit, amountBasis, unitsPerUsd) : ''
       const shownAmount = amount === '' ? '' : formatProtectionAmount(Number(amount), unit)
-      const missingCash = unit !== 'pips' && !cashAvailable
+      const missingCash = unit !== 'pips' && (!cashAvailable || volume <= 0)
       const input = inputs[field]
-      const estimateChanged = !!(amount && input?.text && !input.invalid && Math.abs(Number(input.text) - Number(amount)) > 1e-8)
+      const inputText = input && (input.invalid || unit === 'pips' || input.volume === volume) ? input.text : undefined
+      const estimateChanged = !!(amount && inputText && !input?.invalid && Math.abs(Number(inputText) - Number(amount)) > 1e-8)
       return <div className="trade-entry-protection" key={field}>
         <label>{liveStopLabels[field]}<input type="number" step="any"
           placeholder={active ? '—' : 'Off'} aria-invalid={input?.invalid || undefined}
           disabled={!enabled || !active || missingCash}
-          value={previewEntry !== undefined || preview?.field === chartFields[field] ? shownAmount : input?.text ?? shownAmount}
+          value={previewEntry !== undefined || preview?.field === chartFields[field] ? shownAmount : inputText ?? shownAmount}
           onBlur={() => {
             if (!input?.invalid) setInputs(previous => ({ ...previous, [field]: undefined }))
           }}
@@ -106,7 +108,7 @@ export function TradeProtectionPanel({ title, currency, entry, entryLabel, basis
             const next = isBreakeven ? basis.entry : strategyLevelFromAmount(Number(text), unit, basis, unitsPerUsd)
             const accepted = !badInput && text !== '' && Number.isFinite(next) && (isBreakeven || next !== basis.entry)
             if (accepted) onLevelMove(field, next)
-            setInputs(previous => ({ ...previous, [field]: { text, invalid: !accepted } }))
+            setInputs(previous => ({ ...previous, [field]: { text, invalid: !accepted, volume } }))
           }} /></label>
         <ProtectionUnit label={`${field.toUpperCase()} units`} unit={unit} cashAvailable={cashAvailable} disabled={!enabled}
           change={value => {

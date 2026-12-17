@@ -230,7 +230,7 @@ function TradeEntryAccount({ account, symbol, timeframe, terminalId, synthetic, 
         setOneClick(next)
       }} /> One-click market orders</label>
     </TradeEntryPanel>}
-    {limit?.symbol === symbol && <TradeEntryLimit account={account} timeframe={timeframe} initialQuote={limit.quote} defaults={defaults} volume={limit.volume}
+    {limit?.symbol === symbol && <TradeEntryLimit account={account} timeframe={timeframe} initialQuote={limit.quote} defaults={defaults} initialVolume={limit.volume}
       locked={!canEnter} receipt={session.receipt} pending={session.pending} onChartDraft={onChartDraft} send={submitEntry} close={closeEditor} />}
     {selectedKey && <TradeEntryRowStrategy key={selectedKey} account={account} row={selected} timeframe={timeframe}
       locked={!canTrade || synthetic} receipt={session.receipt} onChartDraft={onChartDraft} send={session.submit} close={closeEditor} />}

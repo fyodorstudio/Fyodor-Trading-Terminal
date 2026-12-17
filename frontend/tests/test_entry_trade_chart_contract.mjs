@@ -64,8 +64,8 @@ try {
   }
   const positions = [
     { ticket: '43', time: bars[4].time, side: 'sell', entry: 11, sl: 15, tp: 6 },
-    { ticket: '44', time: bars[4].time + 5, side: 'sell', entry: 11.1, sl: 16, tp: 6.5 },
-    { ticket: '42', time: bars[2].time + 59, side: 'buy', entry: 10, sl: 5, tp: 16 },
+    { ticket: '44', time: bars[4].time + 5, side: 'sell', entry: 11, sl: 16, tp: 6.5 },
+    { ticket: '42', time: bars[2].time + 59, side: 'buy', entry: 12.1, sl: 5, tp: 16 },
     { ticket: '41', time: bars[0].time - 1, side: 'buy', entry: 7, sl: 6, tp: 10 },
   ].map(position => ({ ...position, symbol: 'EURUSD', digits: 2 }))
   assert.equal(positionEntryCandle(bars.filter((_, i) => i !== 2), positions[2].time, 60), undefined)
@@ -82,9 +82,14 @@ try {
   }
   await renderMarkers()
   const liveMarker = ticket => overlayHost.querySelector(`.live-position-entry[aria-label$="#${ticket}"]`)
-  assert.equal(liveMarker('42').textContent, 'Long 10.00')
+  assert.equal(liveMarker('42').textContent, 'Long 12.10')
   assert.equal(liveMarker('43').textContent, 'Short 11.00')
-  assert.notEqual(liveMarker('43').getAttribute('transform'), liveMarker('44').getAttribute('transform'), 'Fills on one candle have separate hit areas')
+  const anchor = (bar, entry) => `translate(${chart.timeScale().timeToCoordinate(bar.time)} ${price.priceToCoordinate(entry)})`
+  assert.equal(liveMarker('42').getAttribute('transform'), anchor(bars[2], 12.1), 'A buy fill can sit above the candle high')
+  assert.equal(liveMarker('43').getAttribute('transform'), anchor(bars[4], 11), 'A sell fill uses the execution price')
+  assert.equal(liveMarker('44').getAttribute('transform'), anchor(bars[4], 11), 'Coincident fills keep their exact price anchor')
+  assert.notEqual(liveMarker('43').querySelector('rect').getAttribute('y'), liveMarker('44').querySelector('rect').getAttribute('y'),
+    'Coincident fills have separate caption hit areas')
   assert.equal(liveMarker('41'), null, 'Missing history does not misplace an entry marker')
   assert.deepEqual(chart.priceScale('right').getVisibleRange(), markerRange)
   const clickMarker = async ticket => {
@@ -98,6 +103,9 @@ try {
   await React.act(async () => liveMarker('43').dispatchEvent(new dom.KeyboardEvent('keydown', { key: ' ', bubbles: true, cancelable: true })))
   await renderMarkers()
   assert.equal(liveMarker('43').getAttribute('aria-pressed'), 'false')
+  await React.act(async () => liveMarker('44').querySelector('rect').dispatchEvent(new dom.MouseEvent('click', { bubbles: true })))
+  await renderMarkers()
+  assert.equal(liveMarker('44').getAttribute('aria-pressed'), 'true')
   await clickMarker('42')
   assert.equal(liveMarker('42').getAttribute('aria-pressed'), 'true')
   await clickMarker('42')

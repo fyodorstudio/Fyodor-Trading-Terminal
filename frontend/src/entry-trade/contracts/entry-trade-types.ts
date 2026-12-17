@@ -24,6 +24,7 @@ export type TradeChartDraft = {
   entryPrice?: number
   entryLabel?: string
   entryLineWidth?: 2 | 3
+  protectionLineWidth?: 2 | 3
   slPrice: number
   tpPrice: number
   slGuide?: number

@@ -714,6 +714,9 @@ level. Netting limit orders require both SL and TP. Cash estimates can change wh
 updates tick values. The chart and order keep the same draft stop prices.
 Moving a limit entry keeps SL and TP at their chart prices and updates the amounts
 relative to the new entry. If either level ends up on the wrong side, adjust it before placing the order.
+Change **Lots** inside the draft to compare cash risk and profit at the selected
+entry, SL, and TP prices. The chart labels update as you size the order, and
+**Place limit** uses the draft’s lot size.
 
 The header’s **Strategy** saves SL, TP, milestone, MA crossover and rollover defaults for new orders on that
 MT5 account. The account currency sets the initial unit. USD accounts start in dollars and
@@ -721,6 +724,7 @@ CNT accounts start in cents. Each amount has its own dollar, CNT and pip selecto
 Enter losses as negative amounts and profit targets as positive amounts.
 
 Use a row’s **Strategy** or click an open position’s chart arrow to edit that trade.
+The arrow tip marks the MT5 entry price on the candle where the position opened.
 Changing an amount moves its draft line, and dragging a line updates the amount.
 An amount of zero sets breakeven at the entry price. Use each level’s **On/Off** button
 to enable or disable it independently. MT5 requires limit-order protection away from entry.
