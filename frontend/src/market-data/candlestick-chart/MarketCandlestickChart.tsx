@@ -81,7 +81,7 @@ export type ChartView = {
 type MatchedPrice = { price: NonNullable<ChartView['price']>; from: number; key: string; previousKey: string; broker: string | null }
 export type ChartViewport = {
   readView: () => ChartView | null
-  focusEntry: (time: number, price: number, defaultZoom?: boolean) => boolean
+  focusEntry: (time: number, price: number, options?: { defaultZoom?: boolean; revealPrice?: boolean }) => boolean
   matchView: (view: ChartView, targetTimeframe: ChartTimeframe) => void
   readRightGutter: () => number
   applyMultiPaneView: (dates: ChartDateWindow, gutter: number, zoom?: MatchedPriceZoom, reference?: number) => void
@@ -1264,6 +1264,13 @@ function MarketCandlestickChartComponent({
     if (refocusChart()) lastRefocusRequest.current = refocusRequest
   }, [refocusRequest, bars, refocusChart])
 
+  const entryPriceFitFrame = useRef<number | null>(null)
+  const cancelEntryPriceFit = useCallback(() => {
+    if (entryPriceFitFrame.current !== null) window.cancelAnimationFrame(entryPriceFitFrame.current)
+    entryPriceFitFrame.current = null
+  }, [])
+  useLayoutEffect(() => cancelEntryPriceFit, [cancelEntryPriceFit, fitContentKey, clock.brokerId])
+
   useImperativeHandle(timeViewportRef, () => ({
     readView() {
       const candles = prevBarsRef.current, step = previousStepRef.current
@@ -1278,7 +1285,7 @@ function MarketCandlestickChartComponent({
         ? readPriceViewport(range, chart.paneSize(0).height, price => series.priceToCoordinate(price)) : undefined
       return { dates, closedThrough, priceViewport, price: anchor && range ? { range, reference: anchor.close, closedAt: anchor.time + step } : undefined }
     },
-    focusEntry(time, price, defaultZoom = false) {
+    focusEntry(time, price, { defaultZoom = false, revealPrice = false } = {}) {
       const chart = chartRef.current
       const timeline = prevTimelineRef.current
       const step = previousStepRef.current
@@ -1290,6 +1297,7 @@ function MarketCandlestickChartComponent({
       const half = previous ? Math.max(1, (previous.to - previous.from) / 2)
         : defaultZoom && width > 0 ? Math.max(12, width / prevBarSpacingRef.current) / 2 : 30
       const range = { from: slot - half, to: slot + half }
+      cancelEntryPriceFit()
       stopPanRef.current?.()
       matchedPriceRef.current = null
       historyPagingArmedRef.current = false
@@ -1297,9 +1305,9 @@ function MarketCandlestickChartComponent({
       pendingWindowRef.current = false
       dateWindowRef.current = captureDateWindow(range, timeline, step)
       setMissingViewportHistory(false)
+      const scale = chart.priceScale('right')
       applyingDataRef.current = true
       try {
-        const scale = chart.priceScale('right')
         if (defaultZoom) scale.applyOptions({ autoScale: true })
         else if (!scale.options().autoScale) {
           const prices = scale.getVisibleRange()
@@ -1310,6 +1318,19 @@ function MarketCandlestickChartComponent({
         }
         setLogicalRange(range)
       } finally { applyingDataRef.current = false }
+      if (revealPrice) {
+        // Fit against the candles in the new time range after the chart applies it.
+        entryPriceFitFrame.current = window.requestAnimationFrame(() => {
+          entryPriceFitFrame.current = null
+          const prices = scale.getVisibleRange()
+          const y = seriesRef.current?.priceToCoordinate(price)
+          const height = chart.paneSize(0).height
+          if (!prices || y == null || !Number.isFinite(y) || (y >= 20 && y <= height - 20)) return
+          const from = Math.min(prices.from, price), to = Math.max(prices.to, price)
+          const padding = (to - from) * 0.08
+          if (Number.isFinite(padding) && padding > 0) scale.setVisibleRange({ from: from - padding, to: to + padding })
+        })
+      }
       return true
     },
     matchView({ dates, price }, targetTimeframe) {
@@ -1353,7 +1374,8 @@ function MarketCandlestickChartComponent({
       liveFollowingRef.current = false
       if (range) setLogicalRange(range)
     },
-  }), [fitContentKey, symbol, clock.brokerId, clock.brokerOffsetSeconds, replayEnd, readLogicalRange, applyMatchedPrice, requestViewportHistory, setLogicalRange, updateRightGutter])
+  }), [fitContentKey, symbol, clock.brokerId, clock.brokerOffsetSeconds, replayEnd, readLogicalRange, applyMatchedPrice, requestViewportHistory,
+    setLogicalRange, updateRightGutter, cancelEntryPriceFit])
 
   return (
     <div className="market-chart-host" data-replay-picking={replayAnchor?.onPick ? true : undefined} onPointerDownCapture={(event) => {

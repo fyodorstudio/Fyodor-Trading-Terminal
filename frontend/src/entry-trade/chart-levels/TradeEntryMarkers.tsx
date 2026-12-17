@@ -3,7 +3,8 @@ import type { IChartApi, ISeriesApi, Time, UTCTimestamp } from 'lightweight-char
 import { useDrawingViewport } from '../../market-data/chart-drawings/useDrawingViewport'
 import type { OhlcBar } from '../../market-data/contracts/OhlcBar'
 import type { Position } from '../dock/use-mt5-trading'
-import { positionEntryCandle } from './position-entry-candle'
+import { limitNames, positionNames, rowKey, type TradeRow } from '../trade-entry/trade-entry-model'
+import { tradeEntryCandle } from './trade-entry-candle'
 import './trade-level-handles.css'
 
 type CaptionBounds = { left: number; right: number; top: number; bottom: number }
@@ -28,8 +29,8 @@ function placeCaption(placed: CaptionBounds[], x: number, y: number, buy: boolea
   return { ...bounds, center, shifted: Math.abs(center - x) > 1 || Math.abs(top - preferredTop) > 1 }
 }
 
-export function PositionEntryMarkers({ chart, series, positions, bars, step, expanded, onToggle }: {
-  chart: IChartApi; series: ISeriesApi<'Candlestick', Time>; positions: readonly Position[]; bars: OhlcBar[]; step: number
+export function TradeEntryMarkers({ chart, series, rows, bars, step, expanded, onToggle }: {
+  chart: IChartApi; series: ISeriesApi<'Candlestick', Time>; rows: readonly TradeRow[]; bars: OhlcBar[]; step: number
   expanded: ReadonlySet<string>
   onToggle?: (position: Position) => void
 }) {
@@ -38,36 +39,39 @@ export function PositionEntryMarkers({ chart, series, positions, bars, step, exp
   const scale = chart.timeScale()
   const placed: CaptionBounds[] = []
 
-  return <svg ref={overlay} className="live-position-markers" width={width} height={height} aria-label="Trade Entry positions">
-    {positions.map(position => {
-      const bar = positionEntryCandle(bars, position.time, step)
+  return <svg ref={overlay} className="live-trade-markers" width={width} height={height} aria-label="Trade Entry orders and positions">
+    {rows.map(row => {
+      const { time, entry, digits, side, symbol, ticket } = row.trade
+      const bar = tradeEntryCandle(bars, time, step)
       if (!bar) return null
       const x = scale.timeToCoordinate(bar.time as UTCTimestamp)
-      const y = series.priceToCoordinate(position.entry)
+      const y = series.priceToCoordinate(entry)
       if (x === null || x < 0 || x >= width || y === null || !Number.isFinite(y) || y < 0 || y > height) return null
-      const buy = position.side === 'buy'
-      const side = buy ? 'Long' : 'Short'
-      const caption = `${side} ${position.entry.toFixed(position.digits)}`
+      const buy = side === 'buy'
+      const name = (row.kind === 'limit' ? limitNames : positionNames)[side]
+      const formattedPrice = entry.toFixed(digits)
+      const caption = `${name} ${formattedPrice}`
       const label = placeCaption(placed, x, y, buy, caption, width, height)
-      return <g key={position.ticket} className="live-position-entry" data-side={position.side}
-        transform={`translate(${x} ${y})`} role={onToggle ? 'button' : 'img'} tabIndex={onToggle ? 0 : undefined}
-        aria-label={`${side} ${position.symbol} entry at ${position.entry.toFixed(position.digits)}, position #${position.ticket}`}
-        aria-pressed={onToggle ? expanded.has(position.ticket) : undefined}
-        onPointerDown={onToggle ? event => event.stopPropagation() : undefined}
-        onClick={onToggle ? event => { event.stopPropagation(); onToggle(position) } : undefined}
-        onKeyDown={onToggle ? event => {
+      const toggle = row.kind === 'position' && onToggle ? () => onToggle(row.trade) : undefined
+      return <g key={rowKey(row)} className="live-trade-entry" data-kind={row.kind} data-side={side}
+        transform={`translate(${x} ${y})`} role={toggle ? 'button' : 'img'} tabIndex={toggle ? 0 : undefined}
+        aria-label={`${name} ${symbol} entry at ${formattedPrice}, ${row.kind === 'limit' ? 'order' : 'position'} #${ticket}`}
+        aria-pressed={toggle ? expanded.has(ticket) : undefined}
+        onPointerDown={toggle ? event => event.stopPropagation() : undefined}
+        onClick={toggle ? event => { event.stopPropagation(); toggle() } : undefined}
+        onKeyDown={toggle ? event => {
           if (event.key !== 'Enter' && event.key !== ' ') return
           event.preventDefault()
           event.stopPropagation()
-          onToggle(position)
+          toggle()
         } : undefined}>
         {label?.shifted &&
-          <line className="live-position-caption-line" x1={0} y1={0} x2={label.center - x}
+          <line className="live-trade-caption-line" x1={0} y1={0} x2={label.center - x}
             y2={(label.top >= y ? label.top : label.bottom) - y} />}
-        <path className="live-position-arrow" transform={buy ? undefined : 'rotate(180)'} d="M 0 0 L 8 9 H 3.5 V 18 H -3.5 V 9 H -8 Z" />
-        <circle className="live-position-entry-point" r={2} />
+        <path className="live-trade-arrow" transform={buy ? undefined : 'rotate(180)'} d="M 0 0 L 8 9 H 3.5 V 18 H -3.5 V 9 H -8 Z" />
+        <circle className="live-trade-entry-point" r={2} />
         {label && <>
-          <rect className="live-position-entry-hit" x={label.left - x} y={label.top - y}
+          <rect className="live-trade-entry-hit" x={label.left - x} y={label.top - y}
             width={label.right - label.left} height={captionHeight} rx={3} />
           <text x={label.center - x} y={label.top - y + 12} textAnchor="middle" aria-hidden="true">{caption}</text>
         </>}

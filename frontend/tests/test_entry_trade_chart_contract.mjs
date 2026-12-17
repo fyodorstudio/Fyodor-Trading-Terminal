@@ -40,8 +40,8 @@ async function paint() {
 const pointer = (element, type, x, y) => React.act(async () => element.dispatchEvent(new dom.PointerEvent(type, { bubbles: true, pointerId: 1, pointerType: 'mouse', button: 0, clientX: x + 37, clientY: y + 81 })))
 try {
   const { TradeChartLevels } = await server.ssrLoadModule('./src/entry-trade/chart-levels/TradeChartLevels.tsx')
-  const { PositionEntryMarkers } = await server.ssrLoadModule('./src/entry-trade/chart-levels/PositionEntryMarkers.tsx')
-  const { positionEntryCandle } = await server.ssrLoadModule('./src/entry-trade/chart-levels/position-entry-candle.ts')
+  const { TradeEntryMarkers } = await server.ssrLoadModule('./src/entry-trade/chart-levels/TradeEntryMarkers.tsx')
+  const { tradeEntryCandle } = await server.ssrLoadModule('./src/entry-trade/chart-levels/trade-entry-candle.ts')
   chart = createChart(chartHost, { width: 800, height: 400, autoSize: false,
     layout: { colorParsers: [color => /^#[\da-f]{6}$/i.test(color) ? [1, 3, 5].map(index => parseInt(color.slice(index, index + 2), 16)).concat(1) : null] },
     crosshair: { mode: 0 }, localization: { locale: 'en-US' } })
@@ -68,20 +68,23 @@ try {
     { ticket: '42', time: bars[2].time + 59, side: 'buy', entry: 12.1, sl: 5, tp: 16 },
     { ticket: '41', time: bars[0].time - 1, side: 'buy', entry: 7, sl: 6, tp: 10 },
   ].map(position => ({ ...position, symbol: 'EURUSD', digits: 2 }))
-  assert.equal(positionEntryCandle(bars.filter((_, i) => i !== 2), positions[2].time, 60), undefined)
-  assert.equal(positionEntryCandle(bars, bars.at(-1).time + 60, 60), undefined)
-  assert.equal(positionEntryCandle([{ ...bars[0], closeOnly: true }], bars[0].time, 60), undefined)
+  assert.equal(tradeEntryCandle(bars.filter((_, i) => i !== 2), positions[2].time, 60), undefined)
+  assert.equal(tradeEntryCandle(bars, bars.at(-1).time + 60, 60), undefined)
+  assert.equal(tradeEntryCandle([{ ...bars[0], closeOnly: true }], bars[0].time, 60), undefined)
   const markerRange = chart.priceScale('right').getVisibleRange()
   const markerTimeRange = chart.timeScale().getVisibleLogicalRange()
   let selectedPosition
   const onSelect = position => { selectedPosition = selectedPosition === position ? undefined : position }
+  let limit = { ...positions[0], ticket: '45', time: bars[5].time + 14, side: 'buy', entry: 7.9 }
   const renderMarkers = async () => {
-    await React.act(async () => root.render(React.createElement(PositionEntryMarkers, { chart, series: price, positions, bars, step: 60,
+    const rows = positions.map(trade => ({ kind: 'position', trade }))
+    if (limit) rows.push({ kind: 'limit', trade: limit })
+    await React.act(async () => root.render(React.createElement(TradeEntryMarkers, { chart, series: price, rows, bars, step: 60,
       onToggle: onSelect, expanded: new Set(selectedPosition ? [selectedPosition.ticket] : []) })))
     await paint()
   }
   await renderMarkers()
-  const liveMarker = ticket => overlayHost.querySelector(`.live-position-entry[aria-label$="#${ticket}"]`)
+  const liveMarker = ticket => overlayHost.querySelector(`.live-trade-entry[aria-label$="#${ticket}"]`)
   assert.equal(liveMarker('42').textContent, 'Long 12.10')
   assert.equal(liveMarker('43').textContent, 'Short 11.00')
   const anchor = (bar, entry) => `translate(${chart.timeScale().timeToCoordinate(bar.time)} ${price.priceToCoordinate(entry)})`
@@ -91,6 +94,18 @@ try {
   assert.notEqual(liveMarker('43').querySelector('rect').getAttribute('y'), liveMarker('44').querySelector('rect').getAttribute('y'),
     'Coincident fills have separate caption hit areas')
   assert.equal(liveMarker('41'), null, 'Missing history does not misplace an entry marker')
+  const limitMarker = () => liveMarker('45')
+  assert.equal(limitMarker().getAttribute('data-kind'), 'limit')
+  assert.equal(limitMarker().getAttribute('aria-label'), 'Buy Limit EURUSD entry at 7.90, order #45')
+  assert.equal(limitMarker().getAttribute('transform'), anchor(bars[5], 7.9), 'A working limit can be outside the placement candle')
+  limit = { ...limit, entry: 8.4 }
+  await renderMarkers()
+  assert.equal(limitMarker().getAttribute('transform'), anchor(bars[5], 8.4), 'A price edit keeps the working limit on its placement candle')
+  positions.push({ ...limit, time: bars[7].time + 1, entry: 8.3 })
+  limit = null
+  await renderMarkers()
+  assert.equal(limitMarker().getAttribute('data-kind'), 'position')
+  assert.equal(limitMarker().getAttribute('transform'), anchor(bars[7], 8.3), 'A fill uses the position time and execution price')
   assert.deepEqual(chart.priceScale('right').getVisibleRange(), markerRange)
   const clickMarker = async ticket => {
     await React.act(async () => liveMarker(ticket).querySelector('path').dispatchEvent(new dom.MouseEvent('click', { bubbles: true })))
@@ -112,7 +127,7 @@ try {
   paintedText.length = 0
   const handle = label => overlayHost.querySelector(`[aria-label="Drag ${label} price"]`)
   await render()
-  assert.equal(overlayHost.querySelector('.live-position-entry'), null, 'Entry markers are removed when the chart overlay closes')
+  assert.equal(overlayHost.querySelector('.live-trade-entry'), null, 'Entry markers are removed when the chart overlay closes')
   for (const [label, field, target] of [['Limit entry', 'entryPrice', 10.34], ['Take Profit', 'tpPrice', 11.56], ['Stop Loss', 'slPrice', 8.87]]) {
     const line = handle(label)
     assert.ok(line)

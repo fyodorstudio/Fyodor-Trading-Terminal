@@ -231,7 +231,8 @@ const health = () => ({ api_version: '1', bridge: { status: 'running', started_a
 let wildcardFixture = { schema: 1, revision: 0, items: [] }
 let holdProfileRange = false, finishProfileRange, profileLivePeak = 111000
 let replayTickStart, retryReplayTicks = false
-let mt5Positions = [], mt5Closed = []
+let mt5Positions = [], mt5Limits = [], mt5Closed = []
+let mt5LimitHistory
 let paperMaCandles = []
 let maAlertCandles = []
 let replayProfileChangeAt = null
@@ -260,7 +261,7 @@ globalThis.fetch = (url, options = {}) => {
     const symbol = new URL(u, 'http://localhost').searchParams.get('symbol')
     const quote = quotes.find(row => row.symbol === symbol)
     return Promise.resolve({ ok: true, json: async () => ({ login: '123', server: 'Pepperstone-Demo', currency: 'USD', can_trade: true,
-      symbol, positions: mt5Positions, limits: [], quote: quote ? { bid: quote.bid, ask: quote.ask, digits: quote.precision, price_step: 0.00001,
+      symbol, positions: mt5Positions, limits: mt5Limits, quote: quote ? { bid: quote.bid, ask: quote.ask, digits: quote.precision, price_step: 0.00001,
         tick_profit: 1, tick_loss: 1,
         stop_distance: 0.0001, volume_min: 0.01, volume_max: 10, volume_step: 0.01, buy: true, sell: true, fresh: true, limit_time: 'gtc' } : null }) })
   }
@@ -276,6 +277,11 @@ globalThis.fetch = (url, options = {}) => {
     const close = JSON.parse(options.body)
     mt5Positions = mt5Positions.filter(row => row.ticket !== close.ticket)
     return Promise.resolve({ ok: true, json: async () => ({ status: 'done', message: 'Position closed.' }) })
+  }
+  if (u === '/api/v1/trading/limits/cancel' && options.method === 'POST') {
+    const { cancel_order_ticket } = JSON.parse(options.body)
+    mt5Limits = mt5Limits.filter(row => row.ticket !== cancel_order_ticket)
+    return Promise.resolve({ ok: true, json: async () => ({ status: 'done', message: 'Limit order canceled.' }) })
   }
   if (u.startsWith('/api/v1/trading/history?')) return Promise.resolve({ ok: true, json: async () => ({
     login: '123', server: 'Pepperstone-Demo', currency: 'USD', rows: mt5Closed, next_before: null,
@@ -464,9 +470,11 @@ async function reply(name) {
     if (name === 'watch') body = { symbols: quotes.map(quote => ({ ...quote })), observed_at: ++observed }
     if (name === 'ohlc' || name === 'pinned') {
       const params = new URL(request.url, 'http://localhost').searchParams, start = Number(params.get('start_pos')), count = Number(params.get('count'))
-      const end = bars.length - start, next = start + count
-      body = { symbol: params.get('symbol'), timeframe: params.get('timeframe'), bars: bars.slice(Math.max(0, end - count), end).map(bar => ({ ...bar })),
-        start_pos: start, next_start_pos: next, has_older: next < bars.length, observed_at: ++observed, source_generation: generation }
+      const symbol = params.get('symbol')
+      const history = symbol === 'TEST1' && mt5LimitHistory ? mt5LimitHistory : bars
+      const end = history.length - start, next = start + count
+      body = { symbol, timeframe: params.get('timeframe'), bars: history.slice(Math.max(0, end - count), end).map(bar => ({ ...bar })),
+        start_pos: start, next_start_pos: next, has_older: next < history.length, observed_at: ++observed, source_generation: generation }
     }
     request.resolve({ ok: true, json: async () => body })
   })
@@ -3225,12 +3233,19 @@ try {
     },
   }
   mt5Positions = [openTradeFixture]
+  const workingLimit = { symbol: 'EURUSD', side: 'buy', ticket: '847', time: tradeEntryTime + 75, entry: .95,
+    current: 1.16, sl: .9, tp: 1.2, volume: .01, digits: 5, comment: '' }
+  const olderPlacementCandle = { ...bars[0], time: bars[0].time - 3600 }
+  mt5Limits = [workingLimit, { ...workingLimit, ticket: '848', symbol: 'TEST1', side: 'sell', entry: 1.24,
+    time: olderPlacementCandle.time + 45 },
+    { ...workingLimit, ticket: '849', time: tradeLiveBar.time + 7200 }]
   await click(button('Paper Trade'))
   await React.act(async () => props(container.querySelector('[aria-label="Replay playhead"]')).onChange({ target: { valueAsNumber: tradeEntryIndex } }))
   assert.equal(plotted.at(-1).time, tradeEntryTime)
-  const liveMarker = () => container.querySelector('.live-position-entry[aria-label$="#846"]')
+  const tradeMarker = ticket => container.querySelector(`.live-trade-entry[aria-label$="#${ticket}"]`)
+  const liveMarker = () => tradeMarker('846')
   const clickLiveEntry = () => React.act(async () => {
-    liveMarker().querySelector('.live-position-arrow').dispatchEvent(new dom.MouseEvent('click', { bubbles: true }))
+    liveMarker().querySelector('.live-trade-arrow').dispatchEvent(new dom.MouseEvent('click', { bubbles: true }))
   })
   await click(button('Trade Entry'))
   await flush()
@@ -3310,6 +3325,42 @@ try {
   await click(button('Closed Trade'))
   assert.match(container.querySelector('[aria-label="Closed trades"]').textContent, /MA crossover \(H1\)/)
   await click(button('Open Trade'))
+  assert.ok(tradeMarker('847'), 'Working limits are drawn even when the account has no open positions')
+  assert.equal(tradeMarker('848'), null, 'A limit on a different symbol is excluded')
+  const workingShow = (symbol, ticket) => container.querySelector(`[aria-label="Show entry for ${symbol} #${ticket}"]`)
+  const limitActions = workingShow('EURUSD', '847').closest('td')
+  assert.equal(workingShow('EURUSD', '847').nextElementSibling.textContent, 'Cancel limit')
+  await React.act(async () => { priceScale.setVisibleRange({ from: 2, to: 3 }); drawChartFrame() })
+  assert.equal(tradeMarker('847'), null, 'The working limit is below the price viewport')
+  await click(workingShow('EURUSD', '847'))
+  await flush()
+  await React.act(async () => drawChartFrame())
+  assert.equal((logicalRange.from + logicalRange.to) / 2, tradeEntryIndex, 'A working limit jump centers the placement candle')
+  assert.ok(priceRange.from < workingLimit.entry && priceRange.to > 3, 'Show entry expands the price range to include the limit')
+  assert.equal(tradeMarker('847').getAttribute('transform'),
+    `translate(${scale.timeToCoordinate(tradeEntryTime)} ${series.priceToCoordinate(workingLimit.entry)})`)
+  await click(limitActions.querySelector('button:last-child'))
+  await click([...document.querySelector('.trade-entry-panel').querySelectorAll('button')].find(node => node.textContent === 'Confirm cancellation'))
+  await flush()
+  assert.equal(tradeMarker('847'), null, 'A confirmed cancellation removes the limit arrow')
+  await click(workingShow('EURUSD', '849'))
+  await flush()
+  assert.match(container.querySelector('.trade-entry-status').textContent, /placement candle is unavailable/)
+  assert.equal(tradeMarker('849'), null, 'A missing placement candle does not borrow another candle')
+  mt5LimitHistory = [olderPlacementCandle, ...bars]
+  await click(workingShow('TEST1', '848'))
+  while (pending.get('ohlc')?.length) await reply('ohlc')
+  await flush()
+  assert.equal(container.querySelector('.market-title-row h1').textContent, 'TEST1')
+  assert.match(pending.get('ohlc')[0].url, /symbol=TEST1.*start_pos=800/, 'Show entry requests older history for the limit')
+  await reply('ohlc')
+  await flush()
+  const otherEntryIndex = plotted.findIndex(bar => bar.time === olderPlacementCandle.time)
+  assert.ok(otherEntryIndex >= 0)
+  assert.equal((logicalRange.from + logicalRange.to) / 2, otherEntryIndex, 'Show entry locates the order after switching symbols and loading older candles')
+  await click([...container.querySelectorAll('.market-watch-row')].find(node => node.textContent.includes('EURUSD')))
+  while (pending.get('ohlc')?.length) await reply('ohlc')
+  await flush()
   await click(container.querySelector('section[aria-label="Trade Entry"] [aria-label="Limit order"]'))
   await flush()
   assert.equal([...tradeLines].find(line => line.options.title.startsWith('BUY LIMIT DRAFT'))?.options.lineWidth, 3)
@@ -3330,6 +3381,8 @@ try {
   assert.equal(entryStrategy.isConnected, false)
   assert.equal(liveMarker(), null)
   mt5Positions = []
+  mt5Limits = []
+  mt5LimitHistory = undefined
   await React.act(async () => {
     priceRange = beforeLiveTradePriceScale.range
     priceShift = beforeLiveTradePriceScale.shift

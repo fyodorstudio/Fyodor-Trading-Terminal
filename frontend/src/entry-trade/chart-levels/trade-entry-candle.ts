@@ -1,6 +1,6 @@
 import type { OhlcBar } from '../../market-data/contracts/OhlcBar'
 
-export function positionEntryCandle(bars: readonly OhlcBar[], time: number, step: number) {
+export function tradeEntryCandle(bars: readonly OhlcBar[], time: number, step: number) {
   if (!Number.isFinite(time) || time <= 0) return undefined
   let from = 0, to = bars.length
   while (from < to) {
@@ -9,7 +9,7 @@ export function positionEntryCandle(bars: readonly OhlcBar[], time: number, step
     else to = mid
   }
   const bar = bars[from - 1]
-  // Position and candle times are on the broker timeline. A time in a gap
+  // Order, position and candle times are on the broker timeline. A time in a gap
   // should never be attached to an adjacent candle.
   return bar && !bar.closeOnly && time < bar.time + step ? bar : undefined
 }

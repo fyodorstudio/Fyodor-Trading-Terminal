@@ -11,6 +11,7 @@ export type ProtectionDefaults = Record<StopField, { unit: StrategyUnit; amount:
 export type EntryDefaults = ProtectionDefaults & { rules: EntryRules }
 export type Quote = NonNullable<TradeSnapshot['quote']>
 export type TradeRow = { kind: 'position'; trade: Position } | { kind: 'limit'; trade: LimitRow }
+export type OpenTradeRows = Pick<TradeSnapshot, 'login' | 'server'> & { rows: readonly TradeRow[] }
 
 export const stopFields = ['sl', 'tp'] as const
 export const limitNames = { buy: 'Buy Limit', sell: 'Sell Limit' } as const

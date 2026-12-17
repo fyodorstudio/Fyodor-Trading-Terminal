@@ -775,8 +775,11 @@ New York daylight time. Hover over the question mark for the Jakarta times.
 A filled limit carries its strategy to a new position. If an order fills into an
 existing net position, manage its automated exit rules through that
 position’s Strategy.
-Use **Show entry** to find the entry candle, **Close position** for filled positions,
-and **Cancel limit** for working orders.
+Use **Show entry** in **Actions** to find a position’s fill candle or a working
+limit’s placement candle. A Buy Limit or Sell Limit arrow marks the working price.
+If you edit the price, the arrow moves on the same placement candle. **Show entry**
+adjusts the chart’s price range if needed to bring the limit into view. Use
+**Close position** for filled positions and **Cancel limit** for working orders.
 
 **Exit on MA crossover** uses closed candles on the fixed timeframe you select
 or the chart timeframe saved with the order. A cross below exits a long and a

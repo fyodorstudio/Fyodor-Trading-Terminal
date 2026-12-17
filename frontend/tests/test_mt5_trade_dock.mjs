@@ -102,11 +102,12 @@ globalThis.fetch = async (url, options) => {
 
 try {
   let draft = null
-  let entryPosition = null
+  let entryRow = null
+  let openTrades = null
   const onChartDraft = value => { draft = value }
   const onSelectSymbol = () => {}
-  const onPositionsChange = () => {}
-  const onShowEntry = value => { entryPosition = value }
+  const onOpenTradesChange = value => { openTrades = value }
+  const onShowEntry = value => { entryRow = value }
   const { TradeEntryDock } = await server.ssrLoadModule('./src/entry-trade/trade-entry/TradeEntryDock.tsx')
   const { formatProtectionAmount } = await server.ssrLoadModule('./src/entry-trade/trade-entry/trade-entry-model.ts')
   const { stopCashLabel } = await server.ssrLoadModule('./src/entry-trade/dock/trade-stop-units.ts')
@@ -125,7 +126,7 @@ try {
   assert.equal(formatProtectionAmount(405.7358826, 'cnt'), '406')
   assert.notEqual(Number(formatProtectionAmount(0.0001, 'usd')), 0, 'A small nonzero estimate stays distinct from breakeven')
   const renderTradeEntry = (symbol, generation) => React.act(async () => root.render(React.createElement(TradeEntryDock, {
-    key: generation, symbol, generation, timeframe: 'M1', onChartDraft, onSelectSymbol, onPositionsChange, onShowEntry, synthetic: false,
+    key: generation, symbol, generation, timeframe: 'M1', onChartDraft, onSelectSymbol, onOpenTradesChange, onShowEntry, synthetic: false,
   })))
   const panel = () => document.querySelector('.trade-entry-panel')
   const panelButton = label => [...panel().querySelectorAll('button')].find(node => node.textContent === label)
@@ -151,7 +152,8 @@ try {
   const closeControl = button('Close position')
   assert.equal(closeControl.previousElementSibling.textContent, 'Show entry')
   await click(closeControl.previousElementSibling)
-  assert.equal(entryPosition.ticket, position.ticket)
+  assert.equal(entryRow.kind, 'position')
+  assert.equal(entryRow.trade.ticket, position.ticket)
   await click(tradeColumns().querySelector('[data-column="strategy"] input'))
   await click(button('Lots'))
   assert.equal(historyReads, 0, 'Closed history loads only when selected')
@@ -174,8 +176,15 @@ try {
   await toggle('SL', 'off')
   await click(panelButton('Place Buy Limit'))
   assert.deepEqual([submits.at(-1).payload.sl, submits.at(-1).payload.tp], [0, 0], 'Untouched guides are excluded from the order')
-  await click(button('Cancel limit'))
+  const cancelLimit = button('Cancel limit')
+  assert.equal(cancelLimit.previousElementSibling.textContent, 'Show entry')
+  await click(cancelLimit.previousElementSibling)
+  assert.equal(entryRow.kind, 'limit')
+  assert.equal(entryRow.trade.ticket, '789')
+  assert.deepEqual(openTrades.rows.find(row => row.kind === 'limit'), entryRow)
+  await click(cancelLimit)
   await click(panelButton('Confirm cancellation'))
+  assert.equal(openTrades.rows.some(row => row.kind === 'limit'), false, 'A canceled order leaves the chart snapshot')
 
   await click(clock())
   await edit(unit('SL'), 'usd')

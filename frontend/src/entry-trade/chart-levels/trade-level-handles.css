@@ -1,15 +1,16 @@
-.live-position-markers { position: absolute; inset: 0 auto auto 0; z-index: 5; pointer-events: none; overflow: hidden; }
-.live-position-entry { color: #10b981; }
-.live-position-entry[data-side="sell"] { color: #e11d48; }
-.live-position-entry-hit { fill: transparent; }
-.live-position-entry[role="button"] :is(.live-position-entry-hit, .live-position-arrow, .live-position-entry-point, text) { pointer-events: all; cursor: pointer; }
-.live-position-entry[role="button"]:is(:hover, :focus-visible, [aria-pressed="true"]) .live-position-entry-hit {
+.live-trade-markers { position: absolute; inset: 0 auto auto 0; z-index: 5; pointer-events: none; overflow: hidden; }
+.live-trade-entry { color: #10b981; }
+.live-trade-entry[data-side="sell"] { color: #e11d48; }
+.live-trade-entry-hit { fill: transparent; }
+.live-trade-entry[role="button"] :is(.live-trade-entry-hit, .live-trade-arrow, .live-trade-entry-point, text) { pointer-events: all; cursor: pointer; }
+.live-trade-entry[role="button"]:is(:hover, :focus-visible, [aria-pressed="true"]) .live-trade-entry-hit {
   fill: color-mix(in srgb, currentColor 12%, transparent);
 }
-.live-position-arrow { fill: currentColor; stroke: var(--surface-panel); stroke-linejoin: round; }
-.live-position-entry-point { fill: currentColor; stroke: var(--surface-panel); }
-.live-position-caption-line { stroke: currentColor; stroke-opacity: .65; }
-.live-position-entry text { fill: currentColor; font-size: 11px; stroke: var(--surface-panel); stroke-width: 2; paint-order: stroke; }
+.live-trade-arrow { fill: currentColor; stroke: var(--surface-panel); stroke-linejoin: round; }
+.live-trade-entry[data-kind="limit"] .live-trade-arrow { fill: var(--surface-panel); stroke: currentColor; stroke-width: 1.5; }
+.live-trade-entry-point { fill: currentColor; stroke: var(--surface-panel); }
+.live-trade-caption-line { stroke: currentColor; stroke-opacity: .65; }
+.live-trade-entry text { fill: currentColor; font-size: 11px; stroke: var(--surface-panel); stroke-width: 2; paint-order: stroke; }
 .trade-level-handles { position: absolute; inset: 0; z-index: 6; pointer-events: none; touch-action: none; overflow: hidden; }
 .trade-level-handle { stroke: transparent; stroke-width: 10px; pointer-events: stroke; cursor: ns-resize; }
 .trade-level-handle[data-crowded] { stroke: color-mix(in srgb, currentColor 28%, transparent); }

@@ -1,4 +1,4 @@
-import { useLayoutEffect, useState } from 'react'
+import { useLayoutEffect, useMemo, useState } from 'react'
 import { useDisplayClock } from '../../appearance/time-display/useDisplayClock'
 import type { ChartTimeframe } from '../../market-data/contracts/ChartTimeframe'
 import type { TradeChartDraft } from '../contracts/entry-trade-types'
@@ -12,7 +12,7 @@ import { TradeEntryRowStrategy } from './TradeEntryRowStrategy'
 import { TradeEntryTable } from './TradeEntryTable'
 import { accountKey, defaultPrices, defaultsKey, forgetEntryPreferences, netPositionBasis, oneClickKey, protectionError,
   readDefaults, readOneClick, rememberEntryPreferences, rowKey, sameNetPosition, settleEntryPreferences, volumeIsValid, writeSetting,
-  type ProtectionPreferences, type Quote, type Side, type TradeRow } from './trade-entry-model'
+  type OpenTradeRows, type ProtectionPreferences, type Quote, type Side, type TradeRow } from './trade-entry-model'
 import { fixedStrategy, milestonePriceError, strategyWithRules } from './trade-entry-rules'
 import './trade-entry.css'
 
@@ -20,27 +20,30 @@ type Editor = 'defaults' | 'settings' | { row: string } | { symbol: string; quot
 type Review = EntryOrder | PositionClose | WorkingLimitCancel
 type Session = ReturnType<typeof useTradeSubmission>
 type ChartProps = { onChartDraft: (draft: TradeChartDraft | null) => void; onSelectSymbol: (symbol: string) => void;
-  chartSelection?: { position: Position }; onShowEntry?: (position: Position) => void }
+  chartSelection?: { position: Position }; onShowEntry?: (row: TradeRow) => void }
 
-export function TradeEntryDock({ symbol, timeframe, generation, terminalId, accountScope, synthetic, onPositionsChange,
+export function TradeEntryDock({ symbol, timeframe, generation, terminalId, accountScope, synthetic, onOpenTradesChange,
   entryNotice, onCancelEntry, ...chart }: ChartProps & {
   symbol: string; timeframe: ChartTimeframe; generation?: number; terminalId?: string | null; accountScope?: string; synthetic: boolean
-  onPositionsChange: (rows: readonly Position[] | null, account?: Pick<TradeSnapshot, 'login' | 'server'>) => void
+  onOpenTradesChange: (trades: OpenTradeRows | null) => void
   entryNotice?: string; onCancelEntry?: () => void
 }) {
   const clock = useDisplayClock()
   const { snapshot, error, refresh } = useTradingSnapshot(symbol, generation, terminalId)
   const session = useTradeSubmission(refresh, terminalId, accountScope, settleEntryPreferences)
-  const positions = snapshot?.positions ?? null
-  const login = snapshot?.login, server = snapshot?.server
+  const { positions, limits, login, server } = snapshot ?? {}
+  const rows = useMemo<TradeRow[]>(() => [
+    ...(positions ?? []).map(trade => ({ kind: 'position' as const, trade })),
+    ...(limits ?? []).map(trade => ({ kind: 'limit' as const, trade })),
+  ], [positions, limits])
   const exit = snapshot?.strategy_exit
   useLayoutEffect(() => {
-    onPositionsChange(positions, login && server ? { login, server } : undefined)
-  }, [positions, login, server, onPositionsChange])
-  useLayoutEffect(() => () => onPositionsChange(null), [onPositionsChange])
+    onOpenTradesChange(login && server ? { login, server, rows } : null)
+  }, [rows, login, server, onOpenTradesChange])
+  useLayoutEffect(() => () => onOpenTradesChange(null), [onOpenTradesChange])
 
   return <section className="trade-entry" aria-label="Trade Entry">
-    {snapshot ? <TradeEntryAccount key={accountKey(snapshot)} account={snapshot} symbol={symbol} timeframe={timeframe} terminalId={terminalId}
+    {snapshot ? <TradeEntryAccount key={accountKey(snapshot)} account={snapshot} rows={rows} symbol={symbol} timeframe={timeframe} terminalId={terminalId}
       synthetic={synthetic} session={session} {...chart} /> : <span role="status">{generation === undefined ? 'MT5 is disconnected.' : error ?? 'Connecting to MT5…'}</span>}
     {snapshot && error && <span role="status">{error}</span>}
     {entryNotice && <div className="trade-entry-toolbar trade-entry-status">
@@ -63,8 +66,8 @@ export function TradeEntryDock({ symbol, timeframe, generation, terminalId, acco
   </section>
 }
 
-function TradeEntryAccount({ account, symbol, timeframe, terminalId, synthetic, session, onChartDraft, onSelectSymbol, onShowEntry, chartSelection }: ChartProps & {
-  account: TradeSnapshot; symbol: string; timeframe: ChartTimeframe; terminalId?: string | null; synthetic: boolean; session: Session
+function TradeEntryAccount({ account, rows, symbol, timeframe, terminalId, synthetic, session, onChartDraft, onSelectSymbol, onShowEntry, chartSelection }: ChartProps & {
+  account: TradeSnapshot; rows: TradeRow[]; symbol: string; timeframe: ChartTimeframe; terminalId?: string | null; synthetic: boolean; session: Session
 }) {
   const [defaults, setDefaults] = useState(() => readDefaults(account))
   const defaultUnits = { sl: defaults.sl.unit, tp: defaults.tp.unit }
@@ -82,8 +85,6 @@ function TradeEntryAccount({ account, symbol, timeframe, terminalId, synthetic, 
   const volumeText = size?.symbol === symbol ? size.value : quote ? String(quote.volume_min) : ''
   const volume = Number(volumeText)
   const volumeValid = !!quote && volumeIsValid(volume, quote)
-  const rows: TradeRow[] = [...account.positions.map(trade => ({ kind: 'position' as const, trade })),
-    ...(account.limits ?? []).map(trade => ({ kind: 'limit' as const, trade }))]
   const selectedKey = editor && typeof editor === 'object' && 'row' in editor ? editor.row : undefined
   const selected = selectedKey ? rows.find(row => rowKey(row) === selectedKey) : undefined
   const limit = editor && typeof editor === 'object' && 'quote' in editor ? editor : undefined
@@ -167,10 +168,11 @@ function TradeEntryAccount({ account, symbol, timeframe, terminalId, synthetic, 
     onClick={() => { setReview(null); setEditor({ row: rowKey(row) }); onSelectSymbol(row.trade.symbol) }}>Strategy</button>
 
   function actions(row: TradeRow, fallbackStrategy: boolean) {
+    const { time, entry, symbol, ticket } = row.trade
     return <div className="trade-entry-actions">
       {fallbackStrategy && rowStrategy(row)}
-      {row.kind === 'position' && onShowEntry && <button type="button" disabled={editing || !!review || synthetic || !(row.trade.time > 0)}
-        aria-label={`Show entry for ${row.trade.symbol} #${row.trade.ticket}`} onClick={() => onShowEntry(row.trade)}>Show entry</button>}
+      {onShowEntry && <button type="button" disabled={editing || !!review || synthetic || !Number.isFinite(time) || time <= 0 || !Number.isFinite(entry)}
+        aria-label={`Show entry for ${symbol} #${ticket}`} onClick={() => onShowEntry(row)}>Show entry</button>}
       <button type="button" disabled={editing || !!review || (row.kind === 'position' ? !canClose(row.trade) : !canCancel)} onClick={() => reviewAction(row)}>
         {row.kind === 'position' ? 'Close position' : 'Cancel limit'}</button>
     </div>
