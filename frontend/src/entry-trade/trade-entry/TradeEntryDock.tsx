@@ -3,7 +3,7 @@ import { useDisplayClock } from '../../appearance/time-display/useDisplayClock'
 import type { ChartTimeframe } from '../../market-data/contracts/ChartTimeframe'
 import type { TradeChartDraft } from '../contracts/entry-trade-types'
 import { accountUnitsPerUsd } from '../dock/trade-stop-units'
-import { useTradeSubmission, useTradingSnapshot, type EntryOrder, type Position, type PositionClose, type TradeSnapshot,
+import { useTradeSubmission, useTradingSnapshot, type ClosedTrade, type EntryOrder, type Position, type PositionClose, type TradeSnapshot,
   type WorkingLimitCancel } from '../dock/use-mt5-trading'
 import { TradeEntryDefaults } from './TradeEntryDefaults'
 import { TradeEntryLimit } from './TradeEntryLimit'
@@ -12,7 +12,7 @@ import { TradeEntryRowStrategy } from './TradeEntryRowStrategy'
 import { TradeEntryTable } from './TradeEntryTable'
 import { accountKey, defaultPrices, defaultsKey, forgetEntryPreferences, netPositionBasis, oneClickKey, protectionError,
   readDefaults, readOneClick, rememberEntryPreferences, rowKey, sameNetPosition, settleEntryPreferences, volumeIsValid, writeSetting,
-  type OpenTradeRows, type ProtectionPreferences, type Quote, type Side, type TradeRow } from './trade-entry-model'
+  type ProtectionPreferences, type Quote, type Side, type TradeEntryChartRow, type TradeEntryChartRows, type TradeRow } from './trade-entry-model'
 import { fixedStrategy, milestonePriceError, strategyWithRules } from './trade-entry-rules'
 import './trade-entry.css'
 
@@ -20,27 +20,23 @@ type Editor = 'defaults' | 'settings' | { row: string } | { symbol: string; quot
 type Review = EntryOrder | PositionClose | WorkingLimitCancel
 type Session = ReturnType<typeof useTradeSubmission>
 type ChartProps = { onChartDraft: (draft: TradeChartDraft | null) => void; onSelectSymbol: (symbol: string) => void;
-  chartSelection?: { position: Position }; onShowEntry?: (row: TradeRow) => void }
+  chartSelection?: { position: Position }; onShowEntry?: (row: TradeEntryChartRow) => void;
+  onChartRowsChange: (trades: TradeEntryChartRows | null) => void }
 
-export function TradeEntryDock({ symbol, timeframe, generation, terminalId, accountScope, synthetic, onOpenTradesChange,
+export function TradeEntryDock({ symbol, timeframe, generation, terminalId, accountScope, synthetic,
   entryNotice, onCancelEntry, ...chart }: ChartProps & {
   symbol: string; timeframe: ChartTimeframe; generation?: number; terminalId?: string | null; accountScope?: string; synthetic: boolean
-  onOpenTradesChange: (trades: OpenTradeRows | null) => void
   entryNotice?: string; onCancelEntry?: () => void
 }) {
   const clock = useDisplayClock()
   const { snapshot, error, refresh } = useTradingSnapshot(symbol, generation, terminalId)
   const session = useTradeSubmission(refresh, terminalId, accountScope, settleEntryPreferences)
-  const { positions, limits, login, server } = snapshot ?? {}
+  const { positions, limits } = snapshot ?? {}
   const rows = useMemo<TradeRow[]>(() => [
     ...(positions ?? []).map(trade => ({ kind: 'position' as const, trade })),
     ...(limits ?? []).map(trade => ({ kind: 'limit' as const, trade })),
   ], [positions, limits])
   const exit = snapshot?.strategy_exit
-  useLayoutEffect(() => {
-    onOpenTradesChange(login && server ? { login, server, rows } : null)
-  }, [rows, login, server, onOpenTradesChange])
-  useLayoutEffect(() => () => onOpenTradesChange(null), [onOpenTradesChange])
 
   return <section className="trade-entry" aria-label="Trade Entry">
     {snapshot ? <TradeEntryAccount key={accountKey(snapshot)} account={snapshot} rows={rows} symbol={symbol} timeframe={timeframe} terminalId={terminalId}
@@ -66,13 +62,15 @@ export function TradeEntryDock({ symbol, timeframe, generation, terminalId, acco
   </section>
 }
 
-function TradeEntryAccount({ account, rows, symbol, timeframe, terminalId, synthetic, session, onChartDraft, onSelectSymbol, onShowEntry, chartSelection }: ChartProps & {
+function TradeEntryAccount({ account, rows, symbol, timeframe, terminalId, synthetic, session,
+  onChartDraft, onSelectSymbol, onShowEntry, onChartRowsChange, chartSelection }: ChartProps & {
   account: TradeSnapshot; rows: TradeRow[]; symbol: string; timeframe: ChartTimeframe; terminalId?: string | null; synthetic: boolean; session: Session
 }) {
   const [defaults, setDefaults] = useState(() => readDefaults(account))
   const defaultUnits = { sl: defaults.sl.unit, tp: defaults.tp.unit }
   const [oneClick, setOneClick] = useState(() => readOneClick(account))
   const [closed, setClosed] = useState(false)
+  const [closedArrows, setClosedArrows] = useState(() => new Map<string, ClosedTrade>())
   const [editor, setEditor] = useState<Editor | null>(null)
   const [review, setReview] = useState<Review | null>(null)
   const [size, setSize] = useState<{ symbol: string; value: string }>()
@@ -90,6 +88,14 @@ function TradeEntryAccount({ account, rows, symbol, timeframe, terminalId, synth
   const limit = editor && typeof editor === 'object' && 'quote' in editor ? editor : undefined
   const editing = editor !== null
   const netPosition = account.netting ? account.positions.find(position => position.symbol === symbol) : undefined
+  const { login, server } = account
+  const chartRows = useMemo<readonly TradeEntryChartRow[]>(() => closed && closedArrows.size
+    ? [...rows, ...Array.from(closedArrows.values(), trade => ({ kind: 'closed' as const, trade }))]
+    : rows, [rows, closed, closedArrows])
+  useLayoutEffect(() => {
+    onChartRowsChange({ login, server, rows: chartRows })
+  }, [login, server, chartRows, onChartRowsChange])
+  useLayoutEffect(() => () => onChartRowsChange(null), [onChartRowsChange])
   if (limit && limit.symbol !== symbol) setEditor(null)
   if (review && 'side' in review && 'volume' in review && review.symbol !== symbol) setReview(null)
   if (lastSelection !== chartSelection) {
@@ -167,14 +173,40 @@ function TradeEntryAccount({ account, rows, symbol, timeframe, terminalId, synth
   const rowStrategy = (row: TradeRow) => <button type="button" disabled={editing || !!review} aria-label={`Strategy for ${row.trade.symbol} #${row.trade.ticket}`}
     onClick={() => { setReview(null); setEditor({ row: rowKey(row) }); onSelectSymbol(row.trade.symbol) }}>Strategy</button>
 
+  function canShowEntry({ time, entry }: Pick<ClosedTrade, 'time' | 'entry'>) {
+    return !editing && !review && Number.isFinite(time) && time > 0 && Number.isFinite(entry)
+  }
+
   function actions(row: TradeRow, fallbackStrategy: boolean) {
-    const { time, entry, symbol, ticket } = row.trade
+    const { symbol, ticket } = row.trade
     return <div className="trade-entry-actions">
       {fallbackStrategy && rowStrategy(row)}
-      {onShowEntry && <button type="button" disabled={editing || !!review || synthetic || !Number.isFinite(time) || time <= 0 || !Number.isFinite(entry)}
+      {onShowEntry && <button type="button" disabled={synthetic || !canShowEntry(row.trade)}
         aria-label={`Show entry for ${symbol} #${ticket}`} onClick={() => onShowEntry(row)}>Show entry</button>}
       <button type="button" disabled={editing || !!review || (row.kind === 'position' ? !canClose(row.trade) : !canCancel)} onClick={() => reviewAction(row)}>
         {row.kind === 'position' ? 'Close position' : 'Cancel limit'}</button>
+    </div>
+  }
+
+  function setClosedArrow(trade: ClosedTrade, visible: boolean) {
+    setClosedArrows(current => {
+      const next = new Map(current)
+      if (visible) next.set(trade.exit_deal, trade)
+      else next.delete(trade.exit_deal)
+      return next
+    })
+  }
+
+  function closedActions(trade: ClosedTrade) {
+    const label = `${trade.symbol} #${trade.ticket}, exit #${trade.exit_deal}`
+    const enabled = canShowEntry(trade)
+    return <div className="trade-entry-actions">
+      <label><input type="checkbox" checked={closedArrows.has(trade.exit_deal)} disabled={!enabled}
+        aria-label={`Show arrow for ${label}`} onChange={event => setClosedArrow(trade, event.currentTarget.checked)} />Show arrow</label>
+      {onShowEntry && <button type="button" disabled={!enabled} aria-label={`Show entry for ${label}`} onClick={() => {
+        setClosedArrow(trade, true)
+        onShowEntry({ kind: 'closed', trade })
+      }}>Show entry</button>}
     </div>
   }
 
@@ -222,7 +254,8 @@ function TradeEntryAccount({ account, rows, symbol, timeframe, terminalId, synth
       {!canEnter ? account.trade_block ?? 'Waiting for a fresh tradable MT5 quote.'
         : !volumeValid ? 'Enter a lot size that matches the broker’s minimum and increment.' : longError}
     </small>}
-    <TradeEntryTable account={account} rows={rows} closed={closed} terminalId={terminalId} actions={actions} strategy={rowStrategy} />
+    <TradeEntryTable account={account} rows={rows} closed={closed} terminalId={terminalId}
+      actions={actions} closedActions={closedActions} strategy={rowStrategy} />
     {editor === 'defaults' && <TradeEntryDefaults account={account} defaults={defaults} timeframe={timeframe} close={closeEditor}
       save={next => { if (!writeSetting(defaultsKey(account), next)) return false; setDefaults(next); return true }} />}
     {editor === 'settings' && <TradeEntryPanel title="Trade Entry settings" close={closeEditor}>

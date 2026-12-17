@@ -1,6 +1,6 @@
 import type { StrategyUnit } from '../../market-data/candlestick-chart/paper-strategy'
 import { accountUnitsPerUsd, isTradePriceAligned, strategyLevelFromAmount, type StopBasis, type StopField } from '../dock/trade-stop-units'
-import type { EntryOrder, LimitRow, NetPositionBasis, Position, TradeReceipt, TradeSnapshot } from '../dock/use-mt5-trading'
+import type { ClosedTrade, EntryOrder, LimitRow, NetPositionBasis, Position, TradeReceipt, TradeSnapshot } from '../dock/use-mt5-trading'
 import { draftRules, nativeUnit, parseRules, rulesForStrategy, validMaExit, type EntryRules } from './trade-entry-rules'
 
 export type Side = EntryOrder['side']
@@ -11,7 +11,8 @@ export type ProtectionDefaults = Record<StopField, { unit: StrategyUnit; amount:
 export type EntryDefaults = ProtectionDefaults & { rules: EntryRules }
 export type Quote = NonNullable<TradeSnapshot['quote']>
 export type TradeRow = { kind: 'position'; trade: Position } | { kind: 'limit'; trade: LimitRow }
-export type OpenTradeRows = Pick<TradeSnapshot, 'login' | 'server'> & { rows: readonly TradeRow[] }
+export type TradeEntryChartRow = TradeRow | { kind: 'closed'; trade: ClosedTrade }
+export type TradeEntryChartRows = Pick<TradeSnapshot, 'login' | 'server'> & { rows: readonly TradeEntryChartRow[] }
 
 export const stopFields = ['sl', 'tp'] as const
 export const limitNames = { buy: 'Buy Limit', sell: 'Sell Limit' } as const
@@ -59,8 +60,10 @@ export const accountKey = (account: TradeSnapshot) => JSON.stringify([account.se
 export const defaultsKey = (account: TradeSnapshot) => 'fyodor.trade-entry.signed-defaults:' + accountKey(account)
 export const oneClickKey = (account: TradeSnapshot) => 'fyodor.trade-entry.one-click:' + accountKey(account)
 export const readOneClick = (account: TradeSnapshot) => readSetting<boolean>(oneClickKey(account), false) === true
-export const rowKey = ({ kind, trade }: TradeRow) => JSON.stringify([kind, trade.symbol, trade.ticket,
-  kind === 'position' ? trade.identifier : trade.time])
+export function rowKey({ kind, trade }: TradeEntryChartRow) {
+  if (kind === 'closed') return JSON.stringify([kind, trade.exit_deal])
+  return JSON.stringify([kind, trade.symbol, trade.ticket, kind === 'position' ? trade.identifier : trade.time])
+}
 
 function validUnit(unit: unknown, currency: string) {
   return unit === 'pips' || ((unit === 'usd' || unit === 'cnt') && !!accountUnitsPerUsd(currency))

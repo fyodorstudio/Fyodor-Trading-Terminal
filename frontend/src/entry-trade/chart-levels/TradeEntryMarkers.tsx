@@ -3,7 +3,7 @@ import type { IChartApi, ISeriesApi, Time, UTCTimestamp } from 'lightweight-char
 import { useDrawingViewport } from '../../market-data/chart-drawings/useDrawingViewport'
 import type { OhlcBar } from '../../market-data/contracts/OhlcBar'
 import type { Position } from '../dock/use-mt5-trading'
-import { limitNames, positionNames, rowKey, type TradeRow } from '../trade-entry/trade-entry-model'
+import { limitNames, positionNames, rowKey, type TradeEntryChartRow } from '../trade-entry/trade-entry-model'
 import { tradeEntryCandle } from './trade-entry-candle'
 import './trade-level-handles.css'
 
@@ -30,7 +30,7 @@ function placeCaption(placed: CaptionBounds[], x: number, y: number, buy: boolea
 }
 
 export function TradeEntryMarkers({ chart, series, rows, bars, step, expanded, onToggle }: {
-  chart: IChartApi; series: ISeriesApi<'Candlestick', Time>; rows: readonly TradeRow[]; bars: OhlcBar[]; step: number
+  chart: IChartApi; series: ISeriesApi<'Candlestick', Time>; rows: readonly TradeEntryChartRow[]; bars: OhlcBar[]; step: number
   expanded: ReadonlySet<string>
   onToggle?: (position: Position) => void
 }) {
@@ -39,7 +39,7 @@ export function TradeEntryMarkers({ chart, series, rows, bars, step, expanded, o
   const scale = chart.timeScale()
   const placed: CaptionBounds[] = []
 
-  return <svg ref={overlay} className="live-trade-markers" width={width} height={height} aria-label="Trade Entry orders and positions">
+  return <svg ref={overlay} className="live-trade-markers" width={width} height={height} aria-label="Trade Entry arrows">
     {rows.map(row => {
       const { time, entry, digits, side, symbol, ticket } = row.trade
       const bar = tradeEntryCandle(bars, time, step)
@@ -48,14 +48,16 @@ export function TradeEntryMarkers({ chart, series, rows, bars, step, expanded, o
       const y = series.priceToCoordinate(entry)
       if (x === null || x < 0 || x >= width || y === null || !Number.isFinite(y) || y < 0 || y > height) return null
       const buy = side === 'buy'
-      const name = (row.kind === 'limit' ? limitNames : positionNames)[side]
+      const name = row.kind === 'closed' ? `Closed ${positionNames[side]}` : (row.kind === 'limit' ? limitNames : positionNames)[side]
+      const record = row.kind === 'closed' ? `trade #${ticket}, exit #${row.trade.exit_deal}`
+        : `${row.kind === 'limit' ? 'order' : 'position'} #${ticket}`
       const formattedPrice = entry.toFixed(digits)
       const caption = `${name} ${formattedPrice}`
       const label = placeCaption(placed, x, y, buy, caption, width, height)
       const toggle = row.kind === 'position' && onToggle ? () => onToggle(row.trade) : undefined
       return <g key={rowKey(row)} className="live-trade-entry" data-kind={row.kind} data-side={side}
         transform={`translate(${x} ${y})`} role={toggle ? 'button' : 'img'} tabIndex={toggle ? 0 : undefined}
-        aria-label={`${name} ${symbol} entry at ${formattedPrice}, ${row.kind === 'limit' ? 'order' : 'position'} #${ticket}`}
+        aria-label={`${name} ${symbol} entry at ${formattedPrice}, ${record}`}
         aria-pressed={toggle ? expanded.has(ticket) : undefined}
         onPointerDown={toggle ? event => event.stopPropagation() : undefined}
         onClick={toggle ? event => { event.stopPropagation(); toggle() } : undefined}

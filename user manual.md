@@ -798,6 +798,9 @@ adjusts the chart’s price range if needed to bring the limit into view. Use
 or the chart timeframe saved with the order. A cross below exits a long and a
 cross above exits a short while the bridge and MT5 are connected. Verified automated exits show the MT5 fill and fill
 time. Closed Trade includes the opening source, exit time, price and reason.
+In **Closed Trade**, use a row’s **Show arrow** checkbox to mark its entry on the
+chart. **Show entry** checks the box and jumps to the opening candle, switching
+symbols or loading older candles if needed.
 
 ## News Flow notifications
 

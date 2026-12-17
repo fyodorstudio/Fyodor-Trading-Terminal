@@ -103,10 +103,10 @@ globalThis.fetch = async (url, options) => {
 try {
   let draft = null
   let entryRow = null
-  let openTrades = null
+  let chartTrades = null
   const onChartDraft = value => { draft = value }
   const onSelectSymbol = () => {}
-  const onOpenTradesChange = value => { openTrades = value }
+  const onChartRowsChange = value => { chartTrades = value }
   const onShowEntry = value => { entryRow = value }
   const { TradeEntryDock } = await server.ssrLoadModule('./src/entry-trade/trade-entry/TradeEntryDock.tsx')
   const { formatProtectionAmount } = await server.ssrLoadModule('./src/entry-trade/trade-entry/trade-entry-model.ts')
@@ -126,7 +126,7 @@ try {
   assert.equal(formatProtectionAmount(405.7358826, 'cnt'), '406')
   assert.notEqual(Number(formatProtectionAmount(0.0001, 'usd')), 0, 'A small nonzero estimate stays distinct from breakeven')
   const renderTradeEntry = (symbol, generation) => React.act(async () => root.render(React.createElement(TradeEntryDock, {
-    key: generation, symbol, generation, timeframe: 'M1', onChartDraft, onSelectSymbol, onOpenTradesChange, onShowEntry, synthetic: false,
+    key: generation, symbol, generation, timeframe: 'M1', onChartDraft, onSelectSymbol, onChartRowsChange, onShowEntry, synthetic: false,
   })))
   const panel = () => document.querySelector('.trade-entry-panel')
   const panelButton = label => [...panel().querySelectorAll('button')].find(node => node.textContent === label)
@@ -181,10 +181,10 @@ try {
   await click(cancelLimit.previousElementSibling)
   assert.equal(entryRow.kind, 'limit')
   assert.equal(entryRow.trade.ticket, '789')
-  assert.deepEqual(openTrades.rows.find(row => row.kind === 'limit'), entryRow)
+  assert.deepEqual(chartTrades.rows.find(row => row.kind === 'limit'), entryRow)
   await click(cancelLimit)
   await click(panelButton('Confirm cancellation'))
-  assert.equal(openTrades.rows.some(row => row.kind === 'limit'), false, 'A canceled order leaves the chart snapshot')
+  assert.equal(chartTrades.rows.some(row => row.kind === 'limit'), false, 'A canceled order leaves the chart snapshot')
 
   await click(clock())
   await edit(unit('SL'), 'usd')
@@ -353,7 +353,26 @@ try {
   await click(panelButton('Confirm close'))
   assert.equal(submits.at(-1).url, '/api/v1/trading/close')
   await click(button('Closed Trade'))
-  assert.match(container.querySelector('[aria-label="Closed trades"]').textContent, /BTCUSD.*Manual · Fyodor/)
+  const closedTable = () => container.querySelector('[aria-label="Closed trades"]')
+  const closedArrow = () => closedTable().querySelector('input[aria-label^="Show arrow"]')
+  const chartClosedRow = () => chartTrades.rows.find(row => row.kind === 'closed')
+  assert.match(closedTable().textContent, /BTCUSD.*Manual · Fyodor/)
+  assert.equal(closedArrow().checked, false)
+  assert.equal(chartClosedRow(), undefined)
+  await click(closedArrow())
+  assert.equal(closedArrow().checked, true)
+  assert.equal(chartClosedRow().trade.exit_deal, '987')
+  await click(closedArrow())
+  assert.equal(chartClosedRow(), undefined)
+  await click(button('Show entry'))
+  assert.equal(closedArrow().checked, true)
+  assert.equal(entryRow.kind, 'closed')
+  assert.deepEqual(chartClosedRow(), entryRow)
+  await click(button('Open Trade'))
+  assert.equal(container.querySelector('input[aria-label^="Show arrow"]'), null)
+  assert.equal(chartClosedRow(), undefined)
+  await click(button('Closed Trade'))
+  assert.equal(closedArrow().checked, true, 'The dock remembers checked arrows when returning to Closed Trade')
 
   localStorage.setItem('fyodor.trade-entry.defaults:' + JSON.stringify([account.server, login, 'USD']),
     JSON.stringify({ sl: { amount: 5, unit: 'usd' }, tp: { amount: 5, unit: 'usd' } }))

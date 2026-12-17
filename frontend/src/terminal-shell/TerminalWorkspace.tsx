@@ -32,7 +32,7 @@ import { DailyRangePanel } from '../market-data/daily-range/DailyRangePanel'
 import { CurrencyDetailPanel } from '../currency-details/CurrencyDetailPanel'
 import { EventsDock } from '../events-alarms/EventsDock'
 import { TradeEntryDock } from '../entry-trade/trade-entry/TradeEntryDock'
-import { rowKey, type OpenTradeRows, type TradeRow } from '../entry-trade/trade-entry/trade-entry-model'
+import { rowKey, type TradeEntryChartRow, type TradeEntryChartRows } from '../entry-trade/trade-entry/trade-entry-model'
 import { TradeChartLevels } from '../entry-trade/chart-levels/TradeChartLevels'
 import { TradeEntryMarkers } from '../entry-trade/chart-levels/TradeEntryMarkers'
 import { tradeEntryCandle } from '../entry-trade/chart-levels/trade-entry-candle'
@@ -407,7 +407,7 @@ function TerminalWorkspaceContent() {
     showPaperTradeLevels(id, open)
     if (open) setPaperLadderReveal(value => value + 1)
   }, [manualExpanded, paperDraft, showPaperTradeLevels])
-  const [tradeAccount, setTradeAccount] = useState<OpenTradeRows | null>(null)
+  const [tradeAccount, setTradeAccount] = useState<TradeEntryChartRows | null>(null)
   const [tradeEntry, setTradeEntry] = useState<{ scope: string; account: string; key: string; unavailable?: boolean } | null>(null)
   const tradeEntryOpen = bottomDockWindow === 'trade-entry'
   const tradeChartLive = tradeEntryOpen && bridge.connected && chartReplayEnd === null && !quote?.synthetic
@@ -435,17 +435,19 @@ function TerminalWorkspaceContent() {
   const milestoneCandle = useCallback((time: number) => time < chartBars[0]?.time ? 'before-history' as const
     : tradeEntryCandle(chartBars, time, tradeStep)?.time, [chartBars, tradeStep])
   const tradeEntryRow = tradeEntry && focusedTradeRows.find(row => rowKey(row) === tradeEntry.key)
-  if (tradeEntry && (!tradeChartLive || tradeEntry.scope !== chartScope || tradeEntry.account !== tradeAccountScope || !tradeEntryRow))
+  if (tradeEntry && (!tradeChartLive || tradeEntry.scope !== chartScope || tradeEntry.account !== tradeAccountScope))
     setTradeEntry(null)
   const tradeEntryCandleName = tradeEntryRow?.kind === 'limit' ? 'placement candle' : 'entry candle'
   useEffect(() => {
-    if (!tradeEntry || tradeEntry.unavailable || !tradeEntryRow || !tradeChartLive || tradeEntry.scope !== chartScope) return
+    if (!tradeEntry || (tradeEntry.unavailable && tradeEntryRow) || !tradeChartLive || tradeEntry.scope !== chartScope) return
     const frame = window.requestAnimationFrame(() => {
+      // Show entry can check a closed trade and publish its arrow in the same commit.
+      if (!tradeEntryRow) { setTradeEntry(null); return }
       const { time, entry } = tradeEntryRow.trade
       const bar = tradeEntryCandle(chartBars, time, tradeStep)
       if (bar) {
         const located = chartViewportRefs[chartTabs.focused].current?.focusEntry(bar.time, entry,
-          { defaultZoom: true, revealPrice: tradeEntryRow.kind === 'limit' })
+          { defaultZoom: true, revealPrice: tradeEntryRow.kind !== 'position' })
         setTradeEntry(located ? null : { ...tradeEntry, unavailable: true })
       } else if (chartStatus === 'unavailable' || (chartStatus === 'live' && !chartBars.length) || (chartBars.length &&
         (time >= chartBars[0].time || chartHistoryComplete || chartHistoryStalled))) {
@@ -464,7 +466,7 @@ function TerminalWorkspaceContent() {
     if (refocus) refocusChart(symbol)
     selectSymbol(symbol)
   }
-  const showTradeEntry = (row: TradeRow) => {
+  const showTradeEntry = (row: TradeEntryChartRow) => {
     const { symbol, time } = row.trade
     showTradeChart(symbol, false)
     if (symbol === activeSymbol && chartHistoryStalled && time < chartBars[0]?.time) requestOlderBars()
@@ -798,7 +800,7 @@ function TerminalWorkspaceContent() {
           {tradeEntryOpen && <TradeEntryDock key={`${viewportScope}:${bridge.accountLogin}:${chartTabs.focused}`} symbol={activeSymbol} timeframe={timeframe}
             synthetic={quote?.synthetic === true} terminalId={bridge.terminalId}
             accountScope={bridge.terminalId && bridge.accountLogin !== null ? `${bridge.terminalId}:${brokerId}:${bridge.accountLogin}` : undefined}
-            generation={bridge.connected ? bridge.generation : undefined} onChartDraft={setTradeDraft} onOpenTradesChange={setTradeAccount}
+            generation={bridge.connected ? bridge.generation : undefined} onChartDraft={setTradeDraft} onChartRowsChange={setTradeAccount}
             onSelectSymbol={symbol => { setTradeEntry(null); showTradeChart(symbol) }} chartSelection={chartTradeSelection} onShowEntry={showTradeEntry}
             onCancelEntry={tradeEntry && !tradeEntry.unavailable ? () => setTradeEntry(null) : undefined}
             entryNotice={tradeEntry ? tradeEntry.unavailable ? `The ${tradeEntryCandleName} is unavailable on this timeframe.`

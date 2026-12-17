@@ -18,7 +18,7 @@ const closedColumns = [
 type Column = (typeof openColumns | typeof closedColumns)[number][0]
 const columnsKey = 'fyodor.trade-entry.hidden-columns'
 
-type TableRow = { id: string; side: Side; profit?: number; cells: Partial<Record<Column, ReactNode>>; actions?: (fallbackStrategy: boolean) => ReactNode }
+type TableRow = { id: string; side: Side; profit?: number; cells: Partial<Record<Column, ReactNode>>; actions: (fallbackStrategy: boolean) => ReactNode }
 const price = (value: number, digits: number) => value > 0 ? value.toFixed(digits) : '—'
 const sideClass = { buy: 'trade-entry-long', sell: 'trade-entry-short' } as const
 
@@ -33,9 +33,10 @@ function protectionCell(level: number, trade: TradeRow['trade'], unitsPerUsd?: n
   return amount === '' ? quoted : `${quoted} (${formatProtectionAmount(Number(amount), unit, true)}${unit === 'usd' ? '$' : ' CNT'})`
 }
 
-export function TradeEntryTable({ account, rows, closed, terminalId, actions, strategy }: {
+export function TradeEntryTable({ account, rows, closed, terminalId, actions, closedActions, strategy }: {
   account: TradeSnapshot; rows: TradeRow[]; closed: boolean; terminalId?: string | null
   actions: (row: TradeRow, fallbackStrategy: boolean) => ReactNode; strategy: (row: TradeRow) => ReactNode
+  closedActions: (row: ClosedTrade) => ReactNode
 }) {
   const clock = useDisplayClock()
   const [history, setHistory] = useState<{ before?: number; rows: ClosedTrade[]; next?: number | null; error?: string }>()
@@ -64,6 +65,7 @@ export function TradeEntryTable({ account, rows, closed, terminalId, actions, st
     id: row.exit_deal, side: row.side, profit: row.profit, cells: { symbol: row.symbol, ticket: row.ticket, side: positionNames[row.side],
       volume: String(row.volume), entry: price(row.entry, row.digits), exit: price(row.exit, row.digits), profit: formatProfit(row.profit),
       time: time(row.time), closeTime: time(row.close_time), source: tradeSource[row.opened_from ?? 'unknown'], reason: row.exit_reason ?? 'Unknown' },
+    actions: () => closedActions(row),
   })) : rows.map(row => {
     const { trade } = row
     const profit = row.kind === 'position' ? row.trade.profit : undefined
@@ -96,16 +98,16 @@ function TradeEntryGrid({ closed, currency, rows, empty, limitsUnavailable }: {
   const { columns, header, picker, hidden } = useTradeColumns<Column>(
     (closed ? closedColumns : openColumns).map(([id, label]) => [id, id === 'profit' ? `${label} ${currency}` : label]),
     closed ? `${columnsKey}.closed` : columnsKey, undefined, closed ? [] : ['entry', 'current'])
-  const span = columns.length + (closed ? 0 : 1)
+  const span = columns.length + 1
   return <>
     <div className="trade-entry-table" tabIndex={0} role="region" aria-label={closed ? 'Closed trades' : 'Open trades'}>
       <table>
-        {header(!closed && <th scope="col">Actions</th>)}
+        {header(<th scope="col">Actions</th>)}
         <tbody>{rows.map(row => <tr key={row.id}>{columns.map(([id]) => id === 'symbol'
           ? <th key={id} scope="row">{row.cells[id]}</th>
           : <td key={id} className={id === 'side' ? sideClass[row.side] : id === 'profit' && row.profit
             ? sideClass[row.profit > 0 ? 'buy' : 'sell'] : undefined}>{row.cells[id]}</td>)}
-          {!closed && <td>{row.actions?.(hidden.has('strategy'))}</td>}</tr>)}
+          <td>{row.actions(hidden.has('strategy'))}</td></tr>)}
           {!rows.length && <tr><td colSpan={span}>{empty}</td></tr>}
           {limitsUnavailable && <tr><td colSpan={span} role="status">Working limits are unavailable from MT5.</td></tr>}
         </tbody>

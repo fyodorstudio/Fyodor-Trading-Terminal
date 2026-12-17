@@ -16,6 +16,7 @@
   gap: 6px;
 }
 .trade-entry-toolbar svg { display: block; }
+.trade-entry-actions label { display: inline-flex; align-items: center; gap: 3px; }
 .trade-entry-toolbar input[type="number"] { width: 7em; }
 .trade-entry-account { margin-inline-start: auto; color: var(--text-muted); }
 .trade-entry-status { color: var(--text-muted); }
