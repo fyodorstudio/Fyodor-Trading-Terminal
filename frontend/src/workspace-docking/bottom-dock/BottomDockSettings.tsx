@@ -14,7 +14,7 @@ export function BottomDockSettings({ layout, onChange }: {
     select.scrollIntoView({ block: 'nearest' })
   }, [layout])
 
-  return <details className="chart-settings-section bottom-dock-settings">
+  return <details className="chart-settings-section chart-settings-section--wide bottom-dock-settings">
     <summary>Bottom dock buttons</summary>
     <p>Position 1 is leftmost. Use the eye to show or hide a button.</p>
     <ol>

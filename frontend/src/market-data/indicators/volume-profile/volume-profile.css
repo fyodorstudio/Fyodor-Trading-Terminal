@@ -107,6 +107,7 @@
 .vp-percent-range-actions { display: flex; gap: 4px; }
 .rsi-settings-dialog .vp-percent-range-actions button { display: grid; place-items: center; width: 31px; height: 30px; padding: 0; }
 .vp-percent-range-actions button[aria-pressed="false"] { color: var(--text-muted); }
+.vp-preload-timeout small { display: block; margin-top: 2px; color: var(--text-muted); }
 .volume-profile-preload-actions { display: flex; flex-wrap: wrap; gap: 8px; }
 .volume-profile-preload-actions button:disabled { opacity: 0.55; cursor: default; }
 .vp-alert-dock { display: grid; gap: 10px; padding: 10px; font-size: 12px; }

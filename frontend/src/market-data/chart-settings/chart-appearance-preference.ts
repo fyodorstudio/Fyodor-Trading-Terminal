@@ -6,11 +6,13 @@ const notice = readme.match(/^## Chart attribution\r?\n\r?\n([^\r\n]+)\r?\n\r?\n
 export const chartAttribution = notice ? { name: notice[1], copyright: notice[2], url: notice[3] } : null
 
 export type ScrollbarStyle = 'adaptive' | 'charcoal' | 'blue' | 'red'
+export type PriceLine = 'close' | 'bid' | 'ask'
 
 export type ChartAppearance = {
   upCandleColor: string
   downCandleColor: string
-  priceLineColor: string
+  priceLineColor?: string // Legacy light-theme color shared by Close and Bid.
+  priceLineColors?: Partial<Record<PriceLine, string>>
   priceLineMode: 'close' | 'spread'
   showGrid: boolean
   showTradingViewLogo: boolean
@@ -23,14 +25,16 @@ export type ChartAppearance = {
   scrollbarStyle: ScrollbarStyle
 }
 
-export function currentPriceLineColor(appearance: ChartAppearance, theme: ColorTheme) {
-  return theme === 'dark' ? '#ffffff' : appearance.priceLineColor
+export function chartPriceLineColor(appearance: ChartAppearance, theme: ColorTheme, line: PriceLine) {
+  const customColor = appearance.priceLineColors?.[line]
+  if (customColor) return customColor
+  if (line === 'ask') return '#d97706'
+  return theme === 'dark' ? '#ffffff' : appearance.priceLineColor ?? '#6478ef'
 }
 
 export const defaultChartAppearance: ChartAppearance = {
   upCandleColor: '#18a77d',
   downCandleColor: '#e45462',
-  priceLineColor: '#6478ef',
   priceLineMode: 'close',
   showGrid: true,
   showTradingViewLogo: true,
@@ -48,6 +52,11 @@ export function readChartAppearance(): ChartAppearance {
   try {
     const parsed = JSON.parse(window.localStorage.getItem(storageKey) ?? '{}') as Partial<ChartAppearance>
     const { sessionBreakSessions } = parsed
+    const priceLineColors: ChartAppearance['priceLineColors'] = {}
+    for (const line of ['close', 'bid', 'ask'] as const) {
+      const color = parsed.priceLineColors?.[line]
+      if (typeof color === 'string' && colorPattern.test(color)) priceLineColors[line] = color
+    }
     const sessionBreakColors: ChartAppearance['sessionBreakColors'] = {}
     for (const session of forexSessionNames) {
       const color = parsed.sessionBreakColors?.[session]
@@ -60,7 +69,8 @@ export function readChartAppearance(): ChartAppearance {
     return {
       upCandleColor: colorPattern.test(parsed.upCandleColor ?? '') ? parsed.upCandleColor! : defaultChartAppearance.upCandleColor,
       downCandleColor: colorPattern.test(parsed.downCandleColor ?? '') ? parsed.downCandleColor! : defaultChartAppearance.downCandleColor,
-      priceLineColor: colorPattern.test(parsed.priceLineColor ?? '') ? parsed.priceLineColor! : defaultChartAppearance.priceLineColor,
+      priceLineColor: typeof parsed.priceLineColor === 'string' && colorPattern.test(parsed.priceLineColor) ? parsed.priceLineColor : undefined,
+      priceLineColors,
       priceLineMode: parsed.priceLineMode === 'spread' ? 'spread' : defaultChartAppearance.priceLineMode,
       showGrid: typeof parsed.showGrid === 'boolean' ? parsed.showGrid : defaultChartAppearance.showGrid,
       showTradingViewLogo: parsed.showTradingViewLogo !== false || chartAttribution === null,

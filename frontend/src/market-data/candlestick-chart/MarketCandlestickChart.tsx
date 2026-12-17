@@ -13,7 +13,7 @@ import {
   type Time,
 } from 'lightweight-charts'
 import type { ColorTheme } from '../../appearance/color-theme/color-theme-preference'
-import { currentPriceLineColor } from '../chart-settings/chart-appearance-preference'
+import { chartPriceLineColor } from '../chart-settings/chart-appearance-preference'
 import { chartClockToUtc } from '../../appearance/time-display/chart-clock'
 import { createSessionBreaks } from '../market-watch/session-breaks'
 import { formatChartTick, type TimeDisplayPreference } from '../../appearance/time-display/time-display-preference'
@@ -438,7 +438,7 @@ function MarketCandlestickChartComponent({
       borderDownColor: initialAppearance.downCandleColor,
       wickUpColor: initialAppearance.upCandleColor,
       wickDownColor: initialAppearance.downCandleColor,
-      priceLineColor: currentPriceLineColor(initialAppearance, initialThemeRef.current),
+      priceLineColor: chartPriceLineColor(initialAppearance, initialThemeRef.current, 'close'),
     })
     const timeSeries = chart.addSeries(LineSeries, {
       priceScaleId: 'right', lineVisible: false, priceLineVisible: false,
@@ -692,7 +692,7 @@ function MarketCandlestickChartComponent({
       borderDownColor: appearance.downCandleColor,
       wickUpColor: appearance.upCandleColor,
       wickDownColor: appearance.downCandleColor,
-      priceLineColor: currentPriceLineColor(appearance, theme),
+      priceLineColor: chartPriceLineColor(appearance, theme, 'close'),
     })
 
     if (!barSpacingChanged && currentLogicalRange) {
@@ -704,7 +704,8 @@ function MarketCandlestickChartComponent({
     }
   }, [appearance, theme, timeDisplay, clock, readLogicalRange, setLogicalRange, updateAxisYear])
 
-  const priceLineColor = currentPriceLineColor(appearance, theme)
+  const bidLineColor = chartPriceLineColor(appearance, theme, 'bid')
+  const askLineColor = chartPriceLineColor(appearance, theme, 'ask')
   const showSpread = bars.length > 0 && liveBid !== undefined && liveAsk !== undefined &&
     Number.isFinite(liveBid) && Number.isFinite(liveAsk) && liveBid > 0 && liveAsk >= liveBid
   useLayoutEffect(() => {
@@ -718,8 +719,8 @@ function MarketCandlestickChartComponent({
       }
       return
     }
-    const bid = { price: liveBid, color: priceLineColor }
-    const ask = { price: liveAsk, color: '#d97706' }
+    const bid = { price: liveBid, color: bidLineColor }
+    const ask = { price: liveAsk, color: askLineColor }
     if (lines) {
       lines[0].applyOptions(bid)
       lines[1].applyOptions(ask)
@@ -730,7 +731,7 @@ function MarketCandlestickChartComponent({
         seriesApi.createPriceLine({ ...ask, title: 'Ask', lineWidth: 1, lineStyle: LineStyle.Dotted }),
       ]
     }
-  }, [seriesApi, showSpread, liveBid, liveAsk, priceLineColor])
+  }, [seriesApi, showSpread, liveBid, liveAsk, bidLineColor, askLineColor])
 
   useLayoutEffect(() => {
     const series = seriesRef.current

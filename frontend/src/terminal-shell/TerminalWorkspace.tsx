@@ -836,6 +836,7 @@ function TerminalWorkspaceContent() {
       {volumeSettingsOpen && <VolumeSettingsDialog preferences={volume} synthetic={quote?.synthetic} onSave={changeVolume} onClose={closeVolumeSettings} />}
       {volumeProfileSettingsOpen && <VolumeProfileSettingsDialog key={bridge.terminalId} preferences={volumeProfile} preloadTimeout={chartAppearance.vpPreloadTimeout}
         symbol={activeSymbol} connected={bridge.connected} brokerOffset={brokerOffsetSeconds}
+        onPreloadTimeoutChange={vpPreloadTimeout => changeChartAppearance({ ...chartAppearance, vpPreloadTimeout })}
         onSave={changeVolumeProfile} onClose={closeVolumeProfileSettings}
         onSensitivityChange={patch => setVolumeProfile(current => ({ ...current, sensitivity: { ...current.sensitivity, ...patch } }))} />}
       {marketStructureSettingsOpen && <MarketStructureSettingsDialog preferences={marketStructure} onSave={changeMarketStructure} onClose={closeMarketStructureSettings} />}

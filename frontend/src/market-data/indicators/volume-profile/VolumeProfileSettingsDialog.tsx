@@ -12,10 +12,11 @@ const nodeColors = [['POC', 'Point of control'], ['HVN', 'High-volume nodes'], [
 const tabs = [['inputs', 'Inputs'], ['style', 'Style'], ['sensitivity', 'Sensitivity']] as const
 const { sensitivity: defaultSensitivity, ...defaultDraft } = defaultVolumeProfilePreferences
 
-export function VolumeProfileSettingsDialog({ preferences, symbol, connected, brokerOffset, preloadTimeout, onSave, onSensitivityChange, onClose }: {
+export function VolumeProfileSettingsDialog({ preferences, symbol, connected, brokerOffset, preloadTimeout, onPreloadTimeoutChange, onSave, onSensitivityChange, onClose }: {
   preferences: VolumeProfilePreferences; onSave: (value: typeof defaultDraft) => void; onClose: () => void
   onSensitivityChange: (patch: Partial<VolumeProfilePreferences['sensitivity']>) => void
   symbol: string; connected: boolean; brokerOffset: number; preloadTimeout?: number
+  onPreloadTimeoutChange: (timeout: number | undefined) => void
 }) {
   const { sensitivity, ...settings } = preferences
   const [draft, setDraft] = useState(settings)
@@ -110,7 +111,8 @@ export function VolumeProfileSettingsDialog({ preferences, symbol, connected, br
           <label>POC-change timing<select value={draft.pocTiming} onChange={event => patch({ pocTiming: event.target.value === 'live' ? 'live' : 'close' })}>
             <option value="close">Candle close</option><option value="live">Live POC moves</option>
           </select></label>
-        </fieldset><VolumeProfilePreloadControls symbol={symbol} connected={connected} brokerOffset={brokerOffset} timeout={preloadTimeout} />
+        </fieldset><VolumeProfilePreloadControls symbol={symbol} connected={connected} brokerOffset={brokerOffset} timeout={preloadTimeout}
+          onTimeoutChange={onPreloadTimeoutChange} />
         </> : tab === 'style' ? <><fieldset><legend>Histogram</legend>
           <label>Placement<select value={draft.side} onChange={event => patch({ side: event.target.value as VolumeProfilePreferences['side'] })}>
             <option value="left">Left</option><option value="right">Right</option>

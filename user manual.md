@@ -43,6 +43,10 @@ Very narrow views may temporarily widen at the chart's minimum candle span on a
 higher timeframe; returning restores the original dates.
 The drawing toolbar adds and edits chart drawings. **Inspector** opens calendar
 release details; **Show events** opens recent/upcoming releases.
+In **Settings → Candles**, choose a **Price line mode**. Set the **Close line**
+color for the newest plotted candle’s close, or set separate **Bid line** and
+**Ask line** colors for the live spread. The chart uses the Close line during
+replay or when a live spread is unavailable. Colors are saved on this device.
 Fyodor displays time in Jakarta (UTC+07:00) by default. Change the display clock
 or theme in Settings. For brokers other than Pepperstone, Market Watch groups
 visible instruments by their MT5 folders when the terminal provides them.
@@ -463,8 +467,9 @@ same cache across symbol changes and restarts. Reopen settings to check
 progress, pause, resume, or cancel. A bridge restart preserves the position
 of a saved preload. Missing broker history appears as a coverage gap. **Retry**
 rechecks it. The live end continues to refresh from MT5.
-If MT5 times out during preload, set **VP preload timeout** in the bottom-right
-**Settings** popover and resume the job. The value is in seconds per MT5 call.
+If MT5 times out during preload, open **Volume Profile settings → Inputs** and
+set **Preload timeout (seconds)** under **Preload exact ticks**, then resume the
+job. The timeout applies per MT5 call. Clear the field to use the bridge default.
 
 Choose **Monitor this symbol** in Automatic mode or open **VP Alerts** beside
 Market Watch and Price Alerts. Each monitor table shows its timeframe, Box Size,

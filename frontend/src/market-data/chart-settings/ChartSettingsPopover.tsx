@@ -16,10 +16,11 @@ import { symbolLabelSuffixLimit } from '../candlestick-chart/chart-tabs'
 import { forexSessionColors, forexSessionNames } from '../market-watch/forex-sessions'
 import {
   chartAttribution,
-  currentPriceLineColor,
+  chartPriceLineColor,
   defaultChartAppearance,
   defaultSymbolLabelPosition,
   type ChartAppearance,
+  type PriceLine,
   type ScrollbarStyle,
   type SymbolLabelPosition,
 } from './chart-appearance-preference'
@@ -45,6 +46,7 @@ type ChartSettingsPopoverProps = {
 }
 
 const offsetOptions = Array.from({ length: 53 }, (_, index) => -720 + index * 30)
+const priceLineLabels = { close: 'Close line', bid: 'Bid line', ask: 'Ask line' } satisfies Record<PriceLine, string>
 
 function SymbolLabelSettings({ position, labelRef, target, onPositionChange, onSuffixChange }: {
   position: SymbolLabelPosition; labelRef: RefObject<HTMLDivElement | null>; target?: SymbolLabelTarget
@@ -68,28 +70,30 @@ function SymbolLabelSettings({ position, labelRef, target, onPositionChange, onS
     return () => observer.disconnect()
   }, [labelRef])
 
-  return <div className="symbol-label-settings" role="group" aria-label="Symbol label">
+  return <section className="chart-settings-section chart-settings-section--wide">
     <h2>Symbol label</h2>
     <label className="symbol-label-suffix">
-      <strong>Custom suffix</strong>
-      <small>{target ? `Pane ${target.pane} · ${target.symbol}` : 'Select a chart to edit its suffix.'}</small>
-      <input type="text" aria-label="Symbol label suffix" maxLength={symbolLabelSuffixLimit}
-        placeholder="OIL IMPORTER" disabled={!target} value={draft} onChange={event => {
-          setDraft(event.target.value)
-          onSuffixChange(event.target.value)
-        }} />
+      <span><strong>Custom suffix</strong><small>{target ? `Pane ${target.pane} · ${target.symbol}` : 'Select a chart to edit its suffix.'}</small></span>
+      <input type="text" aria-label="Symbol label suffix" maxLength={symbolLabelSuffixLimit} disabled={!target} value={draft} onChange={event => {
+        setDraft(event.target.value)
+        onSuffixChange(event.target.value)
+      }} />
     </label>
-    <p>Position is shared across charts.</p>
-    {([['x', 'From left'], ['y', 'From top']] as const).map(([axis, label]) => {
-      const value = Math.min(position[axis], limits[axis])
-      return <label key={axis} className="range-setting">
-        <span><strong>{label}</strong><small>{value}px</small></span>
-        <input type="range" aria-label={`Symbol label ${label.toLowerCase()}`} min="0" max={limits[axis]} step="1"
-          disabled={limits[axis] === 0} value={value}
-          onChange={event => onPositionChange({ ...position, [axis]: event.target.valueAsNumber })} />
-      </label>
-    })}
-  </div>
+    <fieldset className="symbol-label-position">
+      <legend>Label position <small>Shared across charts</small></legend>
+      <div>
+        {([['x', 'From left'], ['y', 'From top']] as const).map(([axis, label]) => {
+          const value = Math.min(position[axis], limits[axis])
+          return <label key={axis} className="range-setting">
+            <span><strong>{label}</strong><small>{value}px</small></span>
+            <input type="range" aria-label={`Symbol label ${label.toLowerCase()}`} min="0" max={limits[axis]} step="1"
+              disabled={limits[axis] === 0} value={value}
+              onChange={event => onPositionChange({ ...position, [axis]: event.target.valueAsNumber })} />
+          </label>
+        })}
+      </div>
+    </fieldset>
+  </section>
 }
 
 export function ChartSettingsPopover({
@@ -110,6 +114,7 @@ export function ChartSettingsPopover({
 }: ChartSettingsPopoverProps) {
   const jakarta = isJakartaDisplay(timeDisplay)
   const breakSessions = appearance.sessionBreakSessions ?? forexSessionNames
+  const priceLines: PriceLine[] = appearance.priceLineMode === 'spread' ? ['bid', 'ask'] : ['close']
   useEffect(() => {
     const closeOnEscape = (event: KeyboardEvent) => {
       if (event.key === 'Escape') onClose()
@@ -139,11 +144,6 @@ export function ChartSettingsPopover({
             <span><strong>Down candle</strong><small>Body, border and wick</small></span>
             <input type="color" value={appearance.downCandleColor} onChange={(event) => onChange({ ...appearance, downCandleColor: event.target.value })} />
           </label>
-          <label className="color-setting">
-            <span><strong>Current price line</strong><small>{theme === 'dark' ? 'White in dark mode' : 'Bid or candle-close color'}</small></span>
-            <input type="color" disabled={theme === 'dark'} value={currentPriceLineColor(appearance, theme)}
-              onChange={(event) => onChange({ ...appearance, priceLineColor: event.target.value })} />
-          </label>
           <label className="select-setting price-line-setting">
             <span><strong>Price line mode</strong></span>
             <select value={appearance.priceLineMode}
@@ -152,8 +152,14 @@ export function ChartSettingsPopover({
               <option value="spread">Bid and Ask Spread</option>
             </select>
           </label>
-          <SymbolLabelSettings key={symbolLabelTarget?.key} position={symbolLabelPosition} labelRef={symbolLabelRef} target={symbolLabelTarget}
-            onPositionChange={onSymbolLabelPositionChange} onSuffixChange={onSymbolLabelSuffixChange} />
+          <div className="price-line-colors">
+            {priceLines.map(line => <label key={line} className="color-setting">
+              <strong>{priceLineLabels[line]}</strong>
+              <input type="color" value={chartPriceLineColor(appearance, theme, line)} onChange={event => onChange({
+                ...appearance, priceLineColors: { ...appearance.priceLineColors, [line]: event.target.value },
+              })} />
+            </label>)}
+          </div>
         </div>
 
         <div className="chart-settings-section">
@@ -186,18 +192,22 @@ export function ChartSettingsPopover({
             </div>)}
           </div>}
           <label className="range-setting">
-            <span><strong>VP preload timeout</strong><small>Seconds per MT5 call. Blank uses the bridge default.</small></span>
-            <input type="number" min="1" max="600" step="1" placeholder="Bridge default" value={appearance.vpPreloadTimeout ?? ''}
-              onChange={event => {
-                if (event.target.validity.valid) onChange({ ...appearance, vpPreloadTimeout: event.target.value === '' ? undefined : event.target.valueAsNumber })
-              }} />
-          </label>
-          <label className="range-setting">
             <span><strong>Default candle spacing</strong><small>{appearance.barSpacing}px</small></span>
             <input type="range" min="3" max="16" step="1" value={appearance.barSpacing} onChange={(event) => onChange({ ...appearance, barSpacing: Number(event.target.value) })} />
           </label>
+        </div>
+
+        <SymbolLabelSettings key={symbolLabelTarget?.key} position={symbolLabelPosition} labelRef={symbolLabelRef} target={symbolLabelTarget}
+          onPositionChange={onSymbolLabelPositionChange} onSuffixChange={onSymbolLabelSuffixChange} />
+
+        <section className="chart-settings-section chart-settings-section--wide theme-section">
+          <h2>Appearance</h2>
+          <div className="theme-setting">
+            <strong>Color theme</strong>
+            <ColorThemeButton onThemeChanged={onThemeChanged} />
+          </div>
           <label className="select-setting">
-            <span><strong>Scrollbar style</strong><small>Terminal scrollbars</small></span>
+            <strong>Scrollbar style</strong>
             <select
               value={appearance.scrollbarStyle}
               onChange={(event) => onChange({ ...appearance, scrollbarStyle: event.target.value as ScrollbarStyle })}
@@ -208,14 +218,6 @@ export function ChartSettingsPopover({
               <option value="red">Crimson Red</option>
             </select>
           </label>
-        </div>
-
-        <div className="chart-settings-section theme-section">
-          <h2>Appearance</h2>
-          <div className="theme-setting">
-            <span>Color theme</span>
-            <ColorThemeButton onThemeChanged={onThemeChanged} />
-          </div>
           {chartAttribution && <>
             <label className="toggle-setting">
               <span><strong>Show TradingView logo</strong></span>
@@ -223,51 +225,49 @@ export function ChartSettingsPopover({
                 onChange={event => onChange({ ...appearance, showTradingViewLogo: event.target.checked })} />
             </label>
             <details className="chart-attribution-readme">
-              <summary>README · Chart attribution</summary>
+              <summary>Chart attribution</summary>
               <p>{chartAttribution.name}<br />{chartAttribution.copyright}{' '}
                 <a href={chartAttribution.url} target="_blank" rel="noopener noreferrer">TradingView</a>
               </p>
             </details>
           </>}
-        </div>
+        </section>
 
-        <div className="chart-settings-section time-display-section">
-          <h2>Display timezone</h2>
-          <p>Charts, Trade Entry, calendar releases, and Activity use this display clock. Default: Jakarta (UTC+07:00).</p>
+        <section className="chart-settings-section chart-settings-section--wide time-display-section">
+          <h2>Display clock</h2>
+          <p>Used by charts, Trade Entry, calendar releases, and Activity.</p>
           {!chartClockAvailable && <p role="status">Chart times are unavailable until this broker has a verified clock profile.</p>}
-          <div className="time-setting-row">
-            <label>
-              <span>Display clock</span>
-              <select
-                value={jakarta ? 'jakarta' : timeDisplay.mode}
-                onChange={(event) => onTimeDisplayChange(event.target.value === 'jakarta' ? defaultTimeDisplayPreference :
-                  { ...timeDisplay, mode: event.target.value as TimeDisplayMode, ...(event.target.value === 'fixed-offset' ? { utcOffsetMinutes: 0 } : {}) })}
-              >
-                <option value="jakarta">Jakarta (UTC+07:00)</option>
-                <option value="local">Local workstation</option>
-                <option value="utc">UTC</option>
-                <option value="fixed-offset">Fixed UTC offset</option>
+          <label className="select-setting">
+            <strong>Timezone</strong>
+            <select
+              value={jakarta ? 'jakarta' : timeDisplay.mode}
+              onChange={(event) => onTimeDisplayChange(event.target.value === 'jakarta' ? defaultTimeDisplayPreference :
+                { ...timeDisplay, mode: event.target.value as TimeDisplayMode, ...(event.target.value === 'fixed-offset' ? { utcOffsetMinutes: 0 } : {}) })}
+            >
+              <option value="jakarta">Jakarta (UTC+07:00)</option>
+              <option value="local">Local workstation</option>
+              <option value="utc">UTC</option>
+              <option value="fixed-offset">Fixed UTC offset</option>
+            </select>
+          </label>
+          {timeDisplay.mode === 'fixed-offset' && !jakarta && (
+            <label className="select-setting">
+              <strong>UTC offset</strong>
+              <select value={timeDisplay.utcOffsetMinutes} onChange={(event) => onTimeDisplayChange({ ...timeDisplay, utcOffsetMinutes: Number(event.target.value) })}>
+                {offsetOptions.map((offset) => <option key={offset} value={offset}>{formatUtcOffset(offset)}</option>)}
               </select>
             </label>
-            {timeDisplay.mode === 'fixed-offset' && !jakarta && (
-              <label>
-                <span>UTC offset</span>
-                <select value={timeDisplay.utcOffsetMinutes} onChange={(event) => onTimeDisplayChange({ ...timeDisplay, utcOffsetMinutes: Number(event.target.value) })}>
-                  {offsetOptions.map((offset) => <option key={offset} value={offset}>{formatUtcOffset(offset)}</option>)}
-                </select>
-              </label>
-            )}
-            <output aria-label="Active display timezone">{timeDisplayLabel(timeDisplay)}</output>
-          </div>
-          <label className="toggle-setting"><span>Use AM/PM</span><input type="checkbox" checked={timeDisplay.hour12 === true}
+          )}
+          {timeDisplay.mode === 'local' && <output aria-label="Active display timezone">{timeDisplayLabel(timeDisplay)}</output>}
+          <label className="toggle-setting"><strong>Use AM/PM</strong><input type="checkbox" checked={timeDisplay.hour12 === true}
             onChange={event => onTimeDisplayChange({ ...timeDisplay, hour12: event.target.checked })} /></label>
-        </div>
+        </section>
         {bottomDock && <BottomDockSettings {...bottomDock} />}
       </div>
 
       <footer>
         <button type="button" onClick={() => {
-          onChange(defaultChartAppearance)
+          onChange({ ...defaultChartAppearance, vpPreloadTimeout: appearance.vpPreloadTimeout })
           onSymbolLabelPositionChange(defaultSymbolLabelPosition)
           onTimeDisplayChange(defaultTimeDisplayPreference)
         }}>Reset chart settings</button>

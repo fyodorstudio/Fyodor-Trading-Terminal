@@ -51,10 +51,16 @@ try {
     symbolLabelRef: { current: null } }
   const jakartaSettings = renderToStaticMarkup(React.createElement(ChartSettingsPopover, { ...settingsProps, timeDisplay: jakarta }))
   assert.match(jakartaSettings, /<option value="jakarta" selected="">Jakarta \(UTC\+07:00\)/)
-  assert.match(jakartaSettings, /<output aria-label="Active display timezone">Jakarta · UTC\+07:00/)
+  assert.doesNotMatch(jakartaSettings, /Active display timezone/)
   const utcSettings = renderToStaticMarkup(React.createElement(ChartSettingsPopover, { ...settingsProps, timeDisplay: custom }))
   assert.match(utcSettings, /<option value="utc" selected="">UTC/)
-  assert.match(utcSettings, /<output aria-label="Active display timezone">UTC</)
+  assert.doesNotMatch(utcSettings, /Active display timezone/)
+  const localSettings = renderToStaticMarkup(React.createElement(ChartSettingsPopover, { ...settingsProps, timeDisplay: display.readTimeDisplayPreference() }))
+  assert.match(localSettings, /<output aria-label="Active display timezone">Local · /)
+  const fixedSettings = renderToStaticMarkup(React.createElement(ChartSettingsPopover, { ...settingsProps,
+    timeDisplay: { mode: 'fixed-offset', utcOffsetMinutes: 330 } }))
+  assert.match(fixedSettings, /<strong>UTC offset<\/strong><select>/)
+  assert.match(fixedSettings, /<option value="330" selected="">UTC\+05:30/)
   const samples = []
   for (let year = 2014; year <= 2031; year++) {
     for (const month of [0, 2, 6, 9, 10]) for (const day of [1, 8, 11, 25, 29]) {

@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useId, useRef, useState } from 'react'
 import { bridgeRequest } from '../../../system-connectivity/bridge-status/bridge-client'
 
 type PreloadJob = {
@@ -19,8 +19,9 @@ const endpoint = '/volume-profile/preload'
 const dateLabel = (time: number) => new Date(time * 1000).toISOString().slice(0, 10)
 type PreloadStatus = { job: PreloadJob | null; exact_ticks?: boolean; symbol_groups?: Record<string, string[]> }
 
-export function VolumeProfilePreloadControls({ symbol, connected, brokerOffset, timeout }: {
+export function VolumeProfilePreloadControls({ symbol, connected, brokerOffset, timeout, onTimeoutChange }: {
   symbol: string; connected: boolean; brokerOffset: number; timeout?: number
+  onTimeoutChange: (timeout: number | undefined) => void
 }) {
   const [job, setJob] = useState<PreloadJob | null>(null)
   const [exactTicks, setExactTicks] = useState<boolean | null>(null)
@@ -29,6 +30,7 @@ export function VolumeProfilePreloadControls({ symbol, connected, brokerOffset, 
   const [statusError, setStatusError] = useState('')
   const [busy, setBusy] = useState(false)
   const [startDate, setStartDate] = useState('')
+  const timeoutHelp = useId()
   const action = useRef<AbortController | null>(null)
   const revision = useRef(0)
 
@@ -108,6 +110,14 @@ export function VolumeProfilePreloadControls({ symbol, connected, brokerOffset, 
     <label>Start date (broker time)<input type="date" value={startDate} disabled={active || busy}
       min="1970-01-02"
       onChange={event => { setStartDate(event.target.value); setError('') }} /></label>
+    <label className="vp-preload-timeout">
+      <span>Preload timeout (seconds)<small id={timeoutHelp}>Per MT5 call. Blank uses the bridge default.</small></span>
+      <input type="number" min="1" max="600" step="1" placeholder="Bridge default" value={timeout ?? ''}
+        aria-label="Preload timeout (seconds)" aria-describedby={timeoutHelp} onChange={event => {
+          const { value, validity, valueAsNumber } = event.currentTarget
+          if (validity.valid) onTimeoutChange(value === '' ? undefined : valueAsNumber)
+        }} />
+    </label>
     <div className="volume-profile-preload-actions">
       {active ? <>
         {job.state === 'running'

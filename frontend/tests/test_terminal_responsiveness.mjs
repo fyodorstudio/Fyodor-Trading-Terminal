@@ -32,6 +32,7 @@ dom.cancelAnimationFrame = id => frames.delete(id)
 dom.HTMLElement.prototype.scrollTo = function(options) { count('alertScroll'); this.scrollTop = options.top }
 localStorage.setItem('fyodor.paper-trade.one-click.v1', 'true')
 localStorage.setItem('fyodor.time-display.v1', JSON.stringify({ mode: 'utc', utcOffsetMinutes: 0 }))
+localStorage.setItem('fyodor.chart-appearance.v1', JSON.stringify({ priceLineColor: '#234567', vpPreloadTimeout: 99 }))
 localStorage.setItem('fyodor.indicators.ma.v1', JSON.stringify({ enabled: false, lines: [
   { id: 0, mode: 'simple', length: 20, color: '#4079e2' },
 ] }))
@@ -786,8 +787,16 @@ try {
   let profileDialog = container.querySelector('[role="dialog"]')
   assert.deepEqual(profileDialogOffset(profileDialog), ['130px', '-40px'], 'Reopening settings restores the last dragged position')
   assert.equal(profileDialog.querySelector('option[value="visible"]').textContent, 'Follow Camera')
+  const preloadTimeout = () => profileDialog.querySelector('[aria-label="Preload timeout (seconds)"]')
+  const setPreloadTimeout = value => React.act(async () => {
+    const input = preloadTimeout()
+    input.value = value
+    props(input).onChange({ currentTarget: input })
+  })
+  assert.equal(preloadTimeout().value, '99', 'The moved control reads the existing timeout preference')
   await click(button('Preload EURUSD'))
   assert.equal(preloadCommands.at(-1).searchParams.get('symbol'), 'EURUSD')
+  assert.equal(preloadCommands.at(-1).searchParams.get('timeout_seconds'), '99')
   assert.equal(preloadCommands.at(-1).searchParams.has('start'), false)
   assert.match(profileDialog.textContent, /Preloading · 0\/1 symbols · Checking available history for EURUSD/)
   await click(button('Pause preload'))
@@ -796,7 +805,10 @@ try {
   await click(container.querySelector('button[aria-label="Volume Profile settings"]'))
   profileDialog = container.querySelector('[role="dialog"]')
   assert.match(profileDialog.textContent, /Paused · 0\/1 symbols/, 'Closing settings leaves the preload running independently')
+  await setPreloadTimeout('120')
+  assert.equal(JSON.parse(localStorage.getItem('fyodor.chart-appearance.v1')).vpPreloadTimeout, 120)
   await click(button('Resume preload'))
+  assert.equal(preloadCommands.at(-1).searchParams.get('timeout_seconds'), '120')
   await click(button('Cancel preload'))
   const preloadList = profileDialog.querySelector('details')
   assert.match(preloadList.querySelector('summary').textContent, /View all 36 preload symbols/)
@@ -805,8 +817,10 @@ try {
   assert.doesNotMatch(preloadList.textContent, /CNH/)
   const preloadStart = profileDialog.querySelector('input[type="date"]')
   await React.act(async () => props(preloadStart).onChange({ target: { value: '2026-09-01' } }))
+  await setPreloadTimeout('')
   await click(button('Preload all 36'))
   assert.equal(preloadCommands.at(-1).searchParams.has('symbol'), false)
+  assert.equal(preloadCommands.at(-1).searchParams.has('timeout_seconds'), false)
   assert.equal(preloadCommands.at(-1).searchParams.get('start'), String(Date.UTC(2026, 8, 1) / 1000))
   assert.match(profileDialog.textContent, /Preloading · 0\/36 symbols/)
   preloadJob = { ...preloadJob, state: 'complete', completed_symbols: 36, available_symbols: 36, symbol: null,
@@ -815,6 +829,7 @@ try {
   assert.match(profileDialog.textContent, /36 with cached ticks/)
   assert.match(profileDialog.textContent, /EURUSD cached from 2020-01-02/)
   assert.match(profileDialog.textContent, /Cached with history gaps for GBPX/)
+  await setPreloadTimeout('60')
   const profileTabs = [...profileDialog.querySelectorAll('[role="tab"]')]
   assert.deepEqual(profileTabs.map(tab => tab.textContent), ['Inputs', 'Style', 'Sensitivity'])
   assert.match(profileDialog.textContent, /Candle closeLive POC moves/)
@@ -975,6 +990,9 @@ try {
   assert.equal(primitives.size, beforeProfilePrimitives.size, 'Hiding VP removes its chart primitives')
   const closeChartSettings = () => click(container.querySelector('[aria-label="Close chart settings"]'))
   const priceLineMode = () => container.querySelector('.price-line-setting select')
+  const priceLineSwatches = () => [...container.querySelectorAll('.price-line-colors label')]
+  const priceLineSwatch = name => priceLineSwatches().find(label => label.textContent === name)?.querySelector('input')
+  const setPriceLineColor = (name, value) => React.act(async () => props(priceLineSwatch(name)).onChange({ target: { value } }))
   const selectPriceLineMode = value => React.act(async () => {
     const select = priceLineMode()
     select.value = value
@@ -983,12 +1001,22 @@ try {
   const spreadLines = () => [...tradeLines].filter(line => ['Bid', 'Ask'].includes(line.options.title))
   await click(button('Settings'))
   assert.equal(priceLineMode().value, 'close')
+  assert.deepEqual(priceLineSwatches().map(label => label.textContent), ['Close line'])
+  assert.equal(priceLineSwatch('Close line').value, '#234567', 'Close inherits the saved light-theme color')
+  await setPriceLineColor('Close line', '#39517e')
+  assert.equal(candlePriceLineColor, '#39517e')
   assert.equal(spreadLines().length, 0)
   await selectPriceLineMode('spread')
   assert.equal(JSON.parse(localStorage.getItem('fyodor.chart-appearance.v1')).priceLineMode, 'spread')
   assert.deepEqual(closeGuide, { priceLineVisible: false, lastValueVisible: false })
   const [bidLine, askLine] = spreadLines()
   assert.deepEqual(spreadLines().map(({ options }) => [options.title, options.price]), [['Bid', quotes[0].bid], ['Ask', quotes[0].ask]])
+  assert.deepEqual(priceLineSwatches().map(label => label.textContent), ['Bid line', 'Ask line'])
+  assert.deepEqual([bidLine.options.color, askLine.options.color], ['#234567', '#d97706'], 'Bid inherits the legacy color independently of Close')
+  await setPriceLineColor('Bid line', '#08735e')
+  await setPriceLineColor('Ask line', '#ac3a51')
+  assert.deepEqual(spreadLines(), [bidLine, askLine], 'Changing colors reuses both guides')
+  assert.deepEqual([bidLine.options.color, askLine.options.color], ['#08735e', '#ac3a51'])
   const originalQuote = quotes[0]
   quotes[0] = { ...originalQuote, ask: 1.25 }
   const beforeQuoteUpdate = [counters.setData, counters.update]
@@ -1000,6 +1028,7 @@ try {
   await tick('poll', 2500); await reply('watch')
   assert.equal(spreadLines().length, 0, 'Invalid quotes restore the candle-close guide')
   assert.deepEqual(closeGuide, { priceLineVisible: true, lastValueVisible: true })
+  assert.equal(candlePriceLineColor, '#39517e', 'Spread fallback uses the independently saved Close color')
   quotes[0] = originalQuote
   await tick('poll', 2500); await reply('watch')
   assert.equal(spreadLines().length, 2)
@@ -1048,6 +1077,7 @@ try {
   assert.equal(plotted.at(-1).time, bars[replayIndex].time, 'Replay hides candles after the playhead')
   assert.equal(spreadLines().length, 0, 'Live Bid and Ask do not leak into historical replay')
   assert.deepEqual(closeGuide, { priceLineVisible: true, lastValueVisible: true })
+  assert.equal(candlePriceLineColor, '#39517e')
   await click(button('Settings'))
   assert.equal(priceLineMode().value, 'spread', 'Replay fallback preserves the selected mode')
   await selectPriceLineMode('close')
@@ -2996,13 +3026,13 @@ try {
   assert.ok(container.querySelector('[aria-label="Chart settings"]'))
   assert.equal(container.querySelector('.workspace-transfer'), null)
   assert.ok(!container.querySelector('[aria-label="Chart settings"]').textContent.includes('Workspace backup'))
-  const priceLineSetting = () => [...container.querySelectorAll('.color-setting')].find(label => label.textContent.includes('Current price line')).querySelector('input')
-  const lightPriceLine = priceLineSetting().value
   await click(container.querySelector('[aria-label="Use dark theme"]'))
-  assert.equal(candlePriceLineColor, '#ffffff')
-  assert.equal(priceLineSetting().disabled, true)
+  assert.equal(candlePriceLineColor, '#39517e')
+  assert.equal(priceLineSwatch('Close line').disabled, false)
+  await setPriceLineColor('Close line', '#9851c3')
+  assert.equal(candlePriceLineColor, '#9851c3')
   await click(container.querySelector('[aria-label="Use light theme"]'))
-  assert.equal(candlePriceLineColor, lightPriceLine)
+  assert.equal(candlePriceLineColor, '#9851c3')
   const grid = container.querySelector('.toggle-setting input')
   await React.act(async () => props(grid).onChange({ target: { checked: false } }))
   assert.equal(JSON.parse(localStorage.getItem('fyodor.chart-appearance.v1')).showGrid, false)
@@ -4262,6 +4292,10 @@ try {
     assert.deepEqual(dockButtons(), customDockButtons, 'Restored dock buttons return to their assigned positions')
     assert.equal(logoSetting().checked, false, 'The hidden logo preference survives refresh')
     assert.ok(readmeCredit().querySelector('a'), 'Attribution remains accessible with the logo hidden')
+    assert.equal(priceLineSwatch('Close line').value, '#9851c3')
+    await selectPriceLineMode('spread')
+    assert.deepEqual(priceLineSwatches().map(label => label.querySelector('input').value), ['#08735e', '#ac3a51'])
+    await selectPriceLineMode('close')
     await closeChartSettings()
     assert.deepEqual(chartLabels(), [`EURUSD | ${groupOneSuffix}`], 'The active group restores the selected chart suffix after refresh')
     assert.equal(container.querySelector('.chart-scroll-tick-button').getAttribute('aria-label'),
@@ -4321,6 +4355,14 @@ try {
     assert.deepEqual(technicalMa.lines.map(({ mode, length }) => [mode, length]), [
       ['simple', 20], ['exponential', 70], ['exponential', 50],
     ], 'Technical adds and reorders the shared chart MA settings')
+    await click(button('Settings'))
+    await click(button('Reset chart settings'))
+    assert.equal(priceLineSwatch('Close line').value, '#6478ef')
+    assert.equal(JSON.parse(localStorage.getItem('fyodor.chart-appearance.v1')).vpPreloadTimeout, 60, 'Chart reset leaves the Volume Profile timeout alone')
+    await click(container.querySelector('[aria-label="Use dark theme"]'))
+    assert.equal(priceLineSwatch('Close line').value, '#ffffff')
+    await selectPriceLineMode('spread')
+    assert.deepEqual(priceLineSwatches().map(label => label.querySelector('input').value), ['#ffffff', '#d97706'])
   } finally { await React.act(async () => root.render(null)) }
   console.log('✓ Assembled Lite: shared RSI controls/pane/persistence and bounded tick work, navigation, filters/raw tables, dates, future axis, drawings, Trade Entry chart levels, Alert/Activity, viewport/corrections, zero polling/pan work and StrictMode cleanup')
 } finally {
