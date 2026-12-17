@@ -1,13 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
-import { chartOffsetAt } from '../../appearance/time-display/chart-clock'
 import type { SymbolQuote } from '../contracts/SymbolQuote'
 import { retainSymbolQuotes } from './market-snapshots'
-import { maximumDailyChange, type DailySnapshot } from '../market-watch/daily-change'
-
-export function pepperstoneDay(now: number) {
-  const offset = chartOffsetAt(now, { brokerId: 'Pepperstone-Demo', brokerOffsetSeconds: 0 })
-  return offset == null ? null : Math.floor((now + offset) / 86_400_000) * 86400
-}
+import { brokerMarketDay, maximumDailyChange, type DailySnapshot } from '../market-watch/daily-change'
 
 const noQuotes: SymbolQuote[] = []
 export function useDailyMarketQuotes(connected: boolean, generation: number, brokerId: string | null, selectedSymbol: string, enrichCatalog = true) {
@@ -19,14 +13,14 @@ export function useDailyMarketQuotes(connected: boolean, generation: number, bro
   // Publish from transport callbacks, retaining row and array identities. No render
   // reads clocks/refs or starts another effect just to derive the quote values.
   const publish = useCallback((raw?: SymbolQuote[], snapshot?: DailySnapshot | null) => {
-    const now = Date.now(), day = pepperstoneDay(now)
+    const now = Date.now(), day = brokerMarketDay(now, brokerId)
     const state = cache.current
     if (state.key !== key) Object.assign(state, { key, raw: [], quotes: [], snapshot: null, day, rangeChecks: new Map() })
     if (state.day !== day) Object.assign(state, { day, quotes: [], snapshot: null, rangeChecks: new Map() })
     if (raw) state.raw = retainSymbolQuotes(state.raw, raw)
     if (snapshot !== undefined) state.snapshot = snapshot
     const daily = state.snapshot
-    const valid = brokerId === 'Pepperstone-Demo' && daily?.source_id === brokerId && daily.generation === generation
+    const valid = day !== null && daily?.source_id === brokerId && daily.generation === generation
       && daily.day === day && now / 1000 - daily.observed_at < 30
     const old = new Map(state.quotes.map(quote => [quote.symbol, quote]))
     const next = state.raw.map(quote => {
@@ -34,9 +28,10 @@ export function useDailyMarketQuotes(connected: boolean, generation: number, bro
       const rangeValid = record && now / 1000 - record.checked_at < 30 && record.high != null && record.low != null
       const previous = record?.checked_at === state.rangeChecks.get(quote.symbol) ? old.get(quote.symbol) : undefined
       if (record) state.rangeChecks.set(quote.symbol, record.checked_at)
-      const bid = Number.isFinite(quote.bid) && quote.bid > 0 ? quote.bid : null
-      const high = rangeValid ? Math.max(record.high!, bid ?? -Infinity, previous?.dailyHigh ?? -Infinity) : null
-      const low = rangeValid ? Math.min(record.low!, bid ?? Infinity, previous?.dailyLow ?? Infinity) : null
+      const price = quote.dailyRangePrice === undefined ? quote.bid : quote.dailyRangePrice
+      const livePrice = price != null && Number.isFinite(price) && price > 0 ? price : null
+      const high = rangeValid ? Math.max(record.high!, livePrice ?? -Infinity, previous?.dailyHigh ?? -Infinity) : null
+      const low = rangeValid ? Math.min(record.low!, livePrice ?? Infinity, previous?.dailyLow ?? Infinity) : null
       return { ...quote, dailyChange: maximumDailyChange(record?.open, high, low), dailyHigh: high, dailyLow: low }
     })
     const quotes = retainSymbolQuotes(state.quotes, next)
@@ -50,7 +45,7 @@ export function useDailyMarketQuotes(connected: boolean, generation: number, bro
   const selected = brokerNames.includes(selectedSymbol) ? selectedSymbol : brokerNames[0] ?? ''
   const names = enrichCatalog ? brokerNames.join('\0') : selected
   useEffect(() => {
-    if (!connected || brokerId !== 'Pepperstone-Demo' || !names) return
+    if (!connected || brokerMarketDay(Date.now(), brokerId) === null || !names) return
     let disposed = false, timer: number | undefined
     let controller: AbortController | undefined
     const pollDaily = async () => {
@@ -62,7 +57,7 @@ export function useDailyMarketQuotes(connected: boolean, generation: number, bro
           body: JSON.stringify({ source_id: brokerId, generation, symbols: names.split('\0'), selected }) })
         if (!response.ok) throw new Error('Daily candles unavailable')
         const next = await response.json() as DailySnapshot
-        if (!disposed && next.source_id === brokerId && next.generation === generation && next.day === pepperstoneDay(Date.now())) {
+        if (!disposed && next.source_id === brokerId && next.generation === generation && next.day === brokerMarketDay(Date.now(), brokerId)) {
           publish(undefined, next)
         }
       } catch {

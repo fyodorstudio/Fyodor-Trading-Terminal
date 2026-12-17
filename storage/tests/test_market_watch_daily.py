@@ -97,6 +97,24 @@ class DailyMarketTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             self.snapshot(self.service(changed))
 
+    def test_connected_brokers_use_their_own_day_and_cache(self):
+        self.now = int(datetime(2026, 3, 23, 21, 30, tzinfo=timezone.utc).timestamp())
+        tomorrow = int(datetime(2026, 3, 24, tzinfo=timezone.utc).timestamp())
+        service = self.service()
+        self.assertEqual(self.snapshot(service)['day'], tomorrow)
+        for source, generation in [('Elev8-Demo2', 3), ('EGlobalTrade-Classic', 4)]:
+            self.health.update(account_server=source, generation=generation, terminal_path=f'C:/{source}/terminal64.exe')
+            result = service.snapshot(source, generation, ['EURUSD'], 'EURUSD')
+            self.assertEqual(result['day'], tomorrow - 86400)
+            self.assertEqual(self.calls[-1][0]['terminal_path'], self.health['terminal_path'])
+            self.assertEqual(self.calls[-1][0]['account_server'], source)
+            self.assertEqual(self.calls[-1][2], result['day'])
+        self.assertEqual(len(self.calls), 3, 'Same symbols and dates use separate native reads across accounts')
+        self.health.update(account_server='Unconfigured', generation=5)
+        with self.assertRaisesRegex(ValueError, 'clock unavailable'):
+            service.snapshot('Unconfigured', 5, ['EURUSD'], 'EURUSD')
+        self.assertEqual(len(self.calls), 3)
+
     def test_native_priority_and_rollover_during_read(self):
         service = self.service()
         self.snapshot(service, 'EURJPY', ['AAPL.US', 'NZDUSD', 'EURJPY', 'GBPUSD'])

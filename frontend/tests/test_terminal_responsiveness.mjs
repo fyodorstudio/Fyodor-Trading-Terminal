@@ -168,8 +168,8 @@ const server = await createServer({ root: path.resolve(path.dirname(fileURLToPat
         .replace('const previous = previousByKey.get(item.key)', "globalThis.__terminalProbe.count('externalLookup'); const previous = previousByKey.get(item.key)")
       if (id.endsWith('/TerminalWorkspace.tsx')) return code.replace('function TerminalWorkspace() {',
         "function TerminalWorkspace() { globalThis.__terminalProbe.count('workspace');")
-      if (id.endsWith('/MarketWatchPanel.tsx')) return code.replace('const positive = quote.dailyChange != null',
-        "globalThis.__terminalProbe.count('quoteRows'); const positive = quote.dailyChange != null")
+      if (id.endsWith('/MarketWatchPanel.tsx')) return code.replace('const positive = value != null',
+        "globalThis.__terminalProbe.count('quoteRows'); const positive = value != null")
       if (id.endsWith('/WildcardsDock.tsx')) return code.replace('  return <tr data-news-story=',
         "  globalThis.__terminalProbe.count('newsRows'); return <tr data-news-story=")
       if (id.endsWith('/MarketCandlestickChart.tsx')) return code.replace('}: MarketCandlestickChartProps) {',
@@ -496,10 +496,35 @@ try {
   await reply('health'); await reply('watch')
   while (pending.get('ohlc')?.length) await reply('ohlc')
   assert.equal(counters.priceSpaceSeed, 100, 'Price-space initialization reads a bounded 100-candle tail')
-  assert.equal(container.querySelectorAll('.market-watch-columns > span').length, 1, 'The watchlist has only the Daily % numeric column')
+  assert.equal(container.querySelector('[aria-label="Market Watch column"]').value, 'daily', 'Market Watch defaults to Daily %')
   assert.equal(container.querySelector('.quote-summary'), null, 'Bid/Ask is removed from the chart header')
   assert.equal(container.querySelectorAll('.session-timeline-labels span').length, 4)
   assert.doesNotMatch(container.querySelector('.active-market').textContent, /Today:/)
+  const selectMarketMetric = metric => React.act(async () => {
+    const select = container.querySelector('[aria-label="Market Watch column"]')
+    select.value = metric
+    select.dispatchEvent(new dom.Event('change', { bubbles: true }))
+  })
+  const spreadInHeader = () => container.querySelector('.market-title-row [title="Spread in MT5 points"]')
+  const originalMarketQuote = quotes[0]
+  quotes[0] = { ...originalMarketQuote, bid: 1.1, ask: 1.10012, point: .00001 }
+  await tick('poll', 2500); await reply('watch')
+  await selectMarketMetric('spread')
+  assert.equal(localStorage.getItem('fyodor.market-watch.metric.v1'), 'spread')
+  assert.equal(container.querySelector('.market-watch-date'), null)
+  assert.equal(container.querySelector('.market-watch-row.selected [title="Spread in MT5 points"]').textContent, '12')
+  assert.equal(spreadInHeader().textContent, '12')
+  await click(container.querySelector('[aria-label="Collapse Market Watch"]'))
+  quotes[0] = { ...quotes[0], ask: 1.10016 }
+  await tick('poll', 2500); await reply('watch')
+  assert.equal(spreadInHeader().textContent, '16', 'The collapsed watchlist still updates the header spread')
+  await click(container.querySelector('[aria-label="Show Market Watch"]'))
+  assert.equal(container.querySelector('[aria-label="Market Watch column"]').value, 'spread')
+  await selectMarketMetric('daily')
+  quotes[0] = originalMarketQuote
+  await tick('poll', 2500); await reply('watch')
+  assert.ok(container.querySelector('.market-watch-date'))
+  assert.match(container.querySelector('.market-title-row').textContent, /%$/)
   reset()
   await tick('pollDaily', 5000)
   assertQuiet('Unchanged daily candle poll', true)

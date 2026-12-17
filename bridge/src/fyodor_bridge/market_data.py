@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from datetime import datetime, timezone
+from math import isfinite
 from typing import Any
 
 
@@ -35,6 +36,10 @@ def read_market_watch(mt5: Any, include_folders: bool = True) -> list[dict[str, 
             continue
         bid = float(getattr(symbol, "bid", 0.0) or 0.0)
         ask = float(getattr(symbol, "ask", 0.0) or 0.0)
+        point = float(getattr(symbol, "point", 0.0) or 0.0)
+        digits = getattr(symbol, "digits", None)
+        last_chart = getattr(symbol, "chart_mode", 0) == getattr(mt5, "SYMBOL_CHART_MODE_LAST", 1)
+        range_price = float(getattr(symbol, "last", 0.0) or 0.0) if last_chart else bid
         session_open = float(getattr(symbol, "session_open", 0.0) or 0.0)
         daily_change = ((bid - session_open) / session_open * 100) if session_open else 0.0
         tick_time_ms = getattr(symbol, "time_msc", 0) or (getattr(symbol, "time", 0) or 0) * 1000
@@ -43,9 +48,11 @@ def read_market_watch(mt5: Any, include_folders: bool = True) -> list[dict[str, 
             "description": str(getattr(symbol, "description", "") or symbol.name),
             "bid": bid,
             "ask": ask,
+            "point": point if isfinite(point) and point > 0 else None,
+            "daily_range_price": range_price if isfinite(range_price) and range_price > 0 else None,
             "tick_time_ms": int(tick_time_ms) if tick_time_ms > 0 else None,
             "daily_change": daily_change,
-            "precision": int(getattr(symbol, "digits", 5) or 5),
+            "precision": int(digits) if digits is not None else 5,
         }
         if include_folders:
             folder = (getattr(symbol, "path", "") or "").rpartition("\\")[0]

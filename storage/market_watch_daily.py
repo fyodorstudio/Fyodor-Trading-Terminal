@@ -25,10 +25,10 @@ def priority(symbol):
     return 7 if len(symbol) == 6 and symbol[:3] in CURRENCIES and symbol[3:] in CURRENCIES else 8
 
 
-def broker_day(now):
-    offset = broker_offset('Pepperstone-Demo', now)
+def broker_day(now, source_id='Pepperstone-Demo'):
+    offset = broker_offset(source_id, now)
     if offset is None:
-        raise ValueError('Pepperstone daily clock unavailable')
+        raise ValueError('Broker daily clock unavailable')
     return int((now + offset) // 86400) * 86400
 
 
@@ -82,12 +82,12 @@ class DailyMarketWatch:
         # One native reader at a time; bounded subprocess also isolates MT5 hangs.
         with self.lock:
             health = self.fetch_health(source_id, generation)
-            if (source_id != 'Pepperstone-Demo' or not health.get('connected')
+            if (not health.get('connected')
                     or not health.get('process_running') or health.get('account_server') != source_id
                     or health.get('generation') != generation or not health.get('terminal_path')):
-                raise ValueError('Connected Pepperstone source does not match daily candle request')
+                raise ValueError('Connected source does not match daily candle request')
             identity = {key: health.get(key) for key in ('terminal_path', 'account_login', 'account_server', 'generation')}
-            today = broker_day(self.clock())
+            today = broker_day(self.clock(), source_id)
             if today != self.live_day:
                 # A formerly live candle must be reread after its completion.
                 self.days.pop(self.live_day, None)
@@ -120,7 +120,7 @@ class DailyMarketWatch:
                 records = self.read(identity, needed, day)
                 after = self.fetch_health(source_id, generation)
                 if (not after.get('connected') or not after.get('process_running')
-                        or any(after.get(key) != value for key, value in identity.items()) or broker_day(self.clock()) != today):
+                        or any(after.get(key) != value for key, value in identity.items()) or broker_day(self.clock(), source_id) != today):
                     self.days.clear()
                     raise ValueError('Daily candle source changed during read')
                 wanted = set(needed)

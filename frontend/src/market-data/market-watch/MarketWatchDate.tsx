@@ -1,19 +1,20 @@
 import { memo, useEffect, useState } from 'react'
-import { pepperstoneDay } from '../mt5-feed/use-daily-market-quotes'
+import { brokerMarketDay } from './daily-change'
 
-function todayDate() {
-  const day = pepperstoneDay(Date.now())
-  return day == null ? new Date().toISOString().slice(0, 10) : new Date(day * 1000).toISOString().slice(0, 10)
+function todayDate(brokerId: string | null | undefined) {
+  const day = brokerMarketDay(Date.now(), brokerId)
+  return day == null ? null : new Date(day * 1000).toISOString().slice(0, 10)
 }
 
-export const MarketWatchDate = memo(function MarketWatchDate({ date, onChange }: {
-  date: string | null; onChange: (date: string | null) => void
+export const MarketWatchDate = memo(function MarketWatchDate({ date, onChange, brokerId }: {
+  date: string | null; onChange: (date: string | null) => void; brokerId?: string | null
 }) {
-  const [today, setToday] = useState(todayDate)
+  const [today, setToday] = useState(() => todayDate(brokerId))
   useEffect(() => {
-    const timer = window.setInterval(() => setToday(todayDate()), 30_000)
+    const timer = window.setInterval(() => setToday(todayDate(brokerId)), 30_000)
     return () => window.clearInterval(timer)
-  }, [])
+  }, [brokerId])
+  if (!today) return null
   const selected = date ?? today
   const changeDate = (value: string) => {
     if (/^\d{4}-\d{2}-\d{2}$/.test(value) && value <= today) onChange(value === today ? null : value)

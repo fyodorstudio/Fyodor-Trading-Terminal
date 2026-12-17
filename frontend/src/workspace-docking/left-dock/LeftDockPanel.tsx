@@ -45,6 +45,7 @@ function LeftDockPanelComponent({ marketWatch, symbols, selectedSymbol, marketWa
     </header>
     <div id={contentId} className="left-dock-content" hidden={collapsed}>
       <div hidden={activeTab !== 'market-watch'}><MarketWatchPanel symbols={symbols} selectedSymbol={selectedSymbol} brokerId={brokerId} generation={generation}
+        metric={marketWatch.metric} onMetricChange={marketWatch.selectMetric}
         status={marketWatchStatus} error={marketWatchError} onSelect={onSelectSymbol} searchRequest={marketWatch.searchRequest} visible={!collapsed && activeTab === 'market-watch'} /></div>
       <div hidden={activeTab !== 'price-alerts'}><PriceAlertsDock controller={priceAlerts} onSelectSymbol={onSelectSymbol}
         onCreate={onCreatePriceAlert} brokerId={brokerId ?? null} active={activeTab === 'price-alerts'} /></div>

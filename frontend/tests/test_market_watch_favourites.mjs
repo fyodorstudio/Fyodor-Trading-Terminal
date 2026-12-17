@@ -12,8 +12,8 @@ const previous = new Map(Object.keys(globals).map(key => [key, Object.getOwnProp
 for (const [key, value] of Object.entries(globals)) Object.defineProperty(globalThis, key, { configurable: true, writable: true, value })
 const server = await createServer({ root: path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..'),
   server: { middlewareMode: true, hmr: false }, plugins: [{ name: 'market-watch-probe', enforce: 'pre',
-    transform(code, id) { if (id.endsWith('/MarketWatchPanel.tsx')) return code.replace('const positive = quote.dailyChange != null',
-      'globalThis.__marketWatchProbe.rows++; const positive = quote.dailyChange != null') } }] })
+    transform(code, id) { if (id.endsWith('/MarketWatchPanel.tsx')) return code.replace('const positive = value != null',
+      'globalThis.__marketWatchProbe.rows++; const positive = value != null') } }] })
 const { createRoot } = await import('react-dom/client')
 const host = document.createElement('div'); document.body.appendChild(host)
 const root = createRoot(host), selections = []
@@ -40,7 +40,7 @@ try {
   const { MarketWatchPanel } = await server.ssrLoadModule('./src/market-data/market-watch/MarketWatchPanel.tsx')
   const { readMarketWatchPreferences } = await server.ssrLoadModule('./src/market-data/market-watch/market-watch-preferences.ts')
   const render = (overrides = {}, key = 'initial') => React.act(async () => root.render(React.createElement(MarketWatchPanel, {
-    symbols: quotes, selectedSymbol: 'EURUSD', status: 'live', error: null, onSelect, ...overrides, key,
+    symbols: quotes, selectedSymbol: 'EURUSD', status: 'live', error: null, onSelect, metric: 'daily', onMetricChange() {}, ...overrides, key,
   })))
   await render()
   assert.deepEqual(saved(), { favourites: ['NZDCHF', 'EURUSD', 'EURAUD'], category: 'all', sort: 'saved',
@@ -286,6 +286,27 @@ try {
   assert.equal(categorySelect().value, 'folder:Cent symbols\\Forex')
   await render({ ...classic, symbols: classic.symbols.slice(1) }, 'native-folders-reload')
   assert.equal(categorySelect().value, 'all', 'A missing native folder falls back to All')
+  const spreadQuotes = [
+    { ...quotes[0], bid: 1.10000, ask: 1.10012, point: .00001, dailyChange: null },
+    { ...quotes[1], bid: 10, ask: 10.25, point: .01, dailyChange: null },
+    { ...quotes[2], ask: quotes[2].bid, dailyChange: null },
+    { ...quotes[3], ask: 0 },
+    { ...quotes[4], synthetic: true },
+  ]
+  const spreadView = { brokerId: 'Unconfigured', metric: 'spread', symbols: spreadQuotes }
+  await render(spreadView, 'spread')
+  const spreadText = symbol => row(symbol).querySelector('span:last-child').textContent
+  assert.deepEqual(symbols().map(spreadText), ['12', '25', '0', '—', '—'])
+  await chooseSort('Spread: narrowest first')
+  assert.deepEqual(symbols(), ['EURAUD', 'NZDCHF', 'EURUSD', 'GBPUSD', 'EURUSD.a'])
+  spreadQuotes[1] = { ...spreadQuotes[1], ask: 10.01 }
+  await render({ ...spreadView, symbols: [...spreadQuotes] }, 'spread')
+  assert.equal(spreadText('EURUSD'), '1')
+  assert.deepEqual(symbols(), ['EURAUD', 'NZDCHF', 'EURUSD', 'GBPUSD', 'EURUSD.a'], 'Live spread updates keep the chosen ranking stable')
+  await chooseSort('Spread: widest first')
+  assert.deepEqual(symbols(), ['NZDCHF', 'EURUSD', 'EURAUD', 'GBPUSD', 'EURUSD.a'])
+  await render({ ...spreadView, status: 'stale' }, 'spread')
+  assert.deepEqual(symbols().map(spreadText), ['—', '—', '—', '—', '—'])
   console.log('✓ Market Watch favourites: requested initial stars, independent buttons, currency search navigation, persistence/empty lists, broker symbols, outage/quotes and bounded row work')
 } finally {
   await React.act(async () => root.unmount())

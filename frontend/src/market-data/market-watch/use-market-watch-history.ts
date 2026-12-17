@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import type { SymbolQuote } from '../contracts/SymbolQuote'
+import { brokerClockProfile } from '../../appearance/time-display/chart-clock'
 import { maximumDailyChange, type DailySnapshot } from './daily-change'
 
 export function useMarketWatchHistory(symbols: SymbolQuote[], date: string | null, brokerId: string | null | undefined,
@@ -12,8 +13,9 @@ export function useMarketWatchHistory(symbols: SymbolQuote[], date: string | nul
     { key: '', snapshot: null, message: null })
   const [attempt, retry] = useState(0)
   const retryKey = useRef<string | null>(null)
+  const available = Boolean(brokerClockProfile(brokerId ?? null))
   useEffect(() => {
-    if (!date || brokerId !== 'Pepperstone-Demo' || !names) return
+    if (!date || !available || !names) return
     let disposed = false, timer: number | undefined, timeout: number | undefined, controller: AbortController | undefined, passes = 0
     const poll = async () => {
       const requestController = new AbortController()
@@ -45,7 +47,7 @@ export function useMarketWatchHistory(symbols: SymbolQuote[], date: string | nul
     }
     void poll()
     return () => { disposed = true; controller?.abort(); window.clearTimeout(timeout); if (timer) window.clearTimeout(timer) }
-  }, [date, brokerId, generation, names, key, requested, attempt])
+  }, [date, brokerId, generation, names, key, requested, attempt, available])
   const snapshot = result.key === key ? result.snapshot : null
   const quotes = useMemo(() => date ? symbols.map(quote => {
     const record = snapshot?.symbols[quote.symbol]
@@ -53,7 +55,7 @@ export function useMarketWatchHistory(symbols: SymbolQuote[], date: string | nul
     return { ...quote, bid: 0, ask: 0, dailyHigh: null, dailyLow: null,
       dailyChange: maximumDailyChange(record?.open, record?.high, record?.low) }
   }) : symbols, [symbols, date, snapshot])
-  const message = !date ? null : brokerId !== 'Pepperstone-Demo' ? 'Daily history is unavailable for this source.'
+  const message = !date ? null : !available ? 'Daily history is unavailable for this source.'
     : result.key !== key ? 'Loading daily candles…' : result.message
   return { quotes, message, retry: () => { retryKey.current = key; retry(value => value + 1) } }
 }

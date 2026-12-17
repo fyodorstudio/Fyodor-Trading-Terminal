@@ -5,6 +5,7 @@ import type { SymbolQuote } from '../market-data/contracts/SymbolQuote'
 import type { MarketWatchDock } from '../workspace-docking/left-dock/useMarketWatchDock'
 import { SessionTimeline } from '../market-data/market-watch/SessionTimeline'
 import { isNdfSymbol } from '../market-data/market-watch/symbol-classification'
+import { formatMarketMetric, marketMetricValue } from '../market-data/market-watch/market-watch-metric'
 import { supportsMacro } from '../market-data/indicators/macro/macro-data'
 import { swingStrengthLimits, trendlineLookbackLimits, type MarketStructurePreferences } from '../market-data/indicators/market-structure/market-structure-preferences'
 import { pctlSwingStrengthLimits, type PctlPreferences } from '../market-data/indicators/pctl/pctl-preferences'
@@ -24,6 +25,7 @@ const utilityButtons = new Set<ChartHeaderButton>(['eventIcons', 'drawingToolbar
 
 type ChartWorkspaceHeaderProps = {
   marketWatch?: MarketWatchDock
+  marketWatchLive?: boolean
   symbol: string
   brokerId?: string | null
   quote: SymbolQuote | null
@@ -113,6 +115,7 @@ function IndicatorSettingsIcon() {
 
 export function ChartWorkspaceHeader({
   marketWatch,
+  marketWatchLive = true,
   symbol,
   brokerId,
   quote,
@@ -353,6 +356,8 @@ export function ChartWorkspaceHeader({
   const visibleActions = headerLayout.filter(({ id, visible }) => visible && actions[id])
   const firstUtility = visibleActions.findIndex(({ id }) => utilityButtons.has(id))
   const showDivider = firstUtility > 0 && visibleActions.slice(firstUtility).every(({ id }) => utilityButtons.has(id))
+  const metric = marketWatch?.metric ?? 'daily'
+  const marketValue = marketMetricValue(metric === 'spread' && !marketWatchLive ? null : quote, metric)
   return (
     <div className="chart-toolbar">
       <div className="active-market">
@@ -361,9 +366,10 @@ export function ChartWorkspaceHeader({
           <div className="market-title-row">
             <h1>{symbol || 'No chart selected'}</h1>
             {isNdfSymbol(symbol, brokerId) && <span className="market-instrument-badge" title="Non-deliverable forward">NDF</span>}
-            {quote?.dailyChange != null && (
-              <span className={quote.dailyChange >= 0 ? 'positive' : 'negative'}>
-                {quote.dailyChange >= 0 ? '+' : ''}{quote.dailyChange.toFixed(2)}%
+            {(marketValue != null || (metric === 'spread' && symbol)) && (
+              <span className={metric === 'daily' && marketValue != null ? (marketValue >= 0 ? 'positive' : 'negative') : undefined}
+                title={metric === 'spread' ? 'Spread in MT5 points' : 'Maximum move from the broker daily open'}>
+                {formatMarketMetric(marketValue, metric)}
               </span>
             )}
           </div>

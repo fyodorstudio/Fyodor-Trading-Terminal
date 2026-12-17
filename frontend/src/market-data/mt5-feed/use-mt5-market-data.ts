@@ -23,6 +23,8 @@ type MarketWatchResponse = {
     tick_time_ms?: number | null
     bid: number
     ask: number
+    point?: number | null
+    daily_range_price?: number | null
     daily_change: number | null
     precision: number
   }>
@@ -151,6 +153,8 @@ function useMarketWatchFeed(connected: boolean, sourceGeneration: number, select
               ? { tickAt, tickChartTime: symbol.tick_time_ms / 1000 } : {}),
             bid: symbol.bid,
             ask: symbol.ask,
+            point: symbol.point ?? undefined,
+            dailyRangePrice: symbol.daily_range_price,
             dailyChange: null,
             precision: symbol.precision,
           }

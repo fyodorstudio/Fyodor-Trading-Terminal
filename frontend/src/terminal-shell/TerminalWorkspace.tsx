@@ -544,6 +544,7 @@ function TerminalWorkspaceContent() {
           <ChartWorkspaceHeader
             sessionCursorTime={chartAppearance.showSessionCursor ? sessionCursorTime : null}
             marketWatch={marketWatch}
+            marketWatchLive={marketData.marketWatchStatus === 'live'}
             symbol={activeSymbol}
             brokerId={brokerId}
             quote={quote}

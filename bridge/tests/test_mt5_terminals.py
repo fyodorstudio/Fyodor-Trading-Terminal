@@ -170,3 +170,13 @@ class ClassicClockTest(TestCase):
                           ('AAPLc', 'Cent symbols\\Stocks')])
         self.assertEqual([row['symbol'] for row in read_market_watch(mt5, include_folders=False)],
                          ['AAPLc', 'EURUSDc', 'USDJPYc'])
+
+    def test_market_watch_preserves_point_and_candle_price_basis(self):
+        symbols = [SimpleNamespace(name='STOCK', visible=True, digits=0, point=1, chart_mode=1, bid=101, ask=103, last=102),
+                   SimpleNamespace(name='EURUSD', visible=True, digits=5, point=0.00001, bid=1.1, ask=1.10012)]
+        mt5 = SimpleNamespace(symbols_get=lambda: symbols)
+        forex, stock = read_market_watch(mt5)
+        self.assertEqual((stock['precision'], stock['point'], stock['daily_range_price']), (0, 1, 102))
+        self.assertEqual((forex['precision'], forex['point'], forex['daily_range_price']), (5, 0.00001, 1.1))
+        symbols[0].last = 0
+        self.assertIsNone(read_market_watch(mt5)[1]['daily_range_price'])

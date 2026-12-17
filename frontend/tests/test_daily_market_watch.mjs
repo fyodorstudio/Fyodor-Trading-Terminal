@@ -29,11 +29,13 @@ const host = document.createElement('div'); document.body.appendChild(host)
 const root = createRoot(host)
 let latest, renderCount = 0
 try {
-  const { useDailyMarketQuotes, pepperstoneDay } = await server.ssrLoadModule('./src/market-data/mt5-feed/use-daily-market-quotes.ts')
+  const { useDailyMarketQuotes } = await server.ssrLoadModule('./src/market-data/mt5-feed/use-daily-market-quotes.ts')
+  const { brokerMarketDay } = await server.ssrLoadModule('./src/market-data/market-watch/daily-change.ts')
   const { ChartWorkspaceHeader } = await server.ssrLoadModule('./src/terminal-shell/ChartWorkspaceHeader.tsx')
   const { forexSessions } = await server.ssrLoadModule('./src/market-data/market-watch/forex-sessions.ts')
-  function Probe({ generation = 1, connected = true, selected = 'EURUSD', enrichCatalog = true, headerBroker = 'Pepperstone-Demo' }) {
-    const data = useDailyMarketQuotes(connected, generation, 'Pepperstone-Demo', selected, enrichCatalog)
+  function Probe({ generation = 1, connected = true, selected = 'EURUSD', enrichCatalog = true,
+    broker = 'Pepperstone-Demo', headerBroker = broker }) {
+    const data = useDailyMarketQuotes(connected, generation, broker, selected, enrichCatalog)
     React.useEffect(() => { latest = data })
     renderCount++
     return React.createElement(ChartWorkspaceHeader, { symbol: selected, brokerId: headerBroker,
@@ -43,10 +45,11 @@ try {
   const raw = ['EURUSD', 'NZDUSD', 'USDIDR'].map(symbol => ({ symbol, description: symbol, bid: 1.108, ask: 1.109,
     dailyChange: 99, precision: 5 }))
   const update = quotes => React.act(async () => latest.updateQuotes(quotes))
-  const reply = async ({ fail = false, generation = 1, day = pepperstoneDay(now), open = 1.105 } = {}) => {
+  const reply = async ({ fail = false, generation = 1, day, open = 1.105 } = {}) => {
     const request = pending.shift(); assert.ok(request)
-    await React.act(async () => request.resolve({ ok: !fail, json: async () => ({ source_id: 'Pepperstone-Demo', generation,
-      day, observed_at: now / 1000, symbols: Object.fromEntries(request.body.symbols.map(symbol => [symbol,
+    const source_id = request.body.source_id
+    await React.act(async () => request.resolve({ ok: !fail, json: async () => ({ source_id, generation,
+      day: day ?? brokerMarketDay(now, source_id), observed_at: now / 1000, symbols: Object.fromEntries(request.body.symbols.map(symbol => [symbol,
         { open, high: 1.1088, low: 1.1038, checked_at: now / 1000 }])) }) }))
     return request
   }
@@ -105,6 +108,25 @@ try {
   await render({ connected: false, generation: 2 })
   assert.deepEqual(latest.symbols, [])
   assert.equal(timers.size, 0, 'Disconnect aborts daily requests and clears their timers')
+
+  now = Date.UTC(2026, 2, 23, 21, 30)
+  assert.notEqual(brokerMarketDay(now, 'Pepperstone-Demo'), brokerMarketDay(now, 'Elev8-Demo2'))
+  await render({ generation: 3, broker: 'Elev8-Demo2' })
+  await update(raw)
+  assert.equal(latest.symbols[0].dailyChange, null)
+  assert.equal((await reply({ generation: 3, day: brokerMarketDay(now, 'Pepperstone-Demo') })).body.source_id, 'Elev8-Demo2')
+  assert.equal(latest.symbols[0].dailyChange, null, 'Another broker’s day cannot supply today’s range')
+  await poll(); await reply({ generation: 3 })
+  assert.ok(latest.symbols[0].dailyChange > 0)
+  await render({ generation: 4, broker: 'EGlobalTrade-Classic' })
+  const lastBased = raw.map(quote => ({ ...quote, bid: 1.12, dailyRangePrice: 1.109 }))
+  await update(lastBased)
+  assert.equal((await reply({ generation: 4 })).body.source_id, 'EGlobalTrade-Classic')
+  assert.equal(latest.symbols[0].dailyHigh, 1.109, 'Last-based D1 uses the live Last price')
+  await render({ generation: 5, broker: 'Unconfigured' })
+  await update(raw)
+  assert.equal(latest.symbols[0].dailyChange, null)
+  assert.equal(pending.length, 0, 'A broker without a clock profile still publishes raw quotes')
 
   for (const [at, londonHour, nyHour, sydneyHour] of [
     [Date.UTC(2026, 0, 14, 12), 8, 13, 20], [Date.UTC(2026, 5, 15, 12), 7, 12, 21],

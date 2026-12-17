@@ -9,6 +9,8 @@ export type SymbolQuote = {
   tickAt?: number
   bid: number
   ask: number
+  point?: number
+  dailyRangePrice?: number | null
   dailyChange: number | null
   dailyHigh?: number | null
   dailyLow?: number | null

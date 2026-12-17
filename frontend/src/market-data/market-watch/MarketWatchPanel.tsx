@@ -8,6 +8,8 @@ import { sortMarketQuotes } from './market-watch-sort'
 import './market-watch-panel.css'
 import { MarketWatchDate } from './MarketWatchDate'
 import { useMarketWatchHistory } from './use-market-watch-history'
+import { brokerClockProfile } from '../../appearance/time-display/chart-clock'
+import { formatMarketMetric, marketMetricValue, type MarketWatchMetric } from './market-watch-metric'
 
 type MarketWatchPanelProps = {
   symbols: SymbolQuote[]
@@ -15,6 +17,8 @@ type MarketWatchPanelProps = {
   status: FeedStatus
   error: string | null
   onSelect: (symbol: string) => void
+  metric: MarketWatchMetric
+  onMetricChange: (metric: MarketWatchMetric) => void
   visible?: boolean
   brokerId?: string | null
   generation?: number
@@ -55,14 +59,15 @@ function BrokerMarketWatch({ visible = true, searchRequest, ...props }: MarketWa
   }, [])
   // Keep the controls' state mounted, but do no row/filter work while collapsed.
   return visible ? <MarketWatchContents {...props} query={query} onQueryChange={setQuery}
-    date={date} onDateChange={setDate}
+    date={props.metric === 'daily' ? date : null} onDateChange={setDate}
     selectedCategory={preferences.category} onCategoryChange={setSelectedCategory}
     favourites={favourites} onToggleFavourite={toggleFavourite} sections={preferences.sections} onOrganizeFavourites={organizeFavourites}
     sort={preferences.sort} onSortChange={setSort} /> : null
 }
 
-function MarketWatchContents({ symbols: liveSymbols, selectedSymbol, status, error, onSelect, brokerId, generation = 0, query, onQueryChange, date, onDateChange,
-  selectedCategory: savedCategory, onCategoryChange, favourites, onToggleFavourite, sections, onOrganizeFavourites, sort, onSortChange }: MarketWatchPanelProps & {
+function MarketWatchContents({ symbols: liveSymbols, selectedSymbol, status, error, onSelect, metric, onMetricChange, brokerId, generation = 0,
+  query, onQueryChange, date, onDateChange, selectedCategory: savedCategory, onCategoryChange, favourites, onToggleFavourite,
+  sections, onOrganizeFavourites, sort: savedSort, onSortChange }: MarketWatchPanelProps & {
   query: string; onQueryChange: (query: string) => void
   date: string | null; onDateChange: (date: string | null) => void
   selectedCategory: MarketWatchFilter; onCategoryChange: (category: MarketWatchFilter) => void
@@ -70,8 +75,10 @@ function MarketWatchContents({ symbols: liveSymbols, selectedSymbol, status, err
   sections: FavouriteSection[]; onOrganizeFavourites: (action: FavouriteSectionAction) => void
   sort: MarketSort; onSortChange: (sort: MarketSort) => void
 }) {
-  const dailyAvailable = brokerId === 'Pepperstone-Demo'
+  const showSpread = metric === 'spread'
+  const dailyAvailable = !showSpread && Boolean(brokerClockProfile(brokerId ?? null))
   const { quotes: symbols, message: historyMessage, retry } = useMarketWatchHistory(liveSymbols, dailyAvailable ? date : null, brokerId, generation, selectedSymbol)
+  const sort = showSpread && savedSort === 'biggest' ? 'highest' : savedSort
   const nativeFolders = !!brokerId && !brokerId.startsWith('Pepperstone-') && symbols.some(quote => quote.mt5Folder)
   const categoryForQuote = useCallback((quote: SymbolQuote): MarketWatchFilter => nativeFolders
     ? `folder:${quote.mt5Folder ?? ''}` : getSymbolCategory(quote.symbol, brokerId), [nativeFolders, brokerId])
@@ -96,22 +103,26 @@ function MarketWatchContents({ symbols: liveSymbols, selectedSymbol, status, err
   }, [nativeFolders, categoryCounts, selectedCategory])
   const [sortOpen, setSortOpen] = useState(false)
   const [sortPass, setSortPass] = useState(0)
-  const rankKey = `${brokerId}:${generation}:${date}:${selectedCategory}:${query}:${sort}:${sortPass}`
+  const values = useMemo(() => new Map(symbols.map(quote => [quote.symbol,
+    showSpread && status !== 'live' ? null : marketMetricValue(quote, metric)])), [symbols, metric, showSpread, status])
+  const rankKey = `${brokerId}:${generation}:${date}:${selectedCategory}:${query}:${metric}:${sort}:${sortPass}`
   const [ranking, setRanking] = useState<{ key: string; values: Map<string, number | null> }>(() => ({ key: '', values: new Map() }))
   let rankValues = ranking.values
   if (ranking.key !== rankKey) {
-    rankValues = new Map(symbols.map(quote => [quote.symbol, quote.dailyChange]))
+    rankValues = values
     setRanking({ key: rankKey, values: rankValues })
   } else {
     // Fill previously unavailable anchors once. Live prices then update in place;
     // choosing a sort again takes a fresh ranking without rows jumping under clicks.
-    const ready = symbols.filter(quote => quote.dailyChange != null && ranking.values.get(quote.symbol) == null)
+    const ready = [...values].filter(([symbol, value]) => value != null && ranking.values.get(symbol) == null)
     if (ready.length) {
       rankValues = new Map(ranking.values)
-      ready.forEach(quote => rankValues.set(quote.symbol, quote.dailyChange))
+      ready.forEach(([symbol, value]) => rankValues.set(symbol, value))
       setRanking({ key: rankKey, values: rankValues })
     }
   }
+  const sortValues = useMemo(() => new Map([...values].map(([symbol, value]) => [symbol,
+    value == null ? null : rankValues.get(symbol) ?? value])), [values, rankValues])
 
   const filteredSymbols = useMemo(() => {
     const normalized = query.trim().toLowerCase()
@@ -128,7 +139,7 @@ function MarketWatchContents({ symbols: liveSymbols, selectedSymbol, status, err
       )
     })
   }, [query, selectedCategory, symbols, favourites, categoryForQuote])
-  const sortedSymbols = useMemo(() => sortMarketQuotes(filteredSymbols, sort, rankValues), [filteredSymbols, sort, rankValues])
+  const sortedSymbols = useMemo(() => sortMarketQuotes(filteredSymbols, sort, sortValues), [filteredSymbols, sort, sortValues])
   const groupedSymbols = useMemo(() => {
     if (!nativeFolders || selectedCategory !== 'all') return null
     const groups = new Map<MarketWatchFilter, SymbolQuote[]>()
@@ -141,7 +152,12 @@ function MarketWatchContents({ symbols: liveSymbols, selectedSymbol, status, err
     return groups
   }, [nativeFolders, selectedCategory, sortedSymbols, categoryForQuote])
   const renderRow = (quote: SymbolQuote) => <MarketWatchRow key={quote.symbol} quote={quote} selected={quote.symbol === selectedSymbol}
-    onSelect={onSelect} favourite={favourites.has(quote.symbol)} onToggleFavourite={onToggleFavourite} />
+    metric={metric} value={values.get(quote.symbol) ?? null} onSelect={onSelect}
+    favourite={favourites.has(quote.symbol)} onToggleFavourite={onToggleFavourite} />
+  const sortOptions: [MarketSort, string][] = showSpread ? [['lowest', 'Spread: narrowest first'], ['highest', 'Spread: widest first']]
+    : [['highest', 'Daily change: highest first'], ['lowest', 'Daily change: lowest first'], ['biggest', 'Biggest move: either direction']]
+  if (selectedCategory === 'favourites') sortOptions.push(['saved', 'Saved order'])
+  const sortArrow = sort === 'highest' ? ' ↓' : sort === 'lowest' ? ' ↑' : sort === 'biggest' ? ' ↕' : ''
 
   return (
     <aside className="market-watch" aria-label="Market Watch">
@@ -168,7 +184,7 @@ function MarketWatchContents({ symbols: liveSymbols, selectedSymbol, status, err
         </select>
       </div>
 
-      {dailyAvailable && <MarketWatchDate date={date} onChange={onDateChange} />}
+      {dailyAvailable && <MarketWatchDate date={date} onChange={onDateChange} brokerId={brokerId} />}
       <div className="market-watch-columns">
         <div className="market-watch-sort" onBlur={event => {
           if (!event.currentTarget.contains(event.relatedTarget)) setSortOpen(false)
@@ -176,17 +192,20 @@ function MarketWatchContents({ symbols: liveSymbols, selectedSymbol, status, err
           <button type="button" aria-label="Sort symbols" aria-expanded={sortOpen} aria-controls="market-watch-sort-options"
             onClick={() => setSortOpen(open => !open)}>Symbol ▾</button>
           {sortOpen && <div className="market-watch-sort-options" id="market-watch-sort-options" role="group" aria-label="Symbol sorting">
-            {([['highest', 'Daily change: highest first'], ['lowest', 'Daily change: lowest first'],
-              ['biggest', 'Biggest move: either direction'], ...(selectedCategory === 'favourites' ? [['saved', 'Saved order'] as const] : [])] as const).map(([value, label]) =>
+            {sortOptions.map(([value, label]) =>
               <button key={value} type="button" aria-pressed={sort === value} onClick={event => {
                 onSortChange(value); setSortPass(pass => pass + 1); setSortOpen(false)
                 event.currentTarget.closest('.market-watch-sort')?.querySelector('button')?.focus()
               }}>{label}</button>)}
           </div>}
         </div>
-        <span title={dailyAvailable ? 'Maximum move from the broker day’s open to its high or low; the larger move determines the sign' : 'Daily change is unavailable for this broker'}
-          aria-label={`Daily percent change${sort === 'saved' ? '' : `, ${sort === 'highest' ? 'highest first' : sort === 'lowest' ? 'lowest first' : 'biggest absolute move first'}`}`}>
-          Daily % {sort === 'highest' ? '↓' : sort === 'lowest' ? '↑' : sort === 'biggest' ? '↕' : ''}</span>
+        <select aria-label="Market Watch column" className="market-watch-column-select" value={metric}
+          title={showSpread ? 'Ask minus Bid in MT5 points' : dailyAvailable
+            ? 'Largest move from the broker day’s open' : 'Daily change is unavailable for this broker'}
+          onChange={event => onMetricChange(event.target.value === 'spread' ? 'spread' : 'daily')}>
+          <option value="daily">Daily %{!showSpread && sortArrow}</option>
+          <option value="spread">Spread{showSpread && sortArrow}</option>
+        </select>
       </div>
 
       <div className="market-watch-list" role="list" aria-label="Available symbols">
@@ -198,7 +217,7 @@ function MarketWatchContents({ symbols: liveSymbols, selectedSymbol, status, err
             <span>{status === 'loading' ? 'Loading MT5 Market Watch…' : error ?? 'Waiting for MT5 connection'}</span>
           </div>
         )}
-        {selectedCategory === 'favourites' ? <FavouriteSections sections={sections} quotes={filteredSymbols} onChange={onOrganizeFavourites} sort={sort} sortValues={rankValues}
+        {selectedCategory === 'favourites' ? <FavouriteSections sections={sections} quotes={filteredSymbols} onChange={onOrganizeFavourites} sort={sort} sortValues={sortValues}
           renderRow={renderRow} />
           : groupedSymbols ? availableCategories.map(category => {
             const group = groupedSymbols.get(category)
@@ -220,11 +239,12 @@ function MarketWatchContents({ symbols: liveSymbols, selectedSymbol, status, err
   )
 }
 
-const MarketWatchRow = memo(function MarketWatchRow({ quote, selected, onSelect, favourite, onToggleFavourite }: {
+const MarketWatchRow = memo(function MarketWatchRow({ quote, selected, onSelect, favourite, onToggleFavourite, metric, value }: {
   quote: SymbolQuote; selected: boolean; onSelect: (symbol: string) => void
   favourite: boolean; onToggleFavourite: (symbol: string) => void
+  metric: MarketWatchMetric; value: number | null
 }) {
-  const positive = quote.dailyChange != null && quote.dailyChange >= 0
+  const positive = value != null && value >= 0
   return <div className="market-watch-row-container" role="listitem">
     <button className={`market-watch-favourite${favourite ? ' active' : ''}`} type="button"
       aria-pressed={favourite} aria-label={`${favourite ? 'Remove' : 'Add'} ${quote.symbol} ${favourite ? 'from' : 'to'} favourites`}
@@ -234,13 +254,14 @@ const MarketWatchRow = memo(function MarketWatchRow({ quote, selected, onSelect,
     <button className={`market-watch-row${selected ? ' selected' : ''}`} type="button"
     aria-pressed={selected} onClick={() => onSelect(quote.symbol)}>
     <span className="market-watch-identity"><strong>{quote.symbol}</strong>{quote.synthetic && <small>Synthetic</small>}</span>
-    <span className={quote.dailyChange == null ? undefined : positive ? 'positive' : 'negative'}
-      title={quote.synthetic ? 'Open the chart for synthetic index performance'
-        : quote.dailyChange == null ? 'Daily open/high/low unavailable for the selected day' : 'Maximum move from the daily open'}>
-      {quote.dailyChange == null ? '—' : `${positive ? '+' : ''}${quote.dailyChange.toFixed(2)}%`}</span>
+    <span className={metric === 'spread' || value == null ? undefined : positive ? 'positive' : 'negative'}
+      title={metric === 'spread' ? (value == null ? 'Live Bid/Ask spread unavailable' : 'Spread in MT5 points')
+        : quote.synthetic ? 'Open the chart for synthetic index performance'
+          : value == null ? 'Daily open/high/low unavailable for the selected day' : 'Maximum move from the daily open'}>
+      {formatMarketMetric(value, metric)}</span>
     </button>
   </div>
 }, (before, after) => before.quote.symbol === after.quote.symbol && before.quote.synthetic === after.quote.synthetic
-  && Object.is(before.quote.dailyChange, after.quote.dailyChange)
+  && before.metric === after.metric && Object.is(before.value, after.value)
   && before.selected === after.selected && before.favourite === after.favourite
   && before.onSelect === after.onSelect && before.onToggleFavourite === after.onToggleFavourite)

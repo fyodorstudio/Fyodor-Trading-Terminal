@@ -24,8 +24,8 @@ globalThis.fetch = (url, options) => new Promise(resolve => {
 })
 const server = await createServer({ root: path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..'),
   server: { middlewareMode: true, hmr: false }, plugins: [{ name: 'history-render-count', enforce: 'pre',
-    transform(code, id) { if (id.endsWith('/MarketWatchPanel.tsx')) return code.replace('const positive = quote.dailyChange != null',
-      'globalThis.__historyRows++; const positive = quote.dailyChange != null') } }] })
+    transform(code, id) { if (id.endsWith('/MarketWatchPanel.tsx')) return code.replace('const positive = value != null',
+      'globalThis.__historyRows++; const positive = value != null') } }] })
 globalThis.__historyRows = 0
 const { createRoot } = await import('react-dom/client')
 const host = document.createElement('div'); document.body.appendChild(host)
@@ -47,7 +47,7 @@ try {
   const { maximumDailyChange } = await server.ssrLoadModule('./src/market-data/market-watch/daily-change.ts')
   const render = overrides => React.act(async () => root.render(React.createElement(MarketWatchPanel, {
     symbols: quotes, selectedSymbol: 'EURUSD', brokerId: 'Pepperstone-Demo', generation: 1,
-    status: 'live', error: null, onSelect, ...overrides })))
+    status: 'live', error: null, onSelect, metric: 'daily', onMetricChange() {}, ...overrides })))
   await render()
   assert.equal(host.querySelector('.market-watch-heading'), null)
   assert.equal(host.querySelector('.market-watch-count'), null)
@@ -117,6 +117,20 @@ try {
   assert.equal(intervals.size, 0, 'Hiding the dock clears its date clock and history requests')
   await render({ generation: 2 })
   assert.equal(input().value, '2026-10-30', 'Hiding the dock preserves the chosen historical date')
+  const historyRequest = pending.shift()
+  await render({ generation: 2, metric: 'spread' })
+  assert.equal(input(), null)
+  assert.ok(historyRequest.options.signal.aborted, 'Spread uses live quotes and stops historical reads')
+  assert.equal(row('EURUSD').querySelector('span:last-child').textContent, '100')
+  await render({ generation: 2 })
+  assert.equal(input().value, '2026-10-30', 'Returning to Daily % restores the historical date')
+  await render({ brokerId: 'EGlobalTrade-Classic', generation: 3 })
+  assert.equal(input().value, '2026-11-02')
+  await selectDate('2026-10-30')
+  const otherBroker = pending.at(-1)
+  assert.equal(otherBroker.body.source_id, 'EGlobalTrade-Classic')
+  await reply(otherBroker, { EURUSD: daily(100, 103, 99) })
+  assert.equal(row('EURUSD').querySelector('.positive').textContent, '+3.00%')
   assert.equal(maximumDailyChange(100, 104, 98), 4)
   assert.equal(maximumDailyChange(100, 102, 95), -5)
   assert.equal(maximumDailyChange(100, 102, 98), 2)

@@ -153,7 +153,7 @@ def create_app(directory=None, run_collector=True):
         try:
             return daily_market.snapshot(request.source_id, request.generation, request.symbols, request.selected, request.date, request.retry)
         except (ValueError, OSError, subprocess.TimeoutExpired) as error:
-            raise HTTPException(503, 'Pepperstone daily candles unavailable') from error
+            raise HTTPException(503, 'Broker daily candles unavailable') from error
 
     @app.post('/api/v1/heatmap/baskets')
     def basket_history(request: HeatmapBasketRequest):

@@ -46,6 +46,12 @@ release details; **Show events** opens recent/upcoming releases.
 Fyodor displays time in Jakarta (UTC+07:00) by default. Change the display clock
 or theme in Settings. For brokers other than Pepperstone, Market Watch groups
 visible instruments by their MT5 folders when the terminal provides them.
+Use the Market Watch column selector to switch between **Daily %** and
+**Spread**. Daily % shows the largest signed move from the broker's D1 open
+on the selected broker date. It uses the active terminal's candles on brokers
+with a configured clock. Spread shows the live Ask–Bid gap in whole MT5 points.
+The selected column also controls the live value beside the focused symbol
+above the chart.
 To customize the bottom dock, open **Settings** and expand **Bottom dock
 buttons** at the bottom. Choose a position for any button or use its eye icon to
 hide or show it. Position 1 is leftmost. Changes apply immediately and are
