@@ -60,6 +60,17 @@ export const accountKey = (account: TradeSnapshot) => JSON.stringify([account.se
 export const defaultsKey = (account: TradeSnapshot) => 'fyodor.trade-entry.signed-defaults:' + accountKey(account)
 export const oneClickKey = (account: TradeSnapshot) => 'fyodor.trade-entry.one-click:' + accountKey(account)
 export const readOneClick = (account: TradeSnapshot) => readSetting<boolean>(oneClickKey(account), false) === true
+export const tradeEntryAccountMetrics = [
+  ['balance', 'Balance'], ['equity', 'Equity'], ['margin', 'Margin'], ['margin_free', 'Free margin'], ['margin_level', 'Margin level'],
+] as const
+export const tradeEntryHeaderFields = [...tradeEntryAccountMetrics, ['confirmation', 'Trade confirmations']] as const
+export type TradeEntryHeaderField = (typeof tradeEntryHeaderFields)[number][0]
+export const tradeEntryHeaderKey = 'fyodor.trade-entry.hidden-header-fields'
+export function readHiddenTradeEntryHeader() {
+  const stored = readSetting<unknown>(tradeEntryHeaderKey, null)
+  return new Set(tradeEntryHeaderFields.map(([field]) => field).filter(field => Array.isArray(stored) && stored.includes(field)))
+}
+
 export function rowKey({ kind, trade }: TradeEntryChartRow) {
   if (kind === 'closed') return JSON.stringify([kind, trade.exit_deal])
   return JSON.stringify([kind, trade.symbol, trade.ticket, kind === 'position' ? trade.identifier : trade.time])

@@ -24,8 +24,10 @@ export type Position = LimitRow & PriceFormat & {
 export type MaTouchLevel = PaperStrategy['maExit']['first'] & { timeframe: ChartTimeframe }
 export type MaTouchRule = { enabled: boolean; levels: MaTouchLevel[] }
 export type LiveStrategy = { settings: PaperStrategy & { maTouch?: MaTouchRule }; chartTimeframe: ChartTimeframe; slPaused: boolean; independentSl?: boolean }
+type AccountMetrics = Record<'balance' | 'equity' | 'margin' | 'margin_free' | 'margin_level', number | null>
 export type TradeSnapshot = Account & {
   currency: string; netting: boolean; can_trade: boolean; can_cancel_order?: boolean; trade_block?: string | null; symbol: string
+  account_metrics?: AccountMetrics; currency_digits?: number
   quote: PriceFormat & { bid: number; ask: number; price_step: number; fresh: boolean; volume_min: number; volume_max: number; volume_step: number;
     buy: boolean; sell: boolean; limit_time?: 'gtc' | 'day' | null; stop_distance?: number; freeze_distance?: number } | null
   positions: Position[]
@@ -101,6 +103,7 @@ export function useTradingSnapshot(symbol: string, generation: number | undefine
   const last = scoped?.snapshot
   // Keep verified positions while loading a different symbol or recovering from a failed poll.
   const snapshot = current || !last ? last ?? null : { ...last, symbol, quote: null, can_trade: false, can_cancel_order: false,
+    account_metrics: scoped?.error ? undefined : last.account_metrics,
     trade_block: 'Waiting for MT5 trade data.' }
   return { snapshot, error: scoped?.symbol === symbol ? scoped.error : null, refresh: () => setRevision(value => value + 1) }
 }

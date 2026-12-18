@@ -253,9 +253,15 @@ def trade_snapshot(mt5, symbol):
     current = mt5.account_info()
     if not current or not _matches(current, {"login": str(account.login), "server": account.server}):
         raise RuntimeError("MT5 account changed while reading positions")
+    metrics = {}
+    for field in ("balance", "equity", "margin", "margin_free", "margin_level"):
+        value = getattr(current, field, None)
+        metrics[field] = value if isinstance(value, (int, float)) and isfinite(value) else None
+    digits = getattr(current, "currency_digits", None)
     block = _trade_block(terminal, account)
     return {
         "login": str(account.login), "server": account.server, "currency": account.currency,
+        "account_metrics": metrics, "currency_digits": digits if isinstance(digits, int) else 2,
         "netting": account.margin_mode != mt5.ACCOUNT_MARGIN_MODE_RETAIL_HEDGING,
         "can_trade": not block, "can_cancel_order": not _trade_block(terminal, account, require_clock=False),
         "trade_block": block, "symbol": symbol, "quote": quote, "positions": rows,

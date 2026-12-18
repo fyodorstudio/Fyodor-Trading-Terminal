@@ -1053,6 +1053,21 @@ with manager._account_write(('Demo', '123')) as held:
         self.assertIn("external Python API", submit_trade(self.mt5, self.order, time())["message"])
         self.mt5.order_send.assert_not_called()
 
+    def test_trading_snapshot_reports_verified_mt5_account_metrics(self):
+        metrics = dict(balance=431.78, equity=439.45, margin=42.79, margin_free=396.66, margin_level=1026.99)
+        current = SimpleNamespace(**vars(self.account), **metrics, currency_digits=2)
+        self.mt5.account_info.side_effect = [self.account, current]
+        snapshot = trade_snapshot(self.mt5, "EURUSD")
+        self.assertEqual(snapshot["account_metrics"], metrics)
+        self.assertEqual(snapshot["currency_digits"], 2)
+
+        current.margin_level = float('nan')
+        del current.margin_free
+        self.mt5.account_info.side_effect = None
+        self.mt5.account_info.return_value = current
+        snapshot = trade_snapshot(self.mt5, "EURUSD")
+        self.assertEqual(snapshot["account_metrics"], dict(metrics, margin_free=None, margin_level=None))
+
     def test_classic_requires_a_verified_clock_before_dispatch(self):
         self.account.server = CLASSIC_SERVER
         offset = _broker_offset(CLASSIC_SERVER, time())

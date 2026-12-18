@@ -11,8 +11,9 @@ import { TradeEntryPanel } from './TradeEntryPanel'
 import { TradeEntryRowStrategy } from './TradeEntryRowStrategy'
 import { TradeEntryTable } from './TradeEntryTable'
 import { accountKey, defaultPrices, defaultsKey, forgetEntryPreferences, netPositionBasis, oneClickKey, protectionError,
-  readDefaults, readOneClick, rememberEntryPreferences, rowKey, sameNetPosition, settleEntryPreferences, volumeIsValid, writeSetting,
-  type ProtectionPreferences, type Quote, type Side, type TradeEntryChartRow, type TradeEntryChartRows, type TradeRow } from './trade-entry-model'
+  readDefaults, readHiddenTradeEntryHeader, readOneClick, rememberEntryPreferences, rowKey, sameNetPosition, settleEntryPreferences,
+  tradeEntryAccountMetrics, tradeEntryHeaderFields, tradeEntryHeaderKey, volumeIsValid, writeSetting,
+  type ProtectionPreferences, type Quote, type Side, type TradeEntryChartRow, type TradeEntryChartRows, type TradeEntryHeaderField, type TradeRow } from './trade-entry-model'
 import { fixedStrategy, hasEntryRules, milestonePriceError, strategyWithRules } from './trade-entry-rules'
 import './trade-entry.css'
 
@@ -37,10 +38,11 @@ export function TradeEntryDock({ symbol, timeframe, generation, terminalId, acco
     ...(limits ?? []).map(trade => ({ kind: 'limit' as const, trade })),
   ], [positions, limits])
   const exit = snapshot?.strategy_exit
+  const confirmation = snapshot && !session.pending && session.receipt?.status === 'done' ? session.receipt.message : undefined
 
   return <section className="trade-entry" aria-label="Trade Entry">
     {snapshot ? <TradeEntryAccount key={accountKey(snapshot)} account={snapshot} rows={rows} symbol={symbol} timeframe={timeframe} terminalId={terminalId}
-      synthetic={synthetic} session={session} {...chart} /> : <span role="status">{generation === undefined ? 'MT5 is disconnected.' : error ?? 'Connecting to MT5…'}</span>}
+      synthetic={synthetic} session={session} confirmation={confirmation} {...chart} /> : <span role="status">{generation === undefined ? 'MT5 is disconnected.' : error ?? 'Connecting to MT5…'}</span>}
     {snapshot && error && <span role="status">{error}</span>}
     {entryNotice && <div className="trade-entry-toolbar trade-entry-status">
       <span role="status">{entryNotice}</span>
@@ -51,7 +53,7 @@ export function TradeEntryDock({ symbol, timeframe, generation, terminalId, acco
         : exit.reason === 'ma_touch' ? `MA price touch (${exit.frame})`
           : exit.frame ? `MA crossover (${exit.frame})` : 'MA crossover'} · MT5 fill {exit.price} @ {clock.chart(exit.time * 1000, 'date-time-seconds')}
     </span>}
-    {(session.receipt || session.pending) && <div className="trade-entry-toolbar trade-entry-status">
+    {(session.pending || (session.receipt && !confirmation)) && <div className="trade-entry-toolbar trade-entry-status">
       <span role="status">{session.receipt?.message ?? 'A trade request is awaiting verification.'}</span>
       {session.pending && <button type="button" disabled={session.busy} onClick={() => { void session.check() }}>Check MT5 result</button>}
       {session.pending && session.receipt?.status === 'unknown' &&
@@ -64,12 +66,14 @@ export function TradeEntryDock({ symbol, timeframe, generation, terminalId, acco
 }
 
 function TradeEntryAccount({ account, rows, symbol, timeframe, terminalId, synthetic, session,
-  onChartDraft, onSelectSymbol, onShowEntry, onChartRowsChange, chartSelection }: ChartProps & {
+  confirmation, onChartDraft, onSelectSymbol, onShowEntry, onChartRowsChange, chartSelection }: ChartProps & {
   account: TradeSnapshot; rows: TradeRow[]; symbol: string; timeframe: ChartTimeframe; terminalId?: string | null; synthetic: boolean; session: Session
+  confirmation?: string
 }) {
   const [defaults, setDefaults] = useState(() => readDefaults(account))
   const defaultUnits = { sl: defaults.sl.unit, tp: defaults.tp.unit }
   const [oneClick, setOneClick] = useState(() => readOneClick(account))
+  const [hiddenHeader, setHiddenHeader] = useState(readHiddenTradeEntryHeader)
   const [closed, setClosed] = useState(false)
   const [closedArrows, setClosedArrows] = useState(() => new Map<string, ClosedTrade>())
   const [editor, setEditor] = useState<Editor | null>(null)
@@ -90,6 +94,8 @@ function TradeEntryAccount({ account, rows, symbol, timeframe, terminalId, synth
   const editing = editor !== null
   const netPosition = account.netting ? account.positions.find(position => position.symbol === symbol) : undefined
   const { login, server } = account
+  const currencyDigits = account.currency_digits ?? 2
+  const cashDigits = Number.isInteger(currencyDigits) && currencyDigits >= 0 && currencyDigits <= 20 ? currencyDigits : 2
   const chartRows = useMemo<readonly TradeEntryChartRow[]>(() => closed && closedArrows.size
     ? [...rows, ...Array.from(closedArrows.values(), trade => ({ kind: 'closed' as const, trade }))]
     : rows, [rows, closed, closedArrows])
@@ -178,6 +184,14 @@ function TradeEntryAccount({ account, rows, symbol, timeframe, terminalId, synth
     return !editing && !review && Number.isFinite(time) && time > 0 && Number.isFinite(entry)
   }
 
+  function setHeaderFieldVisible(field: TradeEntryHeaderField, visible: boolean) {
+    const next = new Set(hiddenHeader)
+    if (visible) next.delete(field)
+    else next.add(field)
+    setHiddenHeader(next)
+    writeSetting(tradeEntryHeaderKey, [...next])
+  }
+
   function actions(row: TradeRow, fallbackStrategy: boolean) {
     const { symbol, ticket } = row.trade
     return <div className="trade-entry-actions">
@@ -247,9 +261,19 @@ function TradeEntryAccount({ account, rows, symbol, timeframe, terminalId, synth
         <svg width="15" height="15" viewBox="0 0 16 16" fill="none" stroke="currentColor" aria-hidden="true"><circle cx="8" cy="8" r="6" /><path d="M8 4v4l2.5 1.5" /></svg>
       </button>
       <button type="button" disabled={editing || !!review} aria-label="Strategy for new orders" onClick={() => setEditor('defaults')}>Strategy</button>
-      <span className="trade-entry-account">{account.server} · {account.currency}</span>
+      {confirmation && !hiddenHeader.has('confirmation') && <span className="trade-entry-status trade-entry-confirmation" role="status">{confirmation}</span>}
+      <div className="trade-entry-account">
+        {tradeEntryAccountMetrics.filter(([field]) => !hiddenHeader.has(field)).map(([field, label]) => {
+          const level = field === 'margin_level'
+          const value = account.account_metrics?.[field]
+          const formatted = value != null && Number.isFinite(value) ? value.toFixed(level ? 2 : cashDigits) + (level ? '%' : '') : '—'
+          return <span key={field} className="trade-entry-account-metric">{label} <strong>{formatted}</strong></span>
+        })}
+        <span className="trade-entry-broker">{account.server} · {account.currency}</span>
+      </div>
       <button type="button" disabled={editing || !!review} onClick={() => setClosed(value => !value)}>{closed ? 'Open Trade' : 'Closed Trade'}</button>
-      <button type="button" disabled={editing || !!review} aria-label="Trade Entry settings" onClick={() => setEditor('settings')}>⚙</button>
+      <button type="button" disabled={editing || !!review} aria-label="Trade Entry settings" title="Trade Entry settings"
+        aria-haspopup="dialog" onClick={() => setEditor('settings')}>⚙</button>
     </div>
     {(!canEnter || !volumeValid || (!!longError && !!shortError)) && !pending && <small role="status">
       {!canEnter ? account.trade_block ?? 'Waiting for a fresh tradable MT5 quote.'
@@ -265,6 +289,12 @@ function TradeEntryAccount({ account, rows, symbol, timeframe, terminalId, synth
         writeSetting(oneClickKey(account), next)
         setOneClick(next)
       }} /> One-click market orders</label>
+      <fieldset className="trade-entry-header-settings">
+        <legend>Show in header</legend>
+        {tradeEntryHeaderFields.map(([field, label]) => <label key={field}>
+          <input type="checkbox" checked={!hiddenHeader.has(field)} onChange={event => setHeaderFieldVisible(field, event.currentTarget.checked)} /> {label}
+        </label>)}
+      </fieldset>
     </TradeEntryPanel>}
     {limit?.symbol === symbol && <TradeEntryLimit account={account} timeframe={timeframe} initialQuote={limit.quote} defaults={defaults} initialVolume={limit.volume}
       locked={!canEnter} receipt={session.receipt} pending={session.pending} onChartDraft={onChartDraft} send={submitEntry} close={closeEditor} />}

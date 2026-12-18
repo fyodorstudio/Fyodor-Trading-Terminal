@@ -3431,7 +3431,7 @@ try {
   assert.equal(tradeMarker('847'), null, 'A confirmed cancellation removes the limit arrow')
   await click(workingShow('EURUSD', '849'))
   await flush()
-  assert.match(container.querySelector('.trade-entry-status').textContent, /placement candle is unavailable/)
+  assert.match(container.querySelector('.trade-entry > .trade-entry-toolbar.trade-entry-status').textContent, /placement candle is unavailable/)
   assert.equal(tradeMarker('849'), null, 'A missing placement candle does not borrow another candle')
   mt5LimitHistory = [olderPlacementCandle, ...bars]
   await click(workingShow('TEST1', '848'))

@@ -18,8 +18,20 @@
 .trade-entry-toolbar svg { display: block; }
 .trade-entry-actions label { display: inline-flex; align-items: center; gap: 3px; }
 .trade-entry-toolbar input[type="number"] { width: 7em; }
-.trade-entry-account { margin-inline-start: auto; color: var(--text-muted); }
+.trade-entry-account {
+  margin-inline-start: auto;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: flex-end;
+  gap: 4px 10px;
+  font-variant-numeric: tabular-nums;
+  color: var(--text-muted);
+}
+.trade-entry-account-metric { white-space: nowrap; }
+.trade-entry-account-metric strong { color: var(--text-strong); font-weight: 500; }
 .trade-entry-status { color: var(--text-muted); }
+.trade-entry-header-settings { display: grid; gap: 5px; min-width: 0; border: 1px solid var(--border); }
 .trade-entry button, .trade-entry-panel button, .trade-entry-panel select,
 .trade-entry input[type="number"], .trade-entry-panel input[type="number"] {
   box-sizing: border-box;

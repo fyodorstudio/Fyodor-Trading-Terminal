@@ -751,7 +751,10 @@ older entries. Existing manual News and wildcard notes migrate automatically.
 
 Trade Entry places MT5 market and limit orders and shows the selected account’s trades.
 Click any table heading to choose columns. Use **Open Trade / Closed Trade** to change views,
-or the gear to enable one-click market orders for that account.
+or open the **Trade Entry settings** gear to enable one-click market orders for that account.
+The header shows MT5 balance, equity, margin, free margin, and margin level beside
+the broker name. Successful trade confirmations appear beside **Strategy**. Use
+**Show in header** in the gear to choose which figures and confirmations to display.
 
 **Long** and **Short** place market orders. The clock opens a limit draft.
 Drag or type the entry below Bid for a Buy Limit or above Ask for a Sell Limit, then review

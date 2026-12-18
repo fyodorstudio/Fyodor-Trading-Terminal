@@ -37,6 +37,7 @@ let activePositions = [position]
 let strategyExit
 let brokerCurrency = 'CNT'
 let brokerTickFactor = 100
+let accountMetrics = { balance: 431.78, equity: 439.45, margin: 42.79, margin_free: 396.66, margin_level: 1026.99 }
 let historyReads = 0
 let closed = []
 const response = body => ({ ok: true, json: async () => structuredClone(body) })
@@ -59,7 +60,8 @@ globalThis.fetch = async (url, options) => {
         lostStrategyRequest = payload.request_id
         throw new Error('Connection lost after saving the strategy')
       }
-      return response({ status: 'done', message: 'Position strategy saved.' })
+      const levelsChanged = payload.sl !== payload.previous_sl || payload.tp !== payload.previous_tp
+      return response({ status: 'done', message: levelsChanged ? 'Position strategy and levels saved.' : 'Position strategy saved.' })
     }
     if (url.endsWith('/stops')) return response({ status: 'done', message: 'Position levels updated.' })
     if (url.endsWith('/limits/modify')) {
@@ -95,7 +97,7 @@ globalThis.fetch = async (url, options) => {
   }
   const symbol = new URL(url, 'http://localhost').searchParams.get('symbol')
   const selectedQuote = symbol === position.symbol ? btcQuote : quote
-  return response({ ...account, currency: brokerCurrency, symbol, quote: { ...selectedQuote,
+  return response({ ...account, currency: brokerCurrency, account_metrics: accountMetrics, currency_digits: 2, symbol, quote: { ...selectedQuote,
     tick_profit: selectedQuote.tick_profit * brokerTickFactor, tick_loss: selectedQuote.tick_loss * brokerTickFactor },
   positions: activePositions, limits, strategy_exit: strategyExit })
 }
@@ -142,6 +144,10 @@ try {
     }
   })
   const headerStrategy = () => container.querySelector('[aria-label="Strategy for new orders"]')
+  const headerSettings = () => container.querySelector('[aria-label="Trade Entry settings"]')
+  const headerAccount = () => container.querySelector('.trade-entry-account')
+  const headerConfirmation = () => container.querySelector('.trade-entry-confirmation')
+  const closePanel = () => click(panel().querySelector('[aria-label="Close editor"]'))
   const openTable = () => container.querySelector('[aria-label="Open trades"]')
   const headings = table => [...table.querySelectorAll('thead th')].map(cell => cell.textContent)
   const tradeCell = (table, symbol, heading) => {
@@ -166,9 +172,24 @@ try {
   assert.equal(tradeCell(openTable(), 'BTCUSD', 'P/L CNT'), '5.82')
   assert.equal(tradeCell(openTable(), 'USDCADc', 'P/L CNT'), '-1.00')
   assert.equal(tradeCell(openTable(), 'BE', 'P/L CNT'), '0.00')
+  assert.deepEqual([...headerAccount().children].map(cell => cell.textContent), [
+    'Balance 431.78', 'Equity 439.45', 'Margin 42.79', 'Free margin 396.66', 'Margin level 1026.99%', 'Broker-Demo · CNT',
+  ])
+  await click(headerSettings())
+  assert.equal(control('One-click market orders').checked, false)
+  await click(control('Balance'))
+  await click(control('Margin level'))
+  assert.doesNotMatch(headerAccount().textContent, /Balance|Margin level/)
+  assert.match(headerAccount().textContent, /Free margin 396\.66/)
+  await closePanel()
   activePositions = [position]
   limits = []
   await renderTradeEntry('EURUSD', 9)
+  assert.doesNotMatch(headerAccount().textContent, /Balance|Margin level/, 'Header preferences persist after reopening the dock')
+  await click(headerSettings())
+  await click(control('Balance'))
+  await click(control('Margin level'))
+  await closePanel()
   const clock = () => container.querySelector('[aria-label="Limit order"]')
   const tradeColumns = () => document.querySelector('[aria-label="Trade columns"]')
   await click(button('Lots'))
@@ -375,10 +396,19 @@ try {
   await click(panelButton('Reload MT5 levels'))
   assert.equal(draft.slPrice, 45725)
   await React.act(async () => draft.onPriceChange('slPrice', 45800))
+  accountMetrics = { ...accountMetrics, equity: 444.1 }
   await click(panelButton('Save Strategy'))
   assert.equal(submits.at(-1).url, '/api/v1/trading/strategy')
   assert.deepEqual([submits.at(-1).payload.previous_sl, submits.at(-1).payload.sl, submits.at(-1).payload.strategy_revision], [45725, 45800, 1])
   assert.equal(submits.at(-1).payload.strategy.settings.closeBeforeRollover, false, 'A basic position edit creates no automatic exit rules')
+  assert.equal(headerStrategy().nextElementSibling, headerConfirmation())
+  assert.equal(headerConfirmation().textContent, 'Position strategy and levels saved.')
+  assert.equal([...container.querySelectorAll('[role="status"]')].filter(node => node.textContent === headerConfirmation().textContent).length, 1)
+  assert.match(headerAccount().textContent, /Equity 444\.10/, 'Account totals refresh with the trading snapshot')
+  await click(headerSettings())
+  await click(control('Trade confirmations'))
+  assert.equal(headerConfirmation(), null)
+  await closePanel()
   await click(button('Close position'))
   await click(panelButton('Confirm close'))
   assert.equal(submits.at(-1).url, '/api/v1/trading/close')
@@ -611,6 +641,7 @@ try {
   await click(panelButton('Save Strategy'))
   assert.ok(panel(), 'The editor stays open while the result is unknown')
   assert.equal(panelButton('Save Strategy').disabled, true)
+  assert.ok(button('Check MT5 result'), 'Hiding confirmations leaves verification controls available')
   await click(button('Check MT5 result'))
   assert.equal(panel(), null, 'Verifying the saved edit closes its original editor')
   await click(tradeStrategy())
