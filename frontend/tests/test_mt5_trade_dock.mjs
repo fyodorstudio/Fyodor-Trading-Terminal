@@ -142,11 +142,41 @@ try {
     }
   })
   const headerStrategy = () => container.querySelector('[aria-label="Strategy for new orders"]')
+  const openTable = () => container.querySelector('[aria-label="Open trades"]')
+  const headings = table => [...table.querySelectorAll('thead th')].map(cell => cell.textContent)
+  const tradeCell = (table, symbol, heading) => {
+    const row = [...table.querySelectorAll('tbody tr')].find(tr => tr.firstElementChild?.textContent === symbol)
+    return row?.children[headings(table).indexOf(heading)]?.textContent
+  }
+  const ratioShort = { ...position, ticket: '100', identifier: '100', symbol: 'USDCADc', side: 'sell',
+    entry: 1.44196, sl: 1.44266, tp: 1.44021, price_step: 0.00001, digits: 5, volume: .3,
+    tick_loss: 15 / (70 * .3), tick_profit: 36 / (175 * .3), profit: -1 }
+  activePositions = [position, ratioShort, { ...position, ticket: '101', identifier: '101', symbol: 'BE', sl: position.entry, profit: 0 },
+    { ...position, ticket: '102', identifier: '102', symbol: 'NOQUOTE', tick_loss: 0 }]
+  limits = [{ ...ratioShort, ticket: '103', symbol: 'LIMIT' }]
+  await renderTradeEntry('EURUSD', 8)
+  const slColumn = headings(openTable()).indexOf('S/L')
+  assert.deepEqual(headings(openTable()).slice(slColumn, slColumn + 3), ['S/L', 'R:R', 'T/P'])
+  assert.equal(tradeCell(openTable(), 'BTCUSD', 'R:R'), '1:2.00', 'R:R uses asymmetric MT5 cash tick values')
+  assert.equal(tradeCell(openTable(), 'USDCADc', 'R:R'), '1:2.40')
+  assert.equal(tradeCell(openTable(), 'BE', 'R:R'), '—')
+  assert.equal(tradeCell(openTable(), 'NOQUOTE', 'R:R'), '—')
+  assert.equal(tradeCell(openTable(), 'LIMIT', 'R:R'), '1:2.40')
+  assert.equal(tradeCell(openTable(), 'LIMIT', 'P/L CNT'), '—')
+  assert.equal(tradeCell(openTable(), 'BTCUSD', 'P/L CNT'), '5.82')
+  assert.equal(tradeCell(openTable(), 'USDCADc', 'P/L CNT'), '-1.00')
+  assert.equal(tradeCell(openTable(), 'BE', 'P/L CNT'), '0.00')
+  activePositions = [position]
+  limits = []
   await renderTradeEntry('EURUSD', 9)
   const clock = () => container.querySelector('[aria-label="Limit order"]')
   const tradeColumns = () => document.querySelector('[aria-label="Trade columns"]')
   await click(button('Lots'))
   assert.match(tradeColumns().textContent, /Trade columns.*Opened from.*Comment.*Strategy/)
+  await click(tradeColumns().querySelector('[data-column="riskReward"] input'))
+  assert.equal(headings(openTable()).includes('R:R'), false)
+  await click(tradeColumns().querySelector('[data-column="riskReward"] input'))
+  assert.equal(headings(openTable()).includes('R:R'), true)
   await click(tradeColumns().querySelector('[data-column="strategy"] input'))
   assert.equal(container.querySelector('[aria-label="Strategy for BTCUSD #9007199254741002"]').closest('td').querySelector('button:last-child').textContent, 'Close position')
   const closeControl = button('Close position')
@@ -357,6 +387,7 @@ try {
   const closedArrow = () => closedTable().querySelector('input[aria-label^="Show arrow"]')
   const chartClosedRow = () => chartTrades.rows.find(row => row.kind === 'closed')
   assert.match(closedTable().textContent, /BTCUSD.*Manual · Fyodor/)
+  assert.equal(tradeCell(closedTable(), 'BTCUSD', 'P/L USD'), '5.82')
   assert.equal(closedArrow().checked, false)
   assert.equal(chartClosedRow(), undefined)
   await click(closedArrow())

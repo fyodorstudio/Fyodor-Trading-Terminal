@@ -2,12 +2,12 @@ import { useEffect, useState, type ReactNode } from 'react'
 import { useDisplayClock } from '../../appearance/time-display/useDisplayClock'
 import { useTradeColumns } from '../../workspace-docking/bottom-dock/useTradeColumns'
 import { readClosedTrades, tradeSource, type ClosedTrade, type TradeSnapshot } from '../dock/use-mt5-trading'
-import { accountUnitsPerUsd, strategyLevelAmount } from '../dock/trade-stop-units'
+import { accountUnitsPerUsd, stopInput, type StopBasis } from '../dock/trade-stop-units'
 import { formatProtectionAmount, limitNames, positionNames, rowKey, type Side, type TradeRow } from './trade-entry-model'
 
 const openColumns = [
   ['symbol', 'Symbol'], ['ticket', 'Ticket'], ['time', 'Time'], ['side', 'Side'], ['volume', 'Lots'],
-  ['entry', 'Entry'], ['sl', 'S/L'], ['tp', 'T/P'], ['current', 'Current'], ['profit', 'P/L'],
+  ['entry', 'Entry'], ['sl', 'S/L'], ['riskReward', 'R:R'], ['tp', 'T/P'], ['current', 'Current'], ['profit', 'P/L'],
   ['source', 'Opened from'], ['comment', 'Comment'], ['strategy', 'Strategy'],
 ] as const
 const closedColumns = [
@@ -20,17 +20,31 @@ const columnsKey = 'fyodor.trade-entry.hidden-columns'
 
 type TableRow = { id: string; side: Side; profit?: number; cells: Partial<Record<Column, ReactNode>>; actions: (fallbackStrategy: boolean) => ReactNode }
 const price = (value: number, digits: number) => value > 0 ? value.toFixed(digits) : '—'
+const formatProfit = (value?: number) => value !== undefined && Number.isFinite(value) ? value.toFixed(2) : '—'
 const sideClass = { buy: 'trade-entry-long', sell: 'trade-entry-short' } as const
 
-function protectionCell(level: number, trade: TradeRow['trade'], unitsPerUsd?: number) {
-  const quoted = price(level, trade.digits)
-  if (level <= 0 || !unitsPerUsd) return quoted
+function protectionCells(trade: TradeRow['trade'], unitsPerUsd?: number) {
+  const basis: StopBasis = { ...trade, allowSigned: true, format: { ...trade, price_step: trade.price_step ?? null } }
   const unit = unitsPerUsd === 100 ? 'cnt' : 'usd'
-  const amount = level === trade.entry ? '0' : strategyLevelAmount(level, unit, {
-    entry: trade.entry, side: trade.side, volume: trade.volume, symbol: trade.symbol,
-    format: { ...trade, price_step: trade.price_step ?? null },
-  }, unitsPerUsd)
-  return amount === '' ? quoted : `${quoted} (${formatProtectionAmount(Number(amount), unit, true)}${unit === 'usd' ? '$' : ' CNT'})`
+  function amountAt(level: number) {
+    if (!(level > 0)) return undefined
+    if (level === trade.entry) return 0
+    const amount = stopInput(level, 'cash', 'tp', basis)
+    return amount === '' ? undefined : Number(amount)
+  }
+  function cell(level: number, amount?: number) {
+    const quoted = price(level, trade.digits)
+    if (!unitsPerUsd || amount === undefined) return quoted
+    const displayed = formatProtectionAmount(Number(amount.toPrecision(10)), unit, true)
+    return `${quoted} (${displayed}${unit === 'usd' ? '$' : ' CNT'})`
+  }
+  const stop = amountAt(trade.sl), target = amountAt(trade.tp)
+  const ratio = stop !== undefined && stop < 0 && target !== undefined && target > 0 ? target / -stop : NaN
+  return {
+    sl: cell(trade.sl, stop),
+    riskReward: Number.isFinite(ratio) ? `1:${ratio.toFixed(2)}` : '—',
+    tp: cell(trade.tp, target),
+  }
 }
 
 export function TradeEntryTable({ account, rows, closed, terminalId, actions, closedActions, strategy }: {
@@ -46,7 +60,6 @@ export function TradeEntryTable({ account, rows, closed, terminalId, actions, cl
   const lastExit = before === undefined ? account.strategy_exit?.time : undefined
   const unitsPerUsd = accountUnitsPerUsd(currency)
   const limitsUnavailable = account.limits === null
-  const formatProfit = (value: number) => formatProtectionAmount(value, unitsPerUsd === 100 ? 'cnt' : 'usd')
   useEffect(() => {
     if (!closed) return
     const controller = new AbortController()
@@ -71,8 +84,8 @@ export function TradeEntryTable({ account, rows, closed, terminalId, actions, cl
     const profit = row.kind === 'position' ? row.trade.profit : undefined
     return { id: rowKey(row), side: trade.side, profit, cells: { symbol: trade.symbol, ticket: trade.ticket, volume: String(trade.volume),
       side: row.kind === 'limit' ? limitNames[trade.side] : positionNames[trade.side],
-      entry: price(trade.entry, trade.digits), sl: protectionCell(trade.sl, trade, unitsPerUsd), tp: protectionCell(trade.tp, trade, unitsPerUsd),
-      profit: profit === undefined ? '—' : formatProfit(profit), time: time(trade.time), current: price(trade.current, trade.digits),
+      entry: price(trade.entry, trade.digits), ...protectionCells(trade, unitsPerUsd),
+      profit: formatProfit(profit), time: time(trade.time), current: price(trade.current, trade.digits),
       source: tradeSource[trade.opened_from ?? 'unknown'], comment: trade.comment || '—', strategy: strategy(row) },
       actions: fallbackStrategy => actions(row, fallbackStrategy) }
   })

@@ -777,6 +777,10 @@ to enable or disable it independently. MT5 requires limit-order protection away 
 A manually set Maximum Loss can lock in profit and shows a positive amount.
 The SL and TP columns show each stop price and its estimated amount in USD or CNT when
 MT5 provides cash tick values. The chart and order keep the original stop price.
+**R:R** compares the estimated loss at S/L with the estimated gain at T/P.
+A loss of 15 and gain of 36 display as **1:2.40**. The ratio appears when both
+cash estimates are available and represent a loss and a gain. **P/L** displays
+two decimal places in the account currency in both Open Trade and Closed Trade.
 Drag the Strategy window by its title. Opening it preserves chart zoom. Use
 **Fit levels on chart** if the lines are off-screen.
 
