@@ -17,6 +17,7 @@ import type { BacktestRun } from '../backtest/backtest-run'
 import type { BacktestTrade } from '../backtest/market-structure-backtest'
 import { MarketChartErrorBoundary } from '../market-data/candlestick-chart/MarketChartErrorBoundary'
 import { FloatingDrawingToolbar } from '../market-data/chart-drawings/FloatingDrawingToolbar'
+import { drawingStyleVariables, readDrawingToolbarPreferences, saveDrawingToolbarPreferences, type DrawingToolbarPreferences } from '../market-data/chart-drawings/drawing-toolbar-preferences'
 import { ChartSettingsPopover } from '../market-data/chart-settings/ChartSettingsPopover'
 import { readSymbolLabelPosition, saveSymbolLabelPosition, type SymbolLabelPosition } from '../market-data/chart-settings/chart-appearance-preference'
 import { CandleHistoryLoadingNotice, MarketDataNotice } from '../market-data/mt5-feed/MarketDataNotice'
@@ -119,6 +120,13 @@ function TerminalWorkspaceContent() {
   const [chartPopup, setChartPopup] = useState<ChartTabPopup>(null)
   const dailyRangeTrigger = useRef<HTMLButtonElement>(null)
   const [bottomDockLayout, setBottomDockLayout] = useState(readBottomDockLayout)
+  const [drawingPreferences, setDrawingPreferences] = useState(readDrawingToolbarPreferences)
+  const [drawingPreview, setDrawingPreview] = useState<DrawingToolbarPreferences | null>(null)
+  const currentDrawingPreferences = drawingPreview ?? drawingPreferences
+  const applyDrawingPreferences = (preferences: DrawingToolbarPreferences) => {
+    setDrawingPreferences(preferences)
+    saveDrawingToolbarPreferences(preferences)
+  }
   const changeBottomDockLayout = (layout: BottomDockLayout) => {
     setBottomDockLayout(layout)
     saveBottomDockLayout(layout)
@@ -556,7 +564,8 @@ function TerminalWorkspaceContent() {
         />
 
         <section className="chart-workspace" aria-label={activeSymbol ? `${activeSymbol} chart workspace` : 'Chart workspace'}
-          style={{ '--chart-watermark-left': `${symbolLabelPosition.x}px`, '--chart-watermark-top': `${symbolLabelPosition.y}px` } as CSSProperties}>
+          style={{ ...drawingStyleVariables(currentDrawingPreferences), '--chart-watermark-left': `${symbolLabelPosition.x}px`,
+            '--chart-watermark-top': `${symbolLabelPosition.y}px` } as CSSProperties}>
           <ChartWorkspaceHeader
             sessionCursorTime={chartAppearance.showSessionCursor ? sessionCursorTime : null}
             marketWatch={marketWatch}
@@ -734,6 +743,9 @@ function TerminalWorkspaceContent() {
                     onAddWildcard={() => { selectCrosshair(); wildcards.setPlacing(value => !value) }}
                     onClearPair={deletePairDrawings}
                     priceAlertDisabled={!!trueReplay || !brokerId || !quote || !priceAlerts.live}
+                    preferences={currentDrawingPreferences}
+                    onPreviewPreferences={setDrawingPreview}
+                    onApplyPreferences={applyDrawingPreferences}
                   />}
                   <div className="chart-watermark" ref={focused ? symbolLabelRef : undefined} aria-hidden="true">
                     <div className="chart-watermark-column">

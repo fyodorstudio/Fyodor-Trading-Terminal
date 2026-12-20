@@ -22,6 +22,24 @@
 .drawing-trend-alert[data-alert-status="paused"] .drawing-stroke, .drawing-zone-alert[data-alert-status="paused"] { stroke: #4f46e5; }
 .drawing-trend-alert[data-alert-status="triggered"] .drawing-stroke { stroke: #9333ea; }
 .drawing-fill { fill: color-mix(in srgb, var(--accent) 9%, transparent); }
+.drawing-rectangle {
+  fill: var(--drawing-rectangle-fill, var(--accent));
+  fill-opacity: var(--drawing-rectangle-opacity, .09);
+  stroke: var(--drawing-rectangle-border, var(--accent));
+  stroke-width: var(--drawing-rectangle-width, 1.5px);
+}
+.drawing-object.selected .drawing-rectangle { stroke-width: var(--drawing-rectangle-width, 2px); }
+.drawing-trend-line { --drawing-trend-center-width: var(--drawing-trend-width, 1.5px); }
+.drawing-object.selected .drawing-trend-line { --drawing-trend-center-width: var(--drawing-trend-width, 2px); }
+.drawing-trend-line .drawing-stroke { stroke: var(--drawing-trend-color, var(--accent)); }
+.drawing-trend-line .drawing-stroke,
+.drawing-object.selected .drawing-trend-line .drawing-stroke { stroke-width: var(--drawing-trend-center-width); }
+.drawing-trend-outline {
+  display: var(--drawing-trend-outline-display, none);
+  stroke: var(--drawing-trend-outline-color, var(--text-strong));
+  stroke-width: calc(var(--drawing-trend-center-width) + var(--drawing-trend-outline-width, 1px) * 2);
+  vector-effect: non-scaling-stroke;
+}
 .drawing-arrow-head { fill: var(--accent); }
 .drawing-text { fill: var(--text-strong); font-size: 12px; font-weight: 650; paint-order: stroke; stroke: var(--chart-background); stroke-width: 3px; cursor: pointer; user-select: none; }
 .drawing-supply { color: var(--negative); }

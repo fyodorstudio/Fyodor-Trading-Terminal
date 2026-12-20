@@ -41,8 +41,14 @@ Pairs remember their own price bounds; a new pair inherits proportional vertical
 zoom and position in its own price units. The selected dates carry across pairs.
 Very narrow views may temporarily widen at the chart's minimum candle span on a
 higher timeframe; returning restores the original dates.
-The drawing toolbar adds and edits chart drawings. **Inspector** opens calendar
-release details; **Show events** opens recent/upcoming releases.
+The drawing toolbar adds and edits chart drawings. Use the gear beside its drag
+handle to reorder tools. Drag a tool's grip or focus it and press **Up** or
+**Down**. Select **Rectangle** or **Trend line** to edit its appearance. **Apply**
+saves the order and styles, which apply to existing and new drawings across all
+charts. **Cancel** discards the preview.
+
+**Inspector** opens calendar release details. **Show events** opens recent and
+upcoming releases.
 In **Settings → Candles**, choose a **Price line mode**. Set the **Close line**
 color for the newest plotted candle’s close, or set separate **Bid line** and
 **Ask line** colors for the live spread. The chart uses the Close line during

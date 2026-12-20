@@ -1,5 +1,7 @@
-import { useEffect, useState } from 'react'
-import { drawingTools, isPriceAlertTool, type DrawingToolId } from './drawing-tool'
+import { useCallback, useEffect, useId, useState } from 'react'
+import { getDrawingTool, isPriceAlertTool, type DrawingToolId } from './drawing-tool'
+import { DrawingToolbarSettings } from './DrawingToolbarSettings'
+import type { DrawingToolbarPreferences } from './drawing-toolbar-preferences'
 import { useFloatingToolbar } from './use-floating-toolbar'
 import './floating-drawing-toolbar.css'
 
@@ -14,6 +16,9 @@ type FloatingDrawingToolbarProps = {
   wildcardDisabled?: boolean
   onAddWildcard?: () => void
   priceAlertDisabled?: boolean
+  preferences: DrawingToolbarPreferences
+  onPreviewPreferences: (draft: DrawingToolbarPreferences | null) => void
+  onApplyPreferences: (draft: DrawingToolbarPreferences) => void
 }
 
 function PriceAlertIcon({ trend }: { trend: boolean }) {
@@ -33,9 +38,15 @@ export function FloatingDrawingToolbar({
   wildcardActive = false,
   wildcardDisabled = false,
   onAddWildcard,
+  preferences,
+  onPreviewPreferences,
+  onApplyPreferences,
 }: FloatingDrawingToolbarProps) {
   const { toolbarRef, position, startDragging } = useFloatingToolbar('fyodor.drawing-toolbar-position.v1', { x: 14, y: 14 })
   const [deleteConfirmationOpen, setDeleteConfirmationOpen] = useState(false)
+  const [settingsAnchor, setSettingsAnchor] = useState<HTMLButtonElement | null>(null)
+  const settingsId = useId()
+  const closeSettings = useCallback(() => setSettingsAnchor(null), [])
 
   useEffect(() => {
     if (!deleteConfirmationOpen) return
@@ -67,6 +78,20 @@ export function FloatingDrawingToolbar({
       >
         <span aria-hidden="true">⠿</span>
       </button>
+      <button type="button" className="drawing-toolbar-settings-trigger" aria-label="Drawing toolbar settings"
+        title="Drawing toolbar settings" aria-haspopup="dialog" aria-expanded={!!settingsAnchor}
+        aria-controls={settingsAnchor ? settingsId : undefined} onClick={event => {
+          setDeleteConfirmationOpen(false)
+          setSettingsAnchor(event.currentTarget)
+        }}>
+        <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8"
+          strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+          <path d="m9 3-.5 2.2-2 .9L4.6 5 2 9.5l1.8 1.4v2.2L2 14.5 4.6 19l1.9-1.1 2 .9L9 21h6l.5-2.2 2-.9 1.9 1.1 2.6-4.5-1.8-1.4v-2.2L22 9.5 19.4 5l-1.9 1.1-2-.9L15 3z" />
+          <circle cx="12" cy="12" r="3" />
+        </svg>
+      </button>
+      {settingsAnchor && <DrawingToolbarSettings id={settingsId} anchor={settingsAnchor} draft={preferences} initialTool={activeTool}
+        onChange={onPreviewPreferences} onApply={onApplyPreferences} onClose={closeSettings} />}
       <button
         className={activeTool === null && !wildcardActive ? 'drawing-toolbar-crosshair active' : 'drawing-toolbar-crosshair'}
         type="button"
@@ -78,7 +103,7 @@ export function FloatingDrawingToolbar({
         <span className="crosshair-glyph" aria-hidden="true" />
       </button>
       {onAddWildcard && <button type="button" className={wildcardActive ? 'active' : ''} aria-label="Add wildcard on chart" aria-pressed={wildcardActive} disabled={wildcardDisabled} onClick={onAddWildcard} title="Add wildcard · select a candle">✦</button>}
-      {drawingTools.map((tool) => (
+      {preferences.order.map(getDrawingTool).map(tool => tool && (
         <button
           key={tool.id}
           type="button"

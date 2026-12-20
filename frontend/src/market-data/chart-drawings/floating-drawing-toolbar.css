@@ -52,6 +52,7 @@
 }
 
 .floating-drawing-toolbar .drawing-toolbar-handle:active { cursor: grabbing; }
+.drawing-toolbar-settings-trigger:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
 .drawing-toolbar-separator { width: 1px; height: 20px; margin: 0 3px; background: var(--border); }
 .floating-drawing-toolbar .drawing-toolbar-trash { color: var(--negative); font-size: 15px; }
 

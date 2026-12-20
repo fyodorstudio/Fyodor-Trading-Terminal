@@ -1,0 +1,89 @@
+.drawing-toolbar-settings {
+  position: fixed;
+  inset: auto;
+  width: min(620px, calc(100vw - 16px));
+  height: min(460px, calc(100dvh - 16px));
+  box-sizing: border-box;
+  margin: 0;
+  padding: 0;
+  border: 1px solid var(--border-strong);
+  border-radius: 8px;
+  color: var(--text-strong);
+  background: var(--surface-panel);
+  box-shadow: var(--shadow);
+  font-size: 12px;
+}
+
+.drawing-toolbar-settings::backdrop { background: #0002; }
+.drawing-toolbar-settings form { height: 100%; display: grid; grid-template-rows: auto minmax(0, 1fr) auto; }
+.drawing-toolbar-settings :is(header, footer) { display: flex; align-items: center; gap: 8px; padding: 9px 14px; }
+.drawing-toolbar-settings header { justify-content: space-between; border-bottom: 1px solid var(--border); }
+.drawing-toolbar-settings footer { justify-content: flex-end; border-top: 1px solid var(--border); }
+.drawing-toolbar-settings h2 { margin: 0; font-size: 14px; }
+.drawing-toolbar-settings button {
+  padding: 5px 9px;
+  border: 1px solid var(--border-strong);
+  border-radius: 4px;
+  color: inherit;
+  background: var(--surface-panel);
+  font: inherit;
+  cursor: pointer;
+}
+.drawing-toolbar-settings button:hover { background: var(--surface-hover); }
+.drawing-toolbar-settings button:focus-visible,
+.drawing-toolbar-settings input:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+.drawing-toolbar-settings .drawing-settings-close { font-size: 17px; padding: 0 7px; height: 25px; }
+.drawing-toolbar-settings button[type='submit'] { background: var(--accent); color: #fff; border-color: var(--accent); }
+.drawing-toolbar-settings button[type='submit']:hover { background: var(--accent-hover); }
+
+.drawing-settings-columns { display: grid; grid-template-columns: minmax(0, 36%) minmax(0, 1fr); }
+.drawing-settings-tools {
+  margin: 0;
+  padding: 8px;
+  overflow: auto;
+  list-style: none;
+  border-right: 1px solid var(--border);
+  background: var(--surface-raised);
+}
+.drawing-settings-tools li { position: relative; display: flex; align-items: stretch; border-radius: 4px; }
+.drawing-settings-tools li:has([aria-pressed='true']) { background: var(--accent-soft); }
+.drawing-settings-tools li[data-drop-position]::after {
+  content: '';
+  position: absolute;
+  inset-inline: 1px;
+  height: 2px;
+  border-radius: 2px;
+  background: var(--accent);
+  pointer-events: none;
+}
+.drawing-settings-tools li[data-drop-position='before']::after { top: 0; }
+.drawing-settings-tools li[data-drop-position='after']::after { bottom: 0; }
+.drawing-toolbar-settings :is(.drawing-settings-grip, .drawing-settings-tool) { border-color: transparent; background: transparent; }
+.drawing-settings-grip { flex: 0 0 25px; }
+.drawing-toolbar-settings .drawing-settings-grip { cursor: grab; padding: 2px; }
+.drawing-toolbar-settings .drawing-settings-grip:active { cursor: grabbing; }
+.drawing-settings-tool { flex: 1; min-width: 0; text-align: left; overflow-wrap: anywhere; }
+
+.drawing-settings-style { padding: 12px 14px; overflow: auto; }
+.drawing-settings-style h3 { margin: 0 0 12px; font-size: 13px; }
+.drawing-settings-style label {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 4px 8px;
+  min-height: 29px;
+  margin: 0 0 5px;
+}
+.drawing-settings-style .drawing-settings-outline { justify-content: start; }
+.drawing-settings-style input[type='color'] { width: 36px; height: 24px; padding: 2px; border: 1px solid var(--border-strong); background: var(--surface-panel); }
+.drawing-settings-range { width: min(100%, 150px); display: flex; align-items: center; gap: 6px; }
+.drawing-settings-range input { flex: 1; min-width: 0; margin: 0; accent-color: var(--accent); }
+.drawing-settings-range span { min-width: 38px; text-align: right; white-space: nowrap; font-variant-numeric: tabular-nums; }
+.drawing-settings-reset { margin-top: 8px; }
+
+@media (max-width: 440px) {
+  .drawing-settings-columns { grid-template-columns: minmax(0, 42%) minmax(0, 1fr); }
+  .drawing-settings-style { padding-inline: 9px; }
+  .drawing-settings-tools { padding-inline: 5px; }
+}
