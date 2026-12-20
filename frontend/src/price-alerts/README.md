@@ -6,13 +6,19 @@ constituent Bid quotes using the chart's fixed reference. The frontend checks
 both ends of the quote timestamp range before evaluating an alert. It saves
 the triggered state and a unique sound-delivery token together, before playback.
 
-The Price Alerts dock has Horizontal, Trend and MA Touch buttons. Horizontal
+The Price Alerts dock has Horizontal, Trend, MA Touch and Zone buttons. Horizontal
 and Trend activate their existing drawing tools. A trend alert tracks the segment
 between two distinct times and saves the candle spacing
 of its drawing timeframe. The line is straight on that timeframe. Other
 timeframes show the same trigger prices on their own time axes. Clicking an
 alert opens its drawing timeframe. Editing a legacy trend alert gives it the
 current chart's candle spacing. The Supply and Demand selector starts unset.
+
+Zone alerts reuse the rectangle gesture and corner handles. The stored rectangle
+sets inclusive price bounds, and its time coordinates place the drawing on the
+chart. `price-alert-store.ts` tracks fresh quotes across the bounds and leaves
+the zone armed after entry or exit. `usePriceAlerts.ts` publishes its live
+position to the dock and saves each crossing for delivery.
 
 MA Touch saves the symbol, timeframe, SMA or EMA, and period (1–5,000 candles).
 `useMaAlertCandles.ts` shares a background history window across armed alerts

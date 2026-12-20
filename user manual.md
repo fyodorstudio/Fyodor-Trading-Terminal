@@ -711,6 +711,13 @@ or crosses the average in either direction. The forming candle contributes to
 the average, so it can fire before the candle closes. You can view another chart
 while the terminal monitors the alert. Click the alert row to open its chart.
 
+Choose **Zone** and drag a rectangle to monitor the price range between its top
+and bottom edges. The alert row shows **Inside** or **Outside**. It plays the
+alert sound each time the live price enters or exits, even after the chart
+passes the rectangle's right edge. Drag a corner to resize the zone. The first
+fresh quote after creating, resizing, resuming or reconnecting sets the starting
+position silently.
+
 Select a **Trend Price Alert** on the chart to move the line or drag either
 endpoint. An alert can be edited from another timeframe. Crossings still use the
 candle spacing from the timeframe where the alert was created. Moving an endpoint

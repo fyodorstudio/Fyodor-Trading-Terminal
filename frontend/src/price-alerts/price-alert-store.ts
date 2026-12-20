@@ -3,6 +3,7 @@ import { alertSoundSettings, type AlertSoundSettings } from './price-alert-tones
 import { checkMaAlert, validMaAlert, type MaAlertProgress, type MaAlertSettings, type MaAlertTarget } from './ma-alert'
 import { maxTrendQuoteGapMs, reachesTrendAlert, trendAlertEndTime, trendAlertPoints, trendAlertSample, type TrendAlert, type TrendSample } from './trend-alert'
 import { trendScaleCovers, validTrendAlertScale, type TrendAlertScale } from './trend-alert-scale'
+import { validZoneAlert, zoneContainsPrice, type ZoneAlert } from './zone-alert'
 
 type PriceAlertFields = {
   id: string
@@ -22,13 +23,18 @@ type PriceAlertFields = {
 
 export type LinePriceAlert = PriceAlertFields & {
   price: number; trend?: TrendAlert; trendScale?: TrendAlertScale; trendRay?: boolean; trendArmedAt?: number
-  ma?: never; maArmedAt?: never
+  ma?: never; maArmedAt?: never; zone?: never; queuedSounds?: never
 }
 type MaPriceAlert = PriceAlertFields & {
   ma: MaAlertSettings; maArmedAt?: number
-  price?: never; trend?: never; trendScale?: never; trendRay?: never; trendArmedAt?: never
+  price?: never; trend?: never; trendScale?: never; trendRay?: never; trendArmedAt?: never; zone?: never; queuedSounds?: never
 }
-export type PriceAlert = LinePriceAlert | MaPriceAlert
+export type QueuedAlertSound = { id: string; at: number }
+type ZonePriceAlert = PriceAlertFields & {
+  zone: ZoneAlert; queuedSounds?: QueuedAlertSound[]
+  price?: never; trend?: never; trendScale?: never; trendRay?: never; trendArmedAt?: never; ma?: never; maArmedAt?: never
+}
+export type PriceAlert = LinePriceAlert | MaPriceAlert | ZonePriceAlert
 
 export type PriceAlertStore = AlertSoundSettings & { alerts: PriceAlert[] }
 export const priceAlertStorageKey = 'fyodor.price-alerts.v1'
@@ -36,7 +42,10 @@ export const priceAlertStorageKey = 'fyodor.price-alerts.v1'
 function validAlert(value: unknown): value is PriceAlert {
   if (!value || typeof value !== 'object') return false
   const item = value as PriceAlert
-  const validTarget = item.ma === undefined
+  const validTarget = item.zone !== undefined
+    ? validZoneAlert(item.zone) && item.status !== 'triggered' && item.direction === null && item.label === undefined
+      && item.price === undefined && item.trend === undefined && item.trendArmedAt === undefined && item.ma === undefined && item.maArmedAt === undefined
+    : item.ma === undefined
     ? Number.isFinite(item.price) && item.price > 0 && item.maArmedAt === undefined
     : validMaAlert(item.ma) && item.price === undefined && item.trend === undefined && item.trendArmedAt === undefined
       && (item.maArmedAt === undefined || Number.isFinite(item.maArmedAt))
@@ -55,6 +64,8 @@ function validAlert(value: unknown): value is PriceAlert {
     && (item.triggeredBid === null || Number.isFinite(item.triggeredBid))
     && (item.soundStatus === undefined || ['pending', 'played', 'missed', 'muted'].includes(item.soundStatus))
     && (item.soundDeliveryId === undefined || typeof item.soundDeliveryId === 'string')
+    && (item.queuedSounds === undefined || (!!item.zone && Array.isArray(item.queuedSounds)
+      && item.queuedSounds.every(sound => sound && typeof sound.id === 'string' && Number.isFinite(sound.at))))
 }
 
 export function readPriceAlerts(): PriceAlertStore {
@@ -87,16 +98,31 @@ export function priceAlertQuote(quote: SymbolQuote | undefined, now?: number) {
 // Never use candle highs/lows: those may precede the alert's creation.
 export function evaluatePriceAlerts(alerts: PriceAlert[], brokerId: string, quotes: SymbolQuote[], now: number, draggingId: string | null = null,
   trendSamples = new Map<string, TrendSample>(), waitingSamples = new Map<string, TrendSample[]>(),
-  maTargets?: ReadonlyMap<string, MaAlertTarget>, maProgress = new Map<string, MaAlertProgress>()) {
+  maTargets?: ReadonlyMap<string, MaAlertTarget>, maProgress = new Map<string, MaAlertProgress>(), zoneSamples = new Map<string, TrendSample>()) {
   const bySymbol = new Map(quotes.map(quote => [quote.symbol, quote]))
   const tracking = new Set<string>()
   const trackingMa = new Set<string>()
+  const trackingZones = new Set<string>()
   let changed = false
   const triggered: PriceAlert[] = []
   const next = alerts.map(alert => {
     if (alert.brokerId !== brokerId || alert.status !== 'armed' || alert.id === draggingId) return alert
     const quote = bySymbol.get(alert.symbol), bid = priceAlertQuote(quote, now)
     if (bid === undefined) return alert
+    if (alert.zone) {
+      const sample = trendAlertSample(quote, bid, now)
+      if (!sample) return alert
+      trackingZones.add(alert.id)
+      const previous = zoneSamples.get(alert.id)
+      if (previous && sample.at < previous.at) return alert
+      zoneSamples.set(alert.id, sample)
+      if (!previous || sample.at - previous.at > maxTrendQuoteGapMs
+        || zoneContainsPrice(alert.zone, previous.bid) === zoneContainsPrice(alert.zone, bid)) return alert
+      changed = true
+      const fired = { ...alert, triggeredAt: now, triggeredBid: bid }
+      triggered.push(fired)
+      return fired
+    }
     const trend = alert.trend
     const direction = trend || alert.ma ? null : alert.direction ?? alertDirection(alert.price, bid)
     let reached: boolean, triggeredBid = bid
@@ -144,5 +170,6 @@ export function evaluatePriceAlerts(alerts: PriceAlert[], brokerId: string, quot
   for (const id of trendSamples.keys()) if (!tracking.has(id)) trendSamples.delete(id)
   for (const id of waitingSamples.keys()) if (!tracking.has(id)) waitingSamples.delete(id)
   for (const id of maProgress.keys()) if (!trackingMa.has(id)) maProgress.delete(id)
+  for (const id of zoneSamples.keys()) if (!trackingZones.has(id)) zoneSamples.delete(id)
   return { alerts: changed ? next : alerts, triggered }
 }

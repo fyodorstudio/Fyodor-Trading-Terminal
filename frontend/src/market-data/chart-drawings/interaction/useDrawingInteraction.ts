@@ -2,7 +2,7 @@ import { useEffect, useEffectEvent, useId, useRef, useState, type PointerEvent a
 import { type DrawingHandleKind } from '../ChartDrawingSelectionHandles'
 import type { ChartDrawingPoint, ChartDrawingRecord } from '../chart-drawing-record'
 import type { ChartDrawingScreenPoint } from '../chart-drawing-screen-point'
-import { drawingTools, isHorizontalDrawingTool, type DrawingToolId } from '../drawing-tool'
+import { getDrawingTool, isHorizontalDrawingTool, isPriceAlertTool, type DrawingToolId } from '../drawing-tool'
 import { normalizeDrawingPoints, timeframeToSeconds } from '../position-drawing-geometry'
 import { defaultChannelOffset, editParallelChannel } from '../parallel-channel-geometry'
 import { useDrawingViewport } from '../useDrawingViewport'
@@ -187,7 +187,7 @@ export function useDrawingInteraction({
     if (viewport.width > 0 && (x < 0 || y < 0 || x > viewport.width || y > viewport.height)) return
     const point = eventToDataPoint(event)
     if (!point) return
-    const tool = drawingTools.find((candidate) => candidate.id === activeTool)
+    const tool = getDrawingTool(activeTool)
     if (!tool) return
 
     event.preventDefault()
@@ -348,12 +348,12 @@ export function useDrawingInteraction({
       pointerId: event.pointerId,
       tool: drawing.tool,
     }
-    if (drawing.tool === 'trend-price-alert') dragChangeRef.current?.(drawingId)
+    if (isPriceAlertTool(drawing.tool)) dragChangeRef.current?.(drawingId)
     onSelectDrawing(drawingId)
   }
 
   const releaseCapture = (editing: EditingHandle) => {
-    if (editing.tool === 'trend-price-alert') dragChangeRef.current?.(null)
+    if (isPriceAlertTool(editing.tool ?? null)) dragChangeRef.current?.(null)
     if (editing.captureTarget.hasPointerCapture?.(editing.pointerId)) editing.captureTarget.releasePointerCapture(editing.pointerId)
   }
 

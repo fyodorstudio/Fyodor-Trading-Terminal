@@ -3,7 +3,7 @@ import type { ChartDrawingRecord } from './chart-drawing-record'
 import type { ChartDrawingScreenPoint } from './chart-drawing-screen-point'
 import { parallelChannelCorners } from './parallel-channel-geometry'
 import { rectangleCorners } from './rectangle-drawing-geometry'
-import { isHorizontalDrawingTool } from './drawing-tool'
+import { isHorizontalDrawingTool, isRectangleDrawingTool } from './drawing-tool'
 
 export type DrawingHandleKind = 'point' | 'channel-corner' | 'rectangle-corner' | 'position-price' | 'position-entry-price' | 'position-width' | 'position-move-all' | 'move-all'
 
@@ -66,7 +66,7 @@ export function ChartDrawingSelectionHandles({
     </>
   }
 
-  if (drawing.tool === 'rectangle') {
+  if (isRectangleDrawingTool(drawing.tool)) {
     const corners = rectangleCorners(screenPoints)
     const diagonal = corners[0] && corners[1] && (corners[1].x - corners[0].x) * (corners[1].y - corners[0].y) >= 0
     return <>{corners.map((point, index) => (

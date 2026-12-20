@@ -1,10 +1,11 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import type { ChartTimeframe } from '../market-data/contracts/ChartTimeframe'
 import type { SymbolQuote } from '../market-data/contracts/SymbolQuote'
 import type { ChartDrawingPoint } from '../market-data/chart-drawings/chart-drawing-record'
 import { validMaAlert, type MaAlertProgress, type MaAlertSettings } from './ma-alert'
 import { alertDirection, evaluatePriceAlerts, priceAlertQuote, priceAlertStorageKey, readPriceAlerts, savePriceAlerts,
   type PriceAlert, type PriceAlertStore } from './price-alert-store'
-import { trendAlertEndTime, trendAlertPoints, type TrendAlertOptions, type TrendSample } from './trend-alert'
+import { maxTrendQuoteGapMs, trendAlertEndTime, trendAlertPoints, type TrendAlertOptions, type TrendSample } from './trend-alert'
 import { extendTrendAlertScale, type TrendAlertScale } from './trend-alert-scale'
 import { useTrendAlertCandles, type TrendAlertChart } from './useTrendAlertCandles'
 import { useMaAlertCandles } from './useMaAlertCandles'
@@ -12,6 +13,10 @@ import { useAlertSound } from './useAlertSound'
 import { usePriceAlertDelivery } from './usePriceAlertDelivery'
 import type { AlertSoundSettings } from './price-alert-tones'
 import { customAlertSoundKey } from './custom-alert-sound'
+import { createZoneAlert, zoneContainsPrice } from './zone-alert'
+
+type ZonePosition = 'Inside' | 'Outside'
+const emptyZoneMonitor = { positions: new Map<string, ZonePosition>(), expiresAt: Infinity }
 
 export function usePriceAlerts(brokerId: string | null, quotes: SymbolQuote[], live: boolean, generation = 0, chart?: TrendAlertChart,
   terminalId?: string | null) {
@@ -21,12 +26,14 @@ export function usePriceAlerts(brokerId: string | null, quotes: SymbolQuote[], l
   const feed = useRef({ brokerId, quotes, live })
   useLayoutEffect(() => { feed.current = { brokerId, quotes, live } }, [brokerId, quotes, live])
   const [storageError, setStorageError] = useState(false)
+  const [zoneMonitor, setZoneMonitor] = useState(emptyZoneMonitor)
   const draggingAlertId = useRef<string | null>(null)
   const trendSamples = useRef(new Map<string, TrendSample>())
   const waitingSamples = useRef(new Map<string, TrendSample[]>())
   const maProgress = useRef(new Map<string, MaAlertProgress>())
+  const zoneSamples = useRef(new Map<string, TrendSample>())
   useLayoutEffect(() => { trendSamples.current.clear(); waitingSamples.current.clear() }, [brokerId, generation])
-  useLayoutEffect(() => { maProgress.current.clear() }, [brokerId, generation, terminalId, live])
+  useLayoutEffect(() => { maProgress.current.clear(); zoneSamples.current.clear() }, [brokerId, generation, terminalId, live])
   const commit = useCallback((next: PriceAlertStore) => {
     current.current = next
     setStorageError(!savePriceAlerts(next))
@@ -73,20 +80,50 @@ export function usePriceAlerts(brokerId: string | null, quotes: SymbolQuote[], l
   }, [enableSound])
   const checkAlerts = useCallback(() => {
     const { brokerId, quotes, live } = feed.current
-    if (!live || !brokerId) { trendSamples.current.clear(); waitingSamples.current.clear(); return }
-    const evaluated = evaluatePriceAlerts(current.current.alerts, brokerId, quotes, Date.now(), draggingAlertId.current,
-      trendSamples.current, waitingSamples.current, currentMaTargets.current, maProgress.current)
+    if (!live || !brokerId) {
+      trendSamples.current.clear(); waitingSamples.current.clear(); zoneSamples.current.clear()
+      setZoneMonitor(emptyZoneMonitor)
+      return
+    }
+    const now = Date.now()
+    const evaluated = evaluatePriceAlerts(current.current.alerts, brokerId, quotes, now, draggingAlertId.current,
+      trendSamples.current, waitingSamples.current, currentMaTargets.current, maProgress.current, zoneSamples.current)
+    const positions = new Map<string, ZonePosition>()
+    let expiresAt = Infinity
+    for (const alert of evaluated.alerts) {
+      const sample = zoneSamples.current.get(alert.id)
+      if (!alert.zone || !sample || now > sample.at + maxTrendQuoteGapMs) continue
+      positions.set(alert.id, zoneContainsPrice(alert.zone, sample.bid) ? 'Inside' : 'Outside')
+      expiresAt = Math.min(expiresAt, sample.at + maxTrendQuoteGapMs)
+    }
+    setZoneMonitor(previous => previous.expiresAt === expiresAt && positions.size === previous.positions.size
+      && [...positions].every(([id, position]) => previous.positions.get(id) === position) ? previous : { positions, expiresAt })
     if (evaluated.alerts === current.current.alerts) return
     const triggered = new Set(evaluated.triggered.map(alert => alert.id))
-    const next: PriceAlertStore = { ...current.current, alerts: evaluated.alerts.map(alert => triggered.has(alert.id) ?
-      { ...alert, soundDeliveryId: crypto.randomUUID(), soundStatus: current.current.playSound && current.current.volume > 0 ? 'pending' : 'muted' } : alert) }
+    const before = current.current
+    const soundStatus = before.playSound && before.volume > 0 ? 'pending' : 'muted'
+    const next: PriceAlertStore = { ...before, alerts: evaluated.alerts.map((alert, index) => {
+      if (!triggered.has(alert.id)) return alert
+      const previous = before.alerts[index]
+      const delivery = { soundDeliveryId: crypto.randomUUID(), soundStatus } as const
+      if (previous.zone && previous.soundStatus === 'pending' && previous.soundDeliveryId && previous.triggeredAt !== null) {
+        return { ...previous, ...delivery, triggeredAt: alert.triggeredAt, triggeredBid: alert.triggeredBid,
+          queuedSounds: [...(previous.queuedSounds ?? []), { id: previous.soundDeliveryId, at: previous.triggeredAt }] }
+      }
+      return { ...alert, ...delivery }
+    }) }
     // Save the crossing and pending delivery together; retry never re-evaluates it.
     commit(next)
   }, [commit])
   useEffect(checkAlerts, [brokerId, generation, terminalId, quotes, live, store, maQuoteSamples, maTargets, checkAlerts])
+  useEffect(() => {
+    if (!Number.isFinite(zoneMonitor.expiresAt)) return
+    const timer = window.setTimeout(checkAlerts, Math.max(1, zoneMonitor.expiresAt + 1 - Date.now()))
+    return () => window.clearTimeout(timer)
+  }, [checkAlerts, zoneMonitor.expiresAt])
   const changeDraggingAlert = useCallback((id: string | null) => {
     draggingAlertId.current = id
-    if (id) { trendSamples.current.delete(id); waitingSamples.current.delete(id) }
+    if (id) { trendSamples.current.delete(id); waitingSamples.current.delete(id); zoneSamples.current.delete(id) }
     if (id && current.current.playSound) void enableSound()
     if (id === null) checkAlerts()
   }, [enableSound, checkAlerts])
@@ -121,14 +158,31 @@ export function usePriceAlerts(brokerId: string | null, quotes: SymbolQuote[], l
     }] })
     return id
   }, [commit, enableSound])
+  const addZoneAlert = useCallback((symbol: string, points: ChartDrawingPoint[], timeframe: ChartTimeframe) => {
+    const { brokerId, live, quotes } = feed.current
+    const quote = quotes.find(item => item.symbol === symbol)
+    if (!brokerId || !live || !quote) return ''
+    const zone = createZoneAlert(points, timeframe, quote.precision)
+    if (!zone) return ''
+    const id = crypto.randomUUID()
+    commit({ ...current.current, alerts: [...current.current.alerts, {
+      id, brokerId, symbol, precision: quote.precision, zone, direction: null, status: 'armed',
+      createdAt: Date.now(), triggeredAt: null, triggeredBid: null,
+    }] })
+    checkAlerts()
+    return id
+  }, [commit, checkAlerts])
   const updateAlert = useCallback((id: string, action: 'pause' | 'arm' | 'delete' | 'price' | 'move', price?: number) => {
     const { brokerId, quotes, live } = feed.current
     if ((action === 'price' || action === 'move') && (price === undefined || !Number.isFinite(price) || price <= 0)) return
     const alerts = current.current.alerts.flatMap<PriceAlert>(alert => {
       if (alert.id !== id) return [alert]
-      if ((alert.trend || alert.ma) && (action === 'price' || action === 'move')) return [alert]
+      if ((alert.trend || alert.ma || alert.zone) && (action === 'price' || action === 'move')) return [alert]
       if (action === 'move' && (alert.brokerId !== brokerId || alert.status === 'triggered')) return [alert]
       if (action === 'delete') return []
+      if (alert.zone) return [action === 'pause'
+        ? { ...alert, status: 'paused', queuedSounds: undefined, soundStatus: alert.soundStatus === 'pending' ? 'muted' : alert.soundStatus }
+        : { ...alert, status: 'armed' }]
       if (action === 'pause') return [{ ...alert, status: 'paused' as const, soundStatus: alert.soundStatus === 'pending' ? 'muted' as const : alert.soundStatus }]
       if (alert.ma) return [{ ...alert, status: 'armed', direction: null, maArmedAt: Date.now(),
         triggeredAt: null, triggeredBid: null, soundStatus: undefined, soundDeliveryId: undefined }]
@@ -142,8 +196,10 @@ export function usePriceAlerts(brokerId: string | null, quotes: SymbolQuote[], l
     trendSamples.current.delete(id)
     waitingSamples.current.delete(id)
     maProgress.current.delete(id)
+    zoneSamples.current.delete(id)
     commit({ ...current.current, alerts })
-  }, [commit])
+    if (action === 'arm' && alerts.some(alert => alert.id === id && alert.zone)) checkAlerts()
+  }, [commit, checkAlerts])
   const moveTrendAlert = useCallback((id: string, points: ChartDrawingPoint[], trendScale?: TrendAlertScale) => {
     const trend = trendAlertPoints(points)
     if (!trend) return
@@ -155,8 +211,17 @@ export function usePriceAlerts(brokerId: string | null, quotes: SymbolQuote[], l
     commit({ ...current.current, alerts: current.current.alerts.map(item => item === alert
       ? { ...alert, trend, trendScale, trendArmedAt: Date.now(), price: trend[0].price } : item) })
   }, [commit])
+  const moveZoneAlert = useCallback((id: string, points: ChartDrawingPoint[]) => {
+    const alert = current.current.alerts.find(item => item.id === id)
+    if (!alert?.zone || alert.brokerId !== feed.current.brokerId) return
+    const zone = createZoneAlert(points, alert.zone.timeframe, alert.precision)
+    if (!zone) return
+    zoneSamples.current.delete(id)
+    commit({ ...current.current, alerts: current.current.alerts.map(item => item === alert ? { ...alert, zone } : item) })
+    checkAlerts()
+  }, [commit, checkAlerts])
   const labelAlert = useCallback((id: string, label: PriceAlert['label']) => {
-    commit({ ...current.current, alerts: current.current.alerts.map(alert => alert.id === id ? { ...alert, label } : alert) })
+    commit({ ...current.current, alerts: current.current.alerts.map(alert => alert.id === id && !alert.zone ? { ...alert, label } : alert) })
   }, [commit])
   const moveAlert = useCallback((id: string, price: number) => updateAlert(id, 'move', price), [updateAlert])
   const deleteAlert = useCallback((id: string) => updateAlert(id, 'delete'), [updateAlert])
@@ -180,9 +245,10 @@ export function usePriceAlerts(brokerId: string | null, quotes: SymbolQuote[], l
       ? 'Waiting for candles' : 'Active'
     return [[alert.id, status] as const]
   })), [store.alerts, brokerId, maQuoteSamples, maTargets])
-  return { alerts: store.alerts, brokerAlerts, addAlert, addMaAlert, updateAlert, playSound: store.playSound, duration: store.duration, soundId: store.soundId,
+  return { alerts: store.alerts, brokerAlerts, addAlert, addMaAlert, addZoneAlert, updateAlert, playSound: store.playSound, duration: store.duration, soundId: store.soundId,
     volume: store.volume, ...audio, storageError, live, liveSymbols, trendQuoteTimes, renameAlert, moveAlert, moveTrendAlert, labelAlert, deleteAlert, setDraggingAlertId: changeDraggingAlert,
-    maStatuses, selectedAlertId, selectAlert, pendingSounds: delivery.pendingSounds, missedSounds: delivery.missedSounds, dismissSoundWarnings: audio.stopSound }
+    maStatuses, zonePositions: zoneMonitor.positions, moveZoneAlert, selectedAlertId, selectAlert, pendingSounds: delivery.pendingSounds,
+    missedSounds: delivery.missedSounds, dismissSoundWarnings: audio.stopSound }
 }
 
 export type PriceAlertsController = ReturnType<typeof usePriceAlerts>

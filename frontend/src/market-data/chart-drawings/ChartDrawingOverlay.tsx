@@ -3,6 +3,7 @@ import { ChartDrawingSelectionHandles } from './ChartDrawingSelectionHandles'
 import type { ChartDrawingOverlayProps } from './interaction/drawing-overlay-contract'
 import { useDrawingInteraction } from './interaction/useDrawingInteraction'
 import { InlineTextEditor } from './interaction/InlineTextEditor'
+import { isPriceAlertTool } from './drawing-tool'
 import './chart-drawing-overlay.css'
 
 export function ChartDrawingOverlay({ readOnly, ...props }: ChartDrawingOverlayProps & { readOnly?: boolean }) {
@@ -40,7 +41,7 @@ export function ChartDrawingOverlay({ readOnly, ...props }: ChartDrawingOverlayP
             key={drawing.id}
             className={`drawing-object${selected ? ' selected' : ''}`}
             data-drawing-id={drawing.id}
-            data-price-alert-id={drawing.tool === 'trend-price-alert' ? drawing.id : undefined}
+            data-price-alert-id={isPriceAlertTool(drawing.tool) ? drawing.id : undefined}
             onPointerDown={(event) => {
               if (activeTool || event.button !== 0) return
               event.stopPropagation()

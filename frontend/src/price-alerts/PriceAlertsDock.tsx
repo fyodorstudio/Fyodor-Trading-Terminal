@@ -8,6 +8,7 @@ import { trendScaleCovers } from './trend-alert-scale'
 import { trendAlertEndTime } from './trend-alert'
 import type { PriceAlertsController } from './usePriceAlerts'
 import { AlertSoundControls } from './AlertSoundControls'
+import { zonePriceBounds } from './zone-alert'
 import './price-alerts.css'
 
 const triggerClock = new Intl.DateTimeFormat('en-GB', { timeZone: 'Asia/Jakarta', weekday: 'short',
@@ -26,14 +27,18 @@ function AlertRow({ alert, controller, onSelectSymbol, brokerId }: {
     ? chartTime < alert.trend[0].time ? 'Waiting for segment' : chartTime > trendAlertEndTime(alert.trend, alert.trendRay) ? 'Segment ended' : null
     : null
   const waitingForCandles = alert.trendScale && chartTime !== undefined && !trendScaleCovers(alert.trendScale, chartTime)
+  const zonePosition = alert.zone && alert.status === 'armed' && !waitingForBroker && controller.live ? controller.zonePositions.get(alert.id) : undefined
+  const zoneMonitor = zonePosition ?? (alert.zone && alert.status === 'armed' && !waitingForBroker ? 'Waiting for quote' : undefined)
   const status = alert.status === 'triggered' ? 'Stopped — Triggered' : alert.status === 'paused' ? 'Stopped — Paused'
     : waitingForBroker ? 'Waiting for broker' : alert.ma ? controller.maStatuses.get(alert.id) ?? 'Waiting for quote'
-      : waitingForQuote ? 'Waiting for quote' : segmentStatus ?? (waitingForCandles ? 'Waiting for candles' : 'Active')
+      : alert.zone ? zonePosition ? 'Active' : 'Waiting for quote'
+        : waitingForQuote ? 'Waiting for quote' : segmentStatus ?? (waitingForCandles ? 'Waiting for candles' : 'Active')
   const statusClass = alert.status !== 'armed' ? 'stopped' : status === 'Active' ? 'active' : 'waiting'
   const crossing = alert.ma ? `${alert.symbol} · ${alert.ma.mode === 'simple' ? 'SMA' : 'EMA'} ${alert.ma.length} · ${alert.ma.timeframe}`
     : alert.trend ? `${alert.symbol} Trend ${alert.trend[0].price.toFixed(alert.precision)} → ${alert.trend[1].price.toFixed(alert.precision)}`
-      : `${alert.symbol} Crossing ${alert.price.toFixed(alert.precision)}`
-  const timeframe = alert.ma?.timeframe ?? alert.trendScale?.timeframe
+      : alert.zone ? `${alert.symbol} Zone ${zonePriceBounds(alert.zone).map(price => price.toFixed(alert.precision)).join(' – ')}`
+        : `${alert.symbol} Crossing ${alert.price.toFixed(alert.precision)}`
+  const timeframe = alert.ma?.timeframe ?? alert.zone?.timeframe ?? alert.trendScale?.timeframe
   const title = alert.name || crossing
   const selected = controller.selectedAlertId === alert.id
   const startRename = () => {
@@ -59,7 +64,7 @@ function AlertRow({ alert, controller, onSelectSymbol, brokerId }: {
         }} />
     </form> : <button className="price-alert-summary" type="button" aria-disabled={waitingForBroker}
       aria-pressed={selected}
-      aria-label={`Open ${alert.symbol} chart · ${title} · ${status}`}
+      aria-label={`Open ${alert.symbol} chart · ${title} · ${zoneMonitor ?? status}`}
       title={waitingForBroker ? `Waiting for ${alert.brokerId}` : `Click to open ${timeframe ? `${timeframe} ` : ''}chart · Double-click or press F2 to rename`}
       onDoubleClick={event => { event.preventDefault(); event.stopPropagation(); startRename() }}
       onClick={() => { if (!waitingForBroker) { controller.selectAlert(alert.id); onSelectSymbol(alert.symbol, timeframe) } }} onKeyDown={event => {
@@ -68,9 +73,9 @@ function AlertRow({ alert, controller, onSelectSymbol, brokerId }: {
       <span className="price-alert-title">{title}</span>
       <span className="price-alert-meta">
         <svg className="price-alert-symbol-icon" aria-hidden="true" width="13" height="13" viewBox="0 0 20 20" fill="none" stroke="currentColor" strokeWidth="1.5"><circle cx="10" cy="11" r="6" /><path d="M10 7v4l3 2M3 5l3-3M14 2l3 3" /></svg>
-        <span>{alert.name ? crossing : alert.symbol}</span><span aria-hidden="true">•</span>
-        <span className={`price-alert-state ${statusClass}`}>{status}</span>
-        {alert.soundStatus && alert.status === 'triggered' && <span className={`price-alert-sound-state ${alert.soundStatus}`}>{
+        <span>{alert.name ? crossing : alert.symbol}</span>
+        {zoneMonitor !== status && <><span aria-hidden="true">•</span><span className={`price-alert-state ${statusClass}`}>{status}</span></>}
+        {alert.soundStatus && (alert.status === 'triggered' || alert.zone) && <span className={`price-alert-sound-state ${alert.soundStatus}`}>{
           alert.soundStatus === 'pending' ? 'Sound pending' : alert.soundStatus === 'missed' ? 'Sound not played' : alert.soundStatus === 'muted' ? 'Sound silenced' : 'Sound played'}</span>}
         {alert.triggeredAt !== null && <><span aria-hidden="true">•</span><time dateTime={new Date(alert.triggeredAt).toISOString()} title="Asia/Jakarta (UTC+07:00)">
           {triggerClock.format(alert.triggeredAt).replaceAll(',', '')}</time></>}
@@ -87,14 +92,15 @@ function AlertRow({ alert, controller, onSelectSymbol, brokerId }: {
               : <path d="m7 4 9 6-9 6Z" />}
         </svg>
       </button>
-      <select aria-label={`Label for ${title}`} value={alert.label ?? ''} onChange={event => {
+      {alert.zone ? zoneMonitor && <span className={`price-alert-zone-position${zonePosition === 'Inside' ? ' inside' : ''}`}>{zoneMonitor}</span>
+        : <select aria-label={`Label for ${title}`} value={alert.label ?? ''} onChange={event => {
         const label = event.target.value
         controller.labelAlert(alert.id, label === 'supply' || label === 'demand' ? label : undefined)
       }}>
         <option value="">Unset</option>
         <option value="supply">Supply</option>
         <option value="demand">Demand</option>
-      </select>
+      </select>}
       <button type="button" aria-label={`Delete ${title}`} title="Delete alert" onClick={() => controller.updateAlert(alert.id, 'delete')}>
         <svg aria-hidden="true" width="15" height="15" viewBox="0 0 20 20" fill="none" stroke="currentColor" strokeWidth="1.6">
           <path d="M3 5h14M7 5V3h6v2M5 5l1 12h8l1-12M8 8v6M12 8v6" />
@@ -162,6 +168,8 @@ export function PriceAlertsDock({ controller, onSelectSymbol, onCreate, brokerId
           onClick={() => { setMaFormOpen(false); onCreate('trend-price-alert') }}>Trend</button>
         <button type="button" aria-expanded={maFormOpen} disabled={!brokerId || !controller.live || !symbols.length}
           onClick={() => { if (!maFormOpen) onCreate(null); setMaFormOpen(!maFormOpen) }}>MA Touch</button>
+        <button type="button" aria-pressed={drawingTool === 'zone-price-alert'} disabled={!drawingEnabled}
+          onClick={() => { setMaFormOpen(false); onCreate('zone-price-alert') }}>Zone</button>
       </div>
       {maFormOpen && active && <MaAlertForm key={brokerId} symbols={symbols} selectedSymbol={selectedSymbol}
         timeframe={timeframe} controller={controller} onClose={() => setMaFormOpen(false)} />}

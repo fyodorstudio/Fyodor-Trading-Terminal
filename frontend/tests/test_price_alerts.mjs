@@ -42,6 +42,7 @@ try {
   const { createMaCalculator } = await server.ssrLoadModule('./src/market-data/indicators/ma/ma-calculation.ts')
   const { priceAlertSounds } = await server.ssrLoadModule('./src/price-alerts/price-alert-tones.ts')
   const { trendAlertPoints, trendAlertPrice } = await server.ssrLoadModule('./src/price-alerts/trend-alert.ts')
+  const { createZoneAlert } = await server.ssrLoadModule('./src/price-alerts/zone-alert.ts')
   const { createTrendAlertScale, extendTrendAlertScale } = await server.ssrLoadModule('./src/price-alerts/trend-alert-scale.ts')
   const { drawingTimeToLogical } = await server.ssrLoadModule('./src/market-data/chart-drawings/drawing-coordinates.ts')
   const base = 1_700_000_000_000, chartOrigin = 1_700_007_200
@@ -52,6 +53,35 @@ try {
   assert.equal(trendAlertPoints([point(0, 1), point(0, 2)]), undefined, 'A vertical segment has no unique alert price')
   const active = { id: 'trend', brokerId: 'Broker A', symbol: 'EURUSD', price: 1, trend, direction: null,
     label: 'supply', precision: 5, status: 'armed', createdAt: base - 2000, triggeredAt: null, triggeredBid: null }
+  const zone = createZoneAlert([point(10, 2), point(0, 1)], 'H1', 5)
+  assert.deepEqual(zone.points, [point(0, 1), point(10, 2)], 'A reverse drag creates the same zone')
+  assert.equal(createZoneAlert([point(0, 1), point(10, 1.000001)], 'H1', 5), undefined, 'A zone needs two distinct prices at quote precision')
+  assert.equal(createZoneAlert([point(0, 1), point(0, 2)], 'H1', 5), undefined, 'A zone needs a visible width')
+  const { price: _price, trend: _trend, label: _label, ...alertFields } = active
+  let zoneAlerts = [{ ...alertFields, id: 'zone', zone }]
+  const zoneSamples = new Map()
+  const observeZone = (seconds, bid, broker = 'Broker A', latency = 0) => {
+    const tickAt = base + seconds * 1000
+    const quotes = bid == null ? [] : [{ ...quote('EURUSD', bid), tickAt, tickChartTime: chartOrigin + seconds }]
+    const result = evaluatePriceAlerts(zoneAlerts, broker, quotes, tickAt + latency, null,
+      undefined, undefined, undefined, undefined, zoneSamples)
+    zoneAlerts = result.alerts
+    assert.equal(zoneAlerts[0].status, 'armed')
+    return result.triggered.map(alert => alert.triggeredBid)
+  }
+  assert.deepEqual(observeZone(20, 0.9), [], 'The initial outside sample is silent')
+  assert.deepEqual(observeZone(21, 2.1), [], 'A jump across the zone with no observed entry stays outside')
+  assert.deepEqual(observeZone(22, 2), [2], 'The upper edge is inside even past the rectangle’s right edge')
+  assert.deepEqual(observeZone(23, 1), [], 'The lower edge is also inside')
+  assert.deepEqual(observeZone(22, 0.9), [], 'An out-of-order quote does not fire or rewind the baseline')
+  assert.deepEqual(observeZone(24, 0.9), [0.9], 'Leaving the zone fires without rearming')
+  assert.deepEqual(observeZone(25, 1.5), [1.5], 'Re-entering fires again')
+  assert.deepEqual(observeZone(26, 1.5), [], 'Repeated inside quotes are silent')
+  assert.deepEqual(observeZone(27, 0.9, 'Broker B'), [], 'Broker changes cannot trigger another broker’s alert')
+  assert.deepEqual(observeZone(28, 0.9), [], 'The first quote after a broker change is silent')
+  assert.deepEqual(observeZone(29, 1.5, 'Broker A', 16_000), [], 'Stale quotes cannot trigger')
+  assert.deepEqual(observeZone(46, 1.5), [], 'The first quote after stale data establishes a new baseline')
+  assert.deepEqual(observeZone(62, 2.1), [], 'A long gap establishes a new baseline even when missing samples are not reported')
   function evaluateTrend(rows, overrides = {}) {
     const samples = new Map()
     let alerts = [{ ...active, ...overrides }]

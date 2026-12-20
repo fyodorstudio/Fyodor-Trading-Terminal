@@ -4,38 +4,69 @@ import type { PriceAlert, PriceAlertStore } from './price-alert-store'
 export const priceSoundRecoveryMs = 5 * 60_000
 const key = (alert: PriceAlert) => alert.soundDeliveryId ?? `${alert.id}:${alert.triggeredAt}:${alert.price}`
 
+function pendingSound(alert: PriceAlert) {
+  if (!alert.zone && alert.status !== 'triggered') return
+  return alert.queuedSounds?.[0] ?? (alert.soundStatus === 'pending' ? { id: key(alert), at: alert.triggeredAt } : undefined)
+}
+
+function settleSounds(alert: PriceAlert, now: number, muted: boolean, played?: string): PriceAlert {
+  const fresh = (at: number | null) => at !== null && now - at <= priceSoundRecoveryMs
+  const queue = alert.queuedSounds
+  const remaining = queue?.filter(sound => !muted && fresh(sound.at) && sound.id !== played)
+  const soundStatus = alert.soundStatus === 'pending'
+    ? muted ? 'muted' : !fresh(alert.triggeredAt) ? 'missed' : played === key(alert) ? 'played' : 'pending'
+    : alert.soundStatus
+  if (alert.zone && remaining?.length !== queue?.length) {
+    return { ...alert, queuedSounds: remaining?.length ? remaining : undefined, soundStatus }
+  }
+  return alert.soundStatus === soundStatus ? alert : { ...alert, soundStatus }
+}
+
 // Persisted trigger state and sound delivery are separate. Browser audio failure
 // must never silently consume a one-shot crossing or require crossing it again.
 export function usePriceAlertDelivery(store: PriceAlertStore, current: RefObject<PriceAlertStore>, commit: (next: PriceAlertStore) => void,
   attempt: (valid: () => boolean) => Promise<boolean>) {
   const timer = useRef(0), inFlight = useRef(false), mounted = useRef(true)
+  const nextPlaybackAt = useRef(0)
   const runner = useRef<() => Promise<void>>(async () => {})
   const flush = useCallback(async () => {
     window.clearTimeout(timer.current)
     if (!mounted.current) return
     const now = Date.now(), state = current.current
-    const pending = state.alerts.filter(alert => alert.status === 'triggered' && alert.soundStatus === 'pending')
-    if (!pending.length) return
-    const expired = new Set(pending.filter(alert => alert.triggeredAt === null || now - alert.triggeredAt > priceSoundRecoveryMs).map(key))
-    if (expired.size || !state.playSound || state.volume === 0) {
-      commit({ ...state, alerts: state.alerts.map(alert => alert.soundStatus !== 'pending' ? alert :
-        { ...alert, soundStatus: !state.playSound || state.volume === 0 ? 'muted' : expired.has(key(alert)) ? 'missed' : 'pending' }) })
-    }
-    const batch = new Set(current.current.alerts.filter(alert => alert.status === 'triggered' && alert.soundStatus === 'pending').map(key))
+    if (!state.alerts.some(pendingSound)) return
+    const alerts = state.alerts.map(alert => settleSounds(alert, now, !state.playSound || state.volume === 0))
+    if (alerts.some((alert, index) => alert !== state.alerts[index])) commit({ ...state, alerts })
+    const batch = new Set(alerts.flatMap(alert => {
+      const sound = pendingSound(alert)
+      return sound ? [sound.id] : []
+    }))
     if (!batch.size || inFlight.current) return
+    if (now < nextPlaybackAt.current) {
+      timer.current = window.setTimeout(() => void runner.current(), nextPlaybackAt.current - now)
+      return
+    }
     inFlight.current = true
     const valid = () => mounted.current && current.current.playSound && current.current.volume > 0 &&
-      current.current.alerts.some(alert => alert.status === 'triggered' && alert.soundStatus === 'pending' && batch.has(key(alert)) &&
-        alert.triggeredAt !== null && Date.now() - alert.triggeredAt <= priceSoundRecoveryMs)
+      current.current.alerts.some(alert => {
+        const sound = pendingSound(alert)
+        return sound?.at != null && batch.has(sound.id) && Date.now() - sound.at <= priceSoundRecoveryMs
+      })
     try {
       const played = await attempt(valid)
-      if (played && valid()) commit({ ...current.current, alerts: current.current.alerts.map(alert =>
-        batch.has(key(alert)) && alert.soundStatus === 'pending' ? { ...alert,
-          soundStatus: alert.triggeredAt !== null && Date.now() - alert.triggeredAt <= priceSoundRecoveryMs ? 'played' : 'missed' } : alert) })
+      if (played && valid()) {
+        const playedAt = Date.now()
+        const latest = current.current
+        // Give each recovered crossing time to sound before replaying the next one.
+        if (latest.alerts.some(alert => alert.queuedSounds?.some(sound => batch.has(sound.id)))) nextPlaybackAt.current = playedAt + 1000
+        commit({ ...latest, alerts: latest.alerts.map(alert => {
+          const sound = pendingSound(alert)
+          return sound && batch.has(sound.id) ? settleSounds(alert, playedAt, false, sound.id) : alert
+        }) })
+      }
     } catch { /* Remain pending, with a visible status and bounded retry. */ }
     finally {
       inFlight.current = false
-      if (mounted.current && current.current.alerts.some(alert => alert.soundStatus === 'pending')) timer.current = window.setTimeout(() => void runner.current(), 1000)
+      if (mounted.current && current.current.alerts.some(pendingSound)) timer.current = window.setTimeout(() => void runner.current(), 1000)
     }
   }, [attempt, commit, current])
   useLayoutEffect(() => { runner.current = flush }, [flush])
@@ -43,10 +74,13 @@ export function usePriceAlertDelivery(store: PriceAlertStore, current: RefObject
   useEffect(() => { void flush() }, [store, flush])
   const silence = useCallback(() => {
     const state = current.current
-    if (state.alerts.some(alert => alert.soundStatus === 'pending' || alert.soundStatus === 'missed')) commit({ ...state,
-      alerts: state.alerts.map(alert => alert.soundStatus === 'pending' || alert.soundStatus === 'missed' ? { ...alert, soundStatus: 'muted' } : alert) })
+    if (state.alerts.some(alert => pendingSound(alert) || alert.soundStatus === 'missed')) commit({ ...state,
+      alerts: state.alerts.map(alert => alert.soundStatus === 'missed' ? { ...alert, soundStatus: 'muted', queuedSounds: undefined }
+        : settleSounds(alert, Date.now(), true)) })
     window.clearTimeout(timer.current)
   }, [commit, current])
-  return { flush, silence, pendingSounds: store.alerts.filter(alert => alert.soundStatus === 'pending').length,
+  const pendingSounds = store.alerts.reduce((count, alert) => count
+    + (alert.queuedSounds?.length ?? 0) + Number(alert.soundStatus === 'pending'), 0)
+  return { flush, silence, pendingSounds,
     missedSounds: store.alerts.filter(alert => alert.soundStatus === 'missed').length }
 }

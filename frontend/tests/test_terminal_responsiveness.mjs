@@ -3601,6 +3601,57 @@ try {
   assert.equal(localStorage.getItem('fyodor.chart-drawings.v1'), ordinaryDrawings, 'Right-clicking alerts preserves ordinary drawings')
   assert.deepEqual(logicalRange, alertWindow, 'Right-click deletion preserves the shared viewport')
   assert.equal(container.querySelector('[aria-label="Supply line"], [aria-label="Demand line"], [aria-label="Add price alert at selected level"]'), null)
+  const beforeZone = { now, quotes }
+  const zoneQuote = async bid => {
+    now += 2500
+    quotes = [{ ...quotes[0], bid, tick_time_ms: now + 10800_000 }, ...quotes.slice(1)]
+    await tick('poll', 2500); await reply('watch'); await flush()
+  }
+  await zoneQuote(1.4)
+  await click(alertMode('Zone'))
+  assert.equal(alertMode('Zone').getAttribute('aria-pressed'), 'true')
+  assert.equal(container.querySelector('[aria-label="Zone Alert"]'), null, 'Zone creation is scoped to the Price Alerts dock')
+  const zoneY = drawingSvg().getBoundingClientRect().top + priceShift
+  await pointer(drawingSvg(), 'pointerdown', 240, zoneY + 150)
+  await pointer(drawingSvg(), 'pointermove', 520, zoneY + 160)
+  assert.ok(container.querySelector('.drawing-draft rect.drawing-zone-alert'))
+  await pointer(drawingSvg(), 'pointerup', 520, zoneY + 160)
+  await flush()
+  const savedZone = () => JSON.parse(localStorage.getItem(priceAlertKey)).alerts[0]
+  const zonePosition = () => container.querySelector('.price-alert-zone-position')?.textContent
+  const zoneDrawing = () => container.querySelector(`[data-price-alert-id="${savedZone().id}"]`)
+  assert.equal(savedZone().zone.timeframe, 'H1')
+  assert.deepEqual(savedZone().zone.points.map(point => point.price), [1.5, 1.6])
+  assert.equal(savedZone().triggeredAt, null)
+  assert.equal(zonePosition(), 'Outside')
+  assert.equal(container.querySelector('.price-alert-actions select'), null)
+  assert.equal(alertHandle(), null)
+  assert.ok(zoneDrawing().querySelector('rect.drawing-zone-alert'))
+  await zoneQuote(1.55)
+  assert.equal(zonePosition(), 'Inside')
+  const zoneEntry = savedZone().soundDeliveryId
+  assert.ok(zoneEntry)
+  await zoneQuote(1.62)
+  assert.equal(zonePosition(), 'Outside')
+  assert.equal(savedZone().status, 'armed')
+  const zoneExit = savedZone().soundDeliveryId
+  assert.notEqual(zoneExit, zoneEntry)
+  const corner = zoneDrawing().querySelector('[aria-label="Resize rectangle corner 2"] circle')
+  const cornerX = Number(corner.getAttribute('cx')) + drawingSvg().getBoundingClientRect().left
+  const cornerY = Number(corner.getAttribute('cy')) + drawingSvg().getBoundingClientRect().top
+  await pointer(corner, 'pointerdown', cornerX, cornerY)
+  await pointer(drawingSvg(), 'pointermove', cornerX, cornerY + 5)
+  assert.equal(savedZone().zone.points[1].price, 1.6, 'The resize preview is transient')
+  await pointer(drawingSvg(), 'pointerup', cornerX, cornerY + 5); await flush()
+  assert.equal(savedZone().zone.points[1].price, 1.65)
+  assert.equal(zonePosition(), 'Inside')
+  assert.equal(savedZone().soundDeliveryId, zoneExit, 'Resizing across the current quote resets the baseline silently')
+  await React.act(async () => zoneDrawing().dispatchEvent(new dom.MouseEvent('contextmenu', { bubbles: true, cancelable: true, button: 2 })))
+  await flush()
+  assert.equal(savedZone(), undefined, 'Deleting the drawn box also deletes its monitor')
+  assert.equal(localStorage.getItem('fyodor.chart-drawings.v1'), ordinaryDrawings)
+  quotes = beforeZone.quotes; now = beforeZone.now
+  await tick('poll', 2500); await reply('watch')
   const beforeMaSmoke = { now, quotes }
   const cadchfTime = now + 10800_000
   const cadchfBar = Math.floor(cadchfTime / 60_000) * 60

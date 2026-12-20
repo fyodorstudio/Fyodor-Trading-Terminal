@@ -145,7 +145,11 @@ export function ChartDrawingShape({ drawing, points, width, height, precision = 
       )
     }
     case 'rectangle':
-      return <rect className="drawing-stroke drawing-fill" x={left} y={top} width={shapeWidth} height={shapeHeight} />
+    case 'zone-price-alert':
+      return <rect className={`drawing-stroke drawing-fill${drawing.tool === 'zone-price-alert' ? ' drawing-zone-alert' : ''}`}
+        data-alert-status={drawing.alertStatus} x={left} y={top} width={shapeWidth} height={shapeHeight}>
+        {drawing.tool === 'zone-price-alert' && <title>{drawing.text || 'Zone Alert'}</title>}
+      </rect>
     case 'circle':
       return <ellipse className="drawing-stroke drawing-fill" cx={(first.x + last.x) / 2} cy={(first.y + last.y) / 2} rx={shapeWidth / 2} ry={shapeHeight / 2} />
     case 'horizontal-line':

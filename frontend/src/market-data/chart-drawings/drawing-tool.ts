@@ -6,6 +6,7 @@ export type DrawingToolId =
   | 'demand-line'
   | 'price-alert'
   | 'trend-price-alert'
+  | 'zone-price-alert'
   | 'parallel-channel'
   | 'path'
   | 'arrow'
@@ -44,8 +45,18 @@ export const drawingTools: DrawingToolDefinition[] = [
   { id: 'date-price-range', label: 'Date and price range', icon: '↔', gesture: 'drag' },
 ]
 
+const zoneAlertTool: DrawingToolDefinition = { id: 'zone-price-alert', label: 'Zone Alert', icon: '▭', gesture: 'drag' }
+
+export function getDrawingTool(id: DrawingToolId) {
+  return id === zoneAlertTool.id ? zoneAlertTool : drawingTools.find(tool => tool.id === id)
+}
+
 export function isPriceAlertTool(tool: DrawingToolId | null) {
-  return tool === 'price-alert' || tool === 'trend-price-alert'
+  return tool === 'price-alert' || tool === 'trend-price-alert' || tool === 'zone-price-alert'
+}
+
+export function isRectangleDrawingTool(tool: DrawingToolId) {
+  return tool === 'rectangle' || tool === 'zone-price-alert'
 }
 
 export function isSupplyDemandTool(tool: DrawingToolId) {

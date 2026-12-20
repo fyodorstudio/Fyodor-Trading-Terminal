@@ -28,7 +28,8 @@ try{
   const {usePriceAlerts}=await server.ssrLoadModule('./src/price-alerts/usePriceAlerts.ts')
   const {PriceAlertDeliveryNotice}=await server.ssrLoadModule('./src/price-alerts/PriceAlertDeliveryNotice.tsx')
   const {priceAlertStorageKey}=await server.ssrLoadModule('./src/price-alerts/price-alert-store.ts')
-  function Harness(){const controller=usePriceAlerts('Broker',[{symbol:'EURUSD',bid:1.3}],true);React.useEffect(()=>{api=controller});return React.createElement(PriceAlertDeliveryNotice,{controller})}
+  let bid = 1.3, live = true, tickAt = now
+  function Harness(){const controller=usePriceAlerts('Broker',[{symbol:'EURUSD',bid,precision:5,tickAt,tickChartTime:tickAt/1000}],live);React.useEffect(()=>{api=controller});return React.createElement(PriceAlertDeliveryNotice,{controller})}
   const seed=(change={})=>dom.localStorage.setItem(priceAlertStorageKey,JSON.stringify({playSound:true,duration:1,volume:30,soundId:'thin',alerts:[{
     id:'one',brokerId:'Broker',symbol:'EURUSD',price:1.2,precision:5,direction:'above',status:'armed',createdAt:now-1000,triggeredAt:null,triggeredBid:null,...change}]}))
   const mount=()=>command(()=>root.render(React.createElement(Harness)))
@@ -74,6 +75,58 @@ try{
   await unmount()
   seed({status:'triggered',triggeredAt:now-1000,triggeredBid:1.3})
   const beforeLegacy=starts;await mount();assert.equal(starts,beforeLegacy,'Legacy triggered records are not replayed without pending delivery metadata')
+  await unmount();assert.equal(timers.size,0)
+
+  const bounds = (low, high) => [{ time: 1794000000, price: low }, { time: 1794003600, price: high }]
+  const moveBid = async next => { now += 2500; tickAt = now; bid = next; await mount() }
+  const zone = () => saved().alerts[0]
+  const beforeZone = starts
+  const countPerSound = played
+  blocked = true
+  const settings = saved()
+  dom.localStorage.setItem(priceAlertStorageKey, JSON.stringify({ ...settings, alerts: [] }))
+  await moveBid(1)
+  let zoneId
+  await command(() => { zoneId = api.addZoneAlert('EURUSD', bounds(1.2, 1.4), 'H1') })
+  assert.equal(api.zonePositions.get(zoneId), 'Outside')
+  assert.equal(zone().triggeredAt, null)
+  await moveBid(1.2)
+  assert.equal(api.zonePositions.get(zoneId), 'Inside')
+  const entry = zone().soundDeliveryId
+  await moveBid(1.5)
+  assert.equal(api.zonePositions.get(zoneId), 'Outside')
+  assert.equal(zone().status, 'armed')
+  assert.equal(zone().queuedSounds[0].id, entry, 'The exit does not replace an undelivered entry sound')
+  assert.equal(api.pendingSounds, 2, 'Both pending crossings are counted in the delivery notice')
+  const exit = zone().soundDeliveryId
+  await unmount();await mount()
+  assert.equal(zone().soundDeliveryId, exit, 'Reload does not trigger a crossing from a previous baseline')
+  assert.equal(zone().queuedSounds[0].id, entry, 'Both crossings survive reload')
+  blocked = false
+  await command(() => dom.dispatchEvent(new dom.Event('pointerdown')))
+  assert.equal(starts - beforeZone, countPerSound, 'The first sound starts on unlock')
+  assert.equal(zone().soundStatus, 'pending')
+  now += 1000; await tick(1000)
+  assert.equal(starts - beforeZone, countPerSound * 2, 'The exit sound is delivered separately')
+  assert.equal(zone().soundStatus, 'played')
+  assert.equal(zone().queuedSounds, undefined)
+  await moveBid(1.3)
+  assert.equal(starts - beforeZone, countPerSound * 3, 'The next entry remains audible after recovery')
+  const lastCrossing = zone().soundDeliveryId
+  await command(() => api.updateAlert(zoneId, 'pause'))
+  await moveBid(1.6)
+  await command(() => api.updateAlert(zoneId, 'arm'))
+  assert.equal(api.zonePositions.get(zoneId), 'Outside')
+  assert.equal(zone().soundDeliveryId, lastCrossing, 'Resume baselines the current location silently')
+  await command(() => { api.setDraggingAlertId(zoneId); api.moveZoneAlert(zoneId, bounds(1.5, 1.7)); api.setDraggingAlertId(null) })
+  assert.equal(api.zonePositions.get(zoneId), 'Inside')
+  live = false; await mount()
+  assert.equal(api.zonePositions.has(zoneId), false)
+  live = true; await moveBid(1.8)
+  assert.equal(api.zonePositions.get(zoneId), 'Outside')
+  assert.equal(zone().soundDeliveryId, lastCrossing, 'Resize and reconnect establish a new baseline without sound')
+  now += 15_001; await tick(15_001)
+  assert.equal(api.zonePositions.has(zoneId), false, 'The live position expires when quotes stop')
   await unmount();assert.equal(timers.size,0)
   console.log('✓ Price delivery: persistent blocked queue, gesture/reload recovery, expiry warning, no duplicate crossing/sound, silence, scheduling retries and custom fallback')
 }finally{

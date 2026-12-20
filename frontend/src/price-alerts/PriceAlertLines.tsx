@@ -10,7 +10,7 @@ export function PriceAlertLines({ chartApi, seriesApi, alerts, symbol, dragEnabl
   selectedAlertId: string | null
 }) {
   const lines = useRef(new Map<string, IPriceLine>())
-  const visible = useMemo(() => alerts.filter((alert): alert is LinePriceAlert => alert.symbol === symbol && !alert.ma && !alert.trend), [alerts, symbol])
+  const visible = useMemo(() => alerts.filter((alert): alert is LinePriceAlert => alert.symbol === symbol && !alert.ma && !alert.trend && !alert.zone), [alerts, symbol])
   useLayoutEffect(() => {
     const current = lines.current
     return () => { for (const line of current.values()) seriesApi.removePriceLine(line); current.clear() }

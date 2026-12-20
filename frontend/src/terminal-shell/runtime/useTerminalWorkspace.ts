@@ -90,6 +90,7 @@ export function useTerminalWorkspace() {
   const priceAlerts = usePriceAlerts(brokerId, marketData.symbols, mt5Connected && marketData.marketWatchStatus === 'live',
     bridge.generation, alertChart, bridge.terminalId)
   const addPriceAlert = priceAlerts.addAlert
+  const addZoneAlert = priceAlerts.addZoneAlert
   const enablePriceAlertSound = priceAlerts.enableSound
   const priceAlertSoundEnabled = priceAlerts.playSound
   const openMarketWatch = marketWatch.open
@@ -109,29 +110,34 @@ export function useTerminalWorkspace() {
     clearPairDrawings,
   } = useChartDrawings(activeSymbol, timeframe)
 
-  const [trendPreview, setTrendPreview] = useState<{ id: string; points: ChartDrawingPoint[]; scale?: TrendAlertScale } | null>(null)
+  const [alertPreview, setAlertPreview] = useState<{ id: string; points: ChartDrawingPoint[]; scale?: TrendAlertScale } | null>(null)
   const pendingTrendEdit = useRef<AbortController | null>(null)
-  const trendDrawings = useMemo(() => priceAlertDrawings(priceAlerts.brokerAlerts, activeSymbol, timeframe, trendPreview),
-    [activeSymbol, priceAlerts.brokerAlerts, timeframe, trendPreview])
-  const drawings = useMemo(() => trendDrawings.length ? [...savedDrawings, ...trendDrawings] : savedDrawings, [savedDrawings, trendDrawings])
-  const { moveTrendAlert, setDraggingAlertId, deleteAlert } = priceAlerts
-  const changeTrendDrag = useCallback((id: string | null) => {
+  const alertDrawings = useMemo(() => priceAlertDrawings(priceAlerts.brokerAlerts, activeSymbol, timeframe, alertPreview),
+    [activeSymbol, priceAlerts.brokerAlerts, timeframe, alertPreview])
+  const drawings = useMemo(() => alertDrawings.length ? [...savedDrawings, ...alertDrawings] : savedDrawings, [savedDrawings, alertDrawings])
+  const { moveTrendAlert, moveZoneAlert, setDraggingAlertId, deleteAlert } = priceAlerts
+  const changeAlertDrawingDrag = useCallback((id: string | null) => {
     if (id === null && pendingTrendEdit.current) return
     pendingTrendEdit.current?.abort()
     pendingTrendEdit.current = null
-    setTrendPreview(null)
+    setAlertPreview(null)
     setDraggingAlertId(id)
   }, [setDraggingAlertId])
   useEffect(() => () => {
     if (!pendingTrendEdit.current) return
     pendingTrendEdit.current.abort()
     pendingTrendEdit.current = null
-    setTrendPreview(null)
+    setAlertPreview(null)
     setDraggingAlertId(null)
   }, [activeSymbol, timeframe, brokerId, bridge.generation, setDraggingAlertId])
 
   const updateDrawingPoints = useCallback((id: string, points: ChartDrawingPoint[], persist: boolean) => {
     const alert = priceAlerts.brokerAlerts.find(item => item.id === id && item.symbol === activeSymbol)
+    if (alert?.zone) {
+      if (persist) moveZoneAlert(id, points)
+      else setAlertPreview({ id, points })
+      return
+    }
     if (!alert?.trend) { updateSavedPoints(id, points, persist); return }
     const trend = trendAlertPoints(points)
     if (!trend || alert.status === 'triggered') return
@@ -140,7 +146,7 @@ export function useTerminalWorkspace() {
       ? { ...originalScale, confirmedFrom: Math.min(alert.trend[0].time, originalScale.confirmedThrough) } : originalScale
     const sourceBars = alertChart?.timeframe === stored?.timeframe ? alertChart?.bars : undefined
     const scale = stored && sourceBars ? extendTrendAlertScale(stored, sourceBars) : stored
-    if (!persist) { setTrendPreview({ id, points, scale }); return }
+    if (!persist) { setAlertPreview({ id, points, scale }); return }
     const start = trend[0].time
     if (!scale || start >= Math.min(scale.confirmedFrom ?? alert.trend[0].time, alert.trend[0].time)) {
       moveTrendAlert(id, points, scale)
@@ -157,7 +163,7 @@ export function useTerminalWorkspace() {
     const abort = new AbortController()
     pendingTrendEdit.current?.abort()
     pendingTrendEdit.current = abort
-    setTrendPreview({ id, points, scale })
+    setAlertPreview({ id, points, scale })
     void readTrendCandles({ symbol: activeSymbol, timeframe: scale.timeframe, through: start,
       time: scale.confirmedThrough, synthetic: quote?.synthetic === true }, bridge.generation, abort.signal).then(chart => {
       if (abort.signal.aborted) return
@@ -170,21 +176,21 @@ export function useTerminalWorkspace() {
     }).finally(() => {
       if (pendingTrendEdit.current !== abort) return
       pendingTrendEdit.current = null
-      setTrendPreview(null)
+      setAlertPreview(null)
       setDraggingAlertId(null)
     })
-  }, [priceAlerts.brokerAlerts, activeSymbol, alertChart, moveTrendAlert, updateSavedPoints, quote?.synthetic, bridge.generation, appendActivity, setDraggingAlertId])
+  }, [priceAlerts.brokerAlerts, activeSymbol, alertChart, moveTrendAlert, moveZoneAlert, updateSavedPoints, quote?.synthetic, bridge.generation, appendActivity, setDraggingAlertId])
   const updateDrawingPoint = useCallback((id: string, index: number, point: ChartDrawingPoint, persist: boolean) => {
-    const trend = trendDrawings.find(drawing => drawing.id === id)
-    if (trend) updateDrawingPoints(id, trend.points.map((value, at) => at === index ? point : value), persist)
+    const alertDrawing = alertDrawings.find(drawing => drawing.id === id)
+    if (alertDrawing) updateDrawingPoints(id, alertDrawing.points.map((value, at) => at === index ? point : value), persist)
     else updateSavedPoint(id, index, point, persist)
-  }, [trendDrawings, updateDrawingPoints, updateSavedPoint])
+  }, [alertDrawings, updateDrawingPoints, updateSavedPoint])
   const handleDeleteDrawing = useCallback((drawingId: string) => {
-    if (trendDrawings.some(drawing => drawing.id === drawingId)) deleteAlert(drawingId)
+    if (alertDrawings.some(drawing => drawing.id === drawingId)) deleteAlert(drawingId)
     else deleteDrawing(drawingId)
     if (selectedDrawingId === drawingId) setSelectedDrawingId(null)
     appendActivity('Drawing', 'Drawing deleted', `${activeSymbol} ${timeframe}`)
-  }, [activeSymbol, appendActivity, deleteDrawing, deleteAlert, selectedDrawingId, timeframe, trendDrawings])
+  }, [activeSymbol, appendActivity, deleteDrawing, deleteAlert, selectedDrawingId, timeframe, alertDrawings])
 
   const selectTimeframe = useCallback((nextTimeframe: ChartTimeframe) => {
     if (!selectedSymbol || nextTimeframe === timeframe) return
@@ -277,6 +283,12 @@ export function useTerminalWorkspace() {
       if (isPriceAlertTool(tool)) {
         setLeftDockTab('price-alerts'); openMarketWatch()
         if (!brokerId || !points[0]) return ''
+        if (tool === 'zone-price-alert') {
+          const id = addZoneAlert(activeSymbol, points, timeframe)
+          if (id) appendActivity('Drawing', 'Zone alert created', `${activeSymbol} · ${timeframe}`)
+          else appendActivity('Drawing', 'Zone alert was not created', 'Draw a rectangle with two different prices and times while quotes are live.', { severity: 'warning' })
+          return id
+        }
         const trend = tool === 'trend-price-alert' ? points : undefined
         const scale = trend && alertChart && createTrendAlertScale(timeframe, alertChart.bars, Math.min(...trend.map(point => point.time)))
         if (trend && !scale) {
@@ -293,7 +305,7 @@ export function useTerminalWorkspace() {
       appendActivity('Drawing', 'Drawing created', `${activeSymbol} ${timeframe} · ${tool}`)
       return drawingId
     },
-    [activeSymbol, addDrawing, alertChart, appendActivity, timeframe, addPriceAlert, brokerId, quote?.precision, openMarketWatch,
+    [activeSymbol, addDrawing, alertChart, appendActivity, timeframe, addPriceAlert, addZoneAlert, brokerId, quote?.precision, openMarketWatch,
       priceAlertSoundEnabled, enablePriceAlertSound],
   )
 
@@ -390,7 +402,7 @@ export function useTerminalWorkspace() {
     theme, chartAppearance, timeDisplay, activeDrawingTool, selectedDrawingId, setSelectedDrawingId,
     drawingToolbarVisible, eventIconMode, cycleEventIcons, bottomDockWindow, dockSize, settingsOpen, setSettingsOpen, marketWatch, appendActivity,
     bridge, marketData, activeSymbol, bars, brokerId, inspector, quote, drawings, drawingsBySymbol, pairDrawingCount, updateDrawingPoint,
-    updateDrawingPoints, updateDrawingText, updatePositionWidth, handleDeleteDrawing, changeTrendDrag, selectSymbol, selectTimeframe,
+    updateDrawingPoints, updateDrawingText, updatePositionWidth, handleDeleteDrawing, changeAlertDrawingDrag, selectSymbol, selectTimeframe,
     recordChartData, changeTheme, changeChartAppearance, changeTimeDisplay, createDrawing, chooseDrawingTool,
     selectCrosshair, deletePairDrawings, toggleBottomDock, exitDrawingMode, toggleDrawingToolbar,
     renderChartOverlay, sourceState, sourceLabel,
