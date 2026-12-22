@@ -153,7 +153,7 @@ export function ChartDrawingShape({ drawing, points, width, height, precision = 
         {shapeWidth > 0 && shapeHeight > 0 && extensionStart < width && <rect className="drawing-zone-extension"
           data-alert-status={drawing.alertStatus} aria-hidden="true" pointerEvents="none"
           x={extensionStart} y={top} width={width - extensionStart} height={shapeHeight} />}
-        <rect className="drawing-stroke drawing-fill drawing-zone-alert"
+        <rect className="drawing-stroke drawing-zone-alert"
           data-alert-status={drawing.alertStatus} x={left} y={top} width={shapeWidth} height={shapeHeight}>
           <title>{drawing.text || 'Zone Alert'}</title>
         </rect>

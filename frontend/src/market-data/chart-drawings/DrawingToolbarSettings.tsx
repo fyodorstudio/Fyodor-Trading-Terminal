@@ -27,7 +27,7 @@ export function DrawingToolbarSettings({ id, anchor, draft, initialTool, onChang
   id: string; anchor: HTMLButtonElement; draft: DrawingToolbarPreferences; initialTool: DrawingToolId | null
   onChange: (draft: DrawingToolbarPreferences | null) => void; onApply: (draft: DrawingToolbarPreferences) => void; onClose: () => void
 }) {
-  const [selected, setSelected] = useState<DrawingToolId>(initialTool === 'trend-line' ? 'trend-line' : 'rectangle')
+  const [selected, setSelected] = useState<DrawingToolId>(initialTool === 'trend-line' || initialTool === 'zone-price-alert' ? initialTool : 'rectangle')
   const [themeColors] = useState(() => {
     const style = getComputedStyle(anchor)
     return { accent: style.getPropertyValue('--accent').trim() || '#5368e8', outline: style.getPropertyValue('--text-strong').trim() || '#0f172a' }
@@ -83,9 +83,10 @@ export function DrawingToolbarSettings({ id, anchor, draft, initialTool, onChang
     setDropTarget(null)
   }
 
-  const rectangle = draft.rectangle, trendLine = draft.trendLine
+  const { rectangle, trendLine, zoneAlert } = draft
   const patchRectangle = (patch: Partial<typeof rectangle>) => onChange({ ...draft, rectangle: { ...rectangle, ...patch } })
   const patchTrend = (patch: Partial<typeof trendLine>) => onChange({ ...draft, trendLine: { ...trendLine, ...patch } })
+  const patchZone = (patch: Partial<typeof zoneAlert>) => onChange({ ...draft, zoneAlert: { ...zoneAlert, ...patch } })
   const selectedTool = getDrawingTool(selected)
 
   return createPortal(<dialog ref={dialog} id={id} className="drawing-toolbar-settings" aria-labelledby={`${id}-title`} aria-modal="true"
@@ -165,8 +166,19 @@ export function DrawingToolbarSettings({ id, anchor, draft, initialTool, onChang
               <RangeControl label="Outer stroke thickness" value={trendLine.outlineWidth} min={0.5} max={6} step={0.5} unit=" px"
                 onChange={outlineWidth => patchTrend({ outlineWidth })} />
             </>}
+          </> : selected === 'zone-price-alert' ? <>
+            <ColorControl label="Dashed border color" value={zoneAlert.borderColor} onChange={borderColor => patchZone({ borderColor })} />
+            <ColorControl label="Selected border color" value={zoneAlert.selectedBorderColor} onChange={selectedBorderColor => patchZone({ selectedBorderColor })} />
+            <ColorControl label="Paused border color" value={zoneAlert.pausedBorderColor} onChange={pausedBorderColor => patchZone({ pausedBorderColor })} />
+            <RangeControl label="Border width" value={zoneAlert.borderWidth ?? 1.5} min={0.5} max={12} step={0.5} unit=" px"
+              onChange={borderWidth => patchZone({ borderWidth })} />
+            <ColorControl label="Fill color" value={zoneAlert.fillColor ?? themeColors.accent} onChange={fillColor => patchZone({ fillColor })} />
+            <RangeControl label="Fill opacity" value={zoneAlert.fillOpacity} min={0} max={100} step={1} unit="%"
+              onChange={fillOpacity => patchZone({ fillOpacity })} />
+            <RangeControl label="Extension opacity" value={zoneAlert.extensionOpacity} min={0} max={100} step={1} unit="%"
+              onChange={extensionOpacity => patchZone({ extensionOpacity })} />
           </> : <p>This tool has no appearance settings.</p>}
-          {(selected === 'rectangle' || selected === 'trend-line') && <button type="button" className="drawing-settings-reset"
+          {(selected === 'rectangle' || selected === 'trend-line' || selected === 'zone-price-alert') && <button type="button" className="drawing-settings-reset"
             onClick={() => onChange(resetDrawingToolStyle(draft, selected))}>Reset to default</button>}
         </section>
       </div>

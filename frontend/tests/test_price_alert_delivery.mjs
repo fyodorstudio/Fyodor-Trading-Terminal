@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { readFile } from 'node:fs/promises'
 import React from 'react'
 import { createServer } from 'vite'
 import { Window } from 'happy-dom'
@@ -27,9 +28,17 @@ async function tick(ms){await command(()=>{for(const [id,timer] of [...timers])i
 try{
   const {usePriceAlerts}=await server.ssrLoadModule('./src/price-alerts/usePriceAlerts.ts')
   const {PriceAlertDeliveryNotice}=await server.ssrLoadModule('./src/price-alerts/PriceAlertDeliveryNotice.tsx')
+  const {PriceAlertsDock}=await server.ssrLoadModule('./src/price-alerts/PriceAlertsDock.tsx')
   const {priceAlertStorageKey}=await server.ssrLoadModule('./src/price-alerts/price-alert-store.ts')
-  let bid = 1.3, live = true, tickAt = now
-  function Harness(){const controller=usePriceAlerts('Broker',[{symbol:'EURUSD',bid,precision:5,tickAt,tickChartTime:tickAt/1000}],live);React.useEffect(()=>{api=controller});return React.createElement(PriceAlertDeliveryNotice,{controller})}
+  let bid = 1.3, live = true, tickAt = now, showDock = false, dockActive = true
+  function Harness() {
+    const quotes = [{ symbol: 'EURUSD', bid, precision: 5, tickAt, tickChartTime: tickAt / 1000 }]
+    const controller = usePriceAlerts('Broker', quotes, live)
+    React.useEffect(() => { api = controller })
+    return React.createElement(React.Fragment, null, React.createElement(PriceAlertDeliveryNotice, { controller }), showDock &&
+      React.createElement(PriceAlertsDock, { controller, active: dockActive, symbols: quotes, brokerId: 'Broker', selectedSymbol: 'EURUSD',
+        timeframe: 'H1', drawingTool: null, drawingEnabled: true, onCreate() {}, onSelectSymbol() {} }))
+  }
   const seed=(change={})=>dom.localStorage.setItem(priceAlertStorageKey,JSON.stringify({playSound:true,duration:1,volume:30,soundId:'thin',alerts:[{
     id:'one',brokerId:'Broker',symbol:'EURUSD',price:1.2,precision:5,direction:'above',status:'armed',createdAt:now-1000,triggeredAt:null,triggeredBid:null,...change}]}))
   const mount=()=>command(()=>root.render(React.createElement(Harness)))
@@ -128,6 +137,33 @@ try{
   now += 15_001; await tick(15_001)
   assert.equal(api.zonePositions.has(zoneId), false, 'The live position expires when quotes stop')
   await unmount();assert.equal(timers.size,0)
+
+  showDock = true
+  now = zone().triggeredAt + 30_000
+  await mount(); await tick(0)
+  const event = () => host.querySelector('.price-alert-event')
+  const age = () => event().querySelector('.price-alert-age').textContent
+  const playedLabel = event().querySelector('.price-alert-sound-state.played')
+  assert.equal(playedLabel.textContent, 'Sound played')
+  assert.equal(event().querySelector('time').dateTime, new Date(zone().triggeredAt).toISOString())
+  assert.equal(age(), 'Just now')
+  const dockStyle = document.createElement('style')
+  dockStyle.textContent = await readFile(new URL('../src/price-alerts/price-alerts.css', import.meta.url), 'utf8')
+  document.head.append(dockStyle)
+  assert.ok(['#a94d00', 'rgb(169, 77, 0)'].includes(dom.getComputedStyle(playedLabel).color), 'Sound played uses the triggered status color')
+  await unmount()
+  document.documentElement.dataset.theme = 'dark'
+  await mount(); await tick(0)
+  assert.ok(['#ffad42', 'rgb(255, 173, 66)'].includes(dom.getComputedStyle(event().querySelector('.played')).color), 'The played label follows the dark theme trigger color')
+  now += 30_000; await tick(30_000)
+  assert.equal(age(), '1 minute ago', 'The age advances without a new quote')
+  now += 60_000; await tick(60_000)
+  assert.equal(age(), '2 minutes ago')
+  dockActive = false; await mount()
+  assert.equal(timers.size, 0, 'The age timer stops when the dock tab is inactive')
+  dockActive = true; now += 60_000; await mount(); await tick(0)
+  assert.equal(age(), '3 minutes ago', 'An opened dock refreshes the age immediately')
+  await unmount(); assert.equal(timers.size, 0)
   console.log('✓ Price delivery: persistent blocked queue, gesture/reload recovery, expiry warning, no duplicate crossing/sound, silence, scheduling retries and custom fallback')
 }finally{
   await command(()=>root.unmount());await server.close();Date.now=originalNow

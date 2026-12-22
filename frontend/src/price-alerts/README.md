@@ -20,6 +20,11 @@ chart. `price-alert-store.ts` tracks fresh quotes across the bounds and leaves
 the zone armed after entry or exit. `usePriceAlerts.ts` publishes its live
 position to the dock and saves each crossing for delivery.
 
+Select a Zone Alert on the chart or in the Price Alerts dock to highlight its
+dashed border. The drawing toolbar gear opens its border, fill, and extension
+settings under **Zone Alert**. Alert rows show the time and age of the last
+crossing beside its sound delivery status.
+
 MA Touch saves the symbol, timeframe, SMA or EMA, and period (1–5,000 candles).
 `useMaAlertCandles.ts` shares a background history window across armed alerts
 on the same symbol and timeframe and loads extra history to warm up EMAs.

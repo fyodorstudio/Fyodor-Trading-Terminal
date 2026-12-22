@@ -43,8 +43,8 @@ Very narrow views may temporarily widen at the chart's minimum candle span on a
 higher timeframe; returning restores the original dates.
 The drawing toolbar adds and edits chart drawings. Use the gear beside its drag
 handle to reorder tools. Drag a tool's grip or focus it and press **Up** or
-**Down**. Select **Rectangle** or **Trend line** to edit its appearance. **Apply**
-saves the order and styles, which apply to existing and new drawings across all
+**Down**. Select **Rectangle**, **Trend line**, or **Zone Alert** to edit its
+appearance. **Apply** saves the order and styles for existing and new drawings across all
 charts. **Cancel** discards the preview.
 
 **Inspector** opens calendar release details. **Show events** opens recent and
@@ -719,12 +719,13 @@ while the terminal monitors the alert. Click the alert row to open its chart.
 
 Choose **Zone Alert** on the drawing toolbar or **Zone** in the Price Alerts
 panel, then drag a rectangle. Its top and bottom edges set the monitored price
-range. The alert row shows **Inside** or **Outside**. It plays the
-alert sound each time the live price enters or exits. Lighter shading to the
-right of the rectangle shows where the price range continues. Select the original
-rectangle and drag a corner to resize the zone. The first
-fresh quote after creating, resizing, resuming or reconnecting sets the starting
-position silently.
+range. The alert row shows **Inside** or **Outside** and the time of the most
+recent crossing, including how long ago it happened. It plays the alert sound
+each time the live price enters or exits. Lighter shading to the right of the
+rectangle shows where the price range continues. Select the alert row or its
+rectangle to highlight the dashed border. Drag a corner of the original box
+to resize the zone. The first fresh quote after creating, resizing, resuming
+or reconnecting sets the starting position silently.
 
 Select a **Trend Price Alert** on the chart to move the line or drag either
 endpoint. An alert can be edited from another timeframe. Crossings still use the

@@ -1,4 +1,4 @@
-import { useMemo, useRef, useState } from 'react'
+import { useEffect, useId, useMemo, useRef, useState } from 'react'
 import { chartTimeframes, type ChartTimeframe } from '../market-data/contracts/ChartTimeframe'
 import type { SymbolQuote } from '../market-data/contracts/SymbolQuote'
 import type { DrawingToolId } from '../market-data/chart-drawings/drawing-tool'
@@ -13,13 +13,43 @@ import './price-alerts.css'
 
 const triggerClock = new Intl.DateTimeFormat('en-GB', { timeZone: 'Asia/Jakarta', weekday: 'short',
   day: '2-digit', month: 'short', year: '2-digit', hour: '2-digit', minute: '2-digit', second: '2-digit', hour12: true })
+const relativeClock = new Intl.RelativeTimeFormat('en', { numeric: 'always' })
+const minute = 60_000, hour = 60 * minute, day = 24 * hour
 
-function AlertRow({ alert, controller, onSelectSymbol, brokerId }: {
-  alert: PriceAlert; controller: PriceAlertsController; onSelectSymbol: (symbol: string, timeframe?: ChartTimeframe) => void; brokerId: string | null
+function alertAge(at: number, now: number) {
+  const elapsed = Math.max(0, now - at)
+  const [unit, duration] = elapsed >= day ? ['day', day] as const : elapsed >= hour ? ['hour', hour] as const : ['minute', minute] as const
+  return { label: elapsed < minute ? 'Just now' : relativeClock.format(-Math.floor(elapsed / duration), unit),
+    untilNextLabel: duration - elapsed % duration }
+}
+
+function useAlertAgeClock(alerts: PriceAlert[], active: boolean) {
+  const [now, setNow] = useState(Date.now)
+  useEffect(() => {
+    const triggers = active ? alerts.flatMap(alert => alert.triggeredAt === null ? [] : [alert.triggeredAt]) : []
+    if (!triggers.length) return
+    function tick() {
+      const current = Date.now()
+      setNow(current)
+      const delay = triggers.reduce((next, at) => Math.min(next, alertAge(at, current).untilNextLabel), day)
+      timer = window.setTimeout(tick, delay)
+    }
+    let timer = window.setTimeout(tick, 0)
+    return () => window.clearTimeout(timer)
+  }, [active, alerts])
+  return now
+}
+
+type OpenAlertChart = (symbol: string, timeframe?: ChartTimeframe, zoneId?: string) => void
+
+function AlertRow({ alert, controller, onSelectSymbol, brokerId, selectedZoneId, now }: {
+  alert: PriceAlert; controller: PriceAlertsController; onSelectSymbol: OpenAlertChart; brokerId: string | null
+  selectedZoneId?: string | null; now: number
 }) {
   const [editing, setEditing] = useState(false)
   const renameActive = useRef(false)
   const [name, setName] = useState('')
+  const eventId = useId()
   const waitingForBroker = alert.brokerId !== brokerId
   const chartTime = controller.trendQuoteTimes.get(alert.symbol)
   const waitingForQuote = !controller.live || (alert.trend ? chartTime === undefined : !controller.liveSymbols.has(alert.symbol))
@@ -40,7 +70,9 @@ function AlertRow({ alert, controller, onSelectSymbol, brokerId }: {
         : `${alert.symbol} Crossing ${alert.price.toFixed(alert.precision)}`
   const timeframe = alert.ma?.timeframe ?? alert.zone?.timeframe ?? alert.trendScale?.timeframe
   const title = alert.name || crossing
-  const selected = controller.selectedAlertId === alert.id
+  const selected = (alert.zone ? selectedZoneId : controller.selectedAlertId) === alert.id
+  const soundStatus = alert.status === 'triggered' || alert.zone ? alert.soundStatus : undefined
+  const showTrigger = alert.triggeredAt !== null || soundStatus !== undefined
   const startRename = () => {
     renameActive.current = true
     setName(alert.name || alert.symbol)
@@ -65,9 +97,14 @@ function AlertRow({ alert, controller, onSelectSymbol, brokerId }: {
     </form> : <button className="price-alert-summary" type="button" aria-disabled={waitingForBroker}
       aria-pressed={selected}
       aria-label={`Open ${alert.symbol} chart · ${title} · ${zoneMonitor ?? status}`}
+      aria-describedby={showTrigger ? eventId : undefined}
       title={waitingForBroker ? `Waiting for ${alert.brokerId}` : `Click to open ${timeframe ? `${timeframe} ` : ''}chart · Double-click or press F2 to rename`}
       onDoubleClick={event => { event.preventDefault(); event.stopPropagation(); startRename() }}
-      onClick={() => { if (!waitingForBroker) { controller.selectAlert(alert.id); onSelectSymbol(alert.symbol, timeframe) } }} onKeyDown={event => {
+      onClick={() => {
+        if (waitingForBroker) return
+        controller.selectAlert(alert.id)
+        onSelectSymbol(alert.symbol, timeframe, alert.zone ? alert.id : undefined)
+      }} onKeyDown={event => {
         if (event.key === 'F2') { event.preventDefault(); startRename() }
       }}>
       <span className="price-alert-title">{title}</span>
@@ -75,10 +112,16 @@ function AlertRow({ alert, controller, onSelectSymbol, brokerId }: {
         <svg className="price-alert-symbol-icon" aria-hidden="true" width="13" height="13" viewBox="0 0 20 20" fill="none" stroke="currentColor" strokeWidth="1.5"><circle cx="10" cy="11" r="6" /><path d="M10 7v4l3 2M3 5l3-3M14 2l3 3" /></svg>
         <span>{alert.name ? crossing : alert.symbol}</span>
         {zoneMonitor !== status && <><span aria-hidden="true">•</span><span className={`price-alert-state ${statusClass}`}>{status}</span></>}
-        {alert.soundStatus && (alert.status === 'triggered' || alert.zone) && <span className={`price-alert-sound-state ${alert.soundStatus}`}>{
-          alert.soundStatus === 'pending' ? 'Sound pending' : alert.soundStatus === 'missed' ? 'Sound not played' : alert.soundStatus === 'muted' ? 'Sound silenced' : 'Sound played'}</span>}
-        {alert.triggeredAt !== null && <><span aria-hidden="true">•</span><time dateTime={new Date(alert.triggeredAt).toISOString()} title="Asia/Jakarta (UTC+07:00)">
-          {triggerClock.format(alert.triggeredAt).replaceAll(',', '')}</time></>}
+        {showTrigger && <><span aria-hidden="true">•</span><span className="price-alert-event" id={eventId}>
+          {soundStatus && <span className={`price-alert-sound-state ${soundStatus}`}>{
+            soundStatus === 'pending' ? 'Sound pending' : soundStatus === 'missed' ? 'Sound not played' : soundStatus === 'muted' ? 'Sound silenced' : 'Sound played'}</span>}
+          {alert.triggeredAt !== null && <>
+            {soundStatus && <span aria-hidden="true">•</span>}
+            <time dateTime={new Date(alert.triggeredAt).toISOString()} title="Asia/Jakarta (UTC+07:00)">
+              {triggerClock.format(alert.triggeredAt).replaceAll(',', '')}</time>
+            <span aria-hidden="true">•</span><span className="price-alert-age" aria-live="off">{alertAge(alert.triggeredAt, now).label}</span>
+          </>}
+        </span></>}
       </span>
     </button>}
     <div className="price-alert-actions">
@@ -139,12 +182,13 @@ function MaAlertForm({ symbols, selectedSymbol, timeframe, controller, onClose }
 }
 
 export function PriceAlertsDock({ controller, onSelectSymbol, onCreate, brokerId, symbols, selectedSymbol, timeframe,
-  drawingTool, drawingEnabled, active = true }: {
-  controller: PriceAlertsController; onSelectSymbol: (symbol: string, timeframe?: ChartTimeframe) => void
+  drawingTool, drawingEnabled, selectedZoneId, active = true }: {
+  controller: PriceAlertsController; onSelectSymbol: OpenAlertChart; selectedZoneId?: string | null
   onCreate: (tool: DrawingToolId | null) => void; brokerId: string | null; symbols: SymbolQuote[]; selectedSymbol: string
   timeframe: ChartTimeframe; drawingTool: DrawingToolId | null; drawingEnabled: boolean; active?: boolean
 }) {
   const [maFormOpen, setMaFormOpen] = useState(false)
+  const now = useAlertAgeClock(controller.alerts, active)
   const groups = useMemo(() => {
     const orderedAlerts = [...controller.alerts].reverse().sort((a, b) => {
       const aTriggered = a.status === 'triggered', bTriggered = b.status === 'triggered'
@@ -182,7 +226,8 @@ export function PriceAlertsDock({ controller, onSelectSymbol, onCreate, brokerId
         <h3 className="price-alert-group-title"><span>{group.symbol}</span><span>{group.alerts.length}</span>
           {group.brokerId !== brokerId && <span className="price-alert-group-broker">{group.brokerId}</span>}
         </h3>
-        {group.alerts.map(alert => <AlertRow key={alert.id} alert={alert} controller={controller} onSelectSymbol={onSelectSymbol} brokerId={brokerId} />)}
+        {group.alerts.map(alert => <AlertRow key={alert.id} alert={alert} controller={controller} onSelectSymbol={onSelectSymbol}
+          brokerId={brokerId} selectedZoneId={selectedZoneId} now={now} />)}
       </section>)}
     </div>
   </section>

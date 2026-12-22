@@ -178,6 +178,16 @@ function TerminalWorkspaceContent() {
     alertFocus, viewReleaseInAlert, rightPanel, toggleRightPanel, closeRightPanel, openNews, openDetail,
     viewLedgerEvent, viewMacroRelease, returnToLedger,
     priceAlerts, leftDockTab, setLeftDockTab } = useTerminalWorkspace()
+  const { brokerAlerts, selectAlert } = priceAlerts
+  const selectedZoneId = brokerAlerts.some(alert => alert.zone && alert.id === selectedDrawingId) ? selectedDrawingId : null
+  const selectAlertChart = useCallback((symbol: string, frame?: ChartTimeframe, zoneId?: string) => {
+    selectSymbol(symbol, frame)
+    if (zoneId || selectedZoneId) setSelectedDrawingId(zoneId ?? null)
+  }, [selectSymbol, selectedZoneId, setSelectedDrawingId])
+  const selectDrawing = useCallback((id: string | null) => {
+    setSelectedDrawingId(id)
+    if (id && (activeDrawingTool === 'zone-price-alert' || brokerAlerts.some(alert => alert.zone && alert.id === id))) selectAlert(id)
+  }, [activeDrawingTool, brokerAlerts, selectAlert, setSelectedDrawingId])
   const recentEventsOpen = rightPanel === 'events', rankingOpen = rightPanel === 'ranking'
   const detailOpen = rightPanel === 'detail', newsOpen = rightPanel === 'news', dailyRangeOpen = rightPanel === 'daily-range'
   const closeRanking = useCallback(() => closeRightPanel('ranking'), [closeRightPanel])
@@ -548,6 +558,8 @@ function TerminalWorkspaceContent() {
           marketWatchStatus={marketData.marketWatchStatus}
           marketWatchError={marketData.marketWatchError}
           onSelectSymbol={selectSymbol}
+          onSelectAlertChart={selectAlertChart}
+          selectedZoneId={selectedZoneId}
           activeTab={leftDockTab}
           onSelectTab={setLeftDockTab}
           priceAlerts={priceAlerts}
@@ -693,7 +705,7 @@ function TerminalWorkspaceContent() {
                   onToggleMacroMetric: toggleMacroSeries, onToggleMacroForecast: toggleMacroForecastSeries, onToggleMacroNumbers: toggleMacroNumberSeries,
                   onChangeMacroPreferences: changeMacro, onSelectMacroMetric: selectMacroSeries, onInspectMacroRelease: inspectMacroRelease,
                   activeDrawingTool: chartPicking ? null : activeDrawingTool,
-                  drawings, selectedDrawingId, onSelectDrawing: setSelectedDrawingId, onCreateDrawing: createDrawing,
+                  drawings, selectedDrawingId, onSelectDrawing: selectDrawing, onCreateDrawing: createDrawing,
                   onUpdateDrawingPoint: updateDrawingPoint, onUpdateDrawingPoints: updateDrawingPoints, onDrawingDragChange: changeAlertDrawingDrag,
                   onUpdatePositionWidth: updatePositionWidth, onUpdateDrawingText: updateDrawingText, onDeleteDrawing: handleDeleteDrawing,
                   onExitDrawingMode: exitDrawingMode, onDataApplied: recordChartData, onChartTrace: recordChartTrace,
