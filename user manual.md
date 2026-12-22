@@ -717,8 +717,9 @@ or crosses the average in either direction. The forming candle contributes to
 the average, so it can fire before the candle closes. You can view another chart
 while the terminal monitors the alert. Click the alert row to open its chart.
 
-Choose **Zone** and drag a rectangle to monitor the price range between its top
-and bottom edges. The alert row shows **Inside** or **Outside**. It plays the
+Choose **Zone Alert** on the drawing toolbar or **Zone** in the Price Alerts
+panel, then drag a rectangle. Its top and bottom edges set the monitored price
+range. The alert row shows **Inside** or **Outside**. It plays the
 alert sound each time the live price enters or exits. Lighter shading to the
 right of the rectangle shows where the price range continues. Select the original
 rectangle and drag a corner to resize the zone. The first

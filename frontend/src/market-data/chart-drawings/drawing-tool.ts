@@ -32,6 +32,7 @@ export const drawingTools: DrawingToolDefinition[] = [
   { id: 'horizontal-line', label: 'Horizontal line', icon: '—', gesture: 'point' },
   { id: 'price-alert', label: 'Horizontal Price Alert', icon: '⏰', gesture: 'point' },
   { id: 'trend-price-alert', label: 'Trend Price Alert', icon: '╱', gesture: 'drag' },
+  { id: 'zone-price-alert', label: 'Zone Alert', icon: '▭', gesture: 'drag' },
   { id: 'parallel-channel', label: 'Parallel channel', icon: '≋', gesture: 'drag' },
   { id: 'path', label: 'Path', icon: '⌁', gesture: 'path' },
   { id: 'arrow', label: 'Arrow', icon: '↗', gesture: 'drag' },
@@ -45,10 +46,8 @@ export const drawingTools: DrawingToolDefinition[] = [
   { id: 'date-price-range', label: 'Date and price range', icon: '↔', gesture: 'drag' },
 ]
 
-const zoneAlertTool: DrawingToolDefinition = { id: 'zone-price-alert', label: 'Zone Alert', icon: '▭', gesture: 'drag' }
-
 export function getDrawingTool(id: DrawingToolId) {
-  return id === zoneAlertTool.id ? zoneAlertTool : drawingTools.find(tool => tool.id === id)
+  return drawingTools.find(tool => tool.id === id)
 }
 
 export function isPriceAlertTool(tool: DrawingToolId | null) {
