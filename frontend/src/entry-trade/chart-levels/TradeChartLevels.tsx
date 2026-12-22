@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type PointerEvent } from 'react'
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type PointerEvent } from 'react'
 import { LineStyle, type IChartApi, type IPriceLine, type ISeriesApi, type Time } from 'lightweight-charts'
 import { useDrawingCrosshair } from '../../market-data/chart-drawings/useDrawingCrosshair'
 import { useDrawingViewport } from '../../market-data/chart-drawings/useDrawingViewport'
@@ -14,7 +14,28 @@ const fields = [
   { field: 'slPrice', label: 'Stop Loss', color: '#e11d48', style: LineStyle.Dashed },
 ] as const
 type ChartField = TradePriceField | TradeMilestoneField
+type LevelHandle = { field: ChartField; label: string; color: string; value: number; y: number }
 const isMilestoneField = (field?: ChartField): field is TradeMilestoneField => field === 'trigger' || field === 'lock'
+const tradeLineHitHeight = 18
+const tradeLabelHeight = 24
+const tradeLabelGap = 3
+
+function tradeLabelCenters(levels: readonly { y: number }[], height: number, labelHeight: number) {
+  const spacing = Math.min(labelHeight + tradeLabelGap, height / Math.max(1, levels.length))
+  const half = labelHeight / 2
+  let lower = half
+  const centers = levels.map(({ y }) => {
+    const center = Math.max(lower, y)
+    lower = center + spacing
+    return center
+  })
+  let upper = height - half
+  for (let index = centers.length - 1; index >= 0; index--) {
+    centers[index] = Math.min(centers[index], upper)
+    upper = centers[index] - spacing
+  }
+  return centers
+}
 
 export function TradeChartLevels({ chartApi, seriesApi, draft, dragEnabled, milestoneCandle }: {
   chartApi: IChartApi; seriesApi: ISeriesApi<'Candlestick', Time>; draft: TradeChartDraft; dragEnabled: boolean
@@ -116,7 +137,7 @@ export function TradeChartLevels({ chartApi, seriesApi, draft, dragEnabled, mile
         if (field !== drag.current?.field) line.applyOptions({ price, color, lineWidth, lineStyle: style, title: title(field, price) })
       }
       else lines.current.set(field, seriesApi.createPriceLine({ price, color, lineWidth,
-        lineStyle: style, axisLabelVisible: true, lineVisible: true, title: title(field, price) }))
+        lineStyle: style, axisLabelVisible: false, lineVisible: true, title: title(field, price) }))
     }
   }, [levels, seriesApi, entryLineWidth, protectionLineWidth, title])
   useEffect(() => {
@@ -178,6 +199,23 @@ export function TradeChartLevels({ chartApi, seriesApi, draft, dragEnabled, mile
     const original = isMilestoneField(current.field) ? round(current.original) : current.original
     if (price !== null && price !== original && current.clientY !== current.startClientY) commit(current.field, price)
   }
+  const start = (event: PointerEvent, { field, value, y }: LevelHandle) => {
+    if (event.button !== 0 || !overlay.current) return
+    event.preventDefault()
+    event.stopPropagation()
+    cancel()
+    drag.current = { element: overlay.current, pointerId: event.pointerId, field, startY: y,
+      startClientY: event.clientY, clientY: event.clientY, original: value }
+    overlay.current.setPointerCapture(event.pointerId)
+    if (isMilestoneField(field)) onMilestoneDrag?.(true)
+  }
+  const nudge = (event: ReactKeyboardEvent, { field, value }: LevelHandle) => {
+    if (event.key !== 'ArrowUp' && event.key !== 'ArrowDown') return
+    event.preventDefault()
+    event.stopPropagation()
+    const price = round(value + (event.key === 'ArrowUp' ? priceStep : -priceStep))
+    if (canMove(field, price)) commit(field, price)
+  }
 
   const guides = milestoneGuides?.levels.flatMap(({ field, label, price, amount }) => {
     const candidate = preview?.field === field ? preview.price : undefined
@@ -186,17 +224,25 @@ export function TradeChartLevels({ chartApi, seriesApi, draft, dragEnabled, mile
     return y !== null && y >= 0 && y <= viewport.height ? [{ field, label, value, y,
       amount: candidate === undefined ? amount : milestoneGuides.amountAt(field, value) ?? amount }] : []
   }) ?? []
-  const handles: { field: ChartField; label: string; color: string; value: number; y: number }[] = enabled ? levels.flatMap(({ field, label, color, price }) => {
-    if (draft.draggableFields && !draft.draggableFields.includes(field)) return []
+  const shownLevels = levels.flatMap(({ field, label, color, price }) => {
     const value = preview?.field === field ? preview.price : price
     const y = value > 0 ? seriesApi.priceToCoordinate(value) : null
-    return y !== null && y >= 0 && y <= viewport.height ? [{ field, label, color, value, y }] : []
-  }) : []
-  if (enabled) handles.push(...guides.map(guide => ({ ...guide, color: 'var(--text-strong)' })))
-  const hitAreas = handles.map((handle, index) => {
+    const interactive = enabled && (!draft.draggableFields || draft.draggableFields.includes(field))
+    return y !== null && y >= 0 && y <= viewport.height ? [{ field, label, color, value, y, interactive }] : []
+  })
+  const labels = [...shownLevels].sort((first, second) => first.y - second.y)
+  const labelHeight = Math.min(tradeLabelHeight, viewport.height / Math.max(1, labels.length))
+  const labelCenters = tradeLabelCenters(labels, viewport.height, labelHeight)
+  const labelRight = Math.max(0, viewport.width - 8)
+  const tradeHandles = shownLevels.filter(level => level.interactive)
+  const milestoneHandles = enabled ? guides.map(guide => ({ ...guide, color: 'var(--text-strong)' })) : []
+  const handles: LevelHandle[] = [...tradeHandles, ...milestoneHandles]
+  const lineHandles = tradeHandles.filter(handle => !handles.some(other =>
+    handle.field !== other.field && Math.abs(handle.y - other.y) < tradeLineHitHeight))
+  const milestoneHits = milestoneHandles.map((handle, index) => {
     const crowded = handles.some(other => handle.field !== other.field && Math.abs(handle.y - other.y) < 10)
     const width = crowded ? viewport.width / handles.length : viewport.width
-    const left = crowded ? index * width : 0
+    const left = crowded ? (tradeHandles.length + index) * width : 0
     return { ...handle, crowded, left, right: left + width }
   })
   let ladder = milestoneLadder
@@ -211,34 +257,37 @@ export function TradeChartLevels({ chartApi, seriesApi, draft, dragEnabled, mile
     {ladder && milestoneCandle && <MilestoneChart ladder={ladder} candleAt={milestoneCandle} selectedId={milestoneId}
       scale={chartApi.timeScale()} series={seriesApi} width={viewport.width} height={viewport.height} />}
     {guides.map(({ field, label, amount, y }) => {
-      const hit = hitAreas.find(handle => handle.field === field)
+      const hit = milestoneHits.find(handle => handle.field === field)
       const labelY = Math.max(12, Math.min(viewport.height - 4, y + (field === 'trigger' ? -5 : 13)))
       return <g key={field} className="trade-milestone-draft" data-field={field}>
         <line x1={0} x2={viewport.width} y1={y} y2={y} />
         <text x={(hit?.right ?? viewport.width) - 8} y={labelY} textAnchor="end">{label} · {amount}</text>
       </g>
     })}
-    {hitAreas.map(({ field, label, color, value, y, left, right, crowded }) => {
-      return <line key={field} className="trade-level-handle" x1={left} x2={right} y1={y} y2={y}
-        data-crowded={crowded || undefined} color={color}
-        role="slider" tabIndex={0} aria-label={`Drag ${label} price`} aria-valuenow={value} aria-valuemin={0} aria-orientation="vertical"
-        onPointerDown={event => {
-          if (event.button !== 0 || !overlay.current) return
-          event.preventDefault()
-          event.stopPropagation()
-          cancel()
-          drag.current = { element: overlay.current, pointerId: event.pointerId, field, startY: y,
-            startClientY: event.clientY, clientY: event.clientY, original: value }
-          overlay.current.setPointerCapture(event.pointerId)
-          if (isMilestoneField(field)) onMilestoneDrag?.(true)
-        }}
-        onKeyDown={event => {
-          if (event.key !== 'ArrowUp' && event.key !== 'ArrowDown') return
-          event.preventDefault()
-          event.stopPropagation()
-          const price = round(value + (event.key === 'ArrowUp' ? priceStep : -priceStep))
-          if (canMove(field, price)) commit(field, price)
-        }} />
+    {lineHandles.map(handle => <line key={handle.field} className="trade-level-handle trade-price-line-hit" aria-hidden="true"
+      x1={0} x2={viewport.width} y1={handle.y} y2={handle.y} onPointerDown={event => start(event, handle)} />)}
+    {milestoneHits.map(hit => <line key={hit.field} className="trade-level-handle" x1={hit.left} x2={hit.right} y1={hit.y} y2={hit.y}
+      data-crowded={hit.crowded || undefined} color={hit.color}
+      role="slider" tabIndex={0} aria-label={`Drag ${hit.label} price`} aria-valuenow={hit.value} aria-valuemin={0} aria-orientation="vertical"
+      onPointerDown={event => start(event, hit)} onKeyDown={event => nudge(event, hit)} />)}
+    {labels.map((level, index) => {
+      const center = labelCenters[index]
+      const { field, label, value, color, y, interactive } = level
+      const text = title(field, value)
+      return <g key={field} className="trade-level-caption" data-field={field} style={{ color }}>
+        {Math.abs(center - y) > 0.5 && <path className="trade-level-caption-leader"
+          d={`M ${labelRight} ${center} H ${labelRight + 4} V ${y}`} />}
+        <foreignObject x={0} y={center - labelHeight / 2} width={labelRight} height={labelHeight}>
+          <div className="trade-level-caption-row">
+            <span className={interactive ? 'trade-level-label trade-level-handle' : 'trade-level-label'} title={text} style={{ borderColor: color }}
+              role={interactive ? 'slider' : undefined} tabIndex={interactive ? 0 : undefined}
+              aria-label={interactive ? `Drag ${label} price` : undefined} aria-valuenow={interactive ? value : undefined}
+              aria-valuemin={interactive ? 0 : undefined} aria-orientation={interactive ? 'vertical' : undefined}
+              onPointerDown={interactive ? event => start(event, level) : undefined}
+              onKeyDown={interactive ? event => nudge(event, level) : undefined}>{text}</span>
+          </div>
+        </foreignObject>
+      </g>
     })}
   </svg>
 }

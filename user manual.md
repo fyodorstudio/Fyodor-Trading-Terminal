@@ -772,9 +772,9 @@ the broker name. Successful trade confirmations appear beside **Strategy**. Use
 **Show in header** in the gear to choose which figures and confirmations to display.
 
 **Long** and **Short** place market orders. The clock opens a limit draft.
-Drag or type the entry below Bid for a Buy Limit or above Ask for a Sell Limit, then review
-the entry and protection before placing it. Drag an inactive SL or TP guide to activate that
-level. Netting limit orders require both SL and TP. Cash estimates can change when MT5
+Drag the entry label or type a price below Bid for a Buy Limit or above Ask for a Sell Limit,
+then review the entry and protection before placing it. Drag an inactive SL or TP label to
+activate that level. Netting limit orders require both SL and TP. Cash estimates can change when MT5
 updates tick values. The chart and order keep the same draft stop prices.
 Moving a limit entry keeps SL and TP at their chart prices and updates the amounts
 relative to the new entry. If either level ends up on the wrong side, adjust it before placing the order.
@@ -789,7 +789,8 @@ Enter losses as negative amounts and profit targets as positive amounts.
 
 Use a row’s **Strategy** or click an open position’s chart arrow to edit that trade.
 The arrow tip marks the MT5 entry price on the candle where the position opened.
-Changing an amount moves its draft line, and dragging a line updates the amount.
+Changing an amount moves its draft line. Drag its label or grab an isolated line
+to update the amount. Nearby draft labels stack so each one stays available.
 An amount of zero sets breakeven at the entry price. Use each level’s **On/Off** button
 to enable or disable it independently. MT5 requires limit-order protection away from entry.
 A manually set Maximum Loss can lock in profit and shows a positive amount.
