@@ -22,6 +22,8 @@
 .drawing-trend-alert[data-alert-status="paused"] .drawing-stroke, .drawing-zone-alert[data-alert-status="paused"] { stroke: #4f46e5; }
 .drawing-trend-alert[data-alert-status="triggered"] .drawing-stroke { stroke: #9333ea; }
 .drawing-fill { fill: color-mix(in srgb, var(--accent) 9%, transparent); }
+.drawing-zone-extension { fill: color-mix(in srgb, var(--accent) 5%, transparent); }
+.drawing-zone-extension[data-alert-status="paused"] { fill: color-mix(in srgb, var(--text-muted) 4%, transparent); }
 .drawing-rectangle {
   fill: var(--drawing-rectangle-fill, var(--accent));
   fill-opacity: var(--drawing-rectangle-opacity, .09);

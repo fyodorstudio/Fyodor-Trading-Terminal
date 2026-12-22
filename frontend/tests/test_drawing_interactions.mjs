@@ -65,12 +65,12 @@ try {
   close(drawingTimeToLogical(50000.5 * 60, large, 60), 50000.5, 'Fractional historical placement')
   assert.ok(timelineReads < 45, 'Point conversion searches history logarithmically instead of scanning all candles')
 
-  function Harness({ tool = null, initiallySelected = null, symbol = 'TEST', timeframe = 'M1', precision = 5, clock }) {
+  function Harness({ tool = null, initiallySelected = null, symbol = 'TEST', timeframe = 'M1', precision = 5, clock, overlayDrawings }) {
     const drawings = useChartDrawings(symbol, timeframe)
     const [selection, setSelection] = React.useState(initiallySelected)
     React.useEffect(() => { api = drawings; selected = selection }, [drawings, selection])
     const overlay = React.createElement(ChartDrawingOverlay, { chartApi, seriesApi, bars: timeline, timeframe, symbol, precision,
-      activeTool: tool, drawings: drawings.drawings, selectedDrawingId: selection, onSelectDrawing: setSelection,
+      activeTool: tool, drawings: overlayDrawings ?? drawings.drawings, selectedDrawingId: selection, onSelectDrawing: setSelection,
       onCreateDrawing: drawings.addDrawing, onUpdateDrawingPoint: drawings.updateDrawingPoint,
       onUpdatePositionWidth: drawings.updatePositionWidth, onUpdateDrawingText: drawings.updateDrawingText,
       onUpdateDrawingPoints: (...args) => { if (args[2]) persistedUpdates++; else liveUpdates++; drawings.updateDrawingPoints(...args) },
@@ -249,6 +249,25 @@ try {
     await render({ initiallySelected: 'drawing' }, `rectangle-reload-${index}`)
     assert.deepEqual(rectangleCoordinates(), saved, 'Four rectangle handles survive reload')
   }
+
+  const zone = { ...recordFor('zone-price-alert'), points: [...pointsFor('zone-price-alert')].reverse(), alertStatus: 'armed' }
+  await render({ overlayDrawings: [zone], initiallySelected: zone.id }, 'zone-extension')
+  const zoneExtension = () => body().querySelector('.drawing-zone-extension')
+  const extensionBounds = () => ['x', 'y', 'width', 'height'].map(attribute => Number(zoneExtension().getAttribute(attribute)))
+  assert.deepEqual(extensionBounds(), [180, 80, 420, 20], 'The band starts at the right edge even with reversed anchors')
+  assert.equal(zoneExtension().getAttribute('pointer-events'), 'none', 'The extension leaves chart gestures available')
+  assert.deepEqual(rectangleCoordinates(), [[180, 80], [100, 100], [180, 100], [100, 80]], 'The four handles stay on the original rectangle')
+  shiftX = -240
+  await React.act(async () => chartFrame())
+  assert.deepEqual(extensionBounds(), [0, 80, 600, 20], 'The band stays visible after the entire rectangle scrolls off to the left')
+  width = 640
+  await React.act(async () => chartFrame())
+  assert.deepEqual(extensionBounds(), [0, 80, 640, 20], 'The band follows pane resizes')
+  shiftX = 650
+  await React.act(async () => chartFrame())
+  assert.equal(zoneExtension(), null, 'There is no extension before the original rectangle')
+  shiftX = 0
+  width = 600
 
   // An arrowhead is explicit geometry whose tip is exactly the second anchor.
   // It cannot disappear because of an SVG marker reference or duplicate ID.

@@ -719,8 +719,9 @@ while the terminal monitors the alert. Click the alert row to open its chart.
 
 Choose **Zone** and drag a rectangle to monitor the price range between its top
 and bottom edges. The alert row shows **Inside** or **Outside**. It plays the
-alert sound each time the live price enters or exits, even after the chart
-passes the rectangle's right edge. Drag a corner to resize the zone. The first
+alert sound each time the live price enters or exits. Lighter shading to the
+right of the rectangle shows where the price range continues. Select the original
+rectangle and drag a corner to resize the zone. The first
 fresh quote after creating, resizing, resuming or reconnecting sets the starting
 position silently.
 

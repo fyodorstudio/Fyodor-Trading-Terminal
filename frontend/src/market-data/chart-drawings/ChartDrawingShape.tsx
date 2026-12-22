@@ -147,11 +147,18 @@ export function ChartDrawingShape({ drawing, points, width, height, precision = 
     }
     case 'rectangle':
       return <rect className="drawing-stroke drawing-rectangle" x={left} y={top} width={shapeWidth} height={shapeHeight} />
-    case 'zone-price-alert':
-      return <rect className="drawing-stroke drawing-fill drawing-zone-alert"
-        data-alert-status={drawing.alertStatus} x={left} y={top} width={shapeWidth} height={shapeHeight}>
-        <title>{drawing.text || 'Zone Alert'}</title>
-      </rect>
+    case 'zone-price-alert': {
+      const extensionStart = Math.max(0, first.x, last.x)
+      return <>
+        {shapeWidth > 0 && shapeHeight > 0 && extensionStart < width && <rect className="drawing-zone-extension"
+          data-alert-status={drawing.alertStatus} aria-hidden="true" pointerEvents="none"
+          x={extensionStart} y={top} width={width - extensionStart} height={shapeHeight} />}
+        <rect className="drawing-stroke drawing-fill drawing-zone-alert"
+          data-alert-status={drawing.alertStatus} x={left} y={top} width={shapeWidth} height={shapeHeight}>
+          <title>{drawing.text || 'Zone Alert'}</title>
+        </rect>
+      </>
+    }
     case 'circle':
       return <ellipse className="drawing-stroke drawing-fill" cx={(first.x + last.x) / 2} cy={(first.y + last.y) / 2} rx={shapeWidth / 2} ry={shapeHeight / 2} />
     case 'horizontal-line':

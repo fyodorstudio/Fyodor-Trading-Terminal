@@ -3714,11 +3714,13 @@ try {
   await pointer(drawingSvg(), 'pointerdown', 240, zoneY + 150)
   await pointer(drawingSvg(), 'pointermove', 520, zoneY + 160)
   assert.ok(container.querySelector('.drawing-draft rect.drawing-zone-alert'))
+  assert.ok(container.querySelector('.drawing-draft rect.drawing-zone-extension'))
   await pointer(drawingSvg(), 'pointerup', 520, zoneY + 160)
   await flush()
   const savedZone = () => JSON.parse(localStorage.getItem(priceAlertKey)).alerts[0]
   const zonePosition = () => container.querySelector('.price-alert-zone-position')?.textContent
   const zoneDrawing = () => container.querySelector(`[data-price-alert-id="${savedZone().id}"]`)
+  const zoneExtensionHeight = () => Number(zoneDrawing().querySelector('.drawing-zone-extension').getAttribute('height'))
   assert.equal(savedZone().zone.timeframe, 'H1')
   assert.deepEqual(savedZone().zone.points.map(point => point.price), [1.5, 1.6])
   assert.equal(savedZone().triggeredAt, null)
@@ -3726,6 +3728,7 @@ try {
   assert.equal(container.querySelector('.price-alert-actions select'), null)
   assert.equal(alertHandle(), null)
   assert.ok(zoneDrawing().querySelector('rect.drawing-zone-alert'))
+  assert.equal(zoneExtensionHeight(), 10)
   await zoneQuote(1.55)
   assert.equal(zonePosition(), 'Inside')
   const zoneEntry = savedZone().soundDeliveryId
@@ -3741,8 +3744,10 @@ try {
   await pointer(corner, 'pointerdown', cornerX, cornerY)
   await pointer(drawingSvg(), 'pointermove', cornerX, cornerY + 5)
   assert.equal(savedZone().zone.points[1].price, 1.6, 'The resize preview is transient')
+  assert.equal(zoneExtensionHeight(), 15, 'The band follows the rectangle during a resize')
   await pointer(drawingSvg(), 'pointerup', cornerX, cornerY + 5); await flush()
   assert.equal(savedZone().zone.points[1].price, 1.65)
+  assert.equal(zoneExtensionHeight(), 15)
   assert.equal(zonePosition(), 'Inside')
   assert.equal(savedZone().soundDeliveryId, zoneExit, 'Resizing across the current quote resets the baseline silently')
   await React.act(async () => zoneDrawing().dispatchEvent(new dom.MouseEvent('contextmenu', { bubbles: true, cancelable: true, button: 2 })))
