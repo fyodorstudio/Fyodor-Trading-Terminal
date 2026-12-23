@@ -52,7 +52,7 @@ class CalendarEvent(Payload):
 
 class PublisherContext(Payload):
     protocol_version: Literal[1]
-    publisher_version: Literal["2.0.0", "2.0.1", "2.0.2", "2.0.3", "2.0.4"]
+    publisher_version: Literal["2.0.0", "2.0.1", "2.0.2", "2.0.3", "2.0.4", "2.0.5"]
     source_id: str = Field(min_length=1, max_length=160)
     instance_id: str = Field(min_length=1, max_length=120)
     server_time_seconds: int = Field(ge=1420070400)

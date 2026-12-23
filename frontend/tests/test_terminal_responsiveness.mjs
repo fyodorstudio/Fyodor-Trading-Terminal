@@ -167,8 +167,9 @@ const server = await createServer({ root: path.resolve(path.dirname(fileURLToPat
       if (id.endsWith('/useExternalSources.ts')) return code
         .replace('old.items.map(item => [item.key, item])', "old.items.map(item => { globalThis.__terminalProbe.count('externalIndex'); return [item.key, item] })")
         .replace('const previous = previousByKey.get(item.key)', "globalThis.__terminalProbe.count('externalLookup'); const previous = previousByKey.get(item.key)")
-      if (id.endsWith('/TerminalWorkspace.tsx')) return code.replace('function TerminalWorkspace() {',
-        "function TerminalWorkspace() { globalThis.__terminalProbe.count('workspace');")
+      if (id.endsWith('/TerminalWorkspace.tsx')) return code
+        .replace('function TerminalWorkspace() {', "function TerminalWorkspace() { globalThis.__terminalProbe.count('workspace');")
+        .replace('function TerminalWorkspaceContent() {', "function TerminalWorkspaceContent() { globalThis.__terminalProbe.count('workspaceContent');")
       if (id.endsWith('/MarketWatchPanel.tsx')) return code.replace('const positive = value != null',
         "globalThis.__terminalProbe.count('quoteRows'); const positive = value != null")
       if (id.endsWith('/WildcardsDock.tsx')) return code.replace('  return <tr data-news-story=',
@@ -225,9 +226,16 @@ for (const currency of ['USD','EUR','GBP','JPY','CHF','CAD','AUD','NZD']) {
   events.push(event(meta.event_id, now + 86400000, null))
 }
 let calendarRevision = 1
-const health = () => ({ api_version: '1', bridge: { status: 'running', started_at: 1, now: now + clockOffset },
-  mt5: { connected, process_running: true, generation, account_server: broker, account_currency: 'USD' },
-  calendar: { status: 'live', instance_id: 'fixture', server_utc_offset_seconds: 10800 }, operations: {} })
+let healthSample = 0
+const health = () => {
+  const mt5 = { connected, process_running: true, generation, account_server: broker, account_currency: 'USD',
+    clock_offset_seconds: 10800, account_login: 123 }
+  return { api_version: '1', bridge: { status: 'running', started_at: 1, now: now + clockOffset }, mt5,
+    mt5_terminal_id: 'terminal-fixture', mt5_terminals: [
+      { ...mt5, id: 'terminal-fixture', label: broker, last_success_at: ++healthSample },
+      { id: 'classic-fixture', label: 'EGlobalTrade-Classic', connected: false, process_running: false },
+    ], calendar: { status: 'live', instance_id: 'fixture', server_utc_offset_seconds: 10800 }, operations: {} }
+}
 let wildcardFixture = { schema: 1, revision: 0, items: [] }
 let holdProfileRange = false, finishProfileRange, profileLivePeak = 111000
 let replayTickStart, retryReplayTicks = false
@@ -475,7 +483,7 @@ async function reply(name) {
     const request = pending.get(name)?.shift(); assert.ok(request, `Pending ${name} reply`)
     if (name === 'health' && failHealth) { request.reject(new Error('Bridge offline')); return }
     let body = health()
-    if (name === 'watch') body = { symbols: quotes.map(quote => ({ ...quote })), observed_at: ++observed }
+    if (name === 'watch') body = { symbols: quotes.map(quote => ({ ...quote })), observed_at: ++observed, source_generation: generation }
     if (name === 'ohlc' || name === 'pinned') {
       const params = new URL(request.url, 'http://localhost').searchParams, start = Number(params.get('start_pos')), count = Number(params.get('count'))
       const symbol = params.get('symbol')
@@ -3162,6 +3170,12 @@ try {
   assert.equal(plotted.at(-1).close, 1.17)
   await click(button('Activity'))
   assert.ok(container.querySelector('[aria-label="Activity log"]'))
+  reset(); await tick('pollHealth', 2000)
+  assertQuiet('Bridge probe starts with Activity open', true)
+  assert.equal(counters.workspaceContent ?? 0, 0, 'Starting a probe leaves the workspace content idle')
+  await reply('health')
+  assertQuiet('Bridge reply with the same terminal connections and new diagnostics', true)
+  assert.equal(counters.workspaceContent ?? 0, 0, 'An equivalent terminal list leaves the workspace content idle')
   await click([...container.querySelectorAll('.market-watch-row')].find(row => row.textContent.includes('EURUSD')))
   while (pending.get('ohlc')?.length) await reply('ohlc')
   await flush()

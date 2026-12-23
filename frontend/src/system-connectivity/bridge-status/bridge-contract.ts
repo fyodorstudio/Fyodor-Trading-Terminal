@@ -28,6 +28,9 @@ export type Mt5Status = {
 
 export type Mt5Terminal = Mt5Status & { id: string; label: string }
 
+export type Mt5TerminalConnection = Pick<Mt5Terminal, 'id' | 'label' | 'connected' | 'process_running' |
+  'generation' | 'account_server' | 'account_login' | 'account_currency' | 'clock_offset_seconds'>
+
 export type BridgeHealth = {
   api_version: string
   bridge: {
@@ -58,6 +61,7 @@ export type CalendarSourceHealth = {
   publisher_request_duration_ms: number | null
   clock_trust: 'unavailable' | 'observed'
   event_count: number
+  missing_event_ids?: string[]
 }
 
 export type BridgeActivityEvent = {

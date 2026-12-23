@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from 'react'
 import type { ActivitySeverity, ActivitySource } from '../../system-observability/activity-log/activity-log-entry'
 import { useActivityActions } from '../../system-observability/activity-log/use-activity-log'
 import { bridgeRequest, setDefaultBridgeTerminal } from './bridge-client'
-import type { BridgeActivityEvent, BridgeHealth } from './bridge-contract'
+import type { BridgeActivityEvent, BridgeHealth, Mt5TerminalConnection } from './bridge-contract'
 
 type ActivityResponse = {
   events: BridgeActivityEvent[]
@@ -10,9 +10,25 @@ type ActivityResponse = {
 }
 
 const supportedRemoteSources = new Set<ActivitySource>(['Bridge', 'MT5', 'Calendar'])
+const noTerminals: readonly Mt5TerminalConnection[] = []
+
+function terminalConnections(current: readonly Mt5TerminalConnection[], terminals: BridgeHealth['mt5_terminals']) {
+  if (!terminals?.length) return noTerminals
+  if (current.length === terminals.length && current.every((terminal, index) => {
+    const next = terminals[index]
+    return terminal.id === next.id && terminal.label === next.label && terminal.connected === next.connected
+      && terminal.process_running === next.process_running && terminal.generation === next.generation
+      && terminal.account_server === next.account_server && terminal.account_login === next.account_login
+      && terminal.account_currency === next.account_currency && terminal.clock_offset_seconds === next.clock_offset_seconds
+  })) return current
+  return terminals.map(({ id, label, connected, process_running, generation, account_server, account_login,
+    account_currency, clock_offset_seconds }) => ({ id, label, connected, process_running, generation, account_server,
+    account_login, account_currency, clock_offset_seconds }))
+}
 
 export type BridgeStatusState = {
   health: BridgeHealth | null
+  terminals: readonly Mt5TerminalConnection[]
   reachable: boolean
   lastContactAt: number | null
   roundTripMs: number | null
@@ -25,6 +41,7 @@ export function useBridgeStatus(): BridgeStatusState {
   const { appendActivity } = useActivityActions()
   const [state, setState] = useState<BridgeStatusState>({
     health: null,
+    terminals: noTerminals,
     reachable: false,
     lastContactAt: null,
     roundTripMs: null,
@@ -79,15 +96,16 @@ export function useBridgeStatus(): BridgeStatusState {
         }
         const roundTripMs = finishedAt - startedAt
         const estimatedBridgeNow = health.bridge.now + roundTripMs / 2
-        setState({
+        setState(current => ({
           health,
+          terminals: terminalConnections(current.terminals, health.mt5_terminals),
           reachable: true,
           lastContactAt: finishedAt,
           roundTripMs,
           probeStartedAt: null,
           clockOffsetMs: estimatedBridgeNow - finishedAt,
           error: null,
-        })
+        }))
       } catch (error) {
         if (disposed || (error instanceof DOMException && error.name === 'AbortError' && !timedOut)) return
         const message = timedOut

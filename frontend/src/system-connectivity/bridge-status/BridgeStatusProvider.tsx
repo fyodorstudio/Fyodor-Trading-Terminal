@@ -1,11 +1,8 @@
 import { useCallback, useEffect, useMemo, useState, type ReactNode } from 'react'
 import { createUtcClockCorrection, UtcClockCorrectionContext } from '../../appearance/time-display/utc-clock-correction'
 import { bridgeTerminal, selectBridgeTerminal } from './bridge-client'
-import type { Mt5Terminal } from './bridge-contract'
 import { BridgeConnectionContext, BridgeTelemetryContext } from './bridge-status-context'
 import { useBridgeStatus } from './use-bridge-status'
-
-const noTerminals: Mt5Terminal[] = []
 
 export function BridgeStatusProvider({ children }: { children: ReactNode }) {
   const bridge = useBridgeStatus()
@@ -16,7 +13,7 @@ export function BridgeStatusProvider({ children }: { children: ReactNode }) {
   }, [])
   const [correction] = useState(createUtcClockCorrection)
   useEffect(() => correction.update(bridge.clockOffsetMs), [correction, bridge.clockOffsetMs])
-  const terminals = bridge.health?.mt5_terminals ?? noTerminals
+  const { terminals } = bridge
   const terminalId = selection ?? bridge.health?.mt5_terminal_id ?? null
   const terminal = terminals.find(item => item.id === terminalId)
   const mt5 = terminal ?? (!bridge.health?.mt5_terminals ? bridge.health?.mt5 : null)

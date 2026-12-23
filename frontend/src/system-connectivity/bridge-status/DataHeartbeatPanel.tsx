@@ -73,19 +73,22 @@ export function DataHeartbeatPanel({ health, reachable, lastContactAt, roundTrip
     || probeAge > 5_000
     || now - lastContactAt > 7_000
   const healthFresh = !healthOverdue
+  const slowProbe = probeAge >= 500
   const mt5Available = healthFresh && mt5?.connected === true
   const terminalName = mt5?.terminal_path ? mt5.terminal_path.split(/[\\/]/).pop() : null
   const mt5Offset = mt5Available ? mt5.clock_offset_seconds : null
   const classic = mt5?.account_server === 'EGlobalTrade-Classic'
+  const missingEvents = calendar?.missing_event_ids ?? []
+  const calendarLive = calendar?.status === 'live'
   const cards = [
     {
       label: 'Bridge',
-      state: healthOverdue ? 'bad' : probeStartedAt ? 'busy' : 'good',
-      value: healthOverdue ? (reachable ? 'Unresponsive' : 'Unreachable') : probeStartedAt ? 'Checking' : 'Running',
+      state: healthOverdue ? 'bad' : slowProbe ? 'busy' : 'good',
+      value: healthOverdue ? (reachable ? 'Unresponsive' : 'Unreachable') : slowProbe ? 'Checking' : 'Running',
       detail: healthOverdue && probeStartedAt
         ? `Health probe overdue · ${elapsedLabel(probeAge)}`
-        : probeStartedAt
-        ? `Probe ${elapsedLabel(now - probeStartedAt)}`
+        : slowProbe
+        ? `Probe ${elapsedLabel(probeAge)}`
         : lastContactAt
           ? `${elapsedLabel(roundTripMs)} round trip · ${elapsedLabel(now - lastContactAt)} ago`
           : 'No contact yet',
@@ -116,9 +119,11 @@ export function DataHeartbeatPanel({ health, reachable, lastContactAt, roundTrip
     },
     {
       label: 'Calendar EA',
-      state: !healthFresh ? 'bad' : calendar?.status === 'live' ? 'good' : calendar?.status === 'stale' ? 'bad' : 'warn',
-      value: !healthFresh ? 'Unknown' : calendar?.status === 'live' ? 'Live' : calendar?.status.replaceAll('-', ' ') ?? 'Waiting',
-      detail: !healthFresh ? 'Fresh bridge health is unavailable' : calendar?.last_heartbeat_at
+      state: !healthFresh || calendar?.status === 'stale' ? 'bad' : calendarLive && !missingEvents.length ? 'good' : 'warn',
+      value: !healthFresh ? 'Unknown' : calendarLive ? (missingEvents.length ? 'Live · partial' : 'Live') : calendar?.status.replaceAll('-', ' ') ?? 'Waiting',
+      detail: !healthFresh ? 'Fresh bridge health is unavailable' : missingEvents.length
+        ? `${calendar?.event_count} events · Missing metadata for ${missingEvents.join(', ')}`
+        : calendar?.last_heartbeat_at
         ? `${calendar.event_count} events · send ${elapsedLabel(calendar.publisher_request_duration_ms)} · ${elapsedLabel(now - calendar.last_heartbeat_at)} ago`
         : 'Attach the calendar publisher EA',
       onClick: undefined,

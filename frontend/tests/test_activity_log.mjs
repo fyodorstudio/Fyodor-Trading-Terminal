@@ -21,7 +21,10 @@ dom.clearTimeout = id => timers.delete(id)
 dom.setInterval = (callback, ms) => { intervals.set(++timerId, { callback, ms }); return timerId }
 dom.clearInterval = id => intervals.delete(id)
 const healthRequests = []
-globalThis.fetch = url => String(url).includes('/health') ? new Promise(resolve => healthRequests.push(resolve)) :
+globalThis.fetch = (url, { signal } = {}) => String(url).includes('/health') ? new Promise((resolve, reject) => {
+  healthRequests.push(resolve)
+  signal?.addEventListener('abort', () => reject(new DOMException('Aborted', 'AbortError')), { once: true })
+}) :
   Promise.resolve({ ok: true, json: async () => ({ events: [], latest_sequence: 0 }) })
 const originalFormatter = Intl.DateTimeFormat; let formatterCount = 0, formatCount = 0
 Intl.DateTimeFormat = new Proxy(originalFormatter, {
@@ -39,6 +42,9 @@ Intl.DateTimeFormat = new Proxy(originalFormatter, {
 })
 const utc = { mode: 'utc', utcOffsetMinutes: 0 }
 const at = Date.UTC(2026, 9, 7, 12)
+const realNow = Date.now
+let now = realNow()
+Date.now = () => now
 const entries = Array.from({ length: 200 }, (_, i) => ({ id: String(i), occurredAt: at + i * 1000,
   source: 'Application', action: `Entry ${i}`, severity: 'info' }))
 const nativeProps = element => element[Object.getOwnPropertyNames(element).find(key => key.startsWith('__reactProps$'))]
@@ -60,12 +66,20 @@ try {
   }
   const render = (rows = entries, timeDisplay = utc) => React.act(async () => root.render(
     React.createElement(ActivityLogProvider, null, React.createElement(Harness, { rows, timeDisplay }))))
-  const reply = () => React.act(async () => healthRequests.shift()({ ok: true, json: async () => ({
+  const reply = (missingEventIds = []) => React.act(async () => healthRequests.shift()({ ok: true, json: async () => ({
     api_version: '1', bridge: { started_at: 1, now: Date.now() },
     mt5: { connected: true, process_running: true, generation: 1 },
-    calendar: { status: 'live', instance_id: 'A' }, operations: {},
+    calendar: { status: 'live', instance_id: 'A', event_count: 4, missing_event_ids: missingEventIds }, operations: {},
   }) }))
-  const bridgeCard = () => [...container.querySelectorAll('.heartbeat-card')].find(card => card.textContent.startsWith('Bridge'))
+  const cardByLabel = label => [...container.querySelectorAll('.heartbeat-card')].find(card => card.textContent.startsWith(label))
+  const bridgeCard = () => cardByLabel('Bridge')
+  const runTimer = async ms => {
+    const timer = [...timers].find(([, value]) => value.ms === ms)
+    assert.ok(timer, `Expected a ${ms}ms timer`)
+    timers.delete(timer[0])
+    await React.act(async () => { void timer[1].callback() })
+  }
+  const tickHeartbeat = () => React.act(async () => { for (const timer of intervals.values()) timer.callback() })
 
   await render(); await reply()
   assert.equal(formatCount, 200)
@@ -77,20 +91,41 @@ try {
   const before = formatCount
   const timings = []
   for (let i = 0; i < 3; i++) {
-    const timer = [...timers].find(([, value]) => value.ms === 2000)
-    assert.ok(timer, 'Health polling must retain its existing interval')
-    timers.delete(timer[0]); commits.length = 0
-    await React.act(async () => { void timer[1].callback() })
-    assert.match(bridgeCard().textContent, /Checking/)
+    commits.length = 0
+    now += 2_000
+    await runTimer(2_000)
+    assert.match(bridgeCard().textContent, /Running/, 'Routine probes keep the Bridge card steady')
+    if (i === 0) {
+      now += 550
+      await tickHeartbeat()
+      assert.match(bridgeCard().textContent, /Checking/, 'Slow probes still show progress')
+    }
     assert.equal(formatCount, before, 'Checking must not recreate any existing log timestamp formatter')
     assert.equal(container.querySelector('[role="log"]'), log)
     assert.equal(container.querySelector('.activity-row'), firstRow)
     timings.push(...commits)
-    await reply()
+    await reply(i === 0 ? ['999070001'] : [])
     assert.match(bridgeCard().textContent, /Running/)
+    if (i === 0) {
+      assert.match(cardByLabel('Calendar EA').textContent, /Live · partial/)
+      assert.match(cardByLabel('Calendar EA').querySelector('small').title, /999070001/)
+    } else assert.doesNotMatch(cardByLabel('Calendar EA').textContent, /partial/)
     assert.equal(formatCount, before, 'The health reply must also retain unchanged rows')
   }
-  await React.act(async () => { for (const timer of intervals.values()) timer.callback() })
+  now += 2_000
+  await runTimer(2_000)
+  now += 5_000
+  await React.act(async () => {
+    const timeout = [...timers].filter(([, value]) => value.ms === 5_000).at(-1)
+    timers.delete(timeout[0]); timeout[1].callback()
+  })
+  healthRequests.shift()
+  assert.match(bridgeCard().textContent, /Unreachable/)
+  now += 2_000
+  await runTimer(2_000)
+  await reply()
+  assert.match(bridgeCard().textContent, /Running/)
+  await tickHeartbeat()
   assert.equal(formatCount, before, 'Heartbeat age updates must not rebuild the log')
   await render(entries, { ...utc })
   assert.equal(formatCount, before, 'An equivalent display preference must retain row formatting')
@@ -123,12 +158,13 @@ try {
   await render([])
   assert.equal(container.querySelectorAll('.activity-row').length, 0)
   assert.ok([...container.querySelectorAll('button')].find(button => button.textContent === 'Clear').disabled)
-  console.log(`Activity: 200 existing rows are not reformatted across Checking/Running; one appended row formats once, using the cached formatter. Checking render samples: ${timings.map(value => value.toFixed(2)).join(', ')} ms (headless, no timing assertion).`)
+  console.log(`Activity: health probes retain 200 row timestamps; one appended row formats once. Probe render samples: ${timings.map(value => value.toFixed(2)).join(', ')} ms (headless, no timing assertion).`)
   console.log('✓ Real health transitions, timer cleanup, heartbeat ages, append/detail updates, timezone changes, source filters, persistence and Clear')
 } finally {
   await React.act(async () => root.unmount())
   assert.equal(timers.size, 0); assert.equal(intervals.size, 0)
   Intl.DateTimeFormat = originalFormatter
+  Date.now = realNow
   await server.close(); await dom.happyDOM.abort(); dom.close()
   for (const [key, descriptor] of previous) {
     if (descriptor) Object.defineProperty(globalThis, key, descriptor)

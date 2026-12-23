@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from typing import Literal
+from typing import Annotated, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
@@ -49,6 +49,7 @@ class CalendarIngestPayload(BaseModel):
     chunk_index: int = Field(default=0, ge=0, le=10_000)
     chunk_count: int = Field(default=1, ge=1, le=10_000)
     events: list[CalendarEventPayload] = Field(default_factory=list, max_length=250)
+    missing_event_ids: list[Annotated[str, Field(pattern=r"^[0-9]{1,20}$")]] = Field(default_factory=list, max_length=250)
 
     @field_validator("snapshot_id")
     @classmethod

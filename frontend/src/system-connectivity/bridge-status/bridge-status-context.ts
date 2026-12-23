@@ -1,5 +1,5 @@
 import { createContext, useContext } from 'react'
-import type { Mt5Terminal } from './bridge-contract'
+import type { Mt5TerminalConnection } from './bridge-contract'
 import type { BridgeStatusState } from './use-bridge-status'
 
 export type BridgeConnection = {
@@ -13,7 +13,7 @@ export type BridgeConnection = {
   accountCurrency: string | null
   terminalId: string | null
   terminalLabel: string | null
-  terminals: readonly Mt5Terminal[]
+  terminals: readonly Mt5TerminalConnection[]
   selectTerminal: (id: string) => void
 }
 const waiting: BridgeConnection = { reachable: false, connected: false, processRunning: false,

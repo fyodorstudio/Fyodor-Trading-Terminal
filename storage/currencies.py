@@ -5,7 +5,7 @@ CURRENCIES = ("EUR", "GBP", "AUD", "NZD", "USD", "CAD", "CHF", "JPY")
 
 
 def publisher_currencies(version: str):
-    if version == "2.0.4":
+    if version in ("2.0.4", "2.0.5"):
         return CURRENCIES
     if version == "2.0.3":
         return ("EUR", "USD", "GBP")

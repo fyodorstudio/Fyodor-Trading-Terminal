@@ -25,6 +25,9 @@ Classic execution requires fresh MT5 ticks to confirm the server's seasonal cloc
 
 MQL5 publisher/exporter programs are in `mql5/Active/`; earlier versions are in
 `mql5/legacy/`. Publisher EAs require their local service URL in MT5's allowed
-WebRequest URLs. The publisher reads the MT5 calendar and posts it locally.
+WebRequest URLs. Attach `FyodorCalendarPublisherV2` in each terminal that should
+provide calendar data. When updating the EA, reattach it to load the new build.
+The Activity dock shows **Live · partial** while MT5 is missing event metadata.
+The publisher retries those lookups while valid events continue to arrive.
 
 See the [application README](../README.md) for services and commands.

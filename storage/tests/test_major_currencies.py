@@ -29,6 +29,7 @@ class MajorCurrencyTests(unittest.TestCase):
         literal = re.search(r'majorCurrencies = (\[[^\]]+\])', source).group(1)
         self.assertEqual(tuple(json.loads(literal.replace("'", '"'))), CURRENCIES)
         self.assertEqual(publisher_currencies('2.0.4'), CURRENCIES)
+        self.assertEqual(publisher_currencies(context(publisher_version='2.0.5').publisher_version), CURRENCIES)
         self.assertEqual(publisher_currencies('2.0.3'), ('EUR', 'USD', 'GBP'))
         self.assertEqual(publisher_currencies('2.0.2'), ('EUR', 'USD'))
 

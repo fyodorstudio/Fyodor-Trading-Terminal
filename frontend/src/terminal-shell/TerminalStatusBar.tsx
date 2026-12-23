@@ -7,14 +7,14 @@ import {
 import type { ChartTimeframe } from '../market-data/contracts/ChartTimeframe'
 import { bottomDockButtonLabels, defaultBottomDockLayout, type BottomDockLayout } from '../workspace-docking/bottom-dock/bottom-dock-layout'
 import type { BottomDockWindow } from '../workspace-docking/bottom-dock/bottom-dock-window'
-import type { Mt5Terminal } from '../system-connectivity/bridge-status/bridge-contract'
+import type { Mt5TerminalConnection } from '../system-connectivity/bridge-status/bridge-contract'
 
 type TerminalStatusBarProps = {
   sourceState: 'live' | 'waiting' | 'error'
   sourceLabel: string
   sourceSymbolCount: number
   terminalId: string | null
-  terminals: readonly Mt5Terminal[]
+  terminals: readonly Mt5TerminalConnection[]
   onSelectTerminal: (id: string) => void
   selectedSymbol: string
   timeframe: ChartTimeframe

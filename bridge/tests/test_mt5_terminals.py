@@ -85,11 +85,12 @@ class TerminalRoutingTest(IsolatedAsyncioTestCase):
             status, response = await request('/calendar/ingest', 'pepperstone', first)
             self.assertEqual(status, 200)
             self.assertFalse(response['committed'])
+            self.assertTrue(response['supports_missing_event_ids'])
             self.assertEqual((await request('/calendar/ingest', 'pepperstone', {**first, 'chunk_index': 2}))[0], 409)
             self.assertEqual((await request('/calendar/ingest', 'pepperstone', {**first, 'events': []}))[0], 409)
 
             other = {**publisher, 'source_id': CLASSIC_SERVER, 'kind': 'snapshot', 'snapshot_id': 'one',
-                     'events': [{**event, 'value_id': '3'}]}
+                     'events': [{**event, 'value_id': '3'}], 'missing_event_ids': ['999070001']}
             self.assertTrue((await request('/calendar/ingest', 'classic', other))[1]['committed'])
             restarted = {**publisher, 'source_id': 'Pepperstone-Demo', 'kind': 'heartbeat', 'instance_id': 'restart'}
             self.assertTrue((await request('/calendar/ingest', 'pepperstone', restarted))[1]['snapshot_required'])
@@ -106,6 +107,28 @@ class TerminalRoutingTest(IsolatedAsyncioTestCase):
             self.assertEqual([row['value_id'] for row in snapshot['events']], ['1', '2'])
             _, snapshot = await request('/calendar', 'classic')
             self.assertEqual([row['value_id'] for row in snapshot['events']], ['3'])
+            self.assertEqual(snapshot['source']['missing_event_ids'], ['999070001'])
+            self.assertEqual(snapshot['source']['status'], 'live')
+            delta = {**other, 'kind': 'delta', 'events': [{**event, 'value_id': '4'}],
+                     'missing_event_ids': ['999070002']}
+            self.assertEqual((await request('/calendar/ingest', 'classic', delta))[0], 200)
+            _, snapshot = await request('/calendar', 'classic')
+            self.assertEqual([row['value_id'] for row in snapshot['events']], ['3', '4'])
+            self.assertEqual(snapshot['source']['missing_event_ids'], ['999070001', '999070002'])
+            _, health = await request('/health', 'pepperstone')
+            self.assertEqual(health['calendar']['missing_event_ids'], [])
+
+            recovered = {**other, 'snapshot_id': 'recovered', 'chunk_count': 2, 'missing_event_ids': []}
+            self.assertFalse((await request('/calendar/ingest', 'classic', recovered))[1]['committed'])
+            self.assertEqual((await request('/calendar/ingest', 'classic', {**recovered, 'missing_event_ids': ['9']}))[0], 409)
+            _, health = await request('/health', 'classic')
+            self.assertEqual(health['calendar']['missing_event_ids'], ['999070001', '999070002'])
+            recovered_tail = {**recovered, 'chunk_index': 1, 'events': [{**event, 'value_id': '4'},
+                              {**event, 'event_id': '999070001', 'value_id': '5'}]}
+            self.assertTrue((await request('/calendar/ingest', 'classic', recovered_tail))[1]['committed'])
+            _, snapshot = await request('/calendar', 'classic')
+            self.assertEqual([row['value_id'] for row in snapshot['events']], ['3', '4', '5'])
+            self.assertEqual(snapshot['source']['missing_event_ids'], [])
             classic.status.update(connected=False, account_server=None)
             classic.terminal_path = 'D:/Classic/terminal64.exe'
             self.assertEqual((await request('/calendar', 'classic'))[1]['events'], [])

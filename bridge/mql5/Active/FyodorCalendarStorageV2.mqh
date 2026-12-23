@@ -52,7 +52,7 @@ string RawValuesJson(const MqlCalendarValue &value)
 
 string PublisherContextJson()
   {
-   return "{\"protocol_version\":1,\"publisher_version\":\"2.0.4\",\"source_id\":"+
+   return "{\"protocol_version\":1,\"publisher_version\":\"2.0.5\",\"source_id\":"+
           JsonString(AccountInfoString(ACCOUNT_SERVER))+",\"instance_id\":"+JsonString(g_instance_id)+
           ",\"server_time_seconds\":"+IntegerToString((long)TimeTradeServer())+
           ",\"server_utc_offset_seconds\":"+IntegerToString(ServerUtcOffsetSeconds())+"}";
@@ -141,6 +141,17 @@ void ResetBackfill()
    g_backfill_error=0;
    g_backfill_chunk=0;
    ArrayFree(g_backfill_values);
+  }
+
+void ResetStoragePublisher()
+  {
+   ResetBackfill();
+   ArrayFree(g_event_cache);
+   ArrayFree(g_country_cache);
+   g_backfill_retry_at=0;
+   g_next_job_poll=0;
+   g_last_storage_register=0;
+   g_storage_status=0;
   }
 
 void BackfillStep()
@@ -242,8 +253,10 @@ void BackfillStep()
    for(int i=start;i<end;i++)
      {
       string event_json;
-      if(!CalendarValueJson(g_backfill_values[i],event_json,true))
-        { PrintFormat("Fyodor backfill: metadata failed for value %s in job %s.",ULongString(g_backfill_values[i].id),g_backfill_job);
+      int error=CalendarValueJson(g_backfill_values[i],event_json,true);
+      if(error!=0)
+        { PrintFormat("Fyodor backfill: metadata failed for value %s (event %s) in job %s: %d.",
+                      ULongString(g_backfill_values[i].id),ULongString(g_backfill_values[i].event_id),g_backfill_job,error);
           g_backfill_error=-1002; return; } // Never silently skip a row.
       if(i>start) json+=",";
       json+=event_json;

@@ -3,8 +3,8 @@
 //| Read-only MT5 economic-calendar publisher for the local bridge.  |
 //+------------------------------------------------------------------+
 #property strict
-#property version   "2.04"
-#property description "Publisher v2.0.4: frozen bridge protocol plus resumable local calendar backfill."
+#property version   "2.05"
+#property description "Publisher v2.0.5: live calendar with metadata recovery and resumable backfill."
 #property description "This EA contains no order or position functions."
 
 input string BridgeUrl = "http://127.0.0.1:8001/api/v1/calendar/ingest";
@@ -19,13 +19,25 @@ input string StorageUrl = "http://127.0.0.1:8002/api/v1";
 input bool EnableAutomaticBackfill = true;
 input int BackfillPollSeconds = 5;
 
+const int MetadataRetrySeconds = 60;
+
+struct MissingCalendarEvent
+  {
+   ulong id;
+   datetime latest_time;
+  };
+
 ulong g_change_id = 0;
 bool g_change_id_ready = false;
 bool g_snapshot_ready = false;
+bool g_reports_missing_event_ids = false;
+uint g_snapshot_sequence = 0;
 datetime g_last_heartbeat_attempt = 0;
 datetime g_last_snapshot_attempt = 0;
+datetime g_next_metadata_retry = 0;
 string g_instance_id = "";
 uint g_last_request_duration_ms = 0;
+MissingCalendarEvent g_missing_events[];
 
 string JsonEscape(string value)
   {
@@ -92,22 +104,26 @@ string EnvelopePrefix(const string kind,const string change_id,const datetime se
           "\"change_id\":"+JsonString(change_id)+",";
   }
 
-bool CalendarValueJson(const MqlCalendarValue &value,string &json,const bool for_storage=false)
+int CalendarValueJson(const MqlCalendarValue &value,string &json,const bool for_storage=false)
   {
    MqlCalendarEvent event;
    ResetLastError();
    if(!CachedEvent(value.event_id,event))
      {
-      PrintFormat("Fyodor calendar: CalendarEventById(%s) failed: %d",ULongString(value.event_id),GetLastError());
-      return false;
+      int error=GetLastError();
+      if(error!=ERR_CALENDAR_NO_DATA)
+         PrintFormat("Fyodor calendar: CalendarEventById(%s) failed: %d",ULongString(value.event_id),error);
+      return error!=0 ? error : ERR_INTERNAL_ERROR;
      }
 
    MqlCalendarCountry country;
    ResetLastError();
    if(!CachedCountry(event.country_id,country))
      {
-      PrintFormat("Fyodor calendar: CalendarCountryById(%s) failed: %d",ULongString(event.country_id),GetLastError());
-      return false;
+      int error=GetLastError();
+      if(error!=ERR_CALENDAR_NO_DATA)
+         PrintFormat("Fyodor calendar: CalendarCountryById(%s) failed: %d",ULongString(event.country_id),error);
+      return error!=0 ? error : ERR_INTERNAL_ERROR;
      }
 
    json="{"
@@ -132,7 +148,7 @@ bool CalendarValueJson(const MqlCalendarValue &value,string &json,const bool for
         "\"previous\":"+OptionalCalendarNumber(value.HasPreviousValue(),value.GetPreviousValue(),event.digits)+","
         "\"revised_previous\":"+OptionalCalendarNumber(value.HasRevisedValue(),value.GetRevisedValue(),event.digits)
         +(for_storage ? RawValuesJson(value) : "")+"}";
-   return true;
+   return 0;
   }
 
 bool PostJson(const string json)
@@ -154,6 +170,9 @@ bool PostJson(const string json)
      {
       if(StringFind(response_body,"\"snapshot_required\":true")>=0)
          g_snapshot_ready=false;
+      bool supported=false;
+      JsonBoolean(response_body,"supports_missing_event_ids",supported);
+      g_reports_missing_event_ids=supported;
       return true;
      }
    PrintFormat("Fyodor calendar: bridge WebRequest result %d, MQL error %d, %d bytes in %u ms: %s",
@@ -169,6 +188,38 @@ bool PostHeartbeat()
    return PostJson(json);
   }
 
+int MissingEventIndex(const MissingCalendarEvent &events[],const ulong id)
+  {
+   for(int i=0;i<ArraySize(events);i++)
+      if(events[i].id==id) return i;
+   return -1;
+  }
+
+bool RememberMissingEvent(MissingCalendarEvent &events[],const ulong id,const datetime time)
+  {
+   int index=MissingEventIndex(events,id);
+   if(index<0)
+     {
+      index=ArraySize(events);
+      if(ArrayResize(events,index+1)!=index+1) return false;
+      events[index].id=id;
+      events[index].latest_time=time;
+     }
+   else if(time>events[index].latest_time) events[index].latest_time=time;
+   return true;
+  }
+
+string MissingEventIdsJson(const MissingCalendarEvent &events[],const int from=0)
+  {
+   string json="[";
+   for(int i=from;i<ArraySize(events);i++)
+     {
+      if(i>from) json+=",";
+      json+=JsonString(ULongString(events[i].id));
+     }
+   return json+"]";
+  }
+
 bool PostValuesChunk(const string kind,
                      const string snapshot_id,
                      const MqlCalendarValue &values[],
@@ -177,7 +228,9 @@ bool PostValuesChunk(const string kind,
                      const int chunk_index,
                      const int chunk_count,
                      const ulong change_id,
-                     const datetime server_now)
+                     const datetime server_now,
+                     MissingCalendarEvent &missing[],
+                     int &published)
   {
    string json=EnvelopePrefix(kind,ULongString(change_id),server_now);
    if(kind=="snapshot") json+="\"snapshot_id\":"+JsonString(snapshot_id)+",";
@@ -185,17 +238,31 @@ bool PostValuesChunk(const string kind,
    json+="\"chunk_index\":"+IntegerToString(chunk_index)+",";
    json+="\"chunk_count\":"+IntegerToString(chunk_count)+",\"events\":[";
 
+   datetime window_from=server_now-(datetime)(SnapshotDaysBack*86400);
+   datetime window_to=server_now+(datetime)(SnapshotDaysAhead*86400);
+   int first_missing=ArraySize(missing);
    bool first=true;
    for(int index=start_index; index<end_index; index++)
      {
       string event_json;
-      if(!CalendarValueJson(values[index],event_json)) return false;
+      ulong id=values[index].event_id;
+      datetime time=values[index].time;
+      int error=MissingEventIndex(missing,id)>=0 ? ERR_CALENDAR_NO_DATA : CalendarValueJson(values[index],event_json);
+      if(error==ERR_CALENDAR_NO_DATA)
+        {
+         if(time>=window_from && time<=window_to && !RememberMissingEvent(missing,id,time)) return false;
+         continue;
+        }
+      if(error!=0) return false;
       if(!first) json+=",";
       json+=event_json;
       first=false;
+      published++;
      }
-   json+="]}";
-   return PostJson(json);
+   json+="]";
+   if(g_reports_missing_event_ids && ArraySize(missing)>first_missing)
+      json+=",\"missing_event_ids\":"+MissingEventIdsJson(missing,first_missing);
+   return PostJson(json+"}");
   }
 
 bool InitializeChangeId()
@@ -232,22 +299,27 @@ bool PublishSnapshot()
 
    int chunk_size=(int)MathMax(1,EventsPerChunk);
    int chunk_count=(int)MathMax(1,(received+chunk_size-1)/chunk_size);
-   string snapshot_id=g_instance_id+"-"+IntegerToString((long)now)+"-"+ULongString(g_change_id);
+   string snapshot_id=g_instance_id+"-"+IntegerToString(++g_snapshot_sequence);
+   MissingCalendarEvent missing[];
+   int published=0;
    for(int chunk=0; chunk<chunk_count; chunk++)
      {
       int start=chunk*chunk_size;
       int end=(int)MathMin(received,start+chunk_size);
-      if(!PostValuesChunk("snapshot",snapshot_id,values,start,end,chunk,chunk_count,g_change_id,now))
+      if(!PostValuesChunk("snapshot",snapshot_id,values,start,end,chunk,chunk_count,g_change_id,now,missing,published))
          return false;
      }
-   PrintFormat("Fyodor calendar: published atomic snapshot with %d values in %d chunks",received,chunk_count);
+   ArraySwap(g_missing_events,missing);
+   g_next_metadata_retry=ArraySize(g_missing_events)>0 ? TimeLocal()+MetadataRetrySeconds : 0;
+   PrintFormat("Fyodor calendar: published atomic snapshot with %d of %d values in %d chunks",published,received,chunk_count);
+   if(ArraySize(g_missing_events)>0)
+      PrintFormat("Fyodor calendar: snapshot missing metadata for event IDs %s (5402)",MissingEventIdsJson(g_missing_events));
    return true;
   }
 
 bool PublishChanges()
   {
    MqlCalendarValue values[];
-   ulong previous_change_id=g_change_id;
    ulong candidate=g_change_id;
    ResetLastError();
    int received=CalendarValueLast(candidate,values);
@@ -266,19 +338,42 @@ bool PublishChanges()
    datetime now=TimeTradeServer();
    int chunk_size=(int)MathMax(1,EventsPerChunk);
    int chunk_count=(int)MathMax(1,(received+chunk_size-1)/chunk_size);
+   MissingCalendarEvent missing[];
+   int published=0;
    for(int chunk=0; chunk<chunk_count; chunk++)
      {
       int start=chunk*chunk_size;
       int end=(int)MathMin(received,start+chunk_size);
-      if(!PostValuesChunk("delta","",values,start,end,chunk,chunk_count,candidate,now))
-        {
-         g_change_id=previous_change_id;
+      if(!PostValuesChunk("delta","",values,start,end,chunk,chunk_count,candidate,now,missing,published))
          return false;
-        }
+     }
+   for(int i=0;i<ArraySize(missing);i++)
+      if(!RememberMissingEvent(g_missing_events,missing[i].id,missing[i].latest_time)) return false;
+   if(ArraySize(missing)>0)
+     {
+      if(g_next_metadata_retry==0) g_next_metadata_retry=TimeLocal()+MetadataRetrySeconds;
+      PrintFormat("Fyodor calendar: update missing metadata for event IDs %s (5402)",MissingEventIdsJson(missing));
      }
    g_change_id=candidate;
-   PrintFormat("Fyodor calendar: published %d changed values",received);
+   PrintFormat("Fyodor calendar: published %d of %d changed values",published,received);
    return true;
+  }
+
+void RetryMissingMetadata(const datetime now)
+  {
+   if(g_next_metadata_retry==0 || now<g_next_metadata_retry) return;
+   g_next_metadata_retry=now+MetadataRetrySeconds;
+   datetime window_from=TimeTradeServer()-(datetime)(SnapshotDaysBack*86400);
+   for(int i=0;i<ArraySize(g_missing_events);i++)
+     {
+      MqlCalendarEvent event;
+      MqlCalendarCountry country;
+      // Refresh the snapshot only when it can recover rows or retire an expired gap.
+      if(g_missing_events[i].latest_time>=window_from &&
+         !(CachedEvent(g_missing_events[i].id,event) && CachedCountry(event.country_id,country))) continue;
+      if(PublishSnapshot()) g_snapshot_ready=true;
+      return;
+     }
   }
 
 int OnInit()
@@ -289,14 +384,25 @@ int OnInit()
       Print("Fyodor calendar: invalid timer or chunk input");
       return INIT_PARAMETERS_INCORRECT;
      }
+   g_change_id=0;
+   g_change_id_ready=false;
+   g_snapshot_ready=false;
+   g_reports_missing_event_ids=false;
+   g_snapshot_sequence=0;
+   g_last_heartbeat_attempt=0;
+   g_last_snapshot_attempt=0;
+   g_next_metadata_retry=0;
+   g_last_request_duration_ms=0;
+   ArrayFree(g_missing_events);
+   ResetStoragePublisher();
    g_instance_id=StringFormat("%I64d",AccountInfoInteger(ACCOUNT_LOGIN))+"-"+
-                 StringFormat("%I64d",ChartID())+"-"+IntegerToString((long)TimeLocal());
+                 StringFormat("%I64d",ChartID())+"-"+IntegerToString((long)TimeLocal())+"-"+ULongString(GetTickCount64());
    if(!EventSetTimer(PollSeconds))
      {
       PrintFormat("Fyodor calendar: EventSetTimer failed: %d",GetLastError());
       return INIT_FAILED;
      }
-   Print("Fyodor calendar publisher v2.0.4 initialized. Live bridge protocol v1 is unchanged; storage runs separately.");
+   Print("Fyodor calendar publisher v2.0.5 initialized.");
    return INIT_SUCCEEDED;
   }
 
@@ -308,6 +414,7 @@ void OnDeinit(const int reason)
 
 void OnTimer()
   {
+   if(!TerminalInfoInteger(TERMINAL_CONNECTED) || AccountInfoString(ACCOUNT_SERVER)=="") return;
    datetime now=TimeLocal();
 
    if(now-g_last_heartbeat_attempt>=HeartbeatSeconds)
@@ -332,7 +439,11 @@ void OnTimer()
       return;
      }
 
-   if(PublishChanges()) BackfillStep();
+   if(PublishChanges() && g_snapshot_ready)
+     {
+      RetryMissingMetadata(now);
+      if(g_snapshot_ready) BackfillStep();
+     }
   }
 
 

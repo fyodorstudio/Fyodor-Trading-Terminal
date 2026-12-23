@@ -14,7 +14,7 @@ DEFAULT_DAYS_AHEAD = 60
 @dataclass
 class SnapshotStage:
     chunk_count: int
-    chunks: dict[int, list[dict[str, Any]]]
+    chunks: dict[int, tuple[list[dict[str, Any]], frozenset[str]]]
     window_from_server_seconds: int
     window_to_server_seconds: int
 
@@ -24,6 +24,7 @@ class PublisherCalendar:
         self._activity = activity
         self._lock = RLock()
         self._events: dict[str, dict[str, Any]] = {}
+        self._missing_event_ids: set[str] = set()
         self._stages: dict[str, SnapshotStage] = {}
         self._source_id = source_id
         self._instance_id = instance_id
@@ -64,6 +65,7 @@ class PublisherCalendar:
                     else:
                         self._events.pop(event["value_id"], None)
                 self._prune_outside_window(window_from, window_to)
+                self._missing_event_ids.update(payload.get("missing_event_ids", ()))
                 self._last_update_at = now
             elif kind == "heartbeat":
                 self._prune_outside_window(window_from, window_to)
@@ -73,6 +75,7 @@ class PublisherCalendar:
                 "committed": committed,
                 "event_count": len(self._events),
                 "snapshot_required": self._last_snapshot_at is None,
+                "supports_missing_event_ids": True,
                 "received_at": now,
             }
 
@@ -88,17 +91,19 @@ class PublisherCalendar:
             self._stages = {snapshot_id: stage}
         if (stage.chunk_count, stage.window_from_server_seconds, stage.window_to_server_seconds) != (chunk_count, window_from, window_to):
             raise ValueError("Snapshot metadata changed during transfer")
-        if chunk_index in stage.chunks and stage.chunks[chunk_index] != payload["events"]:
+        chunk = (payload.get("events", []), frozenset(payload.get("missing_event_ids", ())))
+        if chunk_index in stage.chunks and stage.chunks[chunk_index] != chunk:
             raise ValueError("Snapshot retry changed an already accepted chunk")
-        stage.chunks[chunk_index] = payload.get("events", [])
+        stage.chunks[chunk_index] = chunk
         if len(stage.chunks) != chunk_count:
             return False
 
         next_events: dict[str, dict[str, Any]] = {}
+        next_missing_event_ids: set[str] = set()
         for index in range(chunk_count):
-            if index not in stage.chunks:
-                return False
-            for event in stage.chunks[index]:
+            events, missing_event_ids = stage.chunks[index]
+            next_missing_event_ids.update(missing_event_ids)
+            for event in events:
                 if self._inside_window(
                     event,
                     stage.window_from_server_seconds,
@@ -106,6 +111,7 @@ class PublisherCalendar:
                 ):
                     next_events[event["value_id"]] = event
         self._events = next_events
+        self._missing_event_ids = next_missing_event_ids
         self._last_snapshot_at = now
         self._last_update_at = now
         self._stages.clear()
@@ -166,6 +172,7 @@ class PublisherCalendar:
                 "publisher_request_duration_ms": self._publisher_request_duration_ms,
                 "clock_trust": self._clock_trust,
                 "event_count": len(self._events),
+                "missing_event_ids": sorted(self._missing_event_ids),
             }
 
     def events(self) -> dict[str, object]:
