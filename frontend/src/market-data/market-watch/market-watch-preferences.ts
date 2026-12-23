@@ -3,12 +3,14 @@ export const marketCategories = ['all', 'favourites', 'majors', 'crosses', 'exot
 export type MarketCategory = typeof marketCategories[number]
 export type MarketWatchFilter = MarketCategory | `folder:${string}`
 export type MarketSort = 'saved' | 'highest' | 'lowest' | 'biggest'
+export type MarketWatchDisplayMode = 'code' | 'name'
 
 export type MarketWatchPreferences = {
   favourites: string[]
   category: MarketWatchFilter
   sections: FavouriteSection[]
   sort: MarketSort
+  displayMode: MarketWatchDisplayMode
 }
 
 export type FavouriteSection = { id: string; name: string; symbols: string[] }
@@ -100,9 +102,10 @@ export function readMarketWatchPreferences(brokerId?: string | null): MarketWatc
         ? category as MarketWatchFilter : 'all',
       sections: normalizeSections(parsed?.sections, favourites),
       sort: ['highest', 'lowest', 'biggest'].includes(parsed?.sort ?? '') ? parsed!.sort! : 'saved',
+      displayMode: parsed?.displayMode === 'name' ? 'name' : 'code',
     }
   } catch {
-    return { favourites: [...defaults], category: 'all', sections: normalizeSections(null, defaults), sort: 'saved' }
+    return { favourites: [...defaults], category: 'all', sections: normalizeSections(null, defaults), sort: 'saved', displayMode: 'code' }
   }
 }
 

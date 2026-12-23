@@ -60,6 +60,9 @@ Both settings are saved on this device.
 Fyodor displays time in Jakarta (UTC+07:00) by default. Change the display clock
 or theme in Settings. For brokers other than Pepperstone, Market Watch groups
 visible instruments by their MT5 folders when the terminal provides them.
+Open the **Symbol** (or **Name**) column menu to switch between **Symbol Code**
+and **Instrument Name**. Names use the broker's instrument descriptions; hover
+over a name to see the original symbol code. The choice is saved per broker.
 Use the Market Watch column selector to switch between **Daily %** and
 **Spread**. Daily % shows the largest signed move from the broker's D1 open
 on the selected broker date. It uses the active terminal's candles on brokers

@@ -43,7 +43,7 @@ try {
     symbols: quotes, selectedSymbol: 'EURUSD', status: 'live', error: null, onSelect, metric: 'daily', onMetricChange() {}, ...overrides, key,
   })))
   await render()
-  assert.deepEqual(saved(), { favourites: ['NZDCHF', 'EURUSD', 'EURAUD'], category: 'all', sort: 'saved',
+  assert.deepEqual(saved(), { favourites: ['NZDCHF', 'EURUSD', 'EURAUD'], category: 'all', sort: 'saved', displayMode: 'code',
     sections: [{ id: 'default', name: 'Favourites', symbols: ['NZDCHF', 'EURUSD', 'EURAUD'] }] }, 'The requested shortlist is saved on first mount')
   assert.equal(option('favourites').textContent, '★ Favourites (3)')
   assert.equal(star('EURUSD').getAttribute('aria-pressed'), 'true')
@@ -160,8 +160,8 @@ try {
 
   dom.localStorage.setItem(storageKey, '{broken')
   assert.deepEqual(readMarketWatchPreferences().favourites, ['NZDCHF', 'EURUSD', 'EURAUD'])
-  dom.localStorage.setItem(storageKey, JSON.stringify({ favourites: ['EURUSD.a', 'EURUSD.a', null, 42, ''], category: 'invalid' }))
-  assert.deepEqual(readMarketWatchPreferences(), { favourites: ['EURUSD.a'], category: 'all', sort: 'saved',
+  dom.localStorage.setItem(storageKey, JSON.stringify({ favourites: ['EURUSD.a', 'EURUSD.a', null, 42, ''], category: 'invalid', displayMode: 'invalid' }))
+  assert.deepEqual(readMarketWatchPreferences(), { favourites: ['EURUSD.a'], category: 'all', sort: 'saved', displayMode: 'code',
     sections: [{ id: 'default', name: 'Favourites', symbols: ['EURUSD.a'] }] }, 'Malformed preferences are validated without merging exact symbols')
   const storageDescriptor = Object.getOwnPropertyDescriptor(dom, 'localStorage')
   try {
@@ -212,7 +212,7 @@ try {
   const ranked = quotes.map((quote, i) => ({ ...quote, dailyChange: [0.2, -1.5, 1.1, 0.9, null, 0, 0.9][i] }))
   await render({ symbols: ranked }, 'sort-menu')
   const chooseSort = async label => {
-    await click(host.querySelector('[aria-label="Sort symbols"]'))
+    await click(host.querySelector('[aria-label="Symbol display and sorting"]'))
     assert.ok(!host.querySelector('[aria-label="Symbol sorting"]').textContent.includes('Alphabetical'))
     await click([...host.querySelectorAll('[aria-label="Symbol sorting"] button')].find(button => button.textContent === label))
   }
@@ -307,6 +307,61 @@ try {
   assert.deepEqual(symbols(), ['NZDCHF', 'EURUSD', 'EURAUD', 'GBPUSD', 'EURUSD.a'])
   await render({ ...spreadView, status: 'stale' }, 'spread')
   assert.deepEqual(symbols().map(spreadText), ['—', '—', '—', '—', '—'])
+
+  const descriptionQuotes = [
+    { ...spreadQuotes[0], symbol: '#ORCLc', description: 'Oracle Corporation' },
+    { ...spreadQuotes[1], symbol: '#AAPLc', description: 'Apple Inc.' },
+    { ...spreadQuotes[2], symbol: 'UNKNOWN', description: '' },
+    { ...spreadQuotes[2], symbol: 'BLANK', description: '   ' },
+    { ...spreadQuotes[4], symbol: 'USDX', description: 'US Dollar Index' },
+  ]
+  const nameView = { brokerId: 'NameViewBroker', metric: 'spread', symbols: descriptionQuotes, selectedSymbol: '#ORCLc' }
+  const displayMenu = () => host.querySelector('[aria-label="Symbol display and sorting"]')
+  const chooseDisplay = async label => {
+    await click(displayMenu())
+    await click([...host.querySelectorAll('[aria-label="Instrument display mode"] button')].find(button => button.textContent === label))
+    assert.equal(displayMenu().getAttribute('aria-expanded'), 'false')
+  }
+  await render(nameView, 'display-mode')
+  assert.deepEqual(symbols(), descriptionQuotes.map(quote => quote.symbol), 'New broker preferences default to symbol codes')
+  await chooseSort('Spread: widest first')
+  const codeOrder = symbols()
+  await chooseDisplay('Instrument Name')
+  assert.deepEqual(symbols(), codeOrder.map(code => descriptionQuotes.find(quote => quote.symbol === code).description.trim() || code),
+    'Instrument names preserve the metric ranking and fall back to codes for blank descriptions')
+  assert.ok(displayMenu().textContent.startsWith('Name'))
+  assert.equal(row('Oracle Corporation').querySelector('strong').title, 'Oracle Corporation (#ORCLc)')
+  assert.equal(row('Oracle Corporation').getAttribute('aria-pressed'), 'true')
+  assert.equal(row('US Dollar Index').querySelector('small').textContent, 'Synthetic')
+  assert.equal(spreadText('Oracle Corporation'), '12')
+  await click(row('Oracle Corporation'))
+  assert.equal(selections.at(-1), '#ORCLc', 'Name mode selects the unchanged broker code')
+  await click(star('Oracle Corporation'))
+  assert.deepEqual(readMarketWatchPreferences(nameView.brokerId).favourites, ['#ORCLc'])
+  assert.equal(readMarketWatchPreferences(nameView.brokerId).sort, 'highest')
+  await category('favourites')
+  assert.deepEqual(symbols(), ['Oracle Corporation'])
+  await category('all')
+  await search('#ORCLc')
+  assert.deepEqual(symbols(), ['Oracle Corporation'], 'Code search still works in Name mode')
+  await search('oracle')
+  assert.deepEqual(symbols(), ['Oracle Corporation'], 'Description search still works in Name mode')
+  await search('')
+  const renamedQuotes = descriptionQuotes.map(quote => quote.symbol === '#ORCLc' ? { ...quote, description: 'Oracle Corp.' } : quote)
+  await render({ ...nameView, symbols: renamedQuotes }, 'display-mode')
+  assert.ok(row('Oracle Corp.'), 'Description-only quote updates invalidate the row memo in Name mode')
+  assert.equal(row('Oracle Corp.').querySelector('strong').title, 'Oracle Corp. (#ORCLc)')
+  await render(nameView, 'display-reload')
+  assert.ok(row('Oracle Corporation'), 'Name mode survives a remount')
+  assert.equal(readMarketWatchPreferences(nameView.brokerId).displayMode, 'name')
+  await render({ ...nameView, brokerId: 'DifferentNameViewBroker' }, 'display-reload')
+  assert.ok(row('#ORCLc'), 'Display preferences are independent per broker')
+  await render(nameView, 'display-reload')
+  assert.ok(row('Oracle Corporation'))
+  await chooseDisplay('Symbol Code')
+  assert.ok(row('#ORCLc'))
+  assert.equal(readMarketWatchPreferences(nameView.brokerId).displayMode, 'code')
+  assert.equal(readMarketWatchPreferences(nameView.brokerId).sort, 'highest')
   console.log('✓ Market Watch favourites: requested initial stars, independent buttons, currency search navigation, persistence/empty lists, broker symbols, outage/quotes and bounded row work')
 } finally {
   await React.act(async () => root.unmount())

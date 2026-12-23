@@ -72,7 +72,7 @@ try {
   await render({ symbols: quotes.map(quote => ({ ...quote, bid: 99, dailyChange: -.9 })) })
   assert.ok(row('EURUSD').textContent.includes('+2.00%'), 'Live ticks do not overwrite historical percentages')
   assert.equal(globalThis.__historyRows, rendered, 'Live quote ticks do no historical row rendering')
-  await click(button('Sort symbols'))
+  await click(button('Symbol display and sorting'))
   await click([...host.querySelectorAll('.market-watch-sort-options button')].find(node => node.textContent.includes('highest first')))
   assert.equal(host.querySelector('.market-watch-row strong').textContent, 'EURUSD')
   await click(button('Previous day'))
