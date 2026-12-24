@@ -729,6 +729,8 @@ shading to the right of the rectangle shows where the price range continues.
 Select the alert row or its rectangle to highlight the dashed border. Drag a
 corner of the original box to resize the zone. The first fresh quote after
 creating, resizing, resuming or reconnecting sets the starting position silently.
+Manually paused zones appear in **Paused** at the top of the alert list. Open
+the section to resume, inspect, or delete them.
 
 Select a **Trend Price Alert** on the chart to move the line or drag either
 endpoint. An alert can be edited from another timeframe. Crossings still use the

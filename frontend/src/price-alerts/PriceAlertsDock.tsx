@@ -41,6 +41,7 @@ function useAlertAgeClock(alerts: PriceAlert[], active: boolean) {
 }
 
 type OpenAlertChart = (symbol: string, timeframe?: ChartTimeframe, zoneId?: string) => void
+type AlertGroup = { key: string; symbol: string; brokerId: string; alerts: PriceAlert[] }
 
 function alertTriggerTime(alert: PriceAlert) {
   return alert.zone ? alert.triggeredAt : alert.status === 'triggered' ? alert.triggeredAt ?? 0 : null
@@ -193,22 +194,27 @@ export function PriceAlertsDock({ controller, onSelectSymbol, onCreate, brokerId
 }) {
   const [maFormOpen, setMaFormOpen] = useState(false)
   const dock = useRef<HTMLElement>(null)
+  const pausedSectionId = useId()
   const now = useAlertAgeClock(controller.alerts, visible)
-  const { groups, latestZoneCrossing } = useMemo(() => {
+  const { groups, pausedGroups, pausedCount, latestZoneCrossing } = useMemo(() => {
     const orderedAlerts = [...controller.alerts].reverse().sort((a, b) => {
       const aTrigger = alertTriggerTime(a), bTrigger = alertTriggerTime(b)
       if (aTrigger === null && bTrigger === null) return 0
       return (bTrigger ?? -Infinity) - (aTrigger ?? -Infinity) || Number(!!b.zone) - Number(!!a.zone)
     })
-    const byPair = new Map<string, { key: string; symbol: string; brokerId: string; alerts: PriceAlert[] }>()
+    const byPair = new Map<string, AlertGroup>(), pausedByPair = new Map<string, AlertGroup>()
+    let pausedCount = 0
     for (const alert of orderedAlerts) {
+      const isPausedZone = !!alert.zone && alert.status === 'paused'
+      const pairs = isPausedZone ? pausedByPair : byPair
+      if (isPausedZone) pausedCount++
       const key = JSON.stringify([alert.brokerId, alert.symbol])
-      const group = byPair.get(key)
+      const group = pairs.get(key)
       if (group) group.alerts.push(alert)
-      else byPair.set(key, { key, symbol: alert.symbol, brokerId: alert.brokerId, alerts: [alert] })
+      else pairs.set(key, { key, symbol: alert.symbol, brokerId: alert.brokerId, alerts: [alert] })
     }
     const latestZone = orderedAlerts.find(alert => alert.zone && alert.triggeredAt !== null)
-    return { groups: [...byPair.values()], latestZoneCrossing: latestZone?.triggeredAt ?? null }
+    return { groups: [...byPair.values()], pausedGroups: [...pausedByPair.values()], pausedCount, latestZoneCrossing: latestZone?.triggeredAt ?? null }
   }, [controller.alerts])
   const seenZoneCrossing = useRef(latestZoneCrossing)
   useLayoutEffect(() => {
@@ -216,6 +222,14 @@ export function PriceAlertsDock({ controller, onSelectSymbol, onCreate, brokerId
     seenZoneCrossing.current = latestZoneCrossing
     if (dock.current) dock.current.scrollTop = 0
   }, [latestZoneCrossing, visible])
+  const renderGroups = (items: AlertGroup[]) => items.map(group => <section key={group.key} className="price-alert-group"
+    aria-label={`${group.symbol} price alerts · ${group.brokerId}`}>
+    <h3 className="price-alert-group-title"><span>{group.symbol}</span><span>{group.alerts.length}</span>
+      {group.brokerId !== brokerId && <span className="price-alert-group-broker">{group.brokerId}</span>}
+    </h3>
+    {group.alerts.map(alert => <AlertRow key={alert.id} alert={alert} controller={controller} onSelectSymbol={onSelectSymbol}
+      brokerId={brokerId} selectedZoneId={selectedZoneId} now={now} />)}
+  </section>)
   return <section ref={dock} className="price-alerts-dock" aria-label="Price Alerts">
     <div className="price-alerts-header">
       <div className="price-alert-create">
@@ -235,13 +249,11 @@ export function PriceAlertsDock({ controller, onSelectSymbol, onCreate, brokerId
       {controller.storageError && <p role="alert">Browser storage unavailable. Changes are kept for this session only.</p>}
     </div>
     <div className="price-alert-list" aria-live="polite">
-      {groups.map(group => <section key={group.key} className="price-alert-group" aria-label={`${group.symbol} price alerts · ${group.brokerId}`}>
-        <h3 className="price-alert-group-title"><span>{group.symbol}</span><span>{group.alerts.length}</span>
-          {group.brokerId !== brokerId && <span className="price-alert-group-broker">{group.brokerId}</span>}
-        </h3>
-        {group.alerts.map(alert => <AlertRow key={alert.id} alert={alert} controller={controller} onSelectSymbol={onSelectSymbol}
-          brokerId={brokerId} selectedZoneId={selectedZoneId} now={now} />)}
-      </section>)}
+      {pausedCount > 0 && <details className="price-alert-paused" aria-labelledby={pausedSectionId}>
+        <summary><span id={pausedSectionId}>Paused</span> <span className="price-alert-paused-count">{pausedCount}</span></summary>
+        <div className="price-alert-paused-groups">{renderGroups(pausedGroups)}</div>
+      </details>}
+      {renderGroups(groups)}
     </div>
   </section>
 }

@@ -26,6 +26,9 @@
 .price-alert-sound select:first-child { flex: 1; min-width: 0; }
 .price-alerts-dock p, .price-alert-controls p { margin: 0; line-height: 1.5; color: var(--text-strong); }
 .price-alert-list { flex-shrink: 0; min-height: 0; padding: 0; display: grid; align-content: start; gap: 0; }
+.price-alert-paused > summary { padding: 6px 12px; background: var(--surface-raised); border-bottom: 1px solid var(--border); font-weight: 650; cursor: pointer; }
+.price-alert-paused-count { margin-inline-start: 4px; font-weight: 400; font-variant-numeric: tabular-nums; }
+.price-alert-paused-groups { max-height: min(180px, 28vh); overflow-y: auto; overscroll-behavior-y: contain; }
 .price-alert-group { min-width: 0; }
 .price-alert-group-title { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; margin: 0; padding: 5px 12px; border-bottom: 1px solid var(--border); background: var(--surface-raised); color: var(--text-strong); font-size: 10px; }
 .price-alert-group-broker { margin-left: auto; overflow-wrap: anywhere; font-weight: 400; }
