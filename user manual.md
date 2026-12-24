@@ -723,12 +723,12 @@ while the terminal monitors the alert. Click the alert row to open its chart.
 Choose **Zone Alert** on the drawing toolbar or **Zone** in the Price Alerts
 panel, then drag a rectangle. Its top and bottom edges set the monitored price
 range. The alert row shows **Inside** or **Outside** and the time of the most
-recent crossing, including how long ago it happened. It plays the alert sound
-each time the live price enters or exits. Lighter shading to the right of the
-rectangle shows where the price range continues. Select the alert row or its
-rectangle to highlight the dashed border. Drag a corner of the original box
-to resize the zone. The first fresh quote after creating, resizing, resuming
-or reconnecting sets the starting position silently.
+recent crossing, including how long ago it happened. Each entry or exit moves
+the zone to the top of the Price Alerts panel and triggers its sound. Lighter
+shading to the right of the rectangle shows where the price range continues.
+Select the alert row or its rectangle to highlight the dashed border. Drag a
+corner of the original box to resize the zone. The first fresh quote after
+creating, resizing, resuming or reconnecting sets the starting position silently.
 
 Select a **Trend Price Alert** on the chart to move the line or drag either
 endpoint. An alert can be edited from another timeframe. Crossings still use the

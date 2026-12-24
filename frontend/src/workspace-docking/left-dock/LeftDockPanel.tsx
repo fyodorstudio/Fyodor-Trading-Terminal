@@ -55,7 +55,8 @@ function LeftDockPanelComponent({ marketWatch, symbols, selectedSymbol, timefram
         status={marketWatchStatus} error={marketWatchError} onSelect={onSelectSymbol} searchRequest={marketWatch.searchRequest} visible={!collapsed && activeTab === 'market-watch'} /></div>
       <div hidden={activeTab !== 'price-alerts'}><PriceAlertsDock controller={priceAlerts} onSelectSymbol={onSelectAlertChart} selectedZoneId={selectedZoneId}
         symbols={symbols} selectedSymbol={selectedSymbol} timeframe={timeframe} drawingTool={drawingTool} drawingEnabled={drawingEnabled}
-        onCreate={onCreatePriceAlert} brokerId={brokerId ?? null} active={activeTab === 'price-alerts'} /></div>
+        onCreate={onCreatePriceAlert} brokerId={brokerId ?? null} active={activeTab === 'price-alerts'}
+        visible={!collapsed && activeTab === 'price-alerts'} /></div>
       {activeTab === 'vp-alerts' && <div className="left-dock-vp-alerts">{vpAlerts}</div>}
     </div>
   </aside>

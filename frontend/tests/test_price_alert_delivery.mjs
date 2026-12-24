@@ -30,9 +30,10 @@ try{
   const {PriceAlertDeliveryNotice}=await server.ssrLoadModule('./src/price-alerts/PriceAlertDeliveryNotice.tsx')
   const {PriceAlertsDock}=await server.ssrLoadModule('./src/price-alerts/PriceAlertsDock.tsx')
   const {priceAlertStorageKey}=await server.ssrLoadModule('./src/price-alerts/price-alert-store.ts')
-  let bid = 1.3, live = true, tickAt = now, showDock = false, dockActive = true
+  let bid = 1.3, gbpBid, live = true, tickAt = now, showDock = false, dockActive = true
   function Harness() {
     const quotes = [{ symbol: 'EURUSD', bid, precision: 5, tickAt, tickChartTime: tickAt / 1000 }]
+    if (gbpBid !== undefined) quotes.push({ ...quotes[0], symbol: 'GBPUSD', bid: gbpBid })
     const controller = usePriceAlerts('Broker', quotes, live)
     React.useEffect(() => { api = controller })
     return React.createElement(React.Fragment, null, React.createElement(PriceAlertDeliveryNotice, { controller }), showDock &&
@@ -163,6 +164,34 @@ try{
   assert.equal(timers.size, 0, 'The age timer stops when the dock tab is inactive')
   dockActive = true; now += 60_000; await mount(); await tick(0)
   assert.equal(age(), '3 minutes ago', 'An opened dock refreshes the age immediately')
+
+  gbpBid = 1.3
+  await moveBid(1.8)
+  let gbpZone
+  await command(() => { gbpZone = api.addZoneAlert('GBPUSD', bounds(1.4, 1.7), 'H1') })
+  const dock = host.querySelector('.price-alerts-dock')
+  const firstAlert = () => dock.querySelector('.price-alert-title').textContent
+  assert.match(firstAlert(), /^EURUSD Zone/, 'A zone with a crossing stays above zones that have never fired')
+  dock.scrollTop = 200
+  gbpBid = 1.5
+  await moveBid(1.8)
+  assert.match(firstAlert(), /^GBPUSD Zone/, 'A fresh crossing moves its zone and symbol group to the top')
+  assert.equal(dock.scrollTop, 0, 'A fresh crossing reveals the top of the visible panel')
+  assert.equal(api.alerts.find(alert => alert.id === gbpZone).status, 'armed')
+  dock.scrollTop = 200
+  await command(() => api.renameAlert(gbpZone, 'GBP retest'))
+  assert.equal(dock.scrollTop, 200, 'An edit to a triggered zone preserves the scroll position')
+
+  dockActive = false; await mount()
+  await moveBid(1.6)
+  assert.match(firstAlert(), /^EURUSD Zone/, 'A later crossing promotes the earlier zone again')
+  assert.equal(dock.scrollTop, 200, 'A hidden panel waits until it can reveal the crossing')
+  dockActive = true; await mount()
+  assert.equal(dock.scrollTop, 0)
+  gbpBid = 1.8
+  await moveBid(1.6)
+  assert.equal(firstAlert(), 'GBP retest', 'Leaving a zone promotes it again')
+  assert.equal(dock.querySelectorAll('.price-alert-row').length, 2, 'Promoted rows appear once')
   await unmount(); assert.equal(timers.size, 0)
   console.log('✓ Price delivery: persistent blocked queue, gesture/reload recovery, expiry warning, no duplicate crossing/sound, silence, scheduling retries and custom fallback')
 }finally{

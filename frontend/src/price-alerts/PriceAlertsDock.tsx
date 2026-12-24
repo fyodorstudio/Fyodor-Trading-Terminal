@@ -1,4 +1,4 @@
-import { useEffect, useId, useMemo, useRef, useState } from 'react'
+import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { chartTimeframes, type ChartTimeframe } from '../market-data/contracts/ChartTimeframe'
 import type { SymbolQuote } from '../market-data/contracts/SymbolQuote'
 import type { DrawingToolId } from '../market-data/chart-drawings/drawing-tool'
@@ -41,6 +41,10 @@ function useAlertAgeClock(alerts: PriceAlert[], active: boolean) {
 }
 
 type OpenAlertChart = (symbol: string, timeframe?: ChartTimeframe, zoneId?: string) => void
+
+function alertTriggerTime(alert: PriceAlert) {
+  return alert.zone ? alert.triggeredAt : alert.status === 'triggered' ? alert.triggeredAt ?? 0 : null
+}
 
 function AlertRow({ alert, controller, onSelectSymbol, brokerId, selectedZoneId, now }: {
   alert: PriceAlert; controller: PriceAlertsController; onSelectSymbol: OpenAlertChart; brokerId: string | null
@@ -182,17 +186,19 @@ function MaAlertForm({ symbols, selectedSymbol, timeframe, controller, onClose }
 }
 
 export function PriceAlertsDock({ controller, onSelectSymbol, onCreate, brokerId, symbols, selectedSymbol, timeframe,
-  drawingTool, drawingEnabled, selectedZoneId, active = true }: {
+  drawingTool, drawingEnabled, selectedZoneId, active = true, visible = active }: {
   controller: PriceAlertsController; onSelectSymbol: OpenAlertChart; selectedZoneId?: string | null
   onCreate: (tool: DrawingToolId | null) => void; brokerId: string | null; symbols: SymbolQuote[]; selectedSymbol: string
-  timeframe: ChartTimeframe; drawingTool: DrawingToolId | null; drawingEnabled: boolean; active?: boolean
+  timeframe: ChartTimeframe; drawingTool: DrawingToolId | null; drawingEnabled: boolean; active?: boolean; visible?: boolean
 }) {
   const [maFormOpen, setMaFormOpen] = useState(false)
-  const now = useAlertAgeClock(controller.alerts, active)
-  const groups = useMemo(() => {
+  const dock = useRef<HTMLElement>(null)
+  const now = useAlertAgeClock(controller.alerts, visible)
+  const { groups, latestZoneCrossing } = useMemo(() => {
     const orderedAlerts = [...controller.alerts].reverse().sort((a, b) => {
-      const aTriggered = a.status === 'triggered', bTriggered = b.status === 'triggered'
-      return Number(bTriggered) - Number(aTriggered) || (aTriggered && bTriggered ? (b.triggeredAt ?? 0) - (a.triggeredAt ?? 0) : 0)
+      const aTrigger = alertTriggerTime(a), bTrigger = alertTriggerTime(b)
+      if (aTrigger === null && bTrigger === null) return 0
+      return (bTrigger ?? -Infinity) - (aTrigger ?? -Infinity) || Number(!!b.zone) - Number(!!a.zone)
     })
     const byPair = new Map<string, { key: string; symbol: string; brokerId: string; alerts: PriceAlert[] }>()
     for (const alert of orderedAlerts) {
@@ -201,9 +207,16 @@ export function PriceAlertsDock({ controller, onSelectSymbol, onCreate, brokerId
       if (group) group.alerts.push(alert)
       else byPair.set(key, { key, symbol: alert.symbol, brokerId: alert.brokerId, alerts: [alert] })
     }
-    return [...byPair.values()]
+    const latestZone = orderedAlerts.find(alert => alert.zone && alert.triggeredAt !== null)
+    return { groups: [...byPair.values()], latestZoneCrossing: latestZone?.triggeredAt ?? null }
   }, [controller.alerts])
-  return <section className="price-alerts-dock" aria-label="Price Alerts">
+  const seenZoneCrossing = useRef(latestZoneCrossing)
+  useLayoutEffect(() => {
+    if (!visible || latestZoneCrossing === null || (seenZoneCrossing.current !== null && latestZoneCrossing <= seenZoneCrossing.current)) return
+    seenZoneCrossing.current = latestZoneCrossing
+    if (dock.current) dock.current.scrollTop = 0
+  }, [latestZoneCrossing, visible])
+  return <section ref={dock} className="price-alerts-dock" aria-label="Price Alerts">
     <div className="price-alerts-header">
       <div className="price-alert-create">
         <button type="button" aria-pressed={drawingTool === 'price-alert'} disabled={!drawingEnabled}
