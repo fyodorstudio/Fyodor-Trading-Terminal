@@ -37,7 +37,7 @@ export function TradeEntryDock({ symbol, timeframe, generation, terminalId, acco
     ...(positions ?? []).map(trade => ({ kind: 'position' as const, trade })),
     ...(limits ?? []).map(trade => ({ kind: 'limit' as const, trade })),
   ], [positions, limits])
-  const exit = snapshot?.strategy_exit
+  const exit = snapshot?.strategy_exit?.symbol === symbol ? snapshot.strategy_exit : null
   const confirmation = snapshot && !session.pending && session.receipt?.status === 'done' ? session.receipt.message : undefined
 
   return <section className="trade-entry" aria-label="Trade Entry">
@@ -175,6 +175,10 @@ function TradeEntryAccount({ account, rows, symbol, timeframe, terminalId, synth
   }
   const long = market('buy'), short = market('sell')
   const longError = long && marketError(long), shortError = short && marketError(short)
+  const symbolEntryBlock = quote && !quote.buy && !quote.sell
+    ? `New trades are disabled for ${symbol} on this MT5 account.` : undefined
+  const entryStatus = account.trade_block ?? symbolEntryBlock ?? (!canEnter ? 'Waiting for a fresh tradable MT5 quote.'
+    : !volumeValid ? 'Enter a lot size that matches the broker’s minimum and increment.' : longError && shortError ? longError : undefined)
   const closeReview = () => setReview(null)
 
   const rowStrategy = (row: TradeRow) => <button type="button" disabled={editing || !!review} aria-label={`Strategy for ${row.trade.symbol} #${row.trade.ticket}`}
@@ -251,9 +255,9 @@ function TradeEntryAccount({ account, rows, symbol, timeframe, terminalId, synth
       <strong>{symbol}</strong>
       <label>Lots <input type="number" min={quote?.volume_min} max={quote?.volume_max} step={quote?.volume_step ?? 'any'}
         disabled={!quote || pending || editing || !!review} value={volumeText} onChange={event => setSize({ symbol, value: event.target.value })} /></label>
-      <button type="button" className="trade-entry-long" disabled={!long || !!longError || editing || !!review} title={longError}
+      <button type="button" className="trade-entry-long" disabled={!long || !!longError || editing || !!review} title={longError ?? symbolEntryBlock}
         onClick={() => prepareMarket('buy')}>Long · Ask {quote?.fresh ? quote.ask.toFixed(quote.digits) : '—'}</button>
-      <button type="button" className="trade-entry-short" disabled={!short || !!shortError || editing || !!review} title={shortError}
+      <button type="button" className="trade-entry-short" disabled={!short || !!shortError || editing || !!review} title={shortError ?? symbolEntryBlock}
         onClick={() => prepareMarket('sell')}>Short · Bid {quote?.fresh ? quote.bid.toFixed(quote.digits) : '—'}</button>
       <button type="button" aria-label="Limit order" title="Limit order" aria-pressed={!!limit}
         disabled={!limit && (editing || !canEnter || !quote?.limit_time || !(quote.buy || quote.sell) || !volumeValid || !!review)}
@@ -275,10 +279,7 @@ function TradeEntryAccount({ account, rows, symbol, timeframe, terminalId, synth
       <button type="button" disabled={editing || !!review} aria-label="Trade Entry settings" title="Trade Entry settings"
         aria-haspopup="dialog" onClick={() => setEditor('settings')}>⚙</button>
     </div>
-    {(!canEnter || !volumeValid || (!!longError && !!shortError)) && !pending && <small role="status">
-      {!canEnter ? account.trade_block ?? 'Waiting for a fresh tradable MT5 quote.'
-        : !volumeValid ? 'Enter a lot size that matches the broker’s minimum and increment.' : longError}
-    </small>}
+    {entryStatus && !pending && <small role="status">{entryStatus}</small>}
     <TradeEntryTable account={account} rows={rows} closed={closed} terminalId={terminalId}
       actions={actions} closedActions={closedActions} strategy={rowStrategy} />
     {editor === 'defaults' && <TradeEntryDefaults account={account} defaults={defaults} timeframe={timeframe} close={closeEditor}

@@ -96,7 +96,7 @@ globalThis.fetch = async (url, options) => {
     return response({ ...account, rows: closed, next_before: null })
   }
   const symbol = new URL(url, 'http://localhost').searchParams.get('symbol')
-  const selectedQuote = symbol === position.symbol ? btcQuote : quote
+  const selectedQuote = symbol === position.symbol ? btcQuote : symbol === 'USDHKDc' ? { ...quote, buy: false, sell: false } : quote
   return response({ ...account, currency: brokerCurrency, account_metrics: accountMetrics, currency_digits: 2, symbol, quote: { ...selectedQuote,
     tick_profit: selectedQuote.tick_profit * brokerTickFactor, tick_loss: selectedQuote.tick_loss * brokerTickFactor },
   positions: activePositions, limits, strategy_exit: strategyExit })
@@ -160,7 +160,17 @@ try {
   activePositions = [position, ratioShort, { ...position, ticket: '101', identifier: '101', symbol: 'BE', sl: position.entry, profit: 0 },
     { ...position, ticket: '102', identifier: '102', symbol: 'NOQUOTE', tick_loss: 0 }]
   limits = [{ ...ratioShort, ticket: '103', symbol: 'LIMIT' }]
+  await renderTradeEntry('USDHKDc', 8)
+  const blockedEntryText = 'New trades are disabled for USDHKDc on this MT5 account.'
+  assert.equal(container.querySelector('small[role="status"]').textContent, blockedEntryText)
+  assert.equal(button('Long · Ask 1.10011').disabled, true)
+  assert.equal(button('Short · Bid 1.10001').disabled, true)
+  assert.equal(container.querySelector('[aria-label="Limit order"]').disabled, true)
+  assert.equal(button('Long · Ask 1.10011').title, blockedEntryText)
   await renderTradeEntry('EURUSD', 8)
+  assert.equal(container.querySelector('small[role="status"]'), null)
+  assert.equal(button('Long · Ask 1.10011').disabled, false)
+  assert.equal(button('Short · Bid 1.10001').disabled, false)
   const slColumn = headings(openTable()).indexOf('S/L')
   assert.deepEqual(headings(openTable()).slice(slColumn, slColumn + 3), ['S/L', 'R:R', 'T/P'])
   assert.equal(tradeCell(openTable(), 'BTCUSD', 'R:R'), '1:2.00', 'R:R uses asymmetric MT5 cash tick values')
@@ -651,6 +661,10 @@ try {
   await renderTradeEntry('BTCUSD', 18)
   assert.match(container.textContent, /MA crossover \(M15\) · MT5 fill 46025\.5 @/)
   strategyExit = { ...strategyExit, reason: 'ma_touch', frame: 'M5' }
+  await renderTradeEntry('BTCUSD', 19)
+  assert.match(container.textContent, /MA price touch \(M5\) · MT5 fill 46025\.5 @/)
+  await renderTradeEntry('EURUSD', 19)
+  assert.doesNotMatch(container.textContent, /MA price touch \(M5\) · MT5 fill/)
   await renderTradeEntry('BTCUSD', 19)
   assert.match(container.textContent, /MA price touch \(M5\) · MT5 fill 46025\.5 @/)
   await click(headerStrategy())
