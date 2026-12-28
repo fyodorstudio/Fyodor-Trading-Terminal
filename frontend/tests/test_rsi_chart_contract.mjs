@@ -642,6 +642,32 @@ try {
   const afterSpacing = captureDateWindow(chart.timeScale().getVisibleLogicalRange(), props.bars, 900)
   close(afterSpacing.from, spacingDates.from, 'Explicit spacing replaces the saved left date before native paint')
   close(afterSpacing.to, spacingDates.to, 'Explicit spacing replaces the saved zoom before native paint')
+
+  await React.act(async () => root.render(null)); await paint()
+  const decemberLast = Date.UTC(2026, 11, 24) / 1000
+  const decemberBars = Array.from({ length: 160 }, (_, i) => ({ ...viewportBars[0], time: decemberLast - (159 - i) * 86400 }))
+  await render({ bars: decemberBars, timeframe: 'D1', fitContentKey: 'EURUSD:D1', symbol: 'EURUSD', appearance: defaultChartAppearance })
+  const axisYear = () => host.querySelector('.chart-axis-year').textContent
+  const currentDates = captureDateWindow(chart.timeScale().getVisibleLogicalRange(), decemberBars, 86400)
+  assert.ok(currentDates.to >= Date.UTC(2027, 0, 1) / 1000, 'The default right margin crosses the new year')
+  assert.equal(axisYear(), '2026', 'Blank January margin does not change the year of the visible candles')
+  const futureAxis = chart.panes()[0].getSeries()[1]
+  const anchorTime = futureAxis.data().at(-1).time
+  const anchorIndex = chart.timeScale().timeToIndex(anchorTime)
+  await React.act(async () => {
+    host.querySelector('.market-chart-canvas').dispatchEvent(new dom.Event('wheel', { bubbles: true }))
+    chart.timeScale().setVisibleLogicalRange({ from: anchorIndex - 20, to: anchorIndex })
+  })
+  await paint()
+  assert.equal(axisYear(), '2027', 'An explicit pan into the future still shows its year')
+  const futureView = chart.timeScale().getVisibleLogicalRange()
+  // The native series read omits whitespace. Recreate those slots as the
+  // publisher of the timeline does when it moves the invisible anchor.
+  const futureSlots = Array.from({ length: (anchorTime - decemberLast) / 86400 }, (_, i) => ({ time: decemberLast + (i + 1) * 86400 }))
+  futureAxis.setData([...futureSlots, { time: anchorTime + 86400, value: 0 }])
+  await paint()
+  closeRange(chart.timeScale().getVisibleLogicalRange(), futureView, 'Moving the invisible future anchor does not move the viewport')
+
   props = { ...props, appearance: defaultChartAppearance }
   for (const enabled of [false, true]) for (const strict of [false, true]) {
     await React.act(async () => root.render(null)); await paint()

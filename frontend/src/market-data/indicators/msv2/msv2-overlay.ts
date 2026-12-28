@@ -32,6 +32,7 @@ export function createMsv2Overlay(chart: IChartApi, series: ISeriesApi<'Candlest
   let previous: OhlcBar[] = []
   let scanned: OhlcBar[] = []
   let range: ScanRange | undefined
+  let pendingViewport: VisibleRange | undefined
   let setup: ReturnType<typeof calculateMsv2>
   let lines: Msv2Lines | undefined
   let scope: string | undefined
@@ -109,36 +110,53 @@ export function createMsv2Overlay(chart: IChartApi, series: ISeriesApi<'Candlest
   }
 
   return {
+    isVisible: () => visible,
     sync(bars: OhlcBar[], nextScope: string, nextPrecision: number, nextReplay: boolean, nextTheme: ColorTheme,
       visibleRange: () => VisibleRange | null, nextVisible = true) {
+      if (!nextVisible) {
+        if (visible) {
+          visible = false
+          requestUpdate?.()
+        }
+        return
+      }
       const scopeChanged = nextScope !== scope
       if (scopeChanged) {
         range = undefined
+        pendingViewport = undefined
         setup = undefined
         lines = undefined
         scanned = []
       }
-      if (!range && bars.length && nextVisible) range = scanRange(bars, visibleRange())
+      const pendingRange = pendingViewport && scanRange(bars, pendingViewport)
+      pendingViewport = undefined
+      const rangeChanged = Boolean(pendingRange && (pendingRange.from !== range?.from || pendingRange.to !== range?.to))
+      if (pendingRange) range = pendingRange
+      else if (!range && bars.length) range = scanRange(bars, visibleRange())
       const liveTick = !nextReplay && bars.length === previous.length &&
         changedRecentBarStart(bars, previous) === bars.length - 1
       const dataChanged = scopeChanged || precision !== nextPrecision || replaying !== nextReplay || (bars !== previous && !liveTick)
-      const scanChanged = (dataChanged || !scanned.length) && scan(bars, nextPrecision, nextReplay)
-      const visibilityChanged = visible !== nextVisible
-      const redraw = visible !== nextVisible || (nextVisible && (scopeChanged || scanChanged || nextTheme !== theme))
+      const scanChanged = (dataChanged || rangeChanged || !scanned.length) && scan(bars, nextPrecision, nextReplay, rangeChanged)
+      const redraw = !visible || scopeChanged || scanChanged || nextTheme !== theme
+      const publishLines = !visible || scopeChanged || scanChanged
       previous = bars
       scope = nextScope
       precision = nextPrecision
       replaying = nextReplay
-      visible = nextVisible
+      visible = true
       theme = nextTheme
-      if (visible && (visibilityChanged || scopeChanged || scanChanged)) onLines?.(lines)
+      if (publishLines) onLines?.(lines)
       if (redraw) requestUpdate?.()
     },
     rescan(viewport: VisibleRange) {
+      if (!visible) {
+        pendingViewport = viewport
+        return
+      }
       const next = scanRange(previous, viewport)
       if (!next || precision === undefined || (next.from === range?.from && next.to === range?.to)) return
       range = next
-      if (scan(previous, precision, replaying, true) && visible) {
+      if (scan(previous, precision, replaying, true)) {
         onLines?.(lines)
         requestUpdate?.()
       }

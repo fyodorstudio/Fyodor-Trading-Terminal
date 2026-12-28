@@ -11,6 +11,7 @@ type ChartDrawingShapeProps = {
   height: number
   precision?: number
   trendPath?: string
+  extendZone?: boolean
 }
 
 function PositionLabel({ firstLine, secondLine, target, centerX, y, width }: {
@@ -98,7 +99,7 @@ function PositionDrawing({ points, width, height, precision = 5 }: Pick<ChartDra
   )
 }
 
-export function ChartDrawingShape({ drawing, points, width, height, precision = 5, trendPath }: ChartDrawingShapeProps) {
+export function ChartDrawingShape({ drawing, points, width, height, precision = 5, trendPath, extendZone }: ChartDrawingShapeProps) {
   const first = points[0]
   const last = points.at(-1) ?? first
   if (!first || !last) return null
@@ -150,7 +151,7 @@ export function ChartDrawingShape({ drawing, points, width, height, precision = 
     case 'zone-price-alert': {
       const extensionStart = Math.max(0, first.x, last.x)
       return <>
-        {shapeWidth > 0 && shapeHeight > 0 && extensionStart < width && <rect className="drawing-zone-extension"
+        {extendZone && shapeWidth > 0 && shapeHeight > 0 && extensionStart < width && <rect className="drawing-zone-extension"
           data-alert-status={drawing.alertStatus} aria-hidden="true" pointerEvents="none"
           x={extensionStart} y={top} width={width - extensionStart} height={shapeHeight} />}
         <rect className="drawing-stroke drawing-zone-alert"

@@ -42,7 +42,13 @@ const seriesApi = {
   coordinateToPrice: y => (200 + shiftY - y) / priceSpacing,
   attachPrimitive: primitive => primitives.add(primitive), detachPrimitive: primitive => primitives.delete(primitive),
 }
-const chartFrame = () => { for (const primitive of primitives) for (const view of primitive.paneViews()) view.renderer().draw() }
+const bands = []
+const chartFrame = () => {
+  bands.length = 0
+  const context = { save() {}, restore() {}, fillRect(...bounds) { bands.push({ bounds, fill: this.fillStyle, opacity: this.globalAlpha }) } }
+  const target = { useMediaCoordinateSpace: draw => draw({ context, mediaSize: { width, height } }) }
+  for (const primitive of primitives) for (const view of primitive.paneViews()) view.renderer().draw(target)
+}
 const close = (actual, expected, message) => assert.ok(Math.abs(actual - expected) < 1e-8, `${message}: ${actual} vs ${expected}`)
 let api, selected, liveUpdates = 0, persistedUpdates = 0
 
@@ -65,11 +71,11 @@ try {
   close(drawingTimeToLogical(50000.5 * 60, large, 60), 50000.5, 'Fractional historical placement')
   assert.ok(timelineReads < 45, 'Point conversion searches history logarithmically instead of scanning all candles')
 
-  function Harness({ tool = null, initiallySelected = null, symbol = 'TEST', timeframe = 'M1', precision = 5, clock, overlayDrawings }) {
+  function Harness({ tool = null, initiallySelected = null, symbol = 'TEST', timeframe = 'M1', precision = 5, clock, overlayDrawings, zoneStyle }) {
     const drawings = useChartDrawings(symbol, timeframe)
     const [selection, setSelection] = React.useState(initiallySelected)
     React.useEffect(() => { api = drawings; selected = selection }, [drawings, selection])
-    const overlay = React.createElement(ChartDrawingOverlay, { chartApi, seriesApi, bars: timeline, timeframe, symbol, precision,
+    const overlay = React.createElement(ChartDrawingOverlay, { chartApi, seriesApi, bars: timeline, timeframe, symbol, precision, zoneStyle,
       activeTool: tool, drawings: overlayDrawings ?? drawings.drawings, selectedDrawingId: selection, onSelectDrawing: setSelection,
       onCreateDrawing: drawings.addDrawing, onUpdateDrawingPoint: drawings.updateDrawingPoint,
       onUpdatePositionWidth: drawings.updatePositionWidth, onUpdateDrawingText: drawings.updateDrawingText,
@@ -264,11 +270,12 @@ try {
   host.style.setProperty('--drawing-zone-opacity', '0.18')
   host.style.setProperty('--drawing-zone-extension-opacity', '0.06')
   assert.equal(zoneStroke(), '#aa4e10')
-  const extension = body().querySelector('.drawing-zone-extension')
+  await render({ overlayDrawings: [zone], zoneStyle: { fillColor: '#c98222', extensionOpacity: 6 } }, 'zone-extension')
+  await React.act(async () => chartFrame())
   assert.equal(dom.getComputedStyle(zoneBorder()).getPropertyValue('fill'), '#c98222')
-  assert.equal(dom.getComputedStyle(extension).getPropertyValue('fill'), '#c98222')
   assert.equal(dom.getComputedStyle(zoneBorder()).getPropertyValue('fill-opacity'), '0.18')
-  assert.equal(dom.getComputedStyle(extension).getPropertyValue('fill-opacity'), '0.06')
+  assert.deepEqual(bands, [{ bounds: [180, 80, 420, 20], fill: '#c98222', opacity: 0.06 }])
+  assert.equal(body().querySelector('.drawing-zone-extension'), null, 'Saved shading adds no SVG hit target')
   await pointer(zoneBorder(), 'pointerdown', 140, 90)
   assert.equal(zoneStroke(), '#0891b2', 'Selecting the zone changes the dashed border color')
   host.style.setProperty('--drawing-zone-selected-border', '#38a582')
@@ -280,20 +287,19 @@ try {
   assert.equal(zoneStroke(), '#38a582', 'The selection color takes precedence while paused')
   host.removeAttribute('style')
   zoneStyle.remove()
-  const zoneExtension = () => body().querySelector('.drawing-zone-extension')
-  const extensionBounds = () => ['x', 'y', 'width', 'height'].map(attribute => Number(zoneExtension().getAttribute(attribute)))
-  assert.deepEqual(extensionBounds(), [180, 80, 420, 20], 'The band starts at the right edge even with reversed anchors')
-  assert.equal(zoneExtension().getAttribute('pointer-events'), 'none', 'The extension leaves chart gestures available')
+  await React.act(async () => chartFrame())
+  assert.deepEqual(bands[0].bounds, [180, 80, 420, 20], 'The band starts at the right edge even with reversed anchors')
   assert.deepEqual(rectangleCoordinates(), [[180, 80], [100, 100], [180, 100], [100, 80]], 'The four handles stay on the original rectangle')
   shiftX = -240
   await React.act(async () => chartFrame())
-  assert.deepEqual(extensionBounds(), [0, 80, 600, 20], 'The band stays visible after the entire rectangle scrolls off to the left')
+  assert.deepEqual(bands[0].bounds, [0, 80, 600, 20], 'The band stays visible after the entire rectangle scrolls off to the left')
+  assert.equal(body(), null, 'An offscreen rectangle has no editable SVG geometry')
   width = 640
   await React.act(async () => chartFrame())
-  assert.deepEqual(extensionBounds(), [0, 80, 640, 20], 'The band follows pane resizes')
+  assert.deepEqual(bands[0].bounds, [0, 80, 640, 20], 'The band follows pane resizes')
   shiftX = 650
   await React.act(async () => chartFrame())
-  assert.equal(zoneExtension(), null, 'There is no extension before the original rectangle')
+  assert.deepEqual(bands, [], 'There is no extension before the original rectangle')
   shiftX = 0
   width = 600
 

@@ -3744,6 +3744,7 @@ try {
   assert.equal(zoneTool.getAttribute('aria-pressed'), 'true')
   assert.equal(button('Price Alerts').getAttribute('aria-pressed'), 'true', 'The toolbar opens the Price Alerts dock')
   assert.equal(alertMode('Zone').getAttribute('aria-pressed'), 'true')
+  const beforeZonePrimitives = new Set(primitives)
   const zoneY = drawingSvg().getBoundingClientRect().top + priceShift
   await pointer(drawingSvg(), 'pointerdown', 240, zoneY + 150)
   await pointer(drawingSvg(), 'pointermove', 520, zoneY + 160)
@@ -3754,7 +3755,13 @@ try {
   const savedZone = () => JSON.parse(localStorage.getItem(priceAlertKey)).alerts[0]
   const zonePosition = () => container.querySelector('.price-alert-zone-position')?.textContent
   const zoneDrawing = () => container.querySelector(`[data-price-alert-id="${savedZone().id}"]`)
-  const zoneExtensionHeight = () => Number(zoneDrawing().querySelector('.drawing-zone-extension').getAttribute('height'))
+  const zoneExtensionHeight = () => {
+    const extension = [...primitives].find(primitive => !beforeZonePrimitives.has(primitive))
+    let height
+    extension.paneViews()[0].renderer().draw({ useMediaCoordinateSpace: draw => draw({ mediaSize: { width: 900, height: 420 },
+      context: { save() {}, restore() {}, fillRect(_x, _y, _width, value) { height = value } } }) })
+    return height
+  }
   assert.equal(savedZone().zone.timeframe, 'H1')
   assert.deepEqual(savedZone().zone.points.map(point => point.price), [1.5, 1.6])
   assert.equal(savedZone().triggeredAt, null)
@@ -3762,6 +3769,7 @@ try {
   assert.equal(container.querySelector('.price-alert-actions select'), null)
   assert.equal(alertHandle(), null)
   assert.ok(zoneDrawing().querySelector('rect.drawing-zone-alert'))
+  assert.equal(zoneDrawing().querySelector('.drawing-zone-extension'), null)
   assert.equal(zoneExtensionHeight(), 10)
   const zoneSummary = container.querySelector('.price-alert-summary')
   const clickBlankChart = async () => {

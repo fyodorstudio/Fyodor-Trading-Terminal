@@ -56,6 +56,8 @@ export function lightweightChartOptions(
       secondsVisible: false,
       ignoreWhitespaceIndices: false,
       lockVisibleTimeRangeOnResize: true,
+      // The app follows real candles itself. The hidden future anchor is also a native series point.
+      shiftVisibleRangeOnNewBar: false,
       ...(isInitial ? { rightOffset: 8, barSpacing: appearance.barSpacing } : {}),
       tickMarkFormatter: (time: Time, tickType: TickMarkType) => formatChartTick(time, tickType, timeDisplay, clock),
     },

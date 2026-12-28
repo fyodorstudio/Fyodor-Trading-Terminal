@@ -21,6 +21,7 @@ import { ChartDrawingOverlay } from '../chart-drawings/ChartDrawingOverlay'
 import { drawingLogicalToTime, drawingTimeToLogical, setChartDrawingTimeline } from '../chart-drawings/drawing-coordinates'
 import type { ChartDrawingPoint, ChartDrawingRecord } from '../chart-drawings/chart-drawing-record'
 import type { DrawingToolId } from '../chart-drawings/drawing-tool'
+import type { DrawingToolbarPreferences } from '../chart-drawings/drawing-toolbar-preferences'
 import type { ChartAppearance } from '../chart-settings/chart-appearance-preference'
 import type { ChartTimeframe } from '../contracts/ChartTimeframe'
 import type { OhlcBar } from '../contracts/OhlcBar'
@@ -106,6 +107,7 @@ type MarketCandlestickChartProps = {
   precision: number
   theme: ColorTheme
   appearance: ChartAppearance
+  zoneStyle?: DrawingToolbarPreferences['zoneAlert']
   timeDisplay: TimeDisplayPreference
   onSessionCursor?: (utcMilliseconds: number | null) => void
   timeframe?: ChartTimeframe
@@ -184,6 +186,7 @@ function MarketCandlestickChartComponent({
   precision,
   theme,
   appearance,
+  zoneStyle,
   timeDisplay,
   onSessionCursor,
   timeframe,
@@ -323,11 +326,16 @@ function MarketCandlestickChartComponent({
     if (chart && minimumWidth !== (chart.options().rightPriceScale.minimumWidth ?? 0))
       chart.applyOptions({ rightPriceScale: { minimumWidth } })
   }, [])
-  const updateAxisYear = useCallback((range: { to: number } | null) => {
+  const updateAxisYear = useCallback((range: { from: number; to: number } | null) => {
     const label = axisYearRef.current
     if (!label) return
     const candles = prevTimelineRef.current
-    const right = Math.max(0, Math.floor(range?.to ?? candles.length - 1))
+    const latest = prevBarsRef.current.at(-1)
+    const lastPriceSlot = latest ? drawingTimeToLogical(latest.time, candles, previousStepRef.current) : null
+    // Blank future slots only determine the year when the view is wholly in the future.
+    const rightEdge = range && lastPriceSlot !== null && range.from <= lastPriceSlot
+      ? Math.min(range.to, lastPriceSlot) : range?.to ?? candles.length - 1
+    const right = Math.max(0, Math.floor(rightEdge))
     const time = drawingLogicalToTime(right, candles, previousStepRef.current)
     const horizon = futureTimelineRef.current?.endTime() ?? candles.at(-1)?.time
     const { clock, timeDisplay } = axisClockRef.current
@@ -378,14 +386,14 @@ function MarketCandlestickChartComponent({
     matchedPriceRef.current = null
     dateWindowRef.current = captureDateWindow(range, prevTimelineRef.current, previousStepRef.current)
     const viewport = dateWindowRef.current, indicator = msv2Ref.current
-    if (viewport && indicator) {
+    if (viewport && indicator?.isVisible()) {
       const key = fittedKeyRef.current, broker = viewportBrokerRef.current
       if (msv2RescanFrame.current) window.cancelAnimationFrame(msv2RescanFrame.current)
       msv2RescanFrame.current = window.requestAnimationFrame(() => {
         msv2RescanFrame.current = 0
-        if (fittedKeyRef.current === key && viewportBrokerRef.current === broker) indicator.rescan(viewport)
+        if (fittedKeyRef.current === key && viewportBrokerRef.current === broker && indicator.isVisible()) indicator.rescan(viewport)
       })
-    }
+    } else if (viewport) indicator?.rescan(viewport)
     pendingWindowRef.current = false
     setMissingViewportHistory(false)
     const history = historyStateRef.current
@@ -1237,7 +1245,6 @@ function MarketCandlestickChartComponent({
         const deltaPrice = p1 - p2
         const currentRange = chart.priceScale('right').getVisibleRange()
         if (currentRange) {
-          chart.priceScale('right').applyOptions({ autoScale: false })
           chart.priceScale('right').setVisibleRange({
             from: currentRange.from + deltaPrice,
             to: currentRange.to + deltaPrice,
@@ -1410,7 +1417,7 @@ function MarketCandlestickChartComponent({
         }}
         onPointerDown={handlePointerDown}
       />
-      <span ref={axisYearRef} className="chart-axis-year" title="Year at right of chart" />
+      <span ref={axisYearRef} className="chart-axis-year" title="Year of the rightmost candle or future date" />
       {msv2Enabled && <Msv2Toolbar lines={msv2Lines} drawings={drawings} timeframe={timeframe}
         precision={precision} alertsAvailable={msv2AlertsAvailable} onCreate={onCreateDrawing} />}
       {missingViewportHistory && bars.length > 0 && !isLoadingOlderData && <div className="chart-viewport-notice" role="status">
@@ -1434,6 +1441,8 @@ function MarketCandlestickChartComponent({
           key={fitContentKey}
           chartApi={chartApi}
           seriesApi={seriesApi}
+          theme={theme}
+          zoneStyle={zoneStyle}
           activeTool={activeDrawingTool}
           drawings={drawings}
           readOnly={readOnlyDrawings}

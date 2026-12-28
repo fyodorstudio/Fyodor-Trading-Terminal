@@ -1,14 +1,21 @@
+import { useMemo } from 'react'
+import type { ColorTheme } from '../../appearance/color-theme/color-theme-preference'
 import { ChartDrawingShape } from './ChartDrawingShape'
 import { ChartDrawingSelectionHandles } from './ChartDrawingSelectionHandles'
+import type { DrawingToolbarPreferences } from './drawing-toolbar-preferences'
 import type { ChartDrawingOverlayProps } from './interaction/drawing-overlay-contract'
 import { useDrawingInteraction } from './interaction/useDrawingInteraction'
 import { InlineTextEditor } from './interaction/InlineTextEditor'
 import { isPriceAlertTool } from './drawing-tool'
+import { ZoneAlertExtensions } from './ZoneAlertExtensions'
 import './chart-drawing-overlay.css'
 
-export function ChartDrawingOverlay({ readOnly, ...props }: ChartDrawingOverlayProps & { readOnly?: boolean }) {
+export function ChartDrawingOverlay({ readOnly, theme, zoneStyle, ...props }: ChartDrawingOverlayProps & {
+  readOnly?: boolean; theme?: ColorTheme; zoneStyle?: DrawingToolbarPreferences['zoneAlert']
+}) {
   const { activeTool, cancelInteraction, clipId, continueInteraction, crosshair, draft, draftDrawing, drawings, editingTextId, finishInteraction, handleContextMenu, onDeleteDrawing, onDeleteSelectedDrawing, onSelectDrawing, onUpdateDrawingText, overlayRef, precision, selectedDrawingId, setEditingTextId, startHandleEdit, startInteraction, toScreenPoints, toTrendPath, viewport } = useDrawingInteraction(props)
-  return (
+  const zones = useMemo(() => drawings.filter(drawing => drawing.tool === 'zone-price-alert'), [drawings])
+  return <>
     <svg
       ref={overlayRef}
       className={`chart-drawing-overlay${activeTool ? ' drawing-active' : ''}`}
@@ -35,6 +42,7 @@ export function ChartDrawingOverlay({ readOnly, ...props }: ChartDrawingOverlayP
       <g clipPath={`url(#${clipId})`}>
       {drawings.map((drawing) => {
         const screenPoints = toScreenPoints(drawing)
+        if (drawing.tool === 'zone-price-alert' && !screenPoints.length) return null
         const selected = drawing.id === selectedDrawingId
         return (
           <g
@@ -109,7 +117,7 @@ export function ChartDrawingOverlay({ readOnly, ...props }: ChartDrawingOverlayP
       })()}
       {!readOnly && draftDrawing && (
         <g className="drawing-draft">
-          <ChartDrawingShape drawing={draftDrawing} points={toScreenPoints(draftDrawing)} width={viewport.width} height={viewport.height} precision={precision} />
+          <ChartDrawingShape drawing={draftDrawing} points={toScreenPoints(draftDrawing)} width={viewport.width} height={viewport.height} precision={precision} extendZone />
           {activeTool === 'path' && draft.length > 0 && (() => {
             const draftPoints = toScreenPoints(draftDrawing)
             const last = draftPoints.at(-1)
@@ -119,5 +127,7 @@ export function ChartDrawingOverlay({ readOnly, ...props }: ChartDrawingOverlayP
       )}
       </g>
     </svg>
-  )
+    {zones.length > 0 && <ZoneAlertExtensions chartApi={props.chartApi} seriesApi={props.seriesApi} bars={props.bars}
+      timeframe={props.timeframe} zones={zones} overlayRef={overlayRef} theme={theme} zoneStyle={zoneStyle} />}
+  </>
 }

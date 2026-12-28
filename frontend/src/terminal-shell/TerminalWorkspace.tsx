@@ -714,7 +714,7 @@ function TerminalWorkspaceContent() {
 
                 return <ChartFrame key={`${groupId}:${id}`} focused={focused && paneFocused} onFocus={() => focusPane(id)}
                   onError={error => appendActivity('Chart', 'Chart error caught', error.message, { severity: 'error' })}
-                  chart={{ ...focusedControls, symbol, bars: paneBars, timeframe: paneTimeframe,
+                  chart={{ ...focusedControls, symbol, bars: paneBars, timeframe: paneTimeframe, zoneStyle: currentDrawingPreferences.zoneAlert,
                     liveBid: spreadQuote?.bid, liveAsk: spreadQuote?.ask,
                     volumeProfile: volumeProfileEnabled && (!focused || !trueReplay) ? {
                       symbol, scope: `${brokerId}:${bridge.generation}:${groupId}:${id}:${symbol}`, generation: bridge.generation, precision: paneQuote?.precision ?? 5,

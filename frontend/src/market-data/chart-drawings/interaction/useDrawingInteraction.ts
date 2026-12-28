@@ -101,9 +101,8 @@ export function useDrawingInteraction({
     if (xs.some(x => x === null)) return []
     // Skip price projection for shapes entirely outside the horizontal pane.
     const padding = drawing.tool.includes('position') ? 2 : drawing.tool === 'text' ? 220 : drawing.tool === 'price-note' ? 100 : 24
-    const extendsRight = drawing.trendRay || drawing.tool === 'zone-price-alert'
     if (viewport.width > 0
-      && ((!extendsRight && Math.max(...xs as number[]) < -padding) || Math.min(...xs as number[]) > viewport.width + padding)) return []
+      && ((!drawing.trendRay && Math.max(...xs as number[]) < -padding) || Math.min(...xs as number[]) > viewport.width + padding)) return []
     const points = dataPoints.map((point, index) => {
       const x = xs[index]
       const y = seriesApi.priceToCoordinate(point.price)

@@ -151,9 +151,17 @@ try {
   assert.deepEqual(replayWithVisibility('toggled-run', true), baseline, 'Replay produces identical geometry at every candle with repeated toggles')
   strokes.length = 0
   outerStrokes.length = 0
+  let hiddenReads = 0
+  const hiddenBars = new Proxy(replayBars, { get(target, key, receiver) {
+    hiddenReads++
+    return Reflect.get(target, key, receiver)
+  } })
+  sync(hiddenBars, true, 'toggled-run', false)
   overlay.rescan({ from: replayBars[96].time, to: replayBars.at(-1).time })
+  assert.equal(hiddenReads, 0, 'A hidden overlay does not read candle history on data updates or pans')
+  sync(replayBars, true, 'toggled-run')
   draw()
-  assert.deepEqual([...strokes, ...outerStrokes], [], 'A deliberate viewport change scans the new range')
+  assert.deepEqual([...strokes, ...outerStrokes], [], 'Showing MSV2 applies the viewport chosen while it was hidden')
   overlay.rescan({ from: replayBars[0].time, to: replayBars.at(-1).time })
   draw()
   assert.equal(strokes.length, 1, 'Zooming back out recovers the setup from the wider range')

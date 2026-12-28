@@ -438,8 +438,8 @@ trendline that price broke and then retested from the other side. The line
 appears after the retest confirms on closed candles. At the right edge the scan
 follows new closes and a stronger confirmed setup can replace the displayed one.
 Upper and lower parallel guides appear independently after two spaced swing
-rejections on that side. Toggling **MSV2** preserves the scan and only shows or
-hides its lines. Zoom or pan the chart to scan a different range.
+rejections on that side. **MSV2** pauses scanning while hidden. Zoom or pan the
+chart to choose the range it scans when visible.
 The floating MSV2 toolbar can be dragged. **Save** copies a line into your chart
 drawings. **Alert** arms a live Trend Price Alert that follows the same slope
 past the last candle. Saved drawings and alerts stay in place as MSV2 updates.
