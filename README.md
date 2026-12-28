@@ -28,8 +28,9 @@ checksum-verified official Windows ntfy binary into ignored local storage.
 `pnpm dev:ui` uses existing services. `pnpm alarms:restart` restarts only alarms;
 `pnpm news:phone:restart` rebuilds/restarts only phone news.
 See [Android news setup](storage/news_flow/PHONE.md).
-MT5 can be disconnected while the UI runs. Publisher/exporter programs are in
-`bridge/mql5/Active/`; the bridge connects to the local MT5 installation.
+MT5 can be disconnected while the UI runs. For live calendar data, attach
+`bridge/mql5/Active/FyodorCalendarPublisherV2.ex5` in MT5. See the
+[MT5 bridge guide](bridge/README.md) for setup.
 
 ## Code layout
 
