@@ -342,7 +342,7 @@ export function TechnicalDock({ symbol, timeframe, quotes, onSelectChart, visibl
   const watchedSymbols = [...new Set([...watchlist.symbols, ...presetSymbols])]
   const excluded = new Set(watchlist.excluded)
   const excludedSymbols = watchedSymbols.filter(item => excluded.has(item))
-  const available = watchedSymbols.filter(item => bySymbol.has(item)).join(' ')
+  const available = watchedSymbols.filter(item => !excluded.has(item) && bySymbol.has(item)).join(' ')
   const { columns, connected, rows, readings, alarm } = useTechnicalMonitor(visible, available, watchlist.timeframes, watchlist.maLines)
   useEffect(() => {
     if (!saved) return

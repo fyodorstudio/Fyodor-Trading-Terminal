@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from 'react'
 import { brokerClockProfile, utcToChartClock } from '../../appearance/time-display/chart-clock'
-import { bridgeRequest } from '../../system-connectivity/bridge-status/bridge-client'
+import { BridgeRequestError, bridgeRequest } from '../../system-connectivity/bridge-status/bridge-client'
 import { useBridgeConnection } from '../../system-connectivity/bridge-status/bridge-status-context'
 import { timeframeToSeconds } from '../chart-drawings/position-drawing-geometry'
 import type { ChartTimeframe } from '../contracts/ChartTimeframe'
@@ -16,6 +16,8 @@ type CandleRows = Record<string, TechnicalCandles | null>
 
 const noRows: CandleRows = {}
 const pageSize = 5000
+const missingHistoryRetryMs = 60_000
+class NoTechnicalHistory extends Error {}
 
 export function useTechnicalCandles(symbols: string, timeframes: readonly ChartTimeframe[], historyCount: number) {
   const { connected, generation, brokerId, brokerOffsetSeconds, terminalId } = useBridgeConnection()
@@ -30,6 +32,7 @@ export function useTechnicalCandles(symbols: string, timeframes: readonly ChartT
     const { signal } = controller
     const targets = symbols.split(' ').flatMap(symbol => timeframes.map(timeframe => ({ symbol, timeframe })))
     const cache = new Map<string, OhlcBar[]>()
+    const retryAfter = new Map<string, number>()
     let published = noRows
     let timer: number | undefined
 
@@ -39,14 +42,19 @@ export function useTechnicalCandles(symbols: string, timeframes: readonly ChartT
       for (const { symbol, timeframe } of targets) {
         if (signal.aborted) return
         const key = `${symbol}:${timeframe}`
+        if (Date.now() < (retryAfter.get(key) ?? 0)) {
+          next[key] = null
+          continue
+        }
         const query = `/technical/candles?symbol=${encodeURIComponent(symbol)}&timeframe=${timeframe}`
         async function request(count: number, before?: number) {
           const page = await bridgeRequest<CandlePage>(
             `${query}&count=${count}${before === undefined ? '' : `&before=${before}`}`, signal, 'GET', { terminalId })
           signal.throwIfAborted()
-          if (page.symbol !== symbol || page.timeframe !== timeframe || page.source_generation !== generation || !page.bars.length) {
+          if (page.symbol !== symbol || page.timeframe !== timeframe || page.source_generation !== generation) {
             throw new Error('Technical candle history is unavailable')
           }
+          if (before === undefined && !page.bars.length) throw new NoTechnicalHistory()
           return page
         }
 
@@ -64,6 +72,7 @@ export function useTechnicalCandles(symbols: string, timeframes: readonly ChartT
             let hasOlder = latest.has_older
             while (hasOlder && bars.length < historyCount) {
               const older = await request(Math.min(pageSize, Math.max(2, historyCount - bars.length)), bars[0].time)
+              if (!older.bars.length) break
               const merged = mergeOlderBars(bars, older.bars)
               if (merged[0].time >= bars[0].time) break
               bars = merged
@@ -72,13 +81,17 @@ export function useTechnicalCandles(symbols: string, timeframes: readonly ChartT
           }
           if (bars.length > historyCount + 200) bars = bars.slice(-historyCount)
           cache.set(key, bars)
+          retryAfter.delete(key)
           const chartNow = utcToChartClock(latest.observed_at, clock)
           const lastBarEnd = bars[bars.length - 1].time + timeframeToSeconds(timeframe)
           const closedCount = chartNow !== null && chartNow / 1000 >= lastBarEnd ? bars.length : bars.length - 1
           const old = published[key]
           next[key] = old?.bars === bars && old.closedCount === closedCount ? old : { bars, closedCount }
-        } catch {
+        } catch (error) {
           if (signal.aborted) return
+          if (error instanceof NoTechnicalHistory || (error instanceof BridgeRequestError && error.status === 404)) {
+            retryAfter.set(key, Date.now() + missingHistoryRetryMs)
+          }
           next[key] = null
         }
       }

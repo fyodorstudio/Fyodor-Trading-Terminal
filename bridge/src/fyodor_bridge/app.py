@@ -124,7 +124,7 @@ def bridge_error(error: Exception) -> HTTPException:
     if isinstance(error, Mt5UnavailableError):
         return HTTPException(status_code=503, detail={"code": "mt5-unavailable", "message": str(error)})
     message = str(error)
-    if "history returned for" in message or "Unable to select" in message:
+    if "history returned for" in message or "bars are available for" in message or "Unable to select" in message:
         return HTTPException(status_code=404, detail={"code": "ohlc-history-unavailable", "message": message})
     return HTTPException(status_code=502, detail={"code": "mt5-call-failed", "message": message})
 
@@ -338,6 +338,7 @@ def _read_ohlc(
     symbol: str, timeframe: str, start_pos: int, count: int, before: int | None, *,
     trend_alert: bool = False,
     background: bool = False,
+    allow_missing_history: bool = False,
     pane: int | None = None,
     focused: bool = True,
 ) -> dict[str, object]:
@@ -362,20 +363,25 @@ def _read_ohlc(
     try:
         worker = active_worker()
         generation = worker.snapshot()["generation"]
-        page = worker.submit(
-            source_category(category),
-            "ohlc",
-            {
-                "symbol": symbol,
-                "timeframe": timeframe,
-                "start_pos": start_pos,
-                "count": count,
-                "before": before,
-                **({"native_before": before} if background and before is not None else {}),
-            },
-            priority=priority,
-            supersede=not (trend_alert or background),
-        )
+        try:
+            page = worker.submit(
+                source_category(category),
+                "ohlc",
+                {
+                    "symbol": symbol,
+                    "timeframe": timeframe,
+                    "start_pos": start_pos,
+                    "count": count,
+                    "before": before,
+                    **({"native_before": before} if background and before is not None else {}),
+                },
+                priority=priority,
+                supersede=not (trend_alert or background),
+            )
+        except Exception as error:
+            if not allow_missing_history or bridge_error(error).status_code != 404:
+                raise
+            page = {"bars": [], "start_pos": start_pos, "next_start_pos": start_pos, "has_older": False}
         if worker.snapshot()["generation"] != generation:
             raise Mt5UnavailableError("The MT5 connection changed during the candle read")
     except Exception as error:
@@ -408,7 +414,7 @@ def get_technical_candles(
     count: int = Query(default=800, ge=2, le=5000),
     before: int | None = Query(default=None, ge=1, le=253402300799),
 ) -> dict[str, object]:
-    return _read_ohlc(symbol, timeframe, 0, count, before, background=True)
+    return _read_ohlc(symbol, timeframe, 0, count, before, background=True, allow_missing_history=True)
 
 
 @app.get("/api/v1/daily-range")

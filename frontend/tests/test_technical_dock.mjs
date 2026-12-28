@@ -24,6 +24,7 @@ const requests = []
 let tick = false
 let scannerFixture
 let nextPoll
+const missing = new Map()
 const { setTimeout: schedule, clearTimeout: unschedule } = dom
 dom.setTimeout = (run, delay, ...args) => {
   if (delay !== 4000) return schedule(run, delay, ...args)
@@ -35,10 +36,13 @@ globalThis.fetch = async (source, { signal }) => {
   assert.equal(new URL(source, document.URL).pathname, '/api/v1/technical/candles')
   const params = new URL(source, document.URL).searchParams
   const { symbol, timeframe, count } = Object.fromEntries(params)
+  requests.push({ symbol, timeframe, count: Number(count), signal })
+  const status = missing.get(symbol)
+  if (status === 404) return new Response(JSON.stringify({ detail: { code: 'ohlc-history-unavailable' } }), { status })
+  if (status === 200) return new Response(JSON.stringify({ symbol, timeframe, bars: [], source_generation: 1, has_older: false }))
   const step = stepByTimeframe[timeframe]
   const bars = scannerFixture?.(symbol, timeframe) ?? (symbol === 'USDJPY.a' ? fixture(150, 149.2, step) :
     fixture(1.1, timeframe === 'H1' ? 1.095 : tick ? 1.106 : 1.105, step))
-  requests.push({ symbol, timeframe, count: Number(count), signal })
   return new Response(JSON.stringify({ symbol, timeframe, bars: bars.slice(-Number(count)),
     source_generation: 1, observed_at: scannerFixture ? Date.now() : 1000 * (bars.at(-1).time + step / 2) }))
 }
@@ -559,6 +563,29 @@ try {
   await select('Market Watch category to add', 'crosses')
   await click('Add preset')
   assert.deepEqual(tableRows().map(row => row.slice(0, 2)), [['AUDJPY', 'H1']], 'Presets start on H1 when no timeframe is saved')
+
+  quotes = [quote('AUDUSD', 5, 'Australian Dollar'), quote('EURNOKc', 5, 'Euro / Norwegian Krone'), quote('USDNOKc', 5, 'Dollar / Norwegian Krone')]
+  window.localStorage.setItem('fyodor.technical-watchlist.v1', JSON.stringify({ symbols: quotes.map(quote => quote.symbol), timeframes: ['M1'] }))
+  scannerFixture = undefined
+  let retryClock = start * 1_000
+  Date.now = () => retryClock
+  missing.set('EURNOKc', 200)
+  missing.set('USDNOKc', 404)
+  const requestCount = requests.length
+  await render({ key: 'missing-technical-history' })
+  assert.deepEqual(requests.slice(requestCount).map(({ symbol }) => symbol), ['AUDUSD', 'EURNOKc', 'USDNOKc'])
+  assert.equal(host.textContent.match(/Candle history unavailable/g).length, 2)
+  retryClock += 4_000
+  await React.act(async () => nextPoll())
+  assert.deepEqual(requests.slice(requestCount + 3).map(({ symbol }) => symbol), ['AUDUSD'], 'Missing rows back off while healthy symbols keep polling')
+  missing.clear()
+  retryClock += 56_000
+  await React.act(async () => nextPoll())
+  assert.deepEqual(requests.slice(requestCount + 4).map(({ symbol }) => symbol), ['AUDUSD', 'EURNOKc', 'USDNOKc'])
+  assert.doesNotMatch(host.textContent, /Candle history unavailable/)
+  const beforeExclude = requests.length
+  await click('Exclude EURNOKc')
+  assert.deepEqual(requests.slice(beforeExclude).map(({ symbol }) => symbol), ['AUDUSD', 'USDNOKc'], 'Exclusions remove symbols from polling as well as the table')
   console.log('✓ Technical calculations, guide, trends filter, Context sorting, Market Watch presets and crossover alerts')
 } finally {
   Date.now = originalNow
