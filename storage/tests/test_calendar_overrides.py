@@ -131,8 +131,9 @@ class CalendarOverrideTests(TestCase):
 
     def test_committed_history_covers_all_pasted_releases_and_blank_emergency_forecast(self):
         rows = json.loads((DIRECTORY / 'AUD-RBA-rate.json').read_text(encoding='utf-8'))['releases']
-        self.assertEqual(len(rows), 123)
-        self.assertEqual(len({r['value_id'] for r in rows}), 123)
+        pasted = [row for row in rows if ms(row['set']['released_at']) <= ms('2026-11-03T10:30:00+07:00')]
+        self.assertEqual(len(pasted), 123)
+        self.assertEqual(len({r['value_id'] for r in rows}), len(rows))
         self.assertEqual(rows[-1]['set']['released_at'], '2015-02-03T10:30:00+07:00')
         emergency = next(r for r in rows if r['set']['released_at'].startswith('2020-03-19'))
         self.assertIsNone(emergency['set']['forecast'])

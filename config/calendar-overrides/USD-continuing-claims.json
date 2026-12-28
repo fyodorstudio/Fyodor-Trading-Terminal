@@ -39,6 +39,25 @@
         "previous": 1.697,
         "revised_previous": 1.693
       }
+    },
+    {
+      "value_id": "321997",
+      "source_url": "https://oui.doleta.gov/press/2026/112526.pdf",
+      "set": {
+        "actual": 1.697,
+        "previous": 1.763,
+        "revised_previous": 1.792
+      }
+    },
+    {
+      "value_id": "334833",
+      "source_url": "https://oui.doleta.gov/press/2026/122326.pdf",
+      "set": {
+        "released_at": "2026-12-23T13:30:00Z",
+        "actual": 1.652,
+        "previous": 1.683,
+        "revised_previous": 1.671
+      }
     }
   ]
 }

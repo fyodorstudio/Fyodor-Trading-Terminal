@@ -17,6 +17,20 @@
       "set": {
         "actual": 2.4
       }
+    },
+    {
+      "value_id": "285741",
+      "source_url": "https://www.stat.go.jp/info/mail/pdf/20261201_no1922.pdf",
+      "set": {
+        "actual": 2.4
+      }
+    },
+    {
+      "value_id": "285742",
+      "source_url": "https://www.stat.go.jp/info/mail/pdf/20261225_no1931.pdf",
+      "set": {
+        "actual": 2.5
+      }
     }
   ]
 }

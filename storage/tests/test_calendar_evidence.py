@@ -69,3 +69,25 @@ class CalendarEvidenceTests(TestCase):
             with self.assertRaisesRegex(ValueError, 'predate'):
                 import_evidence([future], path)
             self.assertEqual(read_evidence(path / 'verified-releases.json'), [original])
+
+    def test_audit_includes_blank_policy_rate_without_a_reference_period(self):
+        temp = self.enterContext(TemporaryDirectory())
+        at = as_millis('2026-12-09T14:45:00Z')
+        with patch.object(CalendarEvidence, 'load', return_value=CalendarEvidence([])):
+            store = CalendarStore(Path(temp) / 'calendar.sqlite3', clock=lambda: at // 1000 + 1)
+        self.addCleanup(store.close)
+        native = at // 1000 + 7200
+        selected = set()
+        with store.db:
+            for value_id, event_id, unit in [('1', '124040006', 1), ('2', '124040007', 0)]:
+                payload = {'event_id': event_id, 'value_id': value_id, 'country_code': 'CA', 'currency': 'CAD',
+                           'period_seconds': 0, 'unit': unit, 'multiplier': 0, 'actual': None}
+                store.db.execute('INSERT INTO events VALUES (?,?,?,?,?,?,?,?)',
+                                 (BROKER, value_id, native, 'CAD', json.dumps(payload), 0, 1, 'live'))
+                store.db.execute('INSERT INTO event_timing VALUES (?,?,?,?,?,?,?)',
+                                 (BROKER, value_id, 7200, at, native, 'test', 'pepperstone-ny-close-v1'))
+                selected.add((event_id, 'CA', 'CAD'))
+
+        result = audit(store, BROKER, '2026-12-09', '2026-12-09', selected, [])
+        self.assertEqual([(candidate['value_ids'], candidate['status']) for candidate in result['actual_candidates']],
+                         [(['1'], 'blank_actual')])

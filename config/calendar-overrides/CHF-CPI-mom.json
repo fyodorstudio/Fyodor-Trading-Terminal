@@ -13,6 +13,13 @@
         "actual": 0.2,
         "previous": 0
       }
+    },
+    {
+      "value_id": "270616",
+      "source_url": "https://www.bfs.admin.ch/en/newnsb/ahdpI2kd9Lw7",
+      "set": {
+        "actual": -0.3
+      }
     }
   ]
 }

@@ -8,6 +8,15 @@
   "time_zone": "Asia/Jakarta",
   "releases": [
     {
+      "value_id": "258540",
+      "source_url": "https://www.rba.gov.au/media-releases/2026/mr-26-33.html",
+      "set": {
+        "released_at": "2026-12-08T14:30:00+11:00",
+        "actual": 4.85,
+        "previous": 4.85
+      }
+    },
+    {
       "value_id": "258539",
       "set": {
         "released_at": "2026-11-03T10:30:00+07:00",

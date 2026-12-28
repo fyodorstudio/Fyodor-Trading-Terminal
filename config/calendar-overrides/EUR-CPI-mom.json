@@ -180,6 +180,13 @@
         "forecast": null,
         "previous": 0.6
       }
+    },
+    {
+      "value_id": "325566",
+      "source_url": "https://ec.europa.eu/eurostat/en/web/products-euro-indicators/w/2-01122026-ap",
+      "set": {
+        "actual": -0.6
+      }
     }
   ]
 }

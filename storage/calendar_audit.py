@@ -69,7 +69,11 @@ def audit(store, broker, first, last, selected, records):
     for identity, rows in effective.items():
         if identity[:3] not in selected or not 0 < identity[4] <= store.clock() * 1000:
             continue
-        if not identity[3] or any(row['actual'] is not None and (row['availability'] == 'observed' or row.get('actual_override_source')) for row in rows):
+        _, _, _, period, _, unit, multiplier = identity
+        # Policy rates can have a unit and an exact timestamp without a reference period.
+        if not (period or unit or multiplier):
+            continue
+        if any(row['actual'] is not None and (row['availability'] == 'observed' or row.get('actual_override_source')) for row in rows):
             continue
         if store.evidence.rows.get(identity, {}).get('actual') is not None:
             continue
