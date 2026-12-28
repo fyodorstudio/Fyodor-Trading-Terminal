@@ -306,7 +306,7 @@ export function createMacroPane(chart: IChartApi, resizing: () => boolean = () =
     const primary = key === 'rate' ? fedForecast(reading) : undefined
     const now = Date.now()
     const upcoming = replayThrough === null ? releaseMarkers.all().find(marker => marker.key === key && !marker.actual
-      && !marker.missing && marker.releasedAt > now && marker.forecast !== undefined)
+      && !marker.missing && marker.releasedAt > now)
       : undefined
     releaseTooltip.show(key, primary ? { ...reading, forecastSource: primary.source } : reading,
       primary?.value ?? reading.forecast, formatRelease, indicator.preferences.colorMode === 'ap-delta', upcoming)

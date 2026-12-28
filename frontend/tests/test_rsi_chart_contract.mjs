@@ -1298,14 +1298,22 @@ try {
     macroCanvas().dispatchEvent(new dom.MouseEvent('mouseleave', { view: dom }))
     await paint()
   }
-  macro = { ...macro, upcoming: [{ ...futurePackage, metrics: ['rate'], forecasts: { rate: 0 },
-    forecastSources: { rate: { name: 'Survey', url: 'https://example.com/survey' } } }] }
+  const futureRate = { ...futurePackage, metrics: ['rate'], forecasts: { rate: 0 },
+    forecastSources: { rate: { name: 'Survey', url: 'https://example.com/survey' } } }
+  macro = { ...macro, upcoming: [futureRate] }
   await render({ macro })
   await hoverDot(rateLine, 80)
   const carryTooltip = host.querySelector('[aria-label="MFDI release details"]')
   assert.equal(carryTooltip.hidden, false, 'The carried line shows the active release')
   assert.equal(carryTooltip.querySelector('time').dateTime, new Date(fedDecision.releasedAt).toISOString())
-  assert.match(carryTooltip.querySelector('[data-macro-tooltip-field="upcoming"]').textContent, /Upcoming forecast · 0.00% · Survey/)
+  const upcomingTooltip = () => carryTooltip.querySelector('[data-macro-tooltip-field="upcoming"]')
+  assert.equal(upcomingTooltip().querySelector('small').textContent, 'Upcoming forecast · Survey 0.00%')
+  assert.equal(upcomingTooltip().querySelector('time').dateTime, new Date(futureRate.releasedAt).toISOString())
+  const earlierRate = { ...futureRate, releasedAt: futureRate.releasedAt - 1, forecasts: {} }
+  macro = { ...macro, upcoming: [earlierRate, futureRate] }
+  await render({ macro }); await hoverDot(rateLine, 80)
+  assert.equal(upcomingTooltip().querySelector('small').textContent, 'Upcoming forecast —')
+  assert.equal(upcomingTooltip().querySelector('time').dateTime, new Date(earlierRate.releasedAt).toISOString(), 'A blank forecast still shows the nearest release')
   const [coreLeft, coreRight] = coreLine.data()
   const coreX = chart.timeScale().timeToCoordinate(macroBars[51].time)
   const coreStartX = chart.timeScale().timeToCoordinate(coreLeft.time)
@@ -1331,7 +1339,7 @@ try {
     assert.deepEqual([...tooltip.querySelectorAll('th')].map(node => node.textContent), ['Actual', 'Forecast', 'Previous'])
     assert.equal(tooltip.querySelector('[data-macro-tooltip-field="actual"]').textContent, '5.25%')
     assert.equal(tooltip.querySelector('[data-macro-tooltip-field="forecast"]').textContent, `${value.toFixed(2)}%`)
-    assert.match(tooltip.textContent, /Forecast · Investing\.com · Surprise/)
+    assert.match(tooltip.querySelector('.macro-tooltip-forecast-row').textContent, /Forecast · Investing\.com .+ surprise/)
     assert.equal(tooltip.querySelector('[data-macro-tooltip-field="previous"]').textContent, '—')
     assert.equal(tooltip.querySelector('time').dateTime, new Date(fedDecision.releasedAt).toISOString())
     assert.ok(forecastStrokes.length > 0, 'Hovered actual anchors a dashed connector')

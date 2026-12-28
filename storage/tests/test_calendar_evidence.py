@@ -44,11 +44,13 @@ class CalendarEvidenceTests(TestCase):
 
             raw = {**row, 'value_id': '123', 'release_at': None, 'actual': 51.7, 'forecast': 49.9,
                    'forecast_raw_scaled_1e6': '49900000'}
+            raw.pop('calendar_sources')
             with store.db:
                 store.db.execute('INSERT INTO events VALUES (?,?,?,?,?,?,?,?)', (BROKER, '123', native, 'USD', json.dumps(raw), 0, 1, 'live'))
                 store.db.execute('INSERT INTO event_timing VALUES (?,?,?,?,?,?,?)', (BROKER, '123', 10800, at, native, 'test', 'pepperstone-ny-close-v1'))
             deduplicated = day_snapshot(store, BROKER, '2026-10-23')['events']
             self.assertEqual([(item['value_id'], item['actual'], item['forecast']) for item in deduplicated], [('123', 51.7, 51.2)])
+            self.assertEqual(deduplicated[0]['forecast_comparison'], {'name': 'MT5', 'value': 49.9})
             self.assertNotIn('forecast_raw_scaled_1e6', deduplicated[0])
             self.assertEqual(store.current_values(BROKER, [row['value_id']])[0]['value_id'], '123')
             self.assertEqual(store.db.execute("SELECT json_extract(payload,'$.forecast') FROM events").fetchone()[0], 49.9)
@@ -56,6 +58,19 @@ class CalendarEvidenceTests(TestCase):
             self.assertEqual([(item['release_stage'], item['actual']) for item in upcoming], [('Final', 52.3), ('Flash', 51.7)])
             result = audit(store, BROKER, '2026-10-23', '2026-11-02', {('840500001', 'US', 'USD')}, [flash, final])
             self.assertEqual([item['status'] for item in result['comparisons']], ['discrepancy', 'missing'])
+
+    def test_comparison_preserves_mt5_and_fills_a_missing_forecast(self):
+        evidence = CalendarEvidence([release(forecast={**FORECAST, 'keep_mt5': True})])
+        occurrence = next(iter(evidence.rows.values()))
+        event = {key: value for key, value in occurrence.items() if key not in ('forecast', 'calendar_sources')}
+        published = evidence.apply({**event, 'forecast': 0, 'forecast_raw_scaled_1e6': '0'})
+        self.assertEqual((published['forecast'], published['forecast_raw_scaled_1e6']), (0, '0'))
+        self.assertNotIn('forecast', published['calendar_sources'])
+        self.assertEqual(published['forecast_comparison'], FORECAST)
+        missing = evidence.apply({**event, 'forecast': None, 'forecast_raw_scaled_1e6': None})
+        self.assertEqual(missing['forecast'], FORECAST['value'])
+        self.assertEqual(missing['calendar_sources']['forecast']['name'], FORECAST['name'])
+        self.assertNotIn('forecast_comparison', missing)
 
     def test_reimport_preserves_newer_pre_release_forecast_and_rejects_late_evidence(self):
         original = release(forecast=FORECAST)

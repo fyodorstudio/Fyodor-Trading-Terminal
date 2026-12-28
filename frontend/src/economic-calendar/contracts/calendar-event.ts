@@ -1,4 +1,5 @@
 export type CalendarEvidenceSource = { name: string; url: string; as_of?: string }
+export type CalendarForecastComparison = { name: string; value: number; url?: string; as_of?: string }
 
 export type EconomicCalendarEvent = {
   value_id: string
@@ -25,6 +26,7 @@ export type EconomicCalendarEvent = {
   release_stage?: 'Flash' | 'Preliminary' | 'Final'
   availability?: 'observed' | 'not-returned-by-latest-query'
   forecast: number | null
+  forecast_comparison?: CalendarForecastComparison
   previous: number | null
   revised_previous: number | null
   // Optional exact MT5 values; live feeds can omit these, storage preserves them.

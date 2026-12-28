@@ -65,7 +65,8 @@ export function useMacroIndicator(symbol: string, brokerId: string | null) {
       if (!consensus || published.forecastSource) return published
       const forecastSource = { name: 'Investing.com', url: consensus.url, as_of: consensus.as_of ?? undefined }
       rateForecasts.set(reading.releasedAt, { ...reading, value: consensus.value, forecastSource })
-      return { ...published, forecast: consensus.value, forecastSource }
+      return { ...published, forecast: consensus.value, forecastSource,
+        forecastComparison: published.forecastComparison ?? (published.forecast == null ? undefined : { name: 'MT5', value: published.forecast }) }
     })
     if (keys.includes('rate')) forecastHistory.rate = [...rateForecasts.values()].sort((a, b) => a.time - b.time)
     return { history, forecastHistory, upcoming: macroUpcoming(readings, now, keys), missing: macroMissing(readings, now, keys, history) }

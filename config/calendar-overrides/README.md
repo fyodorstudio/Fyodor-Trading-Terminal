@@ -43,7 +43,9 @@ the [S&P Global PMI schedule](https://www.pmi.spglobal.com/Public/Home/PDF/UK_Re
   publisher file. Every occurrence needs a dated `schedule` with a source link.
   Add `actual` or `forecast` only when verified. A forecast includes an `as_of`
   timestamp or a dated source known to predate the release. Omit an unavailable
-  field. For claims, record the initially published number in the MT5 series'
+  field. Set `keep_mt5: true` inside a forecast to show it alongside the MT5
+  estimate in MFDI and use it as the primary forecast when MT5 has none.
+  For claims, record the initially published number in the MT5 series'
   unit. Later revisions are separate fields.
 - Resolve any `verify_time_or_unit` result before applying. It indicates a nearby
   MT5 row whose clock or measurement identity does not match exactly. For a

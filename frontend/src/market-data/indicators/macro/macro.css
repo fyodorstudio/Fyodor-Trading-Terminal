@@ -75,6 +75,10 @@
 .macro-release-tooltip th { font-weight: 500; color: var(--text-muted); font-size: 11px; }
 .macro-release-tooltip time { display: block; margin-top: 12px; font-size: 13px; }
 .macro-release-tooltip small { display: block; color: var(--text-muted); }
+.macro-tooltip-forecast { margin-top: 6px; padding-top: 6px; border-top: 1px solid var(--border); }
+.macro-release-tooltip .macro-tooltip-forecast-row { display: flex; flex-wrap: wrap; align-items: baseline; gap: 1px 8px; font-size: 11px; font-variant-numeric: tabular-nums; }
+.macro-tooltip-forecast-row span:nth-child(2) { color: var(--text-strong); white-space: nowrap; }
+.macro-release-tooltip .macro-tooltip-forecast time { margin-top: 3px; font-size: 11px; color: var(--text-muted); }
 .macro-tooltip-connector { position: absolute; left: 0; top: 0; z-index: 59; pointer-events: none; overflow: visible; }
 .macro-tooltip-connector path { stroke: var(--text-muted); stroke-width: 1; fill: none; }
 

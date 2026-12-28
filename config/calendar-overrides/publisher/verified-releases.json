@@ -21,6 +21,12 @@
         "name": "Bank of Canada",
         "url": "https://www.bankofcanada.ca/2026/12/fad-press-release-2026-12-09/",
         "value": 2.75
+      },
+      "forecast": {
+        "name": "ING",
+        "url": "https://think.ing.com/downloads/pdf/article/bank-of-canada-to-hike-again-despite-muted-inflation",
+        "as_of": "2026-12-08",
+        "value": 2.75
       }
     },
     {
@@ -133,6 +139,102 @@
     },
     {
       "series": {
+        "event_id": "392030007",
+        "country": "JP",
+        "currency": "JPY",
+        "unit": 1,
+        "multiplier": 0,
+        "digits": 1
+      },
+      "released_at": "2026-11-30T23:30:00Z",
+      "period": "2026-10-01",
+      "importance": "low",
+      "revision": 0,
+      "schedule": {
+        "name": "Statistics Bureau of Japan",
+        "url": "https://www.stat.go.jp/info/mail/pdf/20261201_no1922.pdf"
+      },
+      "forecast": {
+        "name": "Mace News",
+        "url": "https://macenews.com/japan-data-preview-forecasters-see-stable-jobless-rate-in-october-as-job-market-holds-firm/",
+        "as_of": "2026-11-26",
+        "value": 2.4
+      }
+    },
+    {
+      "series": {
+        "event_id": "392030007",
+        "country": "JP",
+        "currency": "JPY",
+        "unit": 1,
+        "multiplier": 0,
+        "digits": 1
+      },
+      "released_at": "2026-12-24T23:30:00Z",
+      "period": "2026-11-01",
+      "importance": "low",
+      "revision": 0,
+      "schedule": {
+        "name": "Statistics Bureau of Japan",
+        "url": "https://www.stat.go.jp/info/mail/pdf/20261225_no1931.pdf"
+      },
+      "forecast": {
+        "name": "Mace News",
+        "url": "https://macenews.com/japan-data-preview-forecasters-see-another-steady-employment-reading/",
+        "as_of": "2026-12-22",
+        "value": 2.4
+      }
+    },
+    {
+      "series": {
+        "event_id": "756020001",
+        "country": "CH",
+        "currency": "CHF",
+        "unit": 1,
+        "multiplier": 0,
+        "digits": 1
+      },
+      "released_at": "2026-12-02T07:30:00Z",
+      "period": "2026-11-01",
+      "importance": "medium",
+      "revision": 0,
+      "schedule": {
+        "name": "Swiss Federal Statistical Office",
+        "url": "https://dam-api.bfs.admin.ch/hub/api/dam/assets/37069777/master"
+      },
+      "forecast": {
+        "name": "Danske Bank consensus",
+        "url": "https://research.danskebank.com/link/MM271126/%24file/MM_271126.pdf",
+        "as_of": "2026-11-27",
+        "value": -0.3
+      }
+    },
+    {
+      "series": {
+        "event_id": "756020002",
+        "country": "CH",
+        "currency": "CHF",
+        "unit": 1,
+        "multiplier": 0,
+        "digits": 1
+      },
+      "released_at": "2026-12-02T07:30:00Z",
+      "period": "2026-11-01",
+      "importance": "low",
+      "revision": 0,
+      "schedule": {
+        "name": "Swiss Federal Statistical Office",
+        "url": "https://dam-api.bfs.admin.ch/hub/api/dam/assets/37069777/master"
+      },
+      "forecast": {
+        "name": "Danske Bank consensus",
+        "url": "https://research.danskebank.com/link/MM271126/%24file/MM_271126.pdf",
+        "as_of": "2026-11-27",
+        "value": 1.4
+      }
+    },
+    {
+      "series": {
         "event_id": "756020008",
         "country": "CH",
         "currency": "CHF",
@@ -173,6 +275,63 @@
         "name": "SECO",
         "url": "https://www.seco.admin.ch/dam/en/sd-web/kEixZkNF5sGe/2026-3-GDP-Switzerland-SECO.pdf",
         "value": -0.1
+      },
+      "forecast": {
+        "name": "NewsPips",
+        "url": "https://newspips.ai/markets/usdchf/2026-11-27/",
+        "as_of": "2026-11-27",
+        "value": 0.2,
+        "keep_mt5": true
+      }
+    },
+    {
+      "series": {
+        "event_id": "756050001",
+        "country": "CH",
+        "currency": "CHF",
+        "unit": 0,
+        "multiplier": 0,
+        "digits": 1
+      },
+      "released_at": "2026-11-30T08:00:00Z",
+      "period": "2026-11-01",
+      "importance": "medium",
+      "revision": 0,
+      "schedule": {
+        "name": "KOF Swiss Economic Institute",
+        "url": "https://ethz.ch/content/dam/ethz/special-interest/dual/kof-dam/documents/Medienmitteilungen/Barometer/2026/Press_release_economic_barometer_11_2026.pdf"
+      },
+      "forecast": {
+        "name": "NewsPips",
+        "url": "https://newspips.ai/markets/usdchf/2026-11-27/",
+        "as_of": "2026-11-27",
+        "value": 107.9,
+        "keep_mt5": true
+      }
+    },
+    {
+      "series": {
+        "event_id": "756050001",
+        "country": "CH",
+        "currency": "CHF",
+        "unit": 0,
+        "multiplier": 0,
+        "digits": 1
+      },
+      "released_at": "2026-12-30T08:00:00Z",
+      "period": "2026-12-01",
+      "importance": "medium",
+      "revision": 0,
+      "schedule": {
+        "name": "CME Group / Econoday",
+        "url": "https://www.cmegroup.com/education/events/econoday/677900"
+      },
+      "forecast": {
+        "name": "VolFlash",
+        "url": "https://volflash.com/calendar/CHF-1798617600-a9224b1f",
+        "as_of": "2026-12-27",
+        "value": 105.6,
+        "keep_mt5": true
       }
     },
     {
@@ -194,6 +353,12 @@
       "actual": {
         "name": "Office for National Statistics",
         "url": "https://www.ons.gov.uk/employmentandlabourmarket/peopleinwork/employmentandemployeetypes/bulletins/uklabourmarket/december2026",
+        "value": 3.4
+      },
+      "forecast": {
+        "name": "AIB",
+        "url": "https://www.aibni.co.uk/content/dam/aib/fxcentre/docs/weekly-brief/weekly-market-brief-december-14-18-2026.pdf#page=2",
+        "as_of": "2026-12-14",
         "value": 3.4
       }
     },
@@ -217,6 +382,12 @@
         "name": "Office for National Statistics",
         "url": "https://www.ons.gov.uk/employmentandlabourmarket/peopleinwork/employmentandemployeetypes/bulletins/uklabourmarket/december2026",
         "value": 4.7
+      },
+      "forecast": {
+        "name": "AIB",
+        "url": "https://www.aibni.co.uk/content/dam/aib/fxcentre/docs/weekly-brief/weekly-market-brief-december-14-18-2026.pdf#page=2",
+        "as_of": "2026-12-14",
+        "value": 4.6
       }
     },
     {
@@ -239,6 +410,12 @@
         "name": "Office for National Statistics",
         "url": "https://www.ons.gov.uk/businessindustryandtrade/retailindustry/bulletins/retailsales/november2026",
         "value": 0.3
+      },
+      "forecast": {
+        "name": "AIB",
+        "url": "https://www.aibni.co.uk/content/dam/aib/fxcentre/docs/weekly-brief/weekly-market-brief-december-14-18-2026.pdf#page=2",
+        "as_of": "2026-12-14",
+        "value": -0.2
       }
     },
     {
@@ -261,6 +438,36 @@
         "name": "Office for National Statistics",
         "url": "https://www.ons.gov.uk/employmentandlabourmarket/peopleinwork/employmentandemployeetypes/bulletins/employmentintheuk/december2026/pdf",
         "value": 114
+      },
+      "forecast": {
+        "name": "AIB",
+        "url": "https://www.aibni.co.uk/content/dam/aib/fxcentre/docs/weekly-brief/weekly-market-brief-december-14-18-2026.pdf#page=2",
+        "as_of": "2026-12-14",
+        "value": 180
+      }
+    },
+    {
+      "series": {
+        "event_id": "840140001",
+        "country": "US",
+        "currency": "USD",
+        "unit": 0,
+        "multiplier": 1,
+        "digits": 0
+      },
+      "released_at": "2026-11-25T13:30:00Z",
+      "period": "2026-11-21",
+      "importance": "high",
+      "revision": 0,
+      "schedule": {
+        "name": "U.S. Department of Labor",
+        "url": "https://oui.doleta.gov/press/2026/112526.pdf"
+      },
+      "forecast": {
+        "name": "Investing.com",
+        "url": "https://ng.investing.com/news/stock-market-news/gdp-jobless-claims-and-pce-among-key-data-due-wednesday-93CH-2827441",
+        "as_of": "2026-11-24",
+        "value": 201
       }
     },
     {
@@ -288,6 +495,12 @@
         "name": "U.S. Department of Labor",
         "url": "https://oui.doleta.gov/press/2026/112526.pdf",
         "value": 189
+      },
+      "forecast": {
+        "name": "Sterling Capital",
+        "url": "https://sterlingcapital.com/cdn/Weekly-Market-Update-11-30-2026.pdf",
+        "as_of": "2026-11-30",
+        "value": 195
       }
     },
     {
@@ -315,6 +528,61 @@
         "name": "U.S. Department of Labor",
         "url": "https://oui.doleta.gov/press/2026/120326.pdf",
         "value": 181
+      },
+      "forecast": {
+        "name": "Investing.com",
+        "url": "https://www.investing.com/news/stock-market-news/cpi-jobless-claims-and-bond-auction-among-key-data-due-thursday-93CH-5077180",
+        "as_of": "2026-12-09",
+        "value": 192
+      }
+    },
+    {
+      "series": {
+        "event_id": "840140001",
+        "country": "US",
+        "currency": "USD",
+        "unit": 0,
+        "multiplier": 1,
+        "digits": 0
+      },
+      "released_at": "2026-12-23T13:30:00Z",
+      "period": "2026-12-19",
+      "importance": "high",
+      "revision": 0,
+      "schedule": {
+        "name": "U.S. Department of Labor",
+        "url": "https://oui.doleta.gov/press/2026/122326.pdf"
+      },
+      "forecast": {
+        "name": "Admirals",
+        "url": "https://admiralmarkets.com/analytics/traders-blog/us-jobless-claims-23-december-2026",
+        "as_of": "2026-12-22",
+        "value": 190,
+        "keep_mt5": true
+      }
+    },
+    {
+      "series": {
+        "event_id": "840140002",
+        "country": "US",
+        "currency": "USD",
+        "unit": 0,
+        "multiplier": 2,
+        "digits": 3
+      },
+      "released_at": "2026-11-25T13:30:00Z",
+      "period": "2026-11-14",
+      "importance": "medium",
+      "revision": 0,
+      "schedule": {
+        "name": "U.S. Department of Labor",
+        "url": "https://oui.doleta.gov/press/2026/112526.pdf"
+      },
+      "forecast": {
+        "name": "Citi Research (via Macrostream)",
+        "url": "https://www.macrostream.ai/articles/6b00b3aecdb682e4b8697207",
+        "as_of": "2026-11-20",
+        "value": 1.735
       }
     },
     {
@@ -341,6 +609,12 @@
       "previous": {
         "name": "U.S. Department of Labor",
         "url": "https://oui.doleta.gov/press/2026/112526.pdf",
+        "value": 1.697
+      },
+      "forecast": {
+        "name": "Sterling Capital",
+        "url": "https://sterlingcapital.com/cdn/Weekly-Market-Update-11-30-2026.pdf",
+        "as_of": "2026-11-30",
         "value": 1.697
       }
     },
@@ -369,6 +643,12 @@
         "name": "U.S. Department of Labor",
         "url": "https://oui.doleta.gov/press/2026/120326.pdf",
         "value": 1.73
+      },
+      "forecast": {
+        "name": "Investing.com",
+        "url": "https://www.investing.com/news/stock-market-news/cpi-jobless-claims-and-bond-auction-among-key-data-due-thursday-93CH-5077180",
+        "as_of": "2026-12-09",
+        "value": 1.72
       }
     },
     {
@@ -2596,6 +2876,58 @@
         "url": "https://www.abs.gov.au/statistics/economy/price-indexes-and-inflation/consumer-price-index-australia/oct-2026",
         "value": 0.3
       }
+    },
+    {
+      "series": {
+        "event_id": "999030011",
+        "country": "EU",
+        "currency": "EUR",
+        "unit": 1,
+        "multiplier": 0,
+        "digits": 1
+      },
+      "released_at": "2026-12-01T10:00:00Z",
+      "period": "2026-11-01",
+      "importance": "medium",
+      "revision": 1,
+      "schedule": {
+        "name": "Eurostat",
+        "url": "https://ec.europa.eu/eurostat/en/web/products-euro-indicators/w/2-01122026-ap"
+      },
+      "forecast": {
+        "name": "GGMA",
+        "url": "https://ggma-app.com/public-article/euro-area-inflation-us-ism-and-breeden-ggma-day-ahead-267",
+        "as_of": "2026-11-30",
+        "value": -0.5,
+        "keep_mt5": true
+      },
+      "stage": "Flash"
+    },
+    {
+      "series": {
+        "event_id": "999030013",
+        "country": "EU",
+        "currency": "EUR",
+        "unit": 1,
+        "multiplier": 0,
+        "digits": 1
+      },
+      "released_at": "2026-12-01T10:00:00Z",
+      "period": "2026-11-01",
+      "importance": "high",
+      "revision": 1,
+      "schedule": {
+        "name": "Eurostat",
+        "url": "https://ec.europa.eu/eurostat/en/web/products-euro-indicators/w/2-01122026-ap"
+      },
+      "forecast": {
+        "name": "GGMA",
+        "url": "https://ggma-app.com/public-article/euro-area-inflation-us-ism-and-breeden-ggma-day-ahead-267",
+        "as_of": "2026-11-30",
+        "value": 3.8,
+        "keep_mt5": true
+      },
+      "stage": "Flash"
     }
   ]
 }

@@ -1,5 +1,6 @@
 import { macroCatalog } from './macro-catalog'
 import { macroActualDelta, macroValue, type MacroPendingDetails, type MacroReading } from './macro-data'
+import type { CalendarForecastComparison } from '../../../economic-calendar/contracts/calendar-event'
 
 function formatDelta(key: string, reading: MacroReading, delta: number | null) {
   if (delta === null) return '—'
@@ -9,6 +10,29 @@ function formatDelta(key: string, reading: MacroReading, delta: number | null) {
 }
 
 const euroInflation = new Set(['999030011', '999030012', '999030013'])
+
+function forecastRow(label: string, value: string, surprise?: string, url?: string) {
+  const row = document.createElement('small'), name = document.createElement('span')
+  const reading = document.createElement('span')
+  row.className = 'macro-tooltip-forecast-row'
+  name.textContent = label
+  reading.textContent = value
+  row.append(name, ' ', reading)
+  if (surprise !== undefined) {
+    const difference = document.createElement('span')
+    difference.textContent = `${surprise} surprise`
+    row.append(' ', difference)
+  }
+  if (url) row.title = url
+  return row
+}
+
+function forecasts(value: number | null | undefined, source: MacroReading['forecastSource'], comparison?: CalendarForecastComparison) {
+  const rows: CalendarForecastComparison[] = []
+  if (value != null && Number.isFinite(value)) rows.push({ name: 'MT5', ...source, value })
+  if (comparison && Number.isFinite(comparison.value)) rows.push(comparison)
+  return rows
+}
 
 export function createMacroTooltip(container: HTMLElement) {
   const element = document.createElement('div'); element.className = 'macro-release-tooltip'; element.hidden = true
@@ -50,16 +74,28 @@ export function createMacroTooltip(container: HTMLElement) {
         source.title = reading.actualEvidence?.url ?? reading.actualSource ?? ''
         element.append(source)
       }
-      const forecastDetails = document.createElement('small')
-      const surprise = forecast != null && Number.isFinite(forecast) ? reading.value - forecast : null
-      forecastDetails.textContent = `${surprise === null ? '' : `Forecast · ${reading.forecastSource?.name ?? 'MT5'} · `}Surprise · ${formatDelta(key, reading, surprise)}`
-      forecastDetails.title = reading.forecastSource?.url ?? ''
-      element.append(forecastDetails)
-      if (upcoming?.forecast !== undefined) {
-        const details = document.createElement('small')
+      const published = document.createElement('div')
+      published.className = 'macro-tooltip-forecast'
+      const publishedForecasts = forecasts(forecast, reading.forecastSource, reading.forecastComparison)
+      for (const item of publishedForecasts) {
+        published.append(forecastRow(`Forecast · ${item.name}`, macroValue(key, item.value, reading),
+          formatDelta(key, reading, reading.value - item.value), item.url))
+      }
+      if (!publishedForecasts.length) published.append(forecastRow('Forecast', '—'))
+      element.append(published)
+      if (upcoming) {
+        const details = document.createElement('div'), nextTime = document.createElement('time')
+        details.className = 'macro-tooltip-forecast'
         details.dataset.macroTooltipField = 'upcoming'
-        details.textContent = `Upcoming forecast · ${macroValue(key, upcoming.forecast, upcoming.format ?? reading)} · ${upcoming.forecastSource?.name ?? 'MT5'} · ${format(upcoming.releasedAt)}`
-        details.title = upcoming.forecastSource?.url ?? ''
+        const upcomingForecasts = forecasts(upcoming.forecast, upcoming.forecastSource, upcoming.forecastComparison)
+        for (const [index, item] of upcomingForecasts.entries()) {
+          const label = index === 0 ? 'Upcoming forecast' : 'Forecast'
+          details.append(forecastRow(`${label} · ${item.name}`, macroValue(key, item.value, upcoming.format ?? reading), undefined, item.url))
+        }
+        if (!upcomingForecasts.length) details.append(forecastRow('Upcoming forecast', '—'))
+        nextTime.dateTime = new Date(upcoming.releasedAt).toISOString()
+        nextTime.textContent = format(upcoming.releasedAt)
+        details.append(nextTime)
         element.append(details)
       }
     },

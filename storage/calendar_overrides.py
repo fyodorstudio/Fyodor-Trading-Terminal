@@ -56,7 +56,10 @@ class CalendarOverrides:
         if change.get('actual') is not None and change['_actual_source']:
             event['actual_override_source'] = change['_actual_source']
         if change.get('forecast') is not None and change['_forecast_source']:
-            event['calendar_sources'] = {'forecast': change['_forecast_source']}
+            sources = event.get('calendar_sources', {})
+            if event.get('forecast') is not None and not sources.get('forecast'):
+                event['forecast_comparison'] = {'name': 'MT5', 'value': event['forecast']}
+            event['calendar_sources'] = {**sources, 'forecast': change['_forecast_source']}
         for field in VALUE_FIELDS:
             if field in change:
                 event[field] = change[field]

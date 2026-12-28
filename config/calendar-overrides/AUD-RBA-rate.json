@@ -13,7 +13,13 @@
       "set": {
         "released_at": "2026-12-08T14:30:00+11:00",
         "actual": 4.85,
-        "previous": 4.85
+        "previous": 4.85,
+        "forecast": 4.85
+      },
+      "forecast_source": {
+        "name": "Westpac",
+        "url": "https://library.westpaciq.com.au/content/dam/public/westpaciq/secure/economics/documents/aus/2026/12/WestpacWeekly20261207.pdf#page=7",
+        "as_of": "2026-12-07"
       }
     },
     {

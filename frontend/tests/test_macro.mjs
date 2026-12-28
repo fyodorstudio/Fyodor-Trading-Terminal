@@ -44,6 +44,32 @@ try {
   assert.equal(claimsHistory[3].previousFromHistory, true)
   assert.equal(macroDeltaColor(claimsHistory[1], '#123456', true), '#16a34a')
   assert.equal(macroDeltaColor(claimsHistory[3], '#123456', true), '#dc2626')
+  const { createMacroTooltip } = await server.ssrLoadModule('./src/market-data/indicators/macro/macro-tooltip.ts')
+  const { sameCalendarRows } = await server.ssrLoadModule('./src/economic-calendar/storage/calendar-snapshot-identity.ts')
+  const kofKey = keyForId('756050001')
+  const kof = event({ event_id: '756050001', country_code: 'CH', currency: 'CHF', unit: 0, multiplier: 0, digits: 1,
+    actual: 106.1, forecast: 104, previous: 107.6, forecast_comparison: { name: 'Survey', value: 107.9, url: 'https://example.com/survey' } })
+  const nextKof = event({ ...kof, actual: null, forecast: 107.1, release_at: at + 86400000, chart_time_seconds: start + 86400,
+    forecast_comparison: { name: 'Survey', value: 105.6 } })
+  assert.ok(sameCalendarRows([kof], [structuredClone(kof)]), 'Unchanged comparisons do not refresh the calendar snapshot')
+  assert.ok(!sameCalendarRows([kof], [{ ...kof, forecast_comparison: { ...kof.forecast_comparison, value: 108 } }]))
+  const kofReading = macroHistory([kof], at, 'actual', [kofKey])[kofKey][0]
+  const [kofSchedule] = macroUpcoming([nextKof], at, [kofKey])
+  const kofTooltip = createMacroTooltip(host)
+  kofTooltip.show(kofKey, kofReading, kofReading.forecast, timestamp => new Date(timestamp).toISOString(), true, {
+    key: kofKey, releasedAt: kofSchedule.releasedAt, forecast: kofSchedule.forecasts[kofKey],
+    forecastComparison: kofSchedule.forecastComparisons[kofKey], format: kofSchedule.formats[kofKey],
+  })
+  assert.equal(kofTooltip.element.querySelector('[data-macro-tooltip-field="forecast"]').textContent, '104 pts')
+  assert.equal(kofTooltip.element.querySelector('[data-macro-tooltip-field="delta"]').textContent, '−1.5 pts')
+  const [mt5, survey, upcomingMt5, upcomingSurvey] = kofTooltip.element.querySelectorAll('.macro-tooltip-forecast-row')
+  assert.equal(mt5.textContent, 'Forecast · MT5 104 pts +2.1 pts surprise')
+  assert.equal(survey.textContent, 'Forecast · Survey 107.9 pts −1.8 pts surprise')
+  assert.equal(survey.title, kof.forecast_comparison.url)
+  assert.equal(upcomingMt5.textContent, 'Upcoming forecast · MT5 107.1 pts')
+  assert.equal(upcomingSurvey.textContent, 'Forecast · Survey 105.6 pts')
+  kofTooltip.destroy()
+
   for (const [eventId, currency, country, actual] of [['392060022', 'JPY', 'JP', 1.3], ['554050001', 'NZD', 'NZ', -2.4]]) {
     const key = keyForId(eventId), row = event({ event_id: eventId, currency, country_code: country, time_mode: 3, actual })
     const published = macroHistory([row], at, 'actual', [key])[key]

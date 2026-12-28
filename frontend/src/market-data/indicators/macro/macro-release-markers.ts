@@ -20,7 +20,8 @@ export function createMacroReleaseMarkers() {
         const value = scheduled.forecasts?.[key]
         incoming.add(id)
         markers.set(id, { key, time: scheduled.time, releasedAt: scheduled.releasedAt, forecast: Number.isFinite(value) ? value : undefined,
-          previous: scheduled.previousValues?.[key], forecastSource: scheduled.forecastSources?.[key], format: scheduled.formats?.[key] })
+          previous: scheduled.previousValues?.[key], forecastSource: scheduled.forecastSources?.[key],
+          forecastComparison: scheduled.forecastComparisons?.[key], format: scheduled.formats?.[key] })
       }
       for (const missing of indicator.missing ?? []) {
         if (!selected.has(missing.key)) continue
@@ -35,7 +36,7 @@ export function createMacroReleaseMarkers() {
       for (const [id, marker] of markers) {
         if (!selected.has(marker.key) || ((marker.missing || marker.releasedAt > now) && !incoming.has(id)) || (marker.actual && !actuals.has(id))) markers.delete(id)
       }
-      ordered = [...markers.values()].sort((a, b) => a.time - b.time)
+      ordered = [...markers.values()].sort((a, b) => a.time - b.time || a.releasedAt - b.releasedAt)
     },
   }
 }

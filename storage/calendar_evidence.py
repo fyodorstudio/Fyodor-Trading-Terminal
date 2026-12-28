@@ -62,6 +62,7 @@ class CalendarEvidence:
     def __init__(self, records):
         catalog = load_catalog()
         self.rows = {}
+        self.keep_mt5_forecast = set()
         for record in records:
             fields = ('actual', 'forecast', 'previous')
             series = record['series']
@@ -84,8 +85,11 @@ class CalendarEvidence:
                 value = reading['value']
                 if type(value) not in (int, float) or not math.isfinite(value):
                     raise ValueError(f'Invalid {field} for {key}')
-                if field == 'forecast' and forecast_cutoff(reading['as_of']) >= at:
-                    raise ValueError(f'Forecast evidence must predate the release: {key}')
+                if field == 'forecast':
+                    if forecast_cutoff(reading['as_of']) >= at:
+                        raise ValueError(f'Forecast evidence must predate the release: {key}')
+                    if type(reading.get('keep_mt5', False)) is not bool:
+                        raise ValueError(f'Invalid keep_mt5 for {key}')
                 changes[field] = value
                 sources[field] = {name: reading[name] for name in ('name', 'url', 'as_of') if name in reading}
             event = {'event_id': key[0], 'country_code': key[1], 'currency': key[2], 'country_name': key[1],
@@ -102,20 +106,31 @@ class CalendarEvidence:
             occurrence = occurrence_key(event)
             if occurrence in self.rows:
                 raise ValueError(f'Duplicate calendar evidence: {occurrence}')
+            if (record.get('forecast') or {}).get('keep_mt5', False):
+                self.keep_mt5_forecast.add(occurrence)
             event['value_id'] = 'ext-' + sha256(repr(occurrence).encode()).hexdigest()[:24]
             self.rows[occurrence] = event
-        self.revision = sha256(json.dumps(list(self.rows.values()), sort_keys=True).encode()).hexdigest()[:16]
+        self.revision = sha256(json.dumps([list(self.rows.values()), sorted(self.keep_mt5_forecast)], sort_keys=True).encode()).hexdigest()[:16]
 
     @classmethod
     def load(cls, directory=DIRECTORY):
         return cls(record for path in sorted(directory.glob('*.json')) for record in read_evidence(path))
 
     def apply(self, event):
-        evidence = self.rows.get(occurrence_key(event))
+        occurrence = occurrence_key(event)
+        evidence = self.rows.get(occurrence)
         if not evidence:
             return event
         changes = {field: evidence[field] for field in ('actual', 'forecast', 'previous') if field in evidence}
-        updated = {**event, **changes, 'calendar_sources': {**event.get('calendar_sources', {}), **evidence['calendar_sources']}}
+        sources = dict(evidence['calendar_sources'])
+        comparison = {}
+        if 'forecast' in changes and event.get('forecast') is not None and event.get('origin') != 'publisher':
+            original_source = event.get('calendar_sources', {}).get('forecast')
+            if occurrence in self.keep_mt5_forecast and not original_source:
+                comparison['forecast_comparison'] = {**sources.pop('forecast'), 'value': changes.pop('forecast')}
+            elif not original_source:
+                comparison['forecast_comparison'] = {'name': 'MT5', 'value': event['forecast']}
+        updated = {**event, **changes, **comparison, 'calendar_sources': {**event.get('calendar_sources', {}), **sources}}
         if evidence.get('release_stage'):
             updated['release_stage'] = evidence['release_stage']
         for field in changes:

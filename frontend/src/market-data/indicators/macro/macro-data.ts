@@ -7,22 +7,23 @@ import type { OhlcBar } from '../../contracts/OhlcBar'
 import type { MacroMetric, MacroPreferences } from './macro-preferences'
 import type { FedForecasts } from './fed-forecast'
 import { isPublishedTentative } from '../../../inspector/releases/group-releases'
-import type { CalendarEvidenceSource, EconomicCalendarEvent } from '../../../economic-calendar/contracts/calendar-event'
+import type { CalendarEvidenceSource, CalendarForecastComparison, EconomicCalendarEvent } from '../../../economic-calendar/contracts/calendar-event'
 import { officialActualSource } from '../../../economic-calendar/presentation/calendar-evidence'
 
 export type MacroReading = { time: number; releasedAt: number; value: number; id: string; currency?: string; brokerValue?: number; unit?: number; multiplier?: number; digits?: number;
   revision?: number; forecast?: number | null; previous?: number | null; previousFromHistory?: boolean; impact?: string; actualSource?: string;
-  forecastSource?: CalendarEvidenceSource; actualEvidence?: CalendarEvidenceSource; stage?: EconomicCalendarEvent['release_stage'] }
+  forecastSource?: CalendarEvidenceSource; forecastComparison?: CalendarForecastComparison; actualEvidence?: CalendarEvidenceSource; stage?: EconomicCalendarEvent['release_stage'] }
 export type MacroHistory = Record<MacroMetric, MacroReading[]>
 export type MacroScheduled = { time: number; releasedAt: number; metrics: MacroMetric[]; forecasts?: Partial<Record<MacroMetric, number>>;
   previousValues?: Partial<Record<MacroMetric, number>>;
   forecastSources?: Partial<Record<MacroMetric, CalendarEvidenceSource>>;
+  forecastComparisons?: Partial<Record<MacroMetric, CalendarForecastComparison>>;
   formats?: Partial<Record<MacroMetric, Pick<MacroReading, 'unit' | 'multiplier' | 'digits'>>> }
 export type MacroTextEvent = { id: string; time: number; at: number | null; title: string; details: string; wildcardId?: string }
 export type MacroMissing = { key: string; time: number; releasedAt: number; dateOnly: boolean; lastKnown: boolean;
   forecast?: number; forecastSource?: CalendarEvidenceSource; format?: Pick<MacroReading, 'unit' | 'multiplier' | 'digits'> }
 export type MacroPendingDetails = { key: string; forecast?: number; previous?: number; forecastSource?: CalendarEvidenceSource; releasedAt: number;
-  missing?: MacroMissing; format?: Pick<MacroReading, 'unit' | 'multiplier' | 'digits'> }
+  forecastComparison?: CalendarForecastComparison; missing?: MacroMissing; format?: Pick<MacroReading, 'unit' | 'multiplier' | 'digits'> }
 export type MacroIndicator = { enabled: boolean; history: MacroHistory; forecastHistory?: MacroHistory; upcoming: MacroScheduled[]; missing?: MacroMissing[]; status: string; preferences: MacroPreferences; forecasts?: FedForecasts; sourceId?: string | null; events?: MacroTextEvent[]; eventStatus?: string }
 export function supportsMacro(symbol: string) { return !!symbol.trim() }
 export function macroValue(metric: MacroMetric, value: number, reading?: Pick<MacroReading, 'unit' | 'multiplier' | 'digits'>) {
@@ -107,6 +108,7 @@ export function macroHistory(events: StoredCalendarEvent[], now: number, field: 
         impact: actualEvidence || forecastSource ? 'none' : event.impact,
         ...(event.actual_override_source ? { actualSource: event.actual_override_source } : {}),
         ...(actualEvidence ? { actualEvidence } : {}), ...(forecastSource ? { forecastSource } : {}),
+        ...(event.forecast_comparison ? { forecastComparison: event.forecast_comparison } : {}),
         ...(event.release_stage ? { stage: event.release_stage } : {}) }
     })
   }
@@ -158,6 +160,7 @@ export function macroUpcoming(events: StoredCalendarEvent[], now: number, keys: 
       const forecast = event.forecast !== null && Number.isFinite(event.forecast) ? { [key]: event.forecast } : {}
       const previous = event.previous !== null && Number.isFinite(event.previous) ? { [key]: event.previous } : {}
       const forecastSource = event.calendar_sources?.forecast ? { [key]: event.calendar_sources.forecast } : {}
+      const forecastComparison = event.forecast_comparison ? { [key]: event.forecast_comparison } : {}
       const format = { [key]: { unit: event.unit, multiplier: event.multiplier, digits: event.digits } }
       if (existing) {
         if (existing.time === event.chart_time_seconds) {
@@ -165,10 +168,11 @@ export function macroUpcoming(events: StoredCalendarEvent[], now: number, keys: 
           Object.assign(existing.forecasts!, forecast)
           Object.assign(existing.previousValues!, previous)
           Object.assign(existing.forecastSources!, forecastSource)
+          Object.assign(existing.forecastComparisons!, forecastComparison)
           Object.assign(existing.formats!, format)
         }
       } else packages.set(event.release_at!, { time: event.chart_time_seconds!, releasedAt: event.release_at!, metrics: [key], forecasts: forecast,
-        previousValues: previous, forecastSources: forecastSource, formats: format })
+        previousValues: previous, forecastSources: forecastSource, forecastComparisons: forecastComparison, formats: format })
     }
   }
   return [...packages.values()].sort((a, b) => a.releasedAt - b.releasedAt)
