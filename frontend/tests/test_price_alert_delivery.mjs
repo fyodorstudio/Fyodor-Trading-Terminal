@@ -30,14 +30,14 @@ try{
   const {PriceAlertDeliveryNotice}=await server.ssrLoadModule('./src/price-alerts/PriceAlertDeliveryNotice.tsx')
   const {PriceAlertsDock}=await server.ssrLoadModule('./src/price-alerts/PriceAlertsDock.tsx')
   const {priceAlertStorageKey}=await server.ssrLoadModule('./src/price-alerts/price-alert-store.ts')
-  let bid = 1.3, gbpBid, live = true, tickAt = now, showDock = false, dockActive = true
+  let bid = 1.3, gbpBid, live = true, tickAt = now, showDock = false, dockActive = true, broker = 'Broker'
   function Harness() {
     const quotes = [{ symbol: 'EURUSD', bid, precision: 5, tickAt, tickChartTime: tickAt / 1000 }]
     if (gbpBid !== undefined) quotes.push({ ...quotes[0], symbol: 'GBPUSD', bid: gbpBid })
-    const controller = usePriceAlerts('Broker', quotes, live)
+    const controller = usePriceAlerts(broker, quotes, live)
     React.useEffect(() => { api = controller })
     return React.createElement(React.Fragment, null, React.createElement(PriceAlertDeliveryNotice, { controller }), showDock &&
-      React.createElement(PriceAlertsDock, { controller, active: dockActive, symbols: quotes, brokerId: 'Broker', selectedSymbol: 'EURUSD',
+      React.createElement(PriceAlertsDock, { controller, active: dockActive, symbols: quotes, brokerId: broker, selectedSymbol: 'EURUSD',
         timeframe: 'H1', drawingTool: null, drawingEnabled: true, onCreate() {}, onSelectSymbol() {} }))
   }
   const seed=(change={})=>dom.localStorage.setItem(priceAlertStorageKey,JSON.stringify({playSound:true,duration:1,volume:30,soundId:'thin',alerts:[{
@@ -221,6 +221,39 @@ try{
   assert.ok(rowAction(alertList(), 'Pause GBP retest'), 'The resumed zone returns to the main group with its Pause action')
   await command(() => rowAction(paused(), 'Delete EURUSD Zone').click())
   assert.equal(paused(), null, 'Removing the last paused zone hides the section')
+  await unmount(); assert.equal(timers.size, 0)
+
+  const preset = saved()
+  const zoneTemplate = { ...preset.alerts.find(alert => alert.id === gbpZone), triggeredAt: null, triggeredBid: null,
+    soundStatus: undefined, soundDeliveryId: undefined, queuedSounds: undefined }
+  const brokerAlerts = [
+    { ...zoneTemplate, brokerId: 'Pepperstone-Demo', id: 'pepperstone-zone', name: 'Pepperstone zone' },
+    ...Array.from({ length: 100 }, (_, index) => ({ ...zoneTemplate, brokerId: 'EGlobalTrade-Classic', id: `eglobal-${index}`,
+      name: `Archived zone ${index}`, status: index === 0 ? 'paused' : 'armed' })),
+  ]
+  broker = 'Pepperstone-Demo'
+  live = false
+  const beforeCollapse = JSON.stringify({ ...preset, alerts: brokerAlerts })
+  dom.localStorage.setItem(priceAlertStorageKey, beforeCollapse)
+  await mount()
+  const brokerButton = label => alertList().querySelector(`button[aria-label="${label}"]`)
+  const visibleRows = () => alertList().querySelectorAll('.price-alert-row').length
+  assert.equal(alertList().firstElementChild.getAttribute('aria-label'), 'Pepperstone-Demo alerts')
+  assert.equal(visibleRows(), 1, 'One hundred inactive-broker zones stay out of the connected broker list')
+  assert.equal(paused(), null, 'The collapsed broker is also hidden from Paused')
+  const archived = brokerButton('Expand EGlobalTrade-Classic alerts')
+  assert.equal(archived.querySelector('.price-alert-broker-count').textContent, '100')
+  await command(() => archived.click())
+  assert.equal(visibleRows(), 101)
+  assert.equal(paused().querySelector('.price-alert-title').textContent, 'Archived zone 0')
+  await unmount(); await mount()
+  assert.equal(visibleRows(), 101, 'Explicitly expanded brokers stay expanded after reload')
+  await command(() => brokerButton('Collapse EGlobalTrade-Classic alerts').click())
+  assert.equal(visibleRows(), 1)
+  await unmount(); await mount()
+  assert.equal(visibleRows(), 1, 'Explicitly collapsed brokers stay collapsed after reload')
+  assert.equal(paused(), null)
+  assert.equal(dom.localStorage.getItem(priceAlertStorageKey), beforeCollapse, 'Broker visibility does not rewrite or pause alerts')
   await unmount(); assert.equal(timers.size, 0)
   console.log('✓ Price delivery: persistent blocked queue, gesture/reload recovery, expiry warning, no duplicate crossing/sound, silence, scheduling retries and custom fallback')
 }finally{

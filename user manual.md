@@ -731,6 +731,9 @@ corner of the original box to resize the zone. The first fresh quote after
 creating, resizing, resuming or reconnecting sets the starting position silently.
 Manually paused zones appear in **Paused** at the top of the alert list. Open
 the section to resume, inspect, or delete them.
+Use a broker heading to collapse or expand all of its alerts, including its
+paused zones. The connected broker starts expanded by default. The panel
+remembers each broker's setting.
 
 Select a **Trend Price Alert** on the chart to move the line or drag either
 endpoint. An alert can be edited from another timeframe. Crossings still use the

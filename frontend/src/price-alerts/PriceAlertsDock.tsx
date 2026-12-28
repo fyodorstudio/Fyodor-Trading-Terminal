@@ -42,6 +42,18 @@ function useAlertAgeClock(alerts: PriceAlert[], active: boolean) {
 
 type OpenAlertChart = (symbol: string, timeframe?: ChartTimeframe, zoneId?: string) => void
 type AlertGroup = { key: string; symbol: string; brokerId: string; alerts: PriceAlert[] }
+type BrokerGroup = { id: string; count: number; groups: Map<string, AlertGroup>; pausedGroups: Map<string, AlertGroup> }
+const brokerVisibilityKey = 'fyodor.price-alerts.broker-visibility.v1'
+
+function readBrokerVisibility() {
+  try {
+    const saved = JSON.parse(window.localStorage.getItem(brokerVisibilityKey) ?? 'null')
+    if (saved && typeof saved === 'object' && !Array.isArray(saved)) {
+      return new Map(Object.entries(saved).filter((entry): entry is [string, boolean] => typeof entry[1] === 'boolean'))
+    }
+  } catch { /* Use the connected broker as the default. */ }
+  return new Map<string, boolean>()
+}
 
 function alertTriggerTime(alert: PriceAlert) {
   return alert.zone ? alert.triggeredAt : alert.status === 'triggered' ? alert.triggeredAt ?? 0 : null
@@ -193,39 +205,59 @@ export function PriceAlertsDock({ controller, onSelectSymbol, onCreate, brokerId
   timeframe: ChartTimeframe; drawingTool: DrawingToolId | null; drawingEnabled: boolean; active?: boolean; visible?: boolean
 }) {
   const [maFormOpen, setMaFormOpen] = useState(false)
+  const [brokerVisibility, setBrokerVisibility] = useState(readBrokerVisibility)
   const dock = useRef<HTMLElement>(null)
   const pausedSectionId = useId()
-  const now = useAlertAgeClock(controller.alerts, visible)
-  const { groups, pausedGroups, pausedCount, latestZoneCrossing } = useMemo(() => {
+  const brokerListId = useId()
+  const { brokers, pausedGroups, visibleAlerts, latestZoneCrossing } = useMemo(() => {
     const orderedAlerts = [...controller.alerts].reverse().sort((a, b) => {
       const aTrigger = alertTriggerTime(a), bTrigger = alertTriggerTime(b)
       if (aTrigger === null && bTrigger === null) return 0
       return (bTrigger ?? -Infinity) - (aTrigger ?? -Infinity) || Number(!!b.zone) - Number(!!a.zone)
     })
-    const byPair = new Map<string, AlertGroup>(), pausedByPair = new Map<string, AlertGroup>()
-    let pausedCount = 0
+    const byBroker = new Map<string, BrokerGroup>()
     for (const alert of orderedAlerts) {
-      const isPausedZone = !!alert.zone && alert.status === 'paused'
-      const pairs = isPausedZone ? pausedByPair : byPair
-      if (isPausedZone) pausedCount++
-      const key = JSON.stringify([alert.brokerId, alert.symbol])
-      const group = pairs.get(key)
+      let broker = byBroker.get(alert.brokerId)
+      if (!broker) {
+        broker = { id: alert.brokerId, count: 0, groups: new Map(), pausedGroups: new Map() }
+        byBroker.set(broker.id, broker)
+      }
+      broker.count++
+      const pairs = alert.zone && alert.status === 'paused' ? broker.pausedGroups : broker.groups
+      const group = pairs.get(alert.symbol)
       if (group) group.alerts.push(alert)
-      else pairs.set(key, { key, symbol: alert.symbol, brokerId: alert.brokerId, alerts: [alert] })
+      else pairs.set(alert.symbol, { key: JSON.stringify([alert.brokerId, alert.symbol]), symbol: alert.symbol, brokerId: alert.brokerId, alerts: [alert] })
     }
-    const latestZone = orderedAlerts.find(alert => alert.zone && alert.triggeredAt !== null)
-    return { groups: [...byPair.values()], pausedGroups: [...pausedByPair.values()], pausedCount, latestZoneCrossing: latestZone?.triggeredAt ?? null }
-  }, [controller.alerts])
-  const seenZoneCrossing = useRef(latestZoneCrossing)
+    const brokers = [...byBroker.values()].sort((a, b) => Number(b.id === brokerId) - Number(a.id === brokerId))
+      .map(broker => ({ ...broker, expanded: brokerVisibility.get(broker.id) ?? broker.id === brokerId }))
+    const expandedBrokers = new Set(brokers.filter(broker => broker.expanded).map(broker => broker.id))
+    const pausedGroups = brokers.flatMap(broker => broker.expanded ? [...broker.pausedGroups.values()] : [])
+    const visibleAlerts = orderedAlerts.filter(alert => expandedBrokers.has(alert.brokerId))
+    const latestZone = orderedAlerts.find(alert => alert.brokerId === brokerId && alert.zone && alert.triggeredAt !== null)
+    return { brokers, pausedGroups, visibleAlerts, latestZoneCrossing: latestZone?.triggeredAt ?? null }
+  }, [controller.alerts, brokerId, brokerVisibility])
+  const pausedCount = pausedGroups.reduce((count, group) => count + group.alerts.length, 0)
+  const now = useAlertAgeClock(visibleAlerts, visible)
+  const connectedBrokerExpanded = brokerId !== null && (brokerVisibility.get(brokerId) ?? true)
+  const seenZoneCrossing = useRef({ brokerId, at: latestZoneCrossing })
   useLayoutEffect(() => {
-    if (!visible || latestZoneCrossing === null || (seenZoneCrossing.current !== null && latestZoneCrossing <= seenZoneCrossing.current)) return
-    seenZoneCrossing.current = latestZoneCrossing
+    if (!visible) return
+    const seen = seenZoneCrossing.current
+    if (seen.brokerId === brokerId && (!connectedBrokerExpanded || latestZoneCrossing === null ||
+      (seen.at !== null && latestZoneCrossing <= seen.at))) return
+    seenZoneCrossing.current = { brokerId, at: latestZoneCrossing }
     if (dock.current) dock.current.scrollTop = 0
-  }, [latestZoneCrossing, visible])
-  const renderGroups = (items: AlertGroup[]) => items.map(group => <section key={group.key} className="price-alert-group"
+  }, [brokerId, connectedBrokerExpanded, latestZoneCrossing, visible])
+  function toggleBroker(id: string, expanded: boolean) {
+    const next = new Map(brokerVisibility).set(id, !expanded)
+    setBrokerVisibility(next)
+    try { window.localStorage.setItem(brokerVisibilityKey, JSON.stringify(Object.fromEntries(next))) }
+    catch { /* Keep visibility changes for this session. */ }
+  }
+  const renderGroups = (items: Iterable<AlertGroup>, showBroker = false) => Array.from(items, group => <section key={group.key} className="price-alert-group"
     aria-label={`${group.symbol} price alerts · ${group.brokerId}`}>
     <h3 className="price-alert-group-title"><span>{group.symbol}</span><span>{group.alerts.length}</span>
-      {group.brokerId !== brokerId && <span className="price-alert-group-broker">{group.brokerId}</span>}
+      {showBroker && group.brokerId !== brokerId && <span className="price-alert-group-broker">{group.brokerId}</span>}
     </h3>
     {group.alerts.map(alert => <AlertRow key={alert.id} alert={alert} controller={controller} onSelectSymbol={onSelectSymbol}
       brokerId={brokerId} selectedZoneId={selectedZoneId} now={now} />)}
@@ -251,9 +283,19 @@ export function PriceAlertsDock({ controller, onSelectSymbol, onCreate, brokerId
     <div className="price-alert-list" aria-live="polite">
       {pausedCount > 0 && <details className="price-alert-paused" aria-labelledby={pausedSectionId}>
         <summary><span id={pausedSectionId}>Paused</span> <span className="price-alert-paused-count">{pausedCount}</span></summary>
-        <div className="price-alert-paused-groups">{renderGroups(pausedGroups)}</div>
+        <div className="price-alert-paused-groups">{renderGroups(pausedGroups, true)}</div>
       </details>}
-      {renderGroups(groups)}
+      {brokers.map((broker, index) => {
+        const groupId = `${brokerListId}-${index}`
+        return <section key={broker.id} aria-label={`${broker.id} alerts`}>
+          <button type="button" className="price-alert-broker-toggle" aria-expanded={broker.expanded} aria-controls={groupId}
+            aria-label={`${broker.expanded ? 'Collapse' : 'Expand'} ${broker.id} alerts`} onClick={() => toggleBroker(broker.id, broker.expanded)}>
+            <svg aria-hidden="true" width="12" height="12" viewBox="0 0 12 12" fill="none" stroke="currentColor" strokeWidth="1.5"><path d="m4 2 4 4-4 4" /></svg>
+            <span className="price-alert-broker-name">{broker.id}</span><span className="price-alert-broker-count">{broker.count}</span>
+          </button>
+          <div id={groupId} hidden={!broker.expanded}>{broker.expanded && renderGroups(broker.groups.values())}</div>
+        </section>
+      })}
     </div>
   </section>
 }

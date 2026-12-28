@@ -29,6 +29,11 @@
 .price-alert-paused > summary { padding: 6px 12px; background: var(--surface-raised); border-bottom: 1px solid var(--border); font-weight: 650; cursor: pointer; }
 .price-alert-paused-count { margin-inline-start: 4px; font-weight: 400; font-variant-numeric: tabular-nums; }
 .price-alert-paused-groups { max-height: min(180px, 28vh); overflow-y: auto; overscroll-behavior-y: contain; }
+.price-alerts-dock .price-alert-broker-toggle { display: flex; align-items: center; gap: 6px; width: 100%; padding: 6px 12px; border: 0; border-bottom: 1px solid var(--border); border-radius: 0; background: var(--surface-inset); font-weight: 650; text-align: left; }
+.price-alert-broker-toggle svg { flex-shrink: 0; }
+.price-alert-broker-toggle[aria-expanded='true'] svg { transform: rotate(90deg); }
+.price-alert-broker-name { min-width: 0; overflow-wrap: anywhere; }
+.price-alert-broker-count { margin-inline-start: auto; font-weight: 400; font-variant-numeric: tabular-nums; }
 .price-alert-group { min-width: 0; }
 .price-alert-group-title { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; margin: 0; padding: 5px 12px; border-bottom: 1px solid var(--border); background: var(--surface-raised); color: var(--text-strong); font-size: 10px; }
 .price-alert-group-broker { margin-left: auto; overflow-wrap: anywhere; font-weight: 400; }

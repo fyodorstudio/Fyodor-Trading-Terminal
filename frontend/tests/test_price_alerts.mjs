@@ -276,6 +276,8 @@ try {
   assert.equal(api.selectedAlertId, null, 'Selections never highlight a different broker')
   let brokerBAlert
   await command(() => { brokerBAlert = api.addAlert('EURUSD', 1.5, 5); api.selectAlert(brokerBAlert) })
+  assert.equal(host.querySelectorAll('.price-alert-group').length, 1, 'Only the connected broker starts expanded')
+  await click(host.querySelector('[aria-label="Expand Broker A alerts"]'))
   assert.equal(host.querySelectorAll('.price-alert-group').length, 3, 'The same pair on different brokers gets separate groups')
   assert.ok(host.querySelector('[aria-label="EURUSD price alerts · Broker A"]'))
   assert.ok(host.querySelector('[aria-label="EURUSD price alerts · Broker B"]'))
