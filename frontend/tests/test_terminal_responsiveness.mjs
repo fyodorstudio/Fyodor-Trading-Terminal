@@ -190,6 +190,10 @@ const server = await createServer({ root: path.resolve(path.dirname(fileURLToPat
 
 const pending = new Map(), requests = []
 let broker = 'Pepperstone-Demo', generation = 1, observed = 0, connected = true, clockOffset = 0, failHealth = false
+let classicConnected = false
+const classicServer = 'EGlobalTrade-Classic'
+const classicQuote = { symbol: 'EURUSD', description: 'Classic Euro Dollar', bid: 1.4, ask: 1.401, daily_change: 0, precision: 5 }
+const multiTerminalTrades = []
 let quotes = Array.from({ length: 200 }, (_, i) => ({ symbol: i === 0 ? 'EURUSD' : `TEST${i}`, description: `Quote ${i}`,
   bid: 1.1, ask: 1.2, daily_change: 0, precision: i === 1 ? 3 : 5 }))
 let bars = Array.from({ length: 800 }, (_, i) => ({ time: now / 1000 + 10800 + (i - 799) * 3600, open: 1.1, high: 1.2, low: 1, close: 1.15, tick_volume: 100 }))
@@ -233,7 +237,9 @@ const health = () => {
   return { api_version: '1', bridge: { status: 'running', started_at: 1, now: now + clockOffset }, mt5,
     mt5_terminal_id: 'terminal-fixture', mt5_terminals: [
       { ...mt5, id: 'terminal-fixture', label: broker, last_success_at: ++healthSample },
-      { id: 'classic-fixture', label: 'EGlobalTrade-Classic', connected: false, process_running: false },
+      { id: 'classic-fixture', label: classicServer, connected: classicConnected, process_running: classicConnected,
+        account_server: classicConnected ? classicServer : null, account_login: classicConnected ? 321 : null,
+        generation: classicConnected ? 777 : 0, clock_offset_seconds: 3600 },
     ], calendar: { status: 'live', instance_id: 'fixture', server_utc_offset_seconds: 10800 }, operations: {} }
 }
 let wildcardFixture = { schema: 1, revision: 0, items: [] }
@@ -253,6 +259,7 @@ const preloadSymbolGroups = {
 }
 globalThis.fetch = (url, options = {}) => {
   const u = String(url); requests.push(u)
+  const terminal = options.headers?.['X-Fyodor-Terminal']
   if (u.startsWith('/api/v1/daily-range?')) {
     const query = new URL(u, 'http://localhost').searchParams
     const monday = Number(query.get('week_start')), lots = Number(query.get('lots'))
@@ -275,11 +282,26 @@ globalThis.fetch = (url, options = {}) => {
   }
   if (u.startsWith('/api/v1/trading?')) {
     const symbol = new URL(u, 'http://localhost').searchParams.get('symbol')
+    if (terminal === 'classic-fixture') return Promise.resolve({ ok: true, json: async () => ({
+      login: '321', server: classicServer, currency: 'USD', can_trade: classicConnected, netting: false, symbol, positions: [], limits: [],
+      quote: { bid: classicQuote.bid, ask: classicQuote.ask, digits: 5, price_step: .00001,
+        tick_profit: 1, tick_loss: 1, stop_distance: .0001, volume_min: .01, volume_max: 10,
+        volume_step: .01, buy: true, sell: true, fresh: true, limit_time: 'gtc' },
+    }) })
     const quote = quotes.find(row => row.symbol === symbol)
     return Promise.resolve({ ok: true, json: async () => ({ login: '123', server: 'Pepperstone-Demo', currency: 'USD', can_trade: true,
       symbol, positions: mt5Positions, limits: mt5Limits, quote: quote ? { bid: quote.bid, ask: quote.ask, digits: quote.precision, price_step: 0.00001,
         tick_profit: 1, tick_loss: 1,
         stop_distance: 0.0001, volume_min: 0.01, volume_max: 10, volume_step: 0.01, buy: true, sell: true, fresh: true, limit_time: 'gtc' } : null }) })
+  }
+  if (u === '/api/v1/trading/orders' && classicConnected) {
+    multiTerminalTrades.push({ terminal, ...JSON.parse(options.body) })
+    return Promise.resolve({ ok: true, json: async () => ({ status: 'unknown', message: 'Waiting to verify the demo order.' }) })
+  }
+  if (u.startsWith('/api/v1/trading/receipts/') && multiTerminalTrades.length) {
+    assert.equal(terminal, 'classic-fixture')
+    assert.ok(u.endsWith(multiTerminalTrades.at(-1).request_id))
+    return Promise.resolve({ ok: true, json: async () => ({ status: 'done', message: 'Demo order accepted.' }) })
   }
   if (u === '/api/v1/trading/strategy' && options.method === 'POST') {
     const edit = JSON.parse(options.body)
@@ -454,7 +476,7 @@ globalThis.fetch = (url, options = {}) => {
   if (u.includes('/news-flow/notifications/rules')) return Promise.resolve({ ok: true, json: async () => ({ mode: 'off' }) })
   const name = u.includes('/market-watch') ? 'watch' : u.includes('/ohlc') ? 'ohlc' : u.includes('/chart/candles') ? 'pinned' : 'health'
   return new Promise((resolve, reject) => {
-    const queue = pending.get(name) ?? []; queue.push({ url: u, resolve, reject, signal: options.signal }); pending.set(name, queue)
+    const queue = pending.get(name) ?? []; queue.push({ url: u, terminal, resolve, reject, signal: options.signal }); pending.set(name, queue)
     options.signal?.addEventListener('abort', () => reject(new DOMException('Aborted', 'AbortError')), { once: true })
   })
 }
@@ -483,14 +505,16 @@ async function reply(name) {
     const request = pending.get(name)?.shift(); assert.ok(request, `Pending ${name} reply`)
     if (name === 'health' && failHealth) { request.reject(new Error('Bridge offline')); return }
     let body = health()
-    if (name === 'watch') body = { symbols: quotes.map(quote => ({ ...quote })), observed_at: ++observed, source_generation: generation }
+    const classic = request.terminal === 'classic-fixture'
+    if (name === 'watch') body = { symbols: (classic ? [classicQuote] : quotes).map(quote => ({ ...quote })),
+      observed_at: ++observed, source_generation: classic ? 777 : generation }
     if (name === 'ohlc' || name === 'pinned') {
       const params = new URL(request.url, 'http://localhost').searchParams, start = Number(params.get('start_pos')), count = Number(params.get('count'))
       const symbol = params.get('symbol')
-      const history = symbol === 'TEST1' && mt5LimitHistory ? mt5LimitHistory : bars
+      const history = classic ? bars.map(row => ({ ...row, time: row.time - 7200 })) : symbol === 'TEST1' && mt5LimitHistory ? mt5LimitHistory : bars
       const end = history.length - start, next = start + count
       body = { symbol, timeframe: params.get('timeframe'), bars: history.slice(Math.max(0, end - count), end).map(bar => ({ ...bar })),
-        start_pos: start, next_start_pos: next, has_older: next < history.length, observed_at: ++observed, source_generation: generation }
+        start_pos: start, next_start_pos: next, has_older: next < history.length, observed_at: ++observed, source_generation: classic ? 777 : generation }
     }
     request.resolve({ ok: true, json: async () => body })
   })
@@ -4802,7 +4826,65 @@ try {
     await selectPriceLineMode('spread')
     assert.deepEqual(priceLineSwatches().map(label => label.querySelector('input').value), ['#ffffff', '#d97706'])
   } finally { await React.act(async () => root.render(null)) }
-  console.log('✓ Assembled Lite: shared RSI controls/pane/persistence and bounded tick work, navigation, filters/raw tables, dates, future axis, drawings, Trade Entry chart levels, Alert/Activity, viewport/corrections, zero polling/pan work and StrictMode cleanup')
+  pending.clear()
+  localStorage.clear()
+  classicConnected = true
+  broker = 'Pepperstone-Demo'
+  connected = true
+  quotes = [{ ...classicQuote, description: 'Pepperstone Euro Dollar', bid: 1.1, ask: 1.101 }]
+  localStorage.setItem('fyodor.chart-tabs.v1', JSON.stringify({
+    tabs: [{ id: 1, symbol: 'EURUSD', timeframe: 'H1' }], panes: [1], focused: 1, layout: 2,
+  }))
+  await React.act(async () => root.render(React.createElement(ActivityLogProvider, null, React.createElement(FyodorTerminalShell))))
+  await reply('health')
+  while (pending.get('watch')?.length) await reply('watch')
+  assert.equal(container.querySelectorAll('.market-watch-row').length, 2)
+  assert.ok(container.querySelector('[aria-label="2 connected MT5 terminals"]'))
+  assert.equal(savedGroups().groups[0].charts.tabs[0].terminalId, null, 'Ambiguous legacy charts require an explicit source')
+  const brokerRows = () => [...container.querySelectorAll('.market-watch-source-groups section:not([hidden]) .market-watch-row')]
+  const filter = label => [...container.querySelectorAll('.market-watch-source-filters button')].find(node => node.textContent === label)
+  await click(filter('Pepperstone-Demo'))
+  assert.equal(brokerRows().length, 1)
+  assert.equal(savedGroups().groups[0].charts.tabs[0].terminalId, null, 'Broker filter leaves the focused chart alone')
+  await click(brokerRows()[0])
+  assert.equal(pending.get('ohlc').at(-1).terminal, 'terminal-fixture')
+  while (pending.get('ohlc')?.length) await reply('ohlc')
+  await click(container.querySelector('.chart-empty-pane button'))
+  const eurusdChoices = [...container.querySelectorAll('.chart-symbol-options button')].filter(node => node.querySelector('strong').textContent === 'EURUSD')
+  assert.equal(eurusdChoices.length, 2)
+  await click(eurusdChoices.find(node => node.textContent.includes(classicServer)))
+  assert.equal(pending.get('pinned').at(-1).terminal, 'classic-fixture')
+  while (pending.get('pinned')?.length) await reply('pinned')
+  assert.deepEqual(savedGroups().groups[0].charts.tabs.map(tab => [tab.symbol, tab.terminalId]),
+    [['EURUSD', 'terminal-fixture'], ['EURUSD', 'classic-fixture']])
+  await click(button('Trade Entry'))
+  const tradeSource = () => container.querySelector('.trade-entry-source')?.textContent
+  const sendMarketOrder = () => [...document.querySelectorAll('.trade-entry-panel button')].find(node => node.textContent === 'Send market order')
+  assert.match(tradeSource(), /EGlobalTrade-Classic.*#321/)
+  assert.equal(container.querySelector('.trade-entry-long')?.disabled, false,
+    `Focused account can prepare a trade: ${container.querySelector('.trade-entry')?.textContent}`)
+  await click(container.querySelector('.trade-entry-long'))
+  assert.ok(sendMarketOrder())
+  await pointer(container.querySelectorAll('.chart-frame')[0], 'pointerdown', 0, 0)
+  assert.match(tradeSource(), /Pepperstone-Demo.*#123/)
+  assert.equal(sendMarketOrder(), undefined, 'Changing panes closes an unsent review')
+  await pointer(container.querySelectorAll('.chart-frame')[1], 'pointerdown', 0, 0)
+  await click(container.querySelector('.trade-entry-long'))
+  await click(sendMarketOrder())
+  assert.deepEqual(multiTerminalTrades.map(({ terminal, server, login, symbol }) => [terminal, server, login, symbol]),
+    [['classic-fixture', classicServer, '321', 'EURUSD']])
+  assert.ok(button('Check MT5 result'))
+  await pointer(container.querySelectorAll('.chart-frame')[0], 'pointerdown', 0, 0)
+  assert.equal(button('Check MT5 result'), undefined, 'The pending receipt stays on its original terminal')
+  await pointer(container.querySelectorAll('.chart-frame')[1], 'pointerdown', 0, 0)
+  await click(button('Check MT5 result'))
+  assert.equal(button('Check MT5 result'), undefined, 'Reconciliation completes on the original account')
+  classicConnected = false
+  await tick('pollHealth', 2000)
+  await reply('health')
+  assert.equal(container.querySelector('.trade-entry-long'), null, 'The offline pane cannot trade through the other terminal')
+  assert.deepEqual(savedGroups().groups[0].charts.tabs.map(tab => tab.terminalId), ['terminal-fixture', 'classic-fixture'])
+  console.log('✓ Assembled Lite: chart and dock regressions, two-terminal Market Watch, identical symbol panes, and focused-account trade routing')
 } finally {
   await React.act(async () => root.unmount())
   assert.equal(timers.size, 0); assert.equal(intervals.size, 0); assert.equal(frames.size, 0)

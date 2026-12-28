@@ -77,14 +77,19 @@ try {
   assert.deepEqual(projectDateWindow(saved, make(-1, 0, 1, 5, 6), 3600), { from: 1.5, to: 6.5 })
   assert.equal(captureDateWindow(null, [], 3600), null)
   const { MarketCandlestickChart } = await server.ssrLoadModule('./src/market-data/candlestick-chart/MarketCandlestickChart.tsx')
-  const { useMt5MarketData } = await server.ssrLoadModule('./src/market-data/mt5-feed/use-mt5-market-data.ts')
+  const { useMt5MarketData, useMarketWatchFeed } = await server.ssrLoadModule('./src/market-data/mt5-feed/use-mt5-market-data.ts')
+  function useSingleChart(symbol, timeframe, brokerId = null, candleHistory) {
+    const marketWatch = useMarketWatchFeed(true, 1, symbol, brokerId, 0, true)
+    return useMt5MarketData({ tabs: [{ id: 1, symbol, timeframe }], panes: [1], focused: 1, layout: 1 },
+      () => ({ connected: true, generation: 1, brokerId, brokerOffsetSeconds: 0, marketWatch }), candleHistory)
+  }
   const { ActivityLogProvider } = await server.ssrLoadModule('./src/system-observability/activity-log/activity-log-store.tsx')
   const { DisplayClockProvider } = await server.ssrLoadModule('./src/appearance/time-display/DisplayClock.tsx')
   const { defaultChartAppearance } = await server.ssrLoadModule('./src/market-data/chart-settings/chart-appearance-preference.ts')
   const appearance = defaultChartAppearance, display = { mode: 'utc', utcOffsetMinutes: 0 }, noop = () => {}
   let candleHistory
   function Harness({ symbol, timeframe, viewportMemory, timeViewportRef }) {
-    const feed = useMt5MarketData(true, 1, symbol, timeframe, null, 0, undefined, true, undefined, candleHistory)
+    const feed = useSingleChart(symbol, timeframe, null, candleHistory)
     return React.createElement(MarketCandlestickChart, { bars: feed.bars, fitContentKey: `${symbol}:${timeframe}`, precision: 5, theme: 'light', appearance,
       hasDailyCloseHistory: feed.bars.some(bar => bar.closeOnly),
       timeDisplay: display, timeframe, viewportMemory, timeViewportRef, activeDrawingTool: null, drawings: [], selectedDrawingId: null, onSelectDrawing: noop, onCreateDrawing: noop,
@@ -421,7 +426,7 @@ try {
   watch[0] = { ...watch[0], index_level: 100, oldest_tick: tick - 10, newest_tick: tick }
   let alerts
   function AlertHarness() {
-    const feed = useMt5MarketData(true, 1, 'USDX', 'H1', brokerId)
+    const feed = useSingleChart('USDX', 'H1', brokerId)
     const controller = usePriceAlerts(brokerId, feed.symbols, feed.marketWatchStatus === 'live')
     React.useLayoutEffect(() => { alerts = controller })
     return null

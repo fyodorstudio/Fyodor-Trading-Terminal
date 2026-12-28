@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
+import { useBridgeConnection } from '../../../system-connectivity/bridge-status/bridge-status-context'
 import { bridgeRequest, bridgeResponse } from '../../../system-connectivity/bridge-status/bridge-client'
 import { buildTickProfile, mergeTickLevels, type ProfileRowResolution, type ProfileWindow, type TickLevel } from './volume-profile'
 
@@ -14,8 +15,8 @@ type Reading = {
 }
 const secondsPerDay = 86_400
 
-async function readHistory(query: URLSearchParams, signal: AbortSignal, onFrame: (frame: HistoryFrame) => void) {
-  const response = await bridgeResponse(`/volume-profile/range?${query}`, signal, 'application/x-ndjson')
+async function readHistory(query: URLSearchParams, signal: AbortSignal, terminalId: string | null, onFrame: (frame: HistoryFrame) => void) {
+  const response = await bridgeResponse(`/volume-profile/range?${query}`, signal, 'application/x-ndjson', 'GET', { terminalId })
   const reader = response.body?.getReader()
   if (!reader) throw new Error('Tick history stream unavailable')
   const decoder = new TextDecoder()
@@ -45,6 +46,7 @@ function subtractWindow(window: ProfileWindow, other: ProfileWindow) {
 
 export function useVolumeProfile(symbol: string, scope: string, generation: number, offset: number, range: ProfileWindow | null,
   refreshLive = true, moving = false, refreshInterval = 20_000, keepPrevious = false, splitTicks = false, rowResolution?: ProfileRowResolution) {
+  const { terminalId } = useBridgeConnection()
   const [reading, setReading] = useState<Reading | null>(null)
   const [retry, setRetry] = useState({ window: '', version: 0 })
   const [rollover, setRollover] = useState(0)
@@ -121,7 +123,7 @@ export function useVolumeProfile(symbol: string, scope: string, generation: numb
       const query = windowQuery(from!, historyEnd)
       if (attempt) query.set('retry', 'true')
       try {
-        await readHistory(query, signal, frame => {
+        await readHistory(query, signal, terminalId, frame => {
           if (signal.aborted || frame.source_generation !== generation) return
           history = frame
           historyLoading = !frame.done
@@ -138,7 +140,7 @@ export function useVolumeProfile(symbol: string, scope: string, generation: numb
         const query = windowQuery(liveFrom, liveEnd)
         if (retryLive) query.set('retry', 'true')
         retryLive = false
-        const page = await bridgeRequest<TickPage>(`/volume-profile?${query}`, signal)
+        const page = await bridgeRequest<TickPage>(`/volume-profile?${query}`, signal, 'GET', { terminalId })
         liveFailed = page.source_generation !== generation
         if (!liveFailed) live = page
       } catch { liveFailed = true }
@@ -163,7 +165,7 @@ export function useVolumeProfile(symbol: string, scope: string, generation: numb
           const levels = new Map(previous.levels)
           for (const edge of edges) {
             let result: HistoryFrame | undefined
-            await readHistory(windowQuery(edge.from, edge.to), signal,
+            await readHistory(windowQuery(edge.from, edge.to), signal, terminalId,
               frame => { if (frame.done && frame.source_generation === generation) result = frame })
             if (!result || result.incomplete || (result.digits !== null && result.digits !== previous.digits)) throw new Error('Incomplete tick slice')
             mergeTickLevels(levels, result.levels, edge.sign)
@@ -187,7 +189,7 @@ export function useVolumeProfile(symbol: string, scope: string, generation: numb
     }
     timer = window.setTimeout(load, moving ? 0 : 175)
     return () => { controller.abort(); window.clearTimeout(timer); if (moving) movingRequest.current = false }
-  }, [key, scope, from, to, symbol, generation, offset, attempt, refreshLive, moving, refreshInterval, keepPrevious, splitTicks])
+  }, [key, scope, from, to, symbol, generation, offset, attempt, refreshLive, moving, refreshInterval, keepPrevious, splitTicks, terminalId])
 
   const ticks = reading?.ticks
   const profile = useMemo(() => ticks ? buildTickProfile(ticks.levels, ticks.digits, rowResolution) : null, [ticks, rowResolution])

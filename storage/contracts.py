@@ -52,9 +52,10 @@ class CalendarEvent(Payload):
 
 class PublisherContext(Payload):
     protocol_version: Literal[1]
-    publisher_version: Literal["2.0.0", "2.0.1", "2.0.2", "2.0.3", "2.0.4", "2.0.5"]
+    publisher_version: Literal["2.0.0", "2.0.1", "2.0.2", "2.0.3", "2.0.4", "2.0.5", "2.0.6"]
     source_id: str = Field(min_length=1, max_length=160)
     instance_id: str = Field(min_length=1, max_length=120)
+    publisher_key: str | None = Field(default=None, pattern=r"^[A-Za-z0-9._-]{1,64}$")
     server_time_seconds: int = Field(ge=1420070400)
     server_utc_offset_seconds: int = Field(ge=-50400, le=50400)
 
@@ -63,6 +64,7 @@ class BackfillChunk(Payload):
     protocol_version: Literal[1]
     job_id: str = Field(pattern=r"^[0-9a-f]{32}$")
     lease_token: str = Field(pattern=r"^[0-9a-f]{32}$")
+    publisher_key: str | None = Field(default=None, pattern=r"^[A-Za-z0-9._-]{1,64}$")
     chunk_index: int = Field(ge=0, le=10000)
     chunk_count: int = Field(ge=1, le=10000)
     event_count: int = Field(ge=0, le=250000)
@@ -79,4 +81,5 @@ class BackfillFailure(Payload):
     protocol_version: Literal[1]
     job_id: str = Field(pattern=r"^[0-9a-f]{32}$")
     lease_token: str = Field(pattern=r"^[0-9a-f]{32}$")
+    publisher_key: str | None = Field(default=None, pattern=r"^[A-Za-z0-9._-]{1,64}$")
     error_code: int

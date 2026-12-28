@@ -9,11 +9,11 @@ const week = 7 * day
 type History = { bars: { time: number; open: number; high: number; low: number; close: number; close_only?: boolean }[]; has_older: boolean }
 
 export function useReactionHistory(symbol: string, generation: number | undefined, offset: number,
-  cutoff: number | null, days: number) {
+  cutoff: number | null, days: number, terminalId?: string | null) {
   const [observed, setObserved] = useState(Date.now)
   const live = cutoff === null
   const period = Math.floor((cutoff ?? observed / 1000 + offset) / week) * week
-  const scope = JSON.stringify([symbol, generation, period, days, offset])
+  const scope = JSON.stringify([terminalId, symbol, generation, period, days, offset])
   const [loaded, setLoaded] = useState<{ scope: string; bars: OhlcBar[] }>()
 
   useEffect(() => {
@@ -25,7 +25,7 @@ export function useReactionHistory(symbol: string, generation: number | undefine
 
     async function page(before: number, count: number) {
       const query = new URLSearchParams({ symbol, generation: String(generation), before: String(before), count: String(count) })
-      const result = await bridgeRequest<History>(`/reaction-history?${query}`, request.signal)
+      const result = await bridgeRequest<History>(`/reaction-history?${query}`, request.signal, 'GET', { terminalId })
       return { hasOlder: result.has_older, bars: result.bars.filter(row => row.time < before)
         .map(row => ({ ...row, time: row.time as OhlcBar['time'], closeOnly: row.close_only })) }
     }
@@ -66,7 +66,7 @@ export function useReactionHistory(symbol: string, generation: number | undefine
     }
     void read()
     return () => { request.abort(); window.clearTimeout(timer) }
-  }, [symbol, generation, offset, period, days, scope, live])
+  }, [symbol, generation, offset, period, days, scope, live, terminalId])
 
   return generation !== undefined && loaded?.scope === scope ? loaded.bars : undefined
 }

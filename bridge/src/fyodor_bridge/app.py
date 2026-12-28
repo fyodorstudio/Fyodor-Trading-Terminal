@@ -37,7 +37,7 @@ BRIDGE_VERSION = "1.0.0"
 settings = load_settings()
 activity = ActivityLedger()
 heartbeat = HeartbeatRegistry()
-calendar_store = CalendarStore(activity)
+calendar_store = CalendarStore(activity, settings.calendar_source, settings.calendar_publisher_key)
 profile_data = Path(__file__).resolve().parents[3] / "storage" / "data"
 mt5_worker = Mt5Worker(settings, activity)
 terminals = Mt5Terminals(settings, activity, str(profile_data / 'mt5-live-strategy.sqlite3'))
@@ -253,8 +253,8 @@ def get_health() -> dict[str, object]:
     terminal_id = request_terminal.get()
     selected = next((item for item in available if item["id"] == terminal_id), None)
     mt5 = selected or mt5_worker.snapshot()
-    calendar_source = mt5["account_server"] if selected else None
-    if terminal_id is None:
+    calendar_source = calendar_store.primary_source or (mt5["account_server"] if selected else None)
+    if calendar_source is None and terminal_id is None:
         calendar_source = mt5["account_server"] or SERVER
     return {
         "api_version": API_VERSION,
@@ -268,7 +268,8 @@ def get_health() -> dict[str, object]:
         "mt5": mt5,
         "mt5_terminal_id": terminal_id,
         "mt5_terminals": available,
-        "calendar": calendar_store.health(calendar_source, allow_unscoped=calendar_source == SERVER),
+        "calendar": calendar_store.health(calendar_source, allow_unscoped=calendar_store.primary_source is None and calendar_source == SERVER),
+        "calendar_source_id": calendar_store.primary_source,
         "calendar_publishers": calendar_store.publishers(),
         "operations": source_heartbeat().snapshot(),
     }
@@ -763,7 +764,7 @@ def get_currency_activity(timeframe: CandleTimeframe, start: CandleStart) -> dic
 
 @app.get("/api/v1/calendar")
 def get_calendar(source_id: str | None = None, instance_id: str | None = None) -> dict[str, object]:
-    if source_id is not None or instance_id is not None:
+    if calendar_store.primary_source or source_id is not None or instance_id is not None:
         return calendar_store.events(source_id, instance_id)
     source_id = active_worker().snapshot()["account_server"]
     if source_id is None and request_terminal.get() is None:
@@ -774,11 +775,13 @@ def get_calendar(source_id: str | None = None, instance_id: str | None = None) -
 @app.post("/api/v1/calendar/ingest")
 def ingest_calendar(payload: CalendarIngestPayload) -> dict[str, object]:
     component = "calendar"
-    token = heartbeat.begin(component, f"Receiving calendar {payload.kind}")
     try:
         result = calendar_store.ingest(payload.model_dump())
     except ValueError as error:
+        token = heartbeat.begin(component, f"Receiving calendar {payload.kind}")
         heartbeat.fail(component, token, str(error))
         raise HTTPException(status_code=409, detail={"code": "calendar-transfer-invalid", "message": str(error)}) from error
-    heartbeat.succeed(component, token, int(result["event_count"]))
+    if result["accepted"]:
+        token = heartbeat.begin(component, f"Receiving calendar {payload.kind}")
+        heartbeat.succeed(component, token, int(result["event_count"]))
     return result

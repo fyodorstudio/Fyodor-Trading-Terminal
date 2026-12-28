@@ -13,13 +13,14 @@ const events=[row('1','840030005'),row('2','840030006')]
 const alarms={application:'fyodor-alarms',schedule_schema:2,revision:1,now,native_available:true,settings:{enabled:true,release_minutes:2},schedule_error:null,refreshed_at:now/1000,events:[],jobs:[]}
 globalThis.fetch=async(url,options={})=>{calls.push([url,options]);const query=new URL(url,'http://localhost')
  if(url.startsWith('/alarm-api/alarms')){if(options.method==='POST'){const action=JSON.parse(options.body);assert.equal(action.action,'subscribe');assert.deepEqual(action.value_ids,['1','2']);alarms.revision++;alarms.events=[{key:'calendar:fixture',reference:'fixture',source:'calendar',broker,title:'CPI',value_ids:['1','2'],currencies:['USD'],at,date:null,eligible:true,selected:true,armed:true,note:'Calendar release'}]}return{ok:true,json:async()=>structuredClone(alarms)}}
- if(query.pathname==='/storage-api/alert-calendar')return{ok:true,json:async()=>({source_id:broker,date:query.searchParams.get('date'),revision:'1',events,source:{publisher_status:'live'},coverage:{}})}
+ if(query.pathname==='/storage-api/alert-calendar')return{ok:true,json:async()=>({source_id:query.searchParams.get('source_id'),
+   date:query.searchParams.get('date'),revision:'1',events,source:{publisher_status:query.searchParams.get('source_id')===broker?'live':'offline'},coverage:{}})}
  throw new Error('Unexpected request '+url)}
 const server=await createServer({root:path.resolve(path.dirname(fileURLToPath(import.meta.url)),'..'),server:{middlewareMode:true},appType:'custom'})
 const{createRoot}=await import('react-dom/client'),{EventsDock}=await server.ssrLoadModule('./src/events-alarms/EventsDock.tsx')
 const host=document.createElement('div');document.body.append(host);const root=createRoot(host)
 try{
- await React.act(async()=>root.render(React.createElement(EventsDock,{brokerId:broker})))
+ await React.act(async()=>root.render(React.createElement(EventsDock,{sourceId:broker})))
  assert.deepEqual([...host.querySelectorAll('thead th')].map(n=>n.textContent),['Time · Jakarta','Event','Actual','Forecast','Previous','Alarm'])
  assert.equal(host.querySelectorAll('.alert-summary-row').length,2);assert.equal(host.querySelectorAll('.event-alarm-toggle').length,1)
  assert.doesNotMatch(host.textContent,/Ongoing risks|Legacy pins|Tier|prompt|assessment/i)
@@ -27,9 +28,13 @@ try{
  await React.act(async()=>host.querySelector('.alert-event-name').click());assert.ok(host.querySelector('.alert-event-details'))
  assert.ok(calls.every(([url])=>url.startsWith('/alarm-api/alarms')||url.startsWith('/storage-api/alert-calendar')))
  const beforeSwitch=calls.length
- await React.act(async()=>root.render(React.createElement(EventsDock,{brokerId:'EGlobalTrade-Classic'})))
- assert.match(host.textContent,/Calendar alerts are unavailable for EGlobalTrade-Classic/)
+ await React.act(async()=>root.render(React.createElement(EventsDock,{sourceId:null})))
+ assert.match(host.textContent,/Waiting for calendar source/)
  assert.equal(host.querySelectorAll('.alert-summary-row, .event-alarm-toggle').length,0)
  assert.ok(calls.slice(beforeSwitch).every(([url])=>!url.startsWith('/storage-api/alert-calendar')))
+ await React.act(async()=>root.render(React.createElement(EventsDock,{sourceId:'EGlobalTrade-Classic'})))
+ assert.equal(host.querySelectorAll('.alert-summary-row').length,2)
+ assert.match(host.textContent,/EGlobalTrade-Classic publisher offline · showing saved readings/)
+ assert.ok(calls.slice(beforeSwitch).some(([url])=>url.includes('/storage-api/alert-calendar?source_id=EGlobalTrade-Classic')))
  console.log('✓ Plain Alert: raw calendar rows, one package bell, subscription and row details')
 }finally{await React.act(async()=>root.unmount());await server.close();await dom.happyDOM.close();for(const[k,d]of previous){if(d)Object.defineProperty(globalThis,k,d);else delete globalThis[k]}}

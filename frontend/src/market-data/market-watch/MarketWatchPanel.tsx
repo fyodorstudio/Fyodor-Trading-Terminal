@@ -1,4 +1,4 @@
-import { memo, useCallback, useEffect, useMemo, useState } from 'react'
+import { memo, useCallback, useEffect, useId, useMemo, useState } from 'react'
 import type { SymbolQuote } from '../contracts/SymbolQuote'
 import type { FeedStatus } from '../mt5-feed/use-mt5-market-data'
 import { marketCategories, readMarketWatchPreferences, saveMarketWatchPreferences, toggleMarketFavourite, updateFavouriteSections, type FavouriteSection, type FavouriteSectionAction, type MarketSort, type MarketWatchDisplayMode, type MarketWatchFilter } from './market-watch-preferences'
@@ -21,25 +21,28 @@ type MarketWatchPanelProps = {
   onMetricChange: (metric: MarketWatchMetric) => void
   visible?: boolean
   brokerId?: string | null
+  preferencesTerminalId?: string
+  externalQuery?: string
   generation?: number
   searchRequest?: { query: string; revision: number } | null
 }
 
 export const MarketWatchPanel = memo(function MarketWatchPanel(props: MarketWatchPanelProps) {
-  return <BrokerMarketWatch key={props.brokerId} {...props} />
+  return <BrokerMarketWatch key={`${props.brokerId}:${props.preferencesTerminalId}`} {...props} />
 })
 
 function BrokerMarketWatch({ visible = true, searchRequest, ...props }: MarketWatchPanelProps) {
   const [query, setQuery] = useState('')
   const [date, setDate] = useState<string | null>(null)
-  const [preferences, setPreferences] = useState(() => readMarketWatchPreferences(props.brokerId))
+  const [preferences, setPreferences] = useState(() => readMarketWatchPreferences(props.brokerId, props.preferencesTerminalId))
   const [appliedSearchRequest, setAppliedSearchRequest] = useState<MarketWatchPanelProps['searchRequest']>()
   if (searchRequest && searchRequest !== appliedSearchRequest) {
     setAppliedSearchRequest(searchRequest)
     setQuery(searchRequest.query)
     setPreferences(current => current.category === 'all' ? current : { ...current, category: 'all' })
   }
-  useEffect(() => saveMarketWatchPreferences(preferences, props.brokerId), [preferences, props.brokerId])
+  useEffect(() => saveMarketWatchPreferences(preferences, props.brokerId, props.preferencesTerminalId),
+    [preferences, props.brokerId, props.preferencesTerminalId])
   const favourites = useMemo(() => new Set(preferences.favourites), [preferences.favourites])
   const toggleFavourite = useCallback((symbol: string) => {
     setPreferences(current => toggleMarketFavourite(current, symbol))
@@ -57,7 +60,7 @@ function BrokerMarketWatch({ visible = true, searchRequest, ...props }: MarketWa
     setPreferences(current => current.displayMode === displayMode ? current : { ...current, displayMode })
   }, [])
   // Keep the controls' state mounted, but do no row/filter work while collapsed.
-  return visible ? <MarketWatchContents {...props} query={query} onQueryChange={setQuery}
+  return visible ? <MarketWatchContents {...props} query={props.externalQuery ?? query} onQueryChange={setQuery}
     date={props.metric === 'daily' ? date : null} onDateChange={setDate}
     selectedCategory={preferences.category} onCategoryChange={setSelectedCategory}
     favourites={favourites} onToggleFavourite={toggleFavourite} sections={preferences.sections} onOrganizeFavourites={organizeFavourites}
@@ -65,7 +68,7 @@ function BrokerMarketWatch({ visible = true, searchRequest, ...props }: MarketWa
 }
 
 function MarketWatchContents({ symbols: liveSymbols, selectedSymbol, status, error, onSelect, metric, onMetricChange, brokerId, generation = 0,
-  query, onQueryChange, date, onDateChange, selectedCategory: savedCategory, onCategoryChange, favourites, onToggleFavourite,
+  query, onQueryChange, externalQuery, date, onDateChange, selectedCategory: savedCategory, onCategoryChange, favourites, onToggleFavourite,
   sections, onOrganizeFavourites, sort: savedSort, onSortChange, displayMode, onDisplayModeChange }: MarketWatchPanelProps & {
   query: string; onQueryChange: (query: string) => void
   date: string | null; onDateChange: (date: string | null) => void
@@ -75,6 +78,7 @@ function MarketWatchContents({ symbols: liveSymbols, selectedSymbol, status, err
   sort: MarketSort; onSortChange: (sort: MarketSort) => void
   displayMode: MarketWatchDisplayMode; onDisplayModeChange: (mode: MarketWatchDisplayMode) => void
 }) {
+  const sortOptionsId = useId()
   const showSpread = metric === 'spread'
   const dailyAvailable = !showSpread && Boolean(brokerClockProfile(brokerId ?? null))
   const { quotes: symbols, message: historyMessage, retry } = useMarketWatchHistory(liveSymbols, dailyAvailable ? date : null, brokerId, generation, selectedSymbol)
@@ -161,7 +165,7 @@ function MarketWatchContents({ symbols: liveSymbols, selectedSymbol, status, err
 
   return (
     <aside className="market-watch" aria-label="Market Watch">
-      <label className="market-watch-search">
+      {externalQuery === undefined && <label className="market-watch-search">
         <span aria-hidden="true">⌕</span>
         <input
           value={query}
@@ -169,7 +173,7 @@ function MarketWatchContents({ symbols: liveSymbols, selectedSymbol, status, err
           placeholder="Search symbols or names"
           aria-label="Search symbols"
         />
-      </label>
+      </label>}
 
       <div className="market-watch-categories">
         <select
@@ -189,9 +193,9 @@ function MarketWatchContents({ symbols: liveSymbols, selectedSymbol, status, err
         <div className="market-watch-sort" onBlur={event => {
           if (!event.currentTarget.contains(event.relatedTarget)) setSortOpen(false)
         }} onKeyDown={event => { if (event.key === 'Escape') { setSortOpen(false); event.currentTarget.querySelector('button')?.focus() } }}>
-          <button type="button" aria-label="Symbol display and sorting" aria-expanded={sortOpen} aria-controls="market-watch-sort-options"
+          <button type="button" aria-label="Symbol display and sorting" aria-expanded={sortOpen} aria-controls={sortOptionsId}
             onClick={() => setSortOpen(open => !open)}>{displayMode === 'name' ? 'Name' : 'Symbol'} ▾</button>
-          {sortOpen && <div className="market-watch-sort-options" id="market-watch-sort-options">
+          {sortOpen && <div className="market-watch-sort-options" id={sortOptionsId}>
             <div className="market-watch-display-modes" role="group" aria-label="Instrument display mode">
               {([['code', 'Symbol Code'], ['name', 'Instrument Name']] as const).map(([mode, label]) =>
                 <button key={mode} type="button" aria-pressed={displayMode === mode} onClick={event => {

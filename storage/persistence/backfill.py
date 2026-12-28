@@ -13,7 +13,8 @@ LEASE_SECONDS = 120
 class StoreBackfill:
 
     def next_job(self, context: PublisherContext):
-        self.register(context)
+        if not self.register(context):
+            return {"available": False, "retry_after_seconds": 30}
         now = self.clock()
         admitted = publisher_currencies(context.publisher_version)
         placeholders = ','.join('?' for _ in admitted)
@@ -68,18 +69,20 @@ class StoreBackfill:
                 "currency": job["currency"], "from_server_seconds": job["start"],
                 "to_server_seconds": job["end"]}
 
-    def _leased_job(self, job_id, token):
+    def _leased_job(self, job_id, token, publisher_key):
         job = self.db.execute("SELECT * FROM jobs WHERE id=?", (job_id,)).fetchone()
         if not job or job["token"] != token:
             raise ValueError("Unknown job or superseded lease")
         if job["state"] not in ("leased", "complete"):
             raise ValueError("Job must be leased before submission")
+        if not self.accepts_publisher(job["source_id"], publisher_key):
+            raise ValueError("Job belongs to a different calendar publisher")
         return job
 
     def receive(self, chunk: BackfillChunk):
-        payload = canonical(chunk.model_dump())
+        payload = canonical(chunk.model_dump(exclude={"publisher_key"}))
         with self.lock, self.db:
-            job = self._leased_job(chunk.job_id, chunk.lease_token)
+            job = self._leased_job(chunk.job_id, chunk.lease_token, chunk.publisher_key)
             previous = self.db.execute("SELECT payload FROM chunks WHERE job_id=? AND chunk_index=?",
                                        (chunk.job_id, chunk.chunk_index)).fetchone()
             if previous and previous[0] != payload:
@@ -121,7 +124,7 @@ class StoreBackfill:
 
     def fail(self, failure: BackfillFailure):
         with self.lock, self.db:
-            job = self._leased_job(failure.job_id, failure.lease_token)
+            job = self._leased_job(failure.job_id, failure.lease_token, failure.publisher_key)
             if job["state"] == "complete":
                 return {"accepted": True}
             attempts = job["attempts"] + 1

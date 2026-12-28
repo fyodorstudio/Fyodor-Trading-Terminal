@@ -25,12 +25,15 @@ type ChartProps = { onChartDraft: (draft: TradeChartDraft | null) => void; onSel
   onChartRowsChange: (trades: TradeEntryChartRows | null) => void }
 
 export function TradeEntryDock({ symbol, timeframe, generation, terminalId, accountScope, synthetic,
-  entryNotice, onCancelEntry, ...chart }: ChartProps & {
+  brokerLabel, expectedAccount, entryBlocked = false, entryNotice, onCancelEntry, ...chart }: ChartProps & {
   symbol: string; timeframe: ChartTimeframe; generation?: number; terminalId?: string | null; accountScope?: string; synthetic: boolean
+  brokerLabel?: string | null; expectedAccount?: { server: string; login: string }; entryBlocked?: boolean
   entryNotice?: string; onCancelEntry?: () => void
 }) {
   const clock = useDisplayClock()
-  const { snapshot, error, refresh } = useTradingSnapshot(symbol, generation, terminalId)
+  const { snapshot: received, error, refresh } = useTradingSnapshot(symbol, generation, terminalId)
+  const snapshot = received && (!expectedAccount || (received.server === expectedAccount.server && received.login === expectedAccount.login))
+    ? received : null
   const session = useTradeSubmission(refresh, terminalId, accountScope, settleEntryPreferences)
   const { positions, limits } = snapshot ?? {}
   const rows = useMemo<TradeRow[]>(() => [
@@ -41,8 +44,13 @@ export function TradeEntryDock({ symbol, timeframe, generation, terminalId, acco
   const confirmation = snapshot && !session.pending && session.receipt?.status === 'done' ? session.receipt.message : undefined
 
   return <section className="trade-entry" aria-label="Trade Entry">
+    {brokerLabel && !snapshot && <div className="trade-entry-source">{
+      [expectedAccount?.server ?? brokerLabel, expectedAccount && `#${expectedAccount.login}`].filter(Boolean).join(' · ')
+    }</div>}
     {snapshot ? <TradeEntryAccount key={accountKey(snapshot)} account={snapshot} rows={rows} symbol={symbol} timeframe={timeframe} terminalId={terminalId}
-      synthetic={synthetic} session={session} confirmation={confirmation} {...chart} /> : <span role="status">{generation === undefined ? 'MT5 is disconnected.' : error ?? 'Connecting to MT5…'}</span>}
+      synthetic={synthetic} entryBlocked={entryBlocked} session={session} confirmation={confirmation} {...chart} /> : <span role="status">{
+      received ? 'The MT5 account changed. Waiting for a verified account.' : generation === undefined
+        ? 'Choose a connected MT5 chart to trade.' : error ?? 'Connecting to MT5…'}</span>}
     {snapshot && error && <span role="status">{error}</span>}
     {entryNotice && <div className="trade-entry-toolbar trade-entry-status">
       <span role="status">{entryNotice}</span>
@@ -65,9 +73,10 @@ export function TradeEntryDock({ symbol, timeframe, generation, terminalId, acco
   </section>
 }
 
-function TradeEntryAccount({ account, rows, symbol, timeframe, terminalId, synthetic, session,
+function TradeEntryAccount({ account, rows, symbol, timeframe, terminalId, synthetic, entryBlocked, session,
   confirmation, onChartDraft, onSelectSymbol, onShowEntry, onChartRowsChange, chartSelection }: ChartProps & {
-  account: TradeSnapshot; rows: TradeRow[]; symbol: string; timeframe: ChartTimeframe; terminalId?: string | null; synthetic: boolean; session: Session
+  account: TradeSnapshot; rows: TradeRow[]; symbol: string; timeframe: ChartTimeframe; terminalId?: string | null
+  synthetic: boolean; entryBlocked: boolean; session: Session
   confirmation?: string
 }) {
   const [defaults, setDefaults] = useState(() => readDefaults(account))
@@ -84,7 +93,7 @@ function TradeEntryAccount({ account, rows, symbol, timeframe, terminalId, synth
   const pending = !!session.pending
   const canTrade = !pending && account.can_trade
   const quote = !synthetic && account.symbol === symbol ? account.quote : null
-  const canEnter = canTrade && !!quote?.fresh
+  const canEnter = canTrade && !entryBlocked && !!quote?.fresh
   const volumeText = size?.symbol === symbol ? size.value : quote ? String(quote.volume_min) : ''
   const volume = Number(volumeText)
   const volumeValid = !!quote && volumeIsValid(volume, quote)
@@ -273,7 +282,7 @@ function TradeEntryAccount({ account, rows, symbol, timeframe, terminalId, synth
           const formatted = value != null && Number.isFinite(value) ? value.toFixed(level ? 2 : cashDigits) + (level ? '%' : '') : '—'
           return <span key={field} className="trade-entry-account-metric">{label} <strong>{formatted}</strong></span>
         })}
-        <span className="trade-entry-broker">{account.server} · {account.currency}</span>
+        <span className="trade-entry-broker trade-entry-source">{account.server} · #{account.login} · {account.currency}</span>
       </div>
       <button type="button" disabled={editing || !!review} onClick={() => setClosed(value => !value)}>{closed ? 'Open Trade' : 'Closed Trade'}</button>
       <button type="button" disabled={editing || !!review} aria-label="Trade Entry settings" title="Trade Entry settings"
@@ -302,6 +311,7 @@ function TradeEntryAccount({ account, rows, symbol, timeframe, terminalId, synth
     {selectedKey && <TradeEntryRowStrategy key={selectedKey} account={account} row={selected} timeframe={timeframe}
       locked={!canTrade || synthetic} receipt={session.receipt} onChartDraft={onChartDraft} send={session.submit} close={closeEditor} />}
     {review && <TradeEntryPanel title={reviewTitle} close={closeReview}>
+      <small>{account.server} · #{account.login}</small>
       {'volume' in review && <small>{review.volume} lots</small>}
       {'sl' in review && <small>SL {review.sl || 'Off'} · TP {review.tp || 'Off'}</small>}
       {'sl' in review && netPosition && <small>This order changes the existing net position.</small>}

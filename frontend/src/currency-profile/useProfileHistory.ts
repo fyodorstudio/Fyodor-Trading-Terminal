@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 import { utcToChartClock, type ChartClockScope } from '../appearance/time-display/chart-clock'
 import type { MajorCurrency } from '../economic-calendar/forex/currencies'
+import { useBridgeConnection } from '../system-connectivity/bridge-status/bridge-status-context'
 import { bridgeRequest } from '../system-connectivity/bridge-status/bridge-client'
 import { profileCandleStrip, profileClosedCount, profilePeriodStart, type ProfileClose, type ProfileStrip, type ProfileTimeframe } from './profile-candles'
 
@@ -17,6 +18,7 @@ type ProfileCandlePage = {
 
 export function useProfileHistory(timeframe: ProfileTimeframe, scope: ChartClockScope, generation: number, enabled: boolean,
   currencies: readonly MajorCurrency[]) {
+  const { terminalId } = useBridgeConnection()
   const [rows, setRows] = useState<ProfileHistory>({})
   const loadedPeriods = useRef(new Map<MajorCurrency, number>())
 
@@ -40,7 +42,7 @@ export function useProfileHistory(timeframe: ProfileTimeframe, scope: ChartClock
         const symbol = `${currency}X`
         try {
           const response = await bridgeRequest<ProfileCandlePage>(
-            `/profile/candles?symbol=${symbol}&timeframe=${interval}&count=${count}`, signal)
+            `/profile/candles?symbol=${symbol}&timeframe=${interval}&count=${count}`, signal, 'GET', { terminalId })
           if (signal.aborted) return
           const brokerNow = utcToChartClock(response.observed_at, scope)
           if (response.symbol !== symbol || response.timeframe !== interval || response.source_generation !== generation
@@ -65,7 +67,7 @@ export function useProfileHistory(timeframe: ProfileTimeframe, scope: ChartClock
       controller.abort()
       window.clearTimeout(timer)
     }
-  }, [enabled, generation, scope, timeframe, currencies])
+  }, [enabled, generation, scope, timeframe, currencies, terminalId])
 
   return rows
 }

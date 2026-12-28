@@ -10,9 +10,9 @@ const warmupMs = 3_600_000
 const maxQuotes = 600_000
 
 export function useReactionQuotes(enabled: boolean, symbol: string, generation: number,
-  brokerOffset: number, replayCutoff: number | null, candleStart: number | undefined) {
+  brokerOffset: number, replayCutoff: number | null, candleStart: number | undefined, terminalId?: string | null) {
   const replay = replayCutoff !== null
-  const scope = JSON.stringify([symbol, generation, brokerOffset, replay])
+  const scope = JSON.stringify([terminalId, symbol, generation, brokerOffset, replay])
   const target = useRef({ replayCutoff, candleStart })
   const [loaded, setLoaded] = useState<{ scope: string; tape: ReactionQuoteTape }>()
   useEffect(() => { target.current = { replayCutoff, candleStart } }, [replayCutoff, candleStart])
@@ -45,7 +45,7 @@ export function useReactionQuotes(enabled: boolean, symbol: string, generation: 
         const until = Math.min(through + pageMs, end)
         const query = new URLSearchParams({ symbol, generation: String(generation),
           start_ms: String(through), end_ms: String(until) })
-        const page = await bridgeRequest<{ quotes: ReactionQuote[] }>(`/reaction-quotes?${query}`, request.signal)
+        const page = await bridgeRequest<{ quotes: ReactionQuote[] }>(`/reaction-quotes?${query}`, request.signal, 'GET', { terminalId })
         if (request.signal.aborted) return
         for (const point of page.quotes) quotes.push(point)
         through = until
@@ -70,7 +70,7 @@ export function useReactionQuotes(enabled: boolean, symbol: string, generation: 
       request.abort()
       window.clearTimeout(timer)
     }
-  }, [enabled, symbol, generation, brokerOffset, replay, scope])
+  }, [enabled, symbol, generation, brokerOffset, replay, scope, terminalId])
 
   return enabled && loaded?.scope === scope ? loaded.tape : undefined
 }

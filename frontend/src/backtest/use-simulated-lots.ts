@@ -3,10 +3,9 @@ import { accountUnitsPerUsd, cashStopsAvailable } from '../entry-trade/dock/trad
 import { readTradingSnapshot, type TradeSnapshot } from '../entry-trade/dock/use-mt5-trading'
 import { bridgeTerminal } from '../system-connectivity/bridge-status/bridge-client'
 
-export function useSimulatedLots(canRead: boolean, generation: number, symbol: string) {
+export function useSimulatedLots(canRead: boolean, generation: number, symbol: string, terminalId = bridgeTerminal()) {
   const [draft, setDraft] = useState<{ key: string; value: number }>()
   const [metadata, setMetadata] = useState<{ key: string; snapshot: TradeSnapshot | null }>()
-  const terminalId = bridgeTerminal()
   const key = `${terminalId}:${generation}:${symbol}`
   const metadataLoading = canRead && metadata?.key !== key
   const snapshot = metadata?.key === key ? metadata.snapshot : null

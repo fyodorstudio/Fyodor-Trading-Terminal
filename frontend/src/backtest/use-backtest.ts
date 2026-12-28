@@ -19,8 +19,8 @@ function readSaveRuns() {
 }
 
 export function useBacktest(open: boolean, scope: string, bars: OhlcBar[], latest: number,
-  { connected, generation, symbol, synthetic, marketStructure, changeMarketStructure }: {
-    connected: boolean; generation: number; symbol: string; synthetic?: boolean
+  { connected, generation, symbol, synthetic, terminalId, marketStructure, changeMarketStructure }: {
+    connected: boolean; generation: number; symbol: string; synthetic?: boolean; terminalId?: string | null
     marketStructure: MarketStructurePreferences
     changeMarketStructure: (changes: Partial<MarketStructureDetectionSettings>) => void
   }) {
@@ -54,7 +54,7 @@ export function useBacktest(open: boolean, scope: string, bars: OhlcBar[], lates
     settings.exitFailedBreakouts && !validFailureLimit ? 'Enter a whole failed-break count of at least 1.' :
     settings.enterBreakout && settings.useEfficiencyFilter && !validEfficiency ?
       'Enter a whole Efficiency Ratio lookback of at least 1 and a cutoff from 0 up to but below 1.' : undefined
-  const { usd, ...volume } = useSimulatedLots(open && connected && !synthetic && Boolean(symbol), generation, symbol)
+  const { usd, ...volume } = useSimulatedLots(open && connected && !synthetic && Boolean(symbol), generation, symbol, terminalId)
   const { lots, validLots, metadataLoading } = volume
   const [runs, setRuns] = useState(readBacktestRuns)
   const [clearRunsFailed, setClearRunsFailed] = useState(false)
@@ -81,7 +81,7 @@ export function useBacktest(open: boolean, scope: string, bars: OhlcBar[], lates
     setRuns(existing => [record, ...existing])
     selectRun(record.id)
   }, [saveRuns])
-  const replay = useBacktestReplay(open && mode === 'replay', scope, connected && !synthetic, finishRun)
+  const replay = useBacktestReplay(open && mode === 'replay', scope, connected && !synthetic, finishRun, terminalId)
   const replayUnavailable = replay.speed.kind === 'fast-forward' ? undefined :
     synthetic ? 'Tick playback needs an instrument with MT5 tick history.' :
     !connected ? 'Connect to MT5 to load historical ticks.' : undefined

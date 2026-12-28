@@ -13,7 +13,7 @@ type Coverage = Record<string, { missing: number[][] }>
 type StorageSource = { id: string; publisher_status: string; server_now: number; instance_id: string | null;
   coverage?: Record<string, { covered: number[][]; missing: number[][] }> }
 type Health = { revision: number; override_revision?: string; sources: StorageSource[]; collector_error: string | null }
-type Page = { source_id: string; revision: number; timestamp_convention: string; time_basis: string; events: StoredCalendarEvent[];
+type Page = { source_id: string; chart_source_id?: string; revision: number; timestamp_convention: string; time_basis: string; events: StoredCalendarEvent[];
   override_revision?: string;
   event_ids?: string[] | null;
   coverage: Coverage; next_cursor: { after_time: number; after_id: string } | null }
@@ -23,13 +23,15 @@ const noStoredEvents: StoredCalendarEvent[] = []
 const noCoverage: Coverage = {}
 
 export function useStoredCalendar(brokerId: string | null | undefined, range: CalendarDisplayRange | null, enabled: boolean,
-  scope?: { currency?: MajorCurrency; currencies?: readonly MajorCurrency[]; eventIds?: readonly string[] }) {
+  scope?: { currency?: MajorCurrency; currencies?: readonly MajorCurrency[]; eventIds?: readonly string[] },
+  chartBroker?: string | null) {
   const from = range ? Math.floor(range.from / 1000) : null
   const to = range ? Math.ceil(range.to / 1000) : null
   const currency = scope?.currency
   const currencies = scope?.currencies?.join(',')
   const eventIds = scope?.eventIds ? [...new Set(scope.eventIds)].sort().join(',') : null
-  const key = JSON.stringify([brokerId, from, to, currency, currencies, eventIds])
+  const target = chartBroker && chartBroker !== brokerId ? chartBroker : null
+  const key = JSON.stringify([brokerId, target, from, to, currency, currencies, eventIds])
   const [snapshot, setSnapshot] = useState<Snapshot | null>(null)
   useEffect(() => {
     if (!enabled || !brokerId || from === null || to === null) return
@@ -71,10 +73,12 @@ export function useStoredCalendar(brokerId: string | null | undefined, range: Ca
             if (currency) params.set('currency', currency)
             if (currencies) params.set('currencies', currencies)
             if (eventIds) params.set('event_ids', eventIds)
+            if (target) params.set('chart_source_id', target)
             if (cursor) { params.set('after_time', String(cursor.after_time)); params.set('after_id', cursor.after_id) }
             const page = await get<Page>(`/calendar?${params}`)
             if (!current()) return
             if (page.time_basis !== 'chart') throw new Error('Restart calendar storage to enable historical chart timing.')
+            if (target && page.chart_source_id !== target) throw new Error('Restart calendar storage to enable cross-broker chart timing.')
             if (eventIds && page.event_ids?.slice().sort().join(',') !== eventIds)
               throw new Error('Restart calendar storage to enable series-filtered history.')
             if (page.source_id !== brokerId || page.timestamp_convention !== 'trade_server_time' || !Number.isSafeInteger(page.revision))
@@ -113,7 +117,7 @@ export function useStoredCalendar(brokerId: string | null | undefined, range: Ca
     }
     void poll()
     return () => { cancelled = true; controller.abort(); window.clearTimeout(timer) }
-  }, [enabled, brokerId, from, to, key, currency, currencies, eventIds])
+  }, [enabled, brokerId, target, from, to, key, currency, currencies, eventIds])
   const active = enabled && brokerId && snapshot?.key === key ? snapshot : null
   const loading = Boolean(enabled && brokerId && range && (!active || active.loading))
   return useMemo(() => ({ events: active?.events ?? noStoredEvents, coverage: active?.coverage ?? noCoverage, source: active?.source ?? null,

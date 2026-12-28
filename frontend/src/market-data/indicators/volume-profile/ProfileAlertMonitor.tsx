@@ -4,6 +4,7 @@ import type { SymbolQuote } from '../../contracts/SymbolQuote'
 import { timeframeToSeconds } from '../../chart-drawings/position-drawing-geometry'
 import { priceAlertQuote } from '../../../price-alerts/price-alert-store'
 import { maxTrendQuoteGapMs, trendAlertSample } from '../../../price-alerts/trend-alert'
+import { useBridgeConnection } from '../../../system-connectivity/bridge-status/bridge-status-context'
 import { bridgeRequest } from '../../../system-connectivity/bridge-status/bridge-client'
 import { movingProfileWindow, type ProfileRow } from './volume-profile'
 import { useVolumeProfile } from './useVolumeProfile'
@@ -20,6 +21,7 @@ export function ProfileAlertMonitor({ monitor, quote, generation, offset, timing
   const { broker, symbol, timeframe, lookbackMinutes } = monitor
   const key = `${broker}:${symbol}`
   const step = timeframeToSeconds(timeframe)
+  const { terminalId } = useBridgeConnection()
   const [observed, setObserved] = useState(Date.now)
   useEffect(() => {
     const timer = window.setInterval(() => setObserved(Date.now()), 5000)
@@ -42,7 +44,7 @@ export function ProfileAlertMonitor({ monitor, quote, generation, offset, timing
         while (!signal.aborted && all.length < needed) {
           const count = Math.max(2, Math.min(synthetic ? 800 : 5000, needed - all.length))
           const cursor = synthetic && before !== undefined ? `before=${before}` : `start_pos=${position}`
-          const page: CandlePage = await bridgeRequest(`/ohlc?symbol=${encodeURIComponent(symbol)}&timeframe=${timeframe}&count=${count}&${cursor}&trend_alert=true`, signal)
+          const page: CandlePage = await bridgeRequest(`/ohlc?symbol=${encodeURIComponent(symbol)}&timeframe=${timeframe}&count=${count}&${cursor}&trend_alert=true`, signal, 'GET', { terminalId })
           if (page.source_generation !== generation) throw new Error('MT5 session changed')
           const oldest = all[0]?.time ?? Infinity
           all.unshift(...page.bars.filter(bar => bar.time < oldest))
@@ -65,7 +67,7 @@ export function ProfileAlertMonitor({ monitor, quote, generation, offset, timing
     }
     void load()
     return () => { controller.abort(); window.clearTimeout(retry) }
-  }, [symbol, timeframe, synthetic, needed, candleSlot, quoteSlot, step, generation])
+  }, [symbol, timeframe, synthetic, needed, candleSlot, quoteSlot, step, generation, terminalId])
   useEffect(() => () => onReading(key, null), [key, onReading])
 
   const bars = history?.slot === candleSlot ? history.bars : emptyBars

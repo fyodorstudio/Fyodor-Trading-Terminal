@@ -3,8 +3,8 @@
 //| Read-only MT5 economic-calendar publisher for the local bridge.  |
 //+------------------------------------------------------------------+
 #property strict
-#property version   "2.05"
-#property description "Publisher v2.0.5: live calendar with metadata recovery and resumable backfill."
+#property version   "2.06"
+#property description "Publisher v2.0.6: live calendar and resumable backfill for the configured primary."
 #property description "This EA contains no order or position functions."
 
 input string BridgeUrl = "http://127.0.0.1:8001/api/v1/calendar/ingest";
@@ -18,6 +18,7 @@ input int EventsPerChunk = 100;
 input string StorageUrl = "http://127.0.0.1:8002/api/v1";
 input bool EnableAutomaticBackfill = true;
 input int BackfillPollSeconds = 5;
+input string PublisherKey = ""; // Optional stable name configured identically in the two local services.
 
 const int MetadataRetrySeconds = 60;
 
@@ -30,6 +31,7 @@ struct MissingCalendarEvent
 ulong g_change_id = 0;
 bool g_change_id_ready = false;
 bool g_snapshot_ready = false;
+bool g_publisher_standby = false;
 bool g_reports_missing_event_ids = false;
 uint g_snapshot_sequence = 0;
 datetime g_last_heartbeat_attempt = 0;
@@ -94,6 +96,7 @@ string EnvelopePrefix(const string kind,const string change_id,const datetime se
           "\"kind\":"+JsonString(kind)+","
           "\"instance_id\":"+JsonString(g_instance_id)+","
           "\"source_id\":"+JsonString(AccountInfoString(ACCOUNT_SERVER))+","
+          "\"publisher_key\":"+(PublisherKey=="" ? "null" : JsonString(PublisherKey))+","
           "\"sent_at_local_seconds\":"+IntegerToString((long)TimeLocal())+","
           "\"server_time_seconds\":"+IntegerToString((long)server_now)+","
           "\"gmt_time_seconds\":"+IntegerToString((long)TimeGMT())+","
@@ -168,6 +171,18 @@ bool PostJson(const string json)
    string response_body=response_bytes>0 ? CharArrayToString(response,0,response_bytes,CP_UTF8) : "";
    if(status==200 && response_bytes>0)
      {
+      bool standby=false;
+      JsonBoolean(response_body,"standby",standby);
+      if(standby)
+        {
+         if(!g_publisher_standby) Print("Fyodor calendar: standby. Another publisher is configured as primary.");
+         g_publisher_standby=true;
+         g_change_id_ready=false;
+         g_snapshot_ready=false;
+         ResetStoragePublisher();
+         return false;
+        }
+      g_publisher_standby=false;
       if(StringFind(response_body,"\"snapshot_required\":true")>=0)
          g_snapshot_ready=false;
       bool supported=false;
@@ -387,6 +402,7 @@ int OnInit()
    g_change_id=0;
    g_change_id_ready=false;
    g_snapshot_ready=false;
+   g_publisher_standby=false;
    g_reports_missing_event_ids=false;
    g_snapshot_sequence=0;
    g_last_heartbeat_attempt=0;
@@ -402,7 +418,7 @@ int OnInit()
       PrintFormat("Fyodor calendar: EventSetTimer failed: %d",GetLastError());
       return INIT_FAILED;
      }
-   Print("Fyodor calendar publisher v2.0.5 initialized.");
+   Print("Fyodor calendar publisher v2.0.6 initialized.");
    return INIT_SUCCEEDED;
   }
 
@@ -422,6 +438,7 @@ void OnTimer()
       g_last_heartbeat_attempt=now;
       PostHeartbeat();
      }
+   if(g_publisher_standby) return;
 
    if(!g_change_id_ready)
      {

@@ -86,11 +86,12 @@ function brokerPreferenceKey(brokerId?: string | null) {
   return !brokerId || brokerId === 'Pepperstone-Demo' ? storageKey : `${storageKey}:${brokerId}`
 }
 
-export function readMarketWatchPreferences(brokerId?: string | null): MarketWatchPreferences {
+export function readMarketWatchPreferences(brokerId?: string | null, terminalId?: string): MarketWatchPreferences {
   const key = brokerPreferenceKey(brokerId)
   const defaults = key === storageKey ? initialFavourites : []
   try {
-    const parsed = JSON.parse(window.localStorage.getItem(key) ?? 'null') as Partial<MarketWatchPreferences> | null
+    const scoped = terminalId ? window.localStorage.getItem(`${key}:terminal:${terminalId}`) : null
+    const parsed = JSON.parse(scoped ?? window.localStorage.getItem(key) ?? 'null') as Partial<MarketWatchPreferences> | null
     const oldCategory = parsed?.category as string | undefined
     const category = oldCategory === 'minors' ? 'crosses' : oldCategory === 'ndfs' ? 'exotics' : oldCategory
     const favourites = Array.isArray(parsed?.favourites)
@@ -109,9 +110,10 @@ export function readMarketWatchPreferences(brokerId?: string | null): MarketWatc
   }
 }
 
-export function saveMarketWatchPreferences(preferences: MarketWatchPreferences, brokerId?: string | null) {
+export function saveMarketWatchPreferences(preferences: MarketWatchPreferences, brokerId?: string | null, terminalId?: string) {
   try {
-    window.localStorage.setItem(brokerPreferenceKey(brokerId), JSON.stringify(preferences))
+    const key = brokerPreferenceKey(brokerId)
+    window.localStorage.setItem(terminalId ? `${key}:terminal:${terminalId}` : key, JSON.stringify(preferences))
   } catch {
     // Keep favourites usable in this session when browser storage is unavailable.
   }

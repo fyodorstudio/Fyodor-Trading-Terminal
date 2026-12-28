@@ -11,6 +11,7 @@ export type ChartDrawingPoint = {
 export type ChartDrawingRecord = {
   id: string
   symbol: string
+  source?: string
   // Creation timeframe; visibility is shared across the symbol's timeframes.
   timeframe: ChartTimeframe
   tool: DrawingToolId

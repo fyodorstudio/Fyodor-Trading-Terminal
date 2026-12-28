@@ -87,11 +87,18 @@ type ChartFeed = {
   requestOlderBars: () => void
 }
 
-type MarketWatchFeed = {
+export type MarketWatchFeed = {
   symbols: SymbolQuote[]
   brokerSymbols: SymbolQuote[]
   marketWatchStatus: FeedStatus
   marketWatchError: string | null
+}
+export const emptyMarketWatch: MarketWatchFeed = {
+  symbols: noSymbols, brokerSymbols: noSymbols, marketWatchStatus: 'waiting', marketWatchError: null,
+}
+
+export type CandleSource = ChartClockScope & {
+  connected: boolean; generation: number; terminalId?: string | null; marketWatch: MarketWatchFeed
 }
 
 export type Mt5MarketData = MarketWatchFeed & ChartFeed & { chartFeeds: Record<ChartSlot, ChartFeed> }
@@ -115,7 +122,7 @@ function toBars(response: OhlcResponse, clock: ChartClockScope): OhlcBar[] {
   })
 }
 
-function useMarketWatchFeed(connected: boolean, sourceGeneration: number, selectedSymbol: string, brokerId: string | null,
+export function useMarketWatchFeed(connected: boolean, sourceGeneration: number, selectedSymbol: string, brokerId: string | null,
   brokerOffsetSeconds: number, enrichCatalog: boolean, terminalId?: string | null): MarketWatchFeed {
   const { appendActivity } = useActivityActions()
   const { symbols, updateQuotes } = useDailyMarketQuotes(connected, sourceGeneration, brokerId, selectedSymbol, enrichCatalog)
@@ -166,7 +173,8 @@ function useMarketWatchFeed(connected: boolean, sourceGeneration: number, select
         setMarketWatchStatus('live')
         setMarketWatchError(null)
         if (!marketWasLive.current) {
-          appendActivity('Market Watch', 'Broker symbols loaded', `${nextSymbols.filter(symbol => !symbol.synthetic).length} visible symbols`, { severity: 'success' })
+          appendActivity('Market Watch', 'Broker symbols loaded',
+            `${brokerId ?? 'MT5'} · ${nextSymbols.filter(symbol => !symbol.synthetic).length} visible symbols`, { severity: 'success' })
         }
         marketWasLive.current = true
       } catch (error) {
@@ -205,7 +213,7 @@ function useMarketWatchFeed(connected: boolean, sourceGeneration: number, select
 
 function useTabCandleFeed(connected: boolean, sourceGeneration: number, symbols: SymbolQuote[], tab: ChartTab | undefined,
   visible: boolean, focused: boolean, clock: ChartClockScope, candleHistory: RefObject<CandleHistoryPreference>,
-  terminalId?: string | null, fallback = false): ChartFeed {
+  terminalId?: string | null): ChartFeed {
   const { appendActivity } = useActivityActions()
   const [bars, setBars] = useState<OhlcBar[]>([])
   const [chartStatus, setChartStatus] = useState<FeedStatus>('waiting')
@@ -225,12 +233,12 @@ function useTabCandleFeed(connected: boolean, sourceGeneration: number, symbols:
   useEffect(() => { focusedRef.current = focused }, [focused])
   useEffect(() => { clockRef.current = clock }, [clock])
 
-  const activeQuote = symbols.find(quote => quote.symbol === tab?.symbol) ?? (fallback ? symbols[0] : undefined)
+  const activeQuote = symbols.find(quote => quote.symbol === tab?.symbol)
   const activeSymbol = activeQuote?.symbol ?? tab?.symbol ?? ''
   const timeframe = tab?.timeframe ?? 'H1'
   const pane = tab?.id ?? 1
   const synthetic = activeQuote?.synthetic === true
-  const requestedChartKey = `${sourceGeneration}:${activeSymbol}:${timeframe}${synthetic ? ':synthetic' : ''}`
+  const requestedChartKey = JSON.stringify([terminalId, sourceGeneration, activeSymbol, timeframe, synthetic])
   const endpoint = pane === 1 ? '/ohlc' : '/chart/candles'
   const paneParam = pane === 1 ? '' : `&pane=${pane}`
 
@@ -393,33 +401,27 @@ function useTabCandleFeed(connected: boolean, sourceGeneration: number, symbols:
   }
 }
 
-export function useMt5MarketData(
-  connected: boolean,
-  sourceGeneration: number,
-  selectedSymbol: string,
-  timeframe: ChartTimeframe,
-  brokerId: string | null = null,
-  brokerOffsetSeconds = 0,
-  chartTabs?: ChartTabsState,
-  enrichCatalog = true,
-  terminalId?: string | null,
-  candleHistory = defaultCandleHistory,
-): Mt5MarketData {
+function useChartSlot(id: ChartSlot, tabs: ChartTabsState, sources: (id: ChartSlot) => CandleSource,
+  history: RefObject<CandleHistoryPreference>) {
+  const source = sources(id)
+  const { brokerId, brokerOffsetSeconds } = source
   const clock = useMemo(() => ({ brokerId, brokerOffsetSeconds }), [brokerId, brokerOffsetSeconds])
+  return useTabCandleFeed(source.connected, source.generation, source.marketWatch.symbols, tabs.tabs.find(tab => tab.id === id),
+    tabs.panes.slice(0, tabs.layout).includes(id), tabs.focused === id, clock, history, source.terminalId)
+}
+
+export function useMt5MarketData(tabs: ChartTabsState, sources: (id: ChartSlot) => CandleSource,
+  candleHistory = defaultCandleHistory): Mt5MarketData {
   const candleHistoryRef = useRef(candleHistory)
   // Read the new counts at request time so editing settings keeps each pane's loaded history.
   useLayoutEffect(() => { candleHistoryRef.current = candleHistory }, [candleHistory])
-  const marketWatch = useMarketWatchFeed(connected, sourceGeneration, selectedSymbol, brokerId, brokerOffsetSeconds, enrichCatalog, terminalId)
-  const visible = chartTabs?.panes.slice(0, chartTabs.layout) ?? [1]
-  const focused = chartTabs?.focused ?? 1
-  const first = chartTabs ? chartTabs.tabs.find(tab => tab.id === 1) : { id: 1 as const, symbol: selectedSymbol, timeframe }
-  const fallback = !chartTabs || (chartTabs.tabs.length === 1 && first?.symbol === 'EURUSD')
-  const firstFeed = useTabCandleFeed(connected, sourceGeneration, marketWatch.symbols, first, visible.includes(1), focused === 1, clock, candleHistoryRef, terminalId, fallback)
-  const secondFeed = useTabCandleFeed(connected, sourceGeneration, marketWatch.symbols, chartTabs?.tabs.find(tab => tab.id === 2), visible.includes(2), focused === 2, clock, candleHistoryRef, terminalId)
-  const thirdFeed = useTabCandleFeed(connected, sourceGeneration, marketWatch.symbols, chartTabs?.tabs.find(tab => tab.id === 3), visible.includes(3), focused === 3, clock, candleHistoryRef, terminalId)
-  const fourthFeed = useTabCandleFeed(connected, sourceGeneration, marketWatch.symbols, chartTabs?.tabs.find(tab => tab.id === 4), visible.includes(4), focused === 4, clock, candleHistoryRef, terminalId)
-  const fifthFeed = useTabCandleFeed(connected, sourceGeneration, marketWatch.symbols, chartTabs?.tabs.find(tab => tab.id === 5), visible.includes(5), focused === 5, clock, candleHistoryRef, terminalId)
-  const sixthFeed = useTabCandleFeed(connected, sourceGeneration, marketWatch.symbols, chartTabs?.tabs.find(tab => tab.id === 6), visible.includes(6), focused === 6, clock, candleHistoryRef, terminalId)
-  const chartFeeds = { 1: firstFeed, 2: secondFeed, 3: thirdFeed, 4: fourthFeed, 5: fifthFeed, 6: sixthFeed }
-  return { ...marketWatch, ...chartFeeds[focused], chartFeeds }
+  const chartFeeds = {
+    1: useChartSlot(1, tabs, sources, candleHistoryRef),
+    2: useChartSlot(2, tabs, sources, candleHistoryRef),
+    3: useChartSlot(3, tabs, sources, candleHistoryRef),
+    4: useChartSlot(4, tabs, sources, candleHistoryRef),
+    5: useChartSlot(5, tabs, sources, candleHistoryRef),
+    6: useChartSlot(6, tabs, sources, candleHistoryRef),
+  }
+  return { ...sources(tabs.focused).marketWatch, ...chartFeeds[tabs.focused], chartFeeds }
 }

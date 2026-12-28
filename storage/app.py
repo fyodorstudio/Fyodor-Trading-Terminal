@@ -74,15 +74,16 @@ def data_directory():
     return Path(os.environ.get("FYODOR_STORAGE_DATA_DIR", Path(__file__).resolve().parent / "data")).resolve()
 
 
-def create_app(directory=None, run_collector=True):
+def create_app(directory=None, run_collector=True, primary_source=None, publisher_key=None):
     news_store = NewsStore(directory or data_directory())
     news_collector = NewsCollector(news_store)
     news_notifier = NewsNotifier(news_store)
     @asynccontextmanager
     async def lifespan(app):
         with data_lock(directory or data_directory()):
-            app.state.store = CalendarStore((directory or data_directory()) / "calendar.sqlite3")
-            app.state.collector = BridgeCollector(app.state.store)
+            app.state.store = CalendarStore((directory or data_directory()) / "calendar.sqlite3",
+                                           primary_source=primary_source, publisher_key=publisher_key)
+            app.state.collector = BridgeCollector(app.state.store, primary_source=primary_source)
             if run_collector:
                 app.state.collector.start()
                 news_notifier.start()
@@ -186,12 +187,11 @@ def create_app(directory=None, run_collector=True):
 
     @app.get("/api/v1/health")
     def health():
-        return {**app.state.store.status(), "collector_error": app.state.collector.error}
+        return {**app.state.store.status(), "collector_error": app.state.collector.error, "calendar_source_id": primary_source}
 
     @app.post("/api/v1/publisher")
     def register(context: PublisherContext):
-        app.state.store.register(context)
-        return {"accepted": True}
+        return {"accepted": app.state.store.register(context)}
 
     @app.post("/api/v1/jobs/next")
     def next_job(context: PublisherContext):
@@ -213,17 +213,20 @@ def create_app(directory=None, run_collector=True):
                  limit: int = Query(default=1000, ge=1, le=5000),
                  after_time: int | None = Query(default=None, ge=0), after_id: str | None = Query(default=None, max_length=32),
                  time_basis: str = Query(default="raw", pattern="^(raw|chart)$"),
+                 chart_source_id: str | None = Query(default=None, min_length=1, max_length=160),
                  r1_as_of: int | None = Query(default=None, ge=0),
                  r1_history: bool = False,
                  event_ids: str | None = Query(default=None, max_length=21 * MAX_CALENDAR_SERIES - 1,
                                               pattern=rf"^[0-9]{{1,20}}(,[0-9]{{1,20}}){{0,{MAX_CALENDAR_SERIES - 1}}}$")):
-        if from_server_seconds >= to_server_seconds or (after_time is None) != (after_id is None):
+        if (from_server_seconds >= to_server_seconds or (after_time is None) != (after_id is None)
+                or (chart_source_id is not None and time_basis != "chart")):
             raise HTTPException(status_code=422, detail="Invalid date interval or incomplete cursor")
         selected = currencies.split(",") if currencies else None
         if selected and (currency or len(set(selected)) != len(selected) or any(item not in CURRENCIES for item in selected)):
             raise HTTPException(status_code=422, detail="Invalid currency scope")
         return app.state.store.query(source_id, from_server_seconds, to_server_seconds, currency, limit,
-                                     after_time, after_id, time_basis, event_ids.split(",") if event_ids else None, r1_as_of, r1_history, selected)
+                                     after_time, after_id, time_basis, event_ids.split(",") if event_ids else None,
+                                     r1_as_of, r1_history, selected, chart_source_id)
 
     @app.get('/api/v1/alert-calendar')
     def alert_calendar(source_id: str = Query(min_length=1, max_length=160), date: str = Query(pattern=r'^\d{4}-\d{2}-\d{2}$'),
@@ -246,4 +249,5 @@ def create_app(directory=None, run_collector=True):
     return app
 
 
-app = create_app()
+app = create_app(primary_source=os.getenv("FYODOR_CALENDAR_SOURCE", "").strip() or "Pepperstone-Demo",
+                 publisher_key=os.getenv("FYODOR_CALENDAR_PUBLISHER_KEY", "").strip() or None)

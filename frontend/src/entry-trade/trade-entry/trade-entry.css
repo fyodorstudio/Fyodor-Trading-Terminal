@@ -167,3 +167,8 @@
   background: var(--surface-inset);
 }
 .trade-entry-rollover-help:is(:hover, :focus) [role="tooltip"] { display: block; }
+.trade-entry > .trade-entry-source {
+  padding: 4px 8px;
+  color: var(--text-muted);
+  font-size: 11px;
+}

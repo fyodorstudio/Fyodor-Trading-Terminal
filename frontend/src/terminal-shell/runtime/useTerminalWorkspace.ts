@@ -10,9 +10,11 @@ import { isPriceAlertTool, type DrawingToolId } from '../../market-data/chart-dr
 import { useChartDrawings } from '../../market-data/chart-drawings/use-chart-drawings'
 import { readChartAppearance, saveChartAppearance, type ChartAppearance } from '../../market-data/chart-settings/chart-appearance-preference'
 import type { ChartTimeframe } from '../../market-data/contracts/ChartTimeframe'
-import { changeChartGroups, readChartGroups, saveChartGroups, type ChartSlot } from '../../market-data/candlestick-chart/chart-tabs'
-import { useMt5MarketData } from '../../market-data/mt5-feed/use-mt5-market-data'
+import { changeChartGroups, readChartGroups, saveChartGroups, type ChartInstrument, type ChartSlot } from '../../market-data/candlestick-chart/chart-tabs'
+import { emptyMarketWatch, useMt5MarketData, type MarketWatchFeed } from '../../market-data/mt5-feed/use-mt5-market-data'
+import type { TerminalMarketSource } from '../../market-data/mt5-feed/TerminalMarketFeeds'
 import { useBridgeConnection } from '../../system-connectivity/bridge-status/bridge-status-context'
+import { isUniqueBroker, terminalConnection } from '../../system-connectivity/bridge-status/terminal-source'
 import { useActivityActions } from '../../system-observability/activity-log/use-activity-log'
 import { useTerminalChartOverlay } from '../chart-overlays/useTerminalChartOverlay'
 import type { BottomDockWindow } from '../../workspace-docking/bottom-dock/bottom-dock-window'
@@ -76,26 +78,58 @@ export function useTerminalWorkspace() {
     document.documentElement.setAttribute('data-scrollbar', chartAppearance.scrollbarStyle ?? 'adaptive')
   }, [chartAppearance.scrollbarStyle])
 
-  const bridge = useBridgeConnection()
+  const desktopBridge = useBridgeConnection()
+  const [catalogs, setCatalogs] = useState<Record<string, { generation: number; feed: MarketWatchFeed }>>({})
+  const publishCatalog = useCallback((id: string, generation: number, feed: MarketWatchFeed) => {
+    setCatalogs(current => ({ ...current, [id]: { generation, feed } }))
+  }, [])
+  const connections = useMemo(() => desktopBridge.terminals.map(terminal => terminalConnection(desktopBridge, terminal.id)), [desktopBridge])
+  const unassigned = useMemo(() => terminalConnection(desktopBridge, null), [desktopBridge])
+  const paneConnections = useMemo(() => new Map(chartTabs.tabs.map(tab => {
+    if (!tab.terminalId) return [tab.id, unassigned]
+    const source = connections.find(item => item.terminalId === tab.terminalId)
+    const brokerChanged = tab.brokerId && source?.brokerId && tab.brokerId !== source.brokerId
+    if (source && !brokerChanged) return [tab.id, source]
+    return [tab.id, { ...unassigned, terminalId: tab.terminalId, brokerId: tab.brokerId ?? null,
+      terminalLabel: tab.brokerId ? `${tab.brokerId} · ${brokerChanged ? 'Server changed' : 'Offline'}` : 'MT5 terminal unavailable' }]
+  })), [chartTabs.tabs, connections, unassigned])
+  const catalogSources = useMemo(() => connections.map((source): TerminalMarketSource => {
+    const entry = catalogs[source.terminalId!]
+    return { ...source, marketWatch: source.connected && entry?.generation === source.generation ? entry.feed : emptyMarketWatch }
+  }), [connections, catalogs])
+  const connectedTerminals = desktopBridge.terminals.filter(terminal => terminal.connected)
+  const soleTerminal = connectedTerminals.length === 1 && desktopBridge.reachable ? connectedTerminals[0] : undefined
+  const hasLegacy = chartGroups.groups.some(group => group.charts.tabs.some(tab => tab.terminalId === undefined))
+  useEffect(() => {
+    if (hasLegacy && desktopBridge.reachable && connectedTerminals.length) changeTabs({ type: 'bind-legacy',
+      terminalId: soleTerminal?.id ?? null, brokerId: soleTerminal?.account_server ?? undefined })
+  }, [hasLegacy, desktopBridge.reachable, connectedTerminals.length, soleTerminal])
+  const connectionForTab = (id: ChartSlot) => paneConnections.get(id) ?? unassigned
+  const sourceForTab = (id: ChartSlot): TerminalMarketSource => {
+    const source = connectionForTab(id)
+    return (source.connected ? catalogSources.find(item => item.terminalId === source.terminalId) : null)
+      ?? { ...source, marketWatch: emptyMarketWatch }
+  }
+  const bridge = connectionForTab(chartTabs.focused)
   const mt5Connected = bridge.connected
-  const marketData = useMt5MarketData(mt5Connected, bridge.generation, selectedSymbol, timeframe, bridge.brokerId, bridge.brokerOffsetSeconds,
-    chartTabs, !marketWatch.collapsed && leftDockTab === 'market-watch' && marketWatch.metric === 'daily', bridge.terminalId, chartAppearance.candleHistory)
+  const marketData = useMt5MarketData(chartTabs, sourceForTab, chartAppearance.candleHistory)
   const activeSymbol = marketData.activeSymbol
   const bars = marketData.bars
   const brokerId = bridge.brokerId
+  const calendarSourceId = bridge.calendarSourceId ?? brokerId
   const quote = marketData.symbols.find((item) => item.symbol === activeSymbol) ?? null
-  const macroState = useMacroIndicator(activeSymbol, brokerId)
+  const macroState = useMacroIndicator(activeSymbol, brokerId, calendarSourceId)
   const alertChart = useMemo(() => marketData.chartStatus === 'live' ? { symbol: activeSymbol, timeframe, bars } : undefined,
     [marketData.chartStatus, activeSymbol, timeframe, bars])
   const priceAlerts = usePriceAlerts(brokerId, marketData.symbols, mt5Connected && marketData.marketWatchStatus === 'live',
-    bridge.generation, alertChart, bridge.terminalId)
+    bridge.generation, alertChart, bridge.terminalId, isUniqueBroker(bridge.terminals, brokerId))
   const addPriceAlert = priceAlerts.addAlert
   const addZoneAlert = priceAlerts.addZoneAlert
   const enablePriceAlertSound = priceAlerts.enableSound
   const priceAlertSoundEnabled = priceAlerts.playSound
   const openMarketWatch = marketWatch.open
   const inspector = useInspector({ symbol: activeSymbol, bars, timeframe, timeDisplay,
-    clockOffsetMs: 0, brokerId, eventIconsVisible: inspectorIconsVisible, specialActive,
+    clockOffsetMs: 0, brokerId, calendarSourceId, eventIconsVisible: inspectorIconsVisible, specialActive,
     brokerOffsetSeconds: bridge.brokerOffsetSeconds, focusActive: bottomDockWindow === 'inspector' })
   const {
     drawings: savedDrawings,
@@ -108,7 +142,13 @@ export function useTerminalWorkspace() {
     updatePositionWidth,
     deleteDrawing,
     clearPairDrawings,
-  } = useChartDrawings(activeSymbol, timeframe)
+    assignLegacyDrawings,
+  } = useChartDrawings(activeSymbol, timeframe, bridge.terminalId ? `${bridge.terminalId}:${brokerId}` : undefined)
+  useEffect(() => {
+    if (hasLegacy && soleTerminal?.connected && soleTerminal.account_server) {
+      assignLegacyDrawings(`${soleTerminal.id}:${soleTerminal.account_server}`)
+    }
+  }, [assignLegacyDrawings, hasLegacy, soleTerminal])
 
   const [alertPreview, setAlertPreview] = useState<{ id: string; points: ChartDrawingPoint[]; scale?: TrendAlertScale } | null>(null)
   const pendingTrendEdit = useRef<AbortController | null>(null)
@@ -165,7 +205,7 @@ export function useTerminalWorkspace() {
     pendingTrendEdit.current = abort
     setAlertPreview({ id, points, scale })
     void readTrendCandles({ symbol: activeSymbol, timeframe: scale.timeframe, through: start,
-      time: scale.confirmedThrough, synthetic: quote?.synthetic === true }, bridge.generation, abort.signal).then(chart => {
+      time: scale.confirmedThrough, synthetic: quote?.synthetic === true }, bridge.generation, abort.signal, bridge.terminalId).then(chart => {
       if (abort.signal.aborted) return
       const rebuilt = rebuild(chart?.bars)
       if (!rebuilt) throw new Error(`The broker did not return enough ${scale.timeframe} history for the new endpoint.`)
@@ -179,7 +219,8 @@ export function useTerminalWorkspace() {
       setAlertPreview(null)
       setDraggingAlertId(null)
     })
-  }, [priceAlerts.brokerAlerts, activeSymbol, alertChart, moveTrendAlert, moveZoneAlert, updateSavedPoints, quote?.synthetic, bridge.generation, appendActivity, setDraggingAlertId])
+  }, [priceAlerts.brokerAlerts, activeSymbol, alertChart, moveTrendAlert, moveZoneAlert, updateSavedPoints, quote?.synthetic,
+    bridge.generation, bridge.terminalId, appendActivity, setDraggingAlertId])
   const updateDrawingPoint = useCallback((id: string, index: number, point: ChartDrawingPoint, persist: boolean) => {
     const alertDrawing = alertDrawings.find(drawing => drawing.id === id)
     if (alertDrawing) updateDrawingPoints(id, alertDrawing.points.map((value, at) => at === index ? point : value), persist)
@@ -199,13 +240,28 @@ export function useTerminalWorkspace() {
     appendActivity('Chart', 'Timeframe selected', `${activeSymbol} ${nextTimeframe}`)
   }, [timeframe, activeSymbol, selectedSymbol, appendActivity])
 
-  const selectSymbol = useCallback((symbol: string, alertTimeframe?: ChartTimeframe) => {
-    if (!selectedSymbol || (symbol === selectedSymbol && (!alertTimeframe || alertTimeframe === timeframe))) return
-    changeTabs({ type: 'select', symbol, timeframe: alertTimeframe })
+  const selectSymbol = useCallback((symbol: string, alertTimeframe?: ChartTimeframe, terminalId?: string) => {
+    const target = terminalId ? desktopBridge.terminals.find(terminal => terminal.id === terminalId) : undefined
+    const targetBroker = target?.account_server ?? (terminalId === selectedTab?.terminalId ? selectedTab?.brokerId : undefined)
+    if (!selectedSymbol) {
+      if (terminalId) changeTabs({ type: 'add', symbol, terminalId, brokerId: targetBroker })
+      return
+    }
+    const sameSource = !terminalId || (terminalId === selectedTab?.terminalId && targetBroker === selectedTab?.brokerId)
+    if (sameSource && symbol === selectedSymbol && (!alertTimeframe || alertTimeframe === timeframe)) return
+    changeTabs({ type: 'select', symbol, timeframe: alertTimeframe, terminalId, brokerId: targetBroker })
+    if (!selectedTab?.terminalId && terminalId && symbol === selectedSymbol) {
+      if (target?.account_server) assignLegacyDrawings(`${terminalId}:${target.account_server}`, symbol)
+    }
     setSelectedDrawingId(null)
     if (alertTimeframe && alertTimeframe !== timeframe) appendActivity('Chart', 'Timeframe selected', `${symbol} ${alertTimeframe}`)
-    if (symbol !== selectedSymbol) appendActivity('Market Watch', 'Symbol selected', symbol)
-  }, [selectedSymbol, timeframe, appendActivity])
+    if (symbol !== selectedSymbol || !sameSource) appendActivity('Market Watch', 'Symbol selected', symbol)
+  }, [selectedSymbol, selectedTab?.terminalId, selectedTab?.brokerId, timeframe, appendActivity, desktopBridge.terminals, assignLegacyDrawings])
+
+  const selectInstrument = useCallback(({ symbol, terminalId }: ChartInstrument) => selectSymbol(symbol, undefined, terminalId), [selectSymbol])
+  const selectChartTerminal = useCallback((terminalId: string) => {
+    if (selectedSymbol) selectSymbol(selectedSymbol, undefined, terminalId)
+  }, [selectSymbol, selectedSymbol])
 
   const focusChart = useCallback((id: ChartSlot) => {
     if (id === chartTabs.focused) return
@@ -214,11 +270,12 @@ export function useTerminalWorkspace() {
     setActiveDrawingTool(null)
   }, [chartTabs.focused])
 
-  const addChart = useCallback((symbol: string) => {
-    changeTabs({ type: 'add', symbol })
+  const addChart = useCallback((instrument: ChartInstrument) => {
+    const source = desktopBridge.terminals.find(terminal => terminal.id === instrument.terminalId)
+    changeTabs({ type: 'add', ...instrument, brokerId: source?.account_server ?? undefined })
     setSelectedDrawingId(null)
     setActiveDrawingTool(null)
-  }, [])
+  }, [desktopBridge.terminals])
 
   const closeChart = useCallback((id: ChartSlot) => {
     changeTabs({ type: 'close', id })
@@ -368,13 +425,13 @@ export function useTerminalWorkspace() {
   }, [selectMarkerRelease, selectBottomDock])
   const viewReleaseInAlert = useCallback((release: NonNullable<typeof inspector.selectedRelease>) => {
     const date = alertDateForRelease(release)
-    if (!brokerId?.startsWith('Pepperstone-') || !date) return
-    setAlertFocus(old => ({ request: (old?.request ?? 0) + 1, sourceId: brokerId,
+    if (!calendarSourceId || !date) return
+    setAlertFocus(old => ({ request: (old?.request ?? 0) + 1, sourceId: calendarSourceId,
       valueIds: release.events.map(event => event.value_id), date,
       families: [...new Set([release.familyId, ...(release.familyIds ?? []),
         ...(release.pmiPublications ?? release.daily?.publications ?? []).flatMap(item => item.familyIds ?? [item.familyId])])] }))
     selectBottomDock('alert')
-  }, [selectBottomDock, brokerId])
+  }, [selectBottomDock, calendarSourceId])
   const clearChartInspection = useCallback(() => {
     setReleaseSelection(null)
     setBottomDockWindow(current => current === 'inspector' ? null : current)
@@ -389,7 +446,8 @@ export function useTerminalWorkspace() {
     : mt5Connected && marketData.marketWatchStatus === 'live'
       ? 'live'
       : 'waiting'
-  const sourceLabel = bridge.terminalLabel === 'Pepperstone-Demo' ? 'Pepperstone' : bridge.terminalLabel ?? (!bridge.reachable
+  const sourceLabel = bridge.terminalLabel === 'Pepperstone-Demo' ? 'Pepperstone' : bridge.terminalLabel ?? (selectedTab?.terminalId === null
+    ? 'Choose chart broker' : !bridge.reachable
     ? 'Bridge unreachable'
     : mt5Connected
       ? brokerId ?? 'MT5 connected'
@@ -401,7 +459,8 @@ export function useTerminalWorkspace() {
     focusChart, addChart, closeChart, selectChartLayout, addChartGroup, selectChartGroup, deleteChartGroup, renameChartGroup, moveChartGroup, changeChartLabelSuffix,
     theme, chartAppearance, timeDisplay, activeDrawingTool, selectedDrawingId, setSelectedDrawingId,
     drawingToolbarVisible, eventIconMode, cycleEventIcons, bottomDockWindow, dockSize, settingsOpen, setSettingsOpen, marketWatch, appendActivity,
-    bridge, marketData, activeSymbol, bars, brokerId, inspector, quote, drawings, drawingsBySymbol, pairDrawingCount, updateDrawingPoint,
+    bridge, catalogSources, publishCatalog, sourceForTab, connectionForTab, selectInstrument, selectChartTerminal,
+    marketData, activeSymbol, bars, brokerId, calendarSourceId, inspector, quote, drawings, drawingsBySymbol, pairDrawingCount, updateDrawingPoint,
     updateDrawingPoints, updateDrawingText, updatePositionWidth, handleDeleteDrawing, changeAlertDrawingDrag, selectSymbol, selectTimeframe,
     recordChartData, changeTheme, changeChartAppearance, changeTimeDisplay, createDrawing, chooseDrawingTool,
     selectCrosshair, deletePairDrawings, toggleBottomDock, exitDrawingMode, toggleDrawingToolbar,

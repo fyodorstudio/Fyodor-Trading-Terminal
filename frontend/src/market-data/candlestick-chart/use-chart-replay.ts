@@ -14,7 +14,7 @@ type CandleLoad = { scope: string; candle: OhlcBar; retry: number; detailed: boo
 type ReplaySnapshot = { scope: string; source: OhlcBar[]; closedBars: OhlcBar[]; bars: OhlcBar[] }
 
 export function useChartReplay(open: boolean, scope: string, source: OhlcBar[], step: number, offset: number,
-  suspended: boolean, { ticksAvailable, symbol, timeframe, generation, precision, detailed = false }: ReplayInstrument) {
+  suspended: boolean, { ticksAvailable, symbol, timeframe, generation, precision, detailed = false, terminalId }: ReplayInstrument) {
   const [position, setPosition] = useState<ReplayPosition | null>(null)
   const [pickerScope, setPickerScope] = useState<string | null>(null)
   const [speed, setSpeed] = useState<ChartReplaySpeed>({ kind: 'standard', value: 1 })
@@ -76,13 +76,13 @@ export function useChartReplay(open: boolean, scope: string, source: OhlcBar[], 
     if (!ticks || !nextCandle || !ticksAvailable || tick) return
     const request = new AbortController()
     const key = { scope, candle: nextCandle, retry, detailed }
-    void readCandleFrames(nextCandle, { symbol, timeframe, generation, precision, detailed }, request.signal)
+    void readCandleFrames(nextCandle, { symbol, timeframe, generation, precision, detailed, terminalId }, request.signal)
       .then(result => { if (!request.signal.aborted) setLoad({ ...key, ...result }) })
       .catch((reason: unknown) => {
         if (!request.signal.aborted) setLoad({ ...key, error: reason instanceof Error ? reason.message : 'Unable to load ticks' })
       })
     return () => request.abort()
-  }, [ticks, nextCandle, ticksAvailable, tick, scope, retry, symbol, timeframe, generation, precision, detailed])
+  }, [ticks, nextCandle, ticksAvailable, tick, scope, retry, symbol, timeframe, generation, precision, detailed, terminalId])
 
   useEffect(() => {
     if (!playing || !cursor || !nextCandle || (speed.kind === 'ticks' && (!ticksAvailable || !sample))) return

@@ -44,9 +44,9 @@ export function validPaperLevels(side: TradeRisk['side'], reference: number, lev
 }
 
 export function useManualReplayTrades(open: boolean, scope: string, replay: ReturnType<typeof useChartReplay>,
-  { symbol, timeframe, generation, precision, ticksAvailable }: ReplayInstrument & { timeframe: ChartTimeframe },
+  { symbol, timeframe, generation, precision, ticksAvailable, terminalId }: ReplayInstrument & { timeframe: ChartTimeframe },
   { brokerId, brokerOffsetSeconds }: ChartClockScope, quote: SymbolQuote | null) {
-  const volume = useSimulatedLots(open && ticksAvailable && Boolean(symbol), generation, symbol)
+  const volume = useSimulatedLots(open && ticksAvailable && Boolean(symbol), generation, symbol, terminalId)
   const [settings, setSettings] = useState<PaperStrategy>(defaultPaperStrategy)
   const [session, setSession] = useState<Session>()
   const [picker, setPicker] = useState<{ scope: string; mode: Mode; side: TradeRisk['side']; comment: string }>()

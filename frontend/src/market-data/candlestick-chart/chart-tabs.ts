@@ -5,8 +5,9 @@ export type ChartSlot = typeof chartSlots[number]
 export type ChartFollowMode = 'off' | 'horizontal' | 'both'
 export type ChartTab = {
   id: ChartSlot; symbol: string; timeframe: ChartTimeframe; labelSuffix?: string; chartFollowMode?: ChartFollowMode
-  soundOnVpChange?: boolean; soundOnVpPocChange?: boolean
+  soundOnVpChange?: boolean; soundOnVpPocChange?: boolean; terminalId?: string | null; brokerId?: string
 }
+export type ChartInstrument = { terminalId: string; symbol: string }
 export type ChartTabsState = { tabs: ChartTab[]; panes: ChartSlot[]; focused: ChartSlot; layout: ChartSlot }
 export const symbolLabelSuffixLimit = 80
 
@@ -35,7 +36,10 @@ function readChartTabs(saved: Omit<ChartTabsState, 'tabs'> & { tabs: (ChartTab &
     const mode = tab.chartFollowMode
     const chartFollowMode = mode === 'off' || mode === 'horizontal' || mode === 'both'
       ? mode : scrollOnNewCandle === true ? 'both' : undefined
-    return { ...tab, labelSuffix: normalizeLabelSuffix(tab.labelSuffix), chartFollowMode,
+    const terminalId = typeof tab.terminalId === 'string' && /^[A-Za-z0-9_-]{1,64}$/.test(tab.terminalId) ? tab.terminalId
+      : tab.terminalId === null ? null : undefined
+    const brokerId = typeof tab.brokerId === 'string' && tab.brokerId.length <= 160 ? tab.brokerId || undefined : undefined
+    return { ...tab, terminalId, brokerId, labelSuffix: normalizeLabelSuffix(tab.labelSuffix), chartFollowMode,
       soundOnVpChange: tab.soundOnVpChange === true ? true : undefined,
       soundOnVpPocChange: tab.soundOnVpPocChange === true ? true : undefined }
   }) }
@@ -43,8 +47,8 @@ function readChartTabs(saved: Omit<ChartTabsState, 'tabs'> & { tabs: (ChartTab &
 
 type ChartTabsAction = { type: 'focus' | 'close'; id: ChartSlot }
   | { type: 'layout'; layout: ChartSlot }
-  | { type: 'add'; symbol: string }
-  | { type: 'select'; symbol?: string; timeframe?: ChartTimeframe }
+  | ({ type: 'add'; brokerId?: string } & ChartInstrument)
+  | { type: 'select'; symbol?: string; timeframe?: ChartTimeframe; terminalId?: string; brokerId?: string }
   | { type: 'set-label-suffix'; suffix: string }
   | { type: 'cycle-chart-follow-mode' }
   | { type: 'set-vp-sound'; id: ChartSlot; trigger: 'band' | 'poc'; enabled: boolean }
@@ -56,8 +60,10 @@ function changeChartTabs(state: ChartTabsState, action: ChartTabsAction): ChartT
     return { ...state, tabs: state.tabs.map(tab => {
       if (tab.id !== state.focused) return tab
       const symbol = action.symbol ?? tab.symbol
-      return { ...tab, symbol, timeframe: action.timeframe ?? tab.timeframe,
-        labelSuffix: symbol === tab.symbol ? tab.labelSuffix : undefined }
+      const terminalId = action.terminalId ?? tab.terminalId
+      const brokerId = action.terminalId ? action.brokerId : tab.brokerId
+      return { ...tab, symbol, terminalId, brokerId, timeframe: action.timeframe ?? tab.timeframe,
+        labelSuffix: symbol === tab.symbol && terminalId === tab.terminalId && brokerId === tab.brokerId ? tab.labelSuffix : undefined }
     }) }
   }
 
@@ -101,7 +107,8 @@ function changeChartTabs(state: ChartTabsState, action: ChartTabsAction): ChartT
     const id = chartSlots.find(id => !state.panes.includes(id))
     if (!id) return state
     const timeframe = state.tabs.find(tab => tab.id === state.focused)?.timeframe ?? 'H1'
-    const added = { ...state, tabs: [...state.tabs, { id, symbol: action.symbol, timeframe }], panes: [...state.panes, id] }
+    const added = { ...state, tabs: [...state.tabs, { id, symbol: action.symbol, terminalId: action.terminalId, brokerId: action.brokerId, timeframe }],
+      panes: [...state.panes, id] }
     return state.tabs.length ? changeChartTabs(added, { type: 'focus', id }) : added
   }
 
@@ -152,12 +159,19 @@ export function saveChartGroups(state: ChartGroupsState) {
 
 type ChartGroupsAction = ChartTabsAction | { type: 'add-group' } | { type: 'select-group'; id: number } | { type: 'delete-group'; id: number }
   | { type: 'rename-group'; id: number; name: string } | { type: 'move-group'; id: number; before: number | null }
+  | { type: 'bind-legacy'; terminalId: string | null; brokerId?: string }
 
 function emptyChartGroup(id: number): ChartGroup {
   return { id, name: `Group ${id}`, charts: { tabs: [], panes: [], focused: 1, layout: 4 } }
 }
 
 export function changeChartGroups(state: ChartGroupsState, action: ChartGroupsAction): ChartGroupsState {
+  if (action.type === 'bind-legacy') {
+    if (!state.groups.some(group => group.charts.tabs.some(tab => tab.terminalId === undefined))) return state
+    return { ...state, groups: state.groups.map(group => ({ ...group, charts: { ...group.charts,
+      tabs: group.charts.tabs.map(tab => tab.terminalId !== undefined ? tab : { ...tab, terminalId: action.terminalId, brokerId: action.brokerId }),
+    } })) }
+  }
   if (action.type === 'add-group') {
     const id = Math.max(...state.groups.map(group => group.id)) + 1
     return { groups: [...state.groups, emptyChartGroup(id)], activeGroupId: id }

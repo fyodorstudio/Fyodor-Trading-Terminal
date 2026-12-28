@@ -3,11 +3,16 @@
 ## Charts
 
 Select a symbol in Market Watch and choose a timeframe in the chart header.
-Use **+** in the chart tab strip to add a symbol. The **⋯** menu displays one,
-two, three, or four charts at once. Click a chart or its tab to focus it.
-Market Watch and the header timeframe selector update the focused chart.
-Each tab keeps its own symbol and timeframe, and tabs stay available when
-you switch to a smaller layout.
+Use **+** in the chart strip to open the symbol picker. Each result lists its MT5
+broker. The **⋯** menu sets the number of visible charts and lists each chart's
+symbol, timeframe, and broker. Click a pane to focus it. Each pane remembers its
+MT5 terminal, symbol, and timeframe, including when you switch to a smaller
+layout. Trade Entry shows the focused chart's account.
+
+Use **All** in Market Watch to see broker groups together, or choose a broker
+subtab to filter the list. Hover over or focus the monitor icon to see the MT5
+connection count and broker names. Selecting a symbol updates the focused pane
+to that symbol and terminal.
 
 With Pepperstone-Demo connected, **Currency indices** includes synthetic
 **GBPX**, **CHFX**, **CADX**, **AUDX**, and **NZDX** alongside the broker's
@@ -27,7 +32,7 @@ selected series. A last known schedule may differ from the final publication tim
 The Inspector release heading shows the sources for its schedule and readings.
 The MFDI box tooltip identifies the forecast provider and shows Actual minus Forecast.
 Pan or zoom to browse history. **Refocus** returns to the latest candles.
-**Refocus Multi-Pane** matches the visible panes to the focused chart's
+**Refocus Multi-Pane** matches visible panes on the same broker server to the focused chart's
 timeframe and date window. Each pane uses the same time slots, with gaps where
 its symbol has no candle. The latest candle closed across all panes in that
 window sets the vertical reference. Equal percentage moves from each symbol's
@@ -65,7 +70,7 @@ and **Instrument Name**. Names use the broker's instrument descriptions; hover
 over a name to see the original symbol code. The choice is saved per broker.
 Use the Market Watch column selector to switch between **Daily %** and
 **Spread**. Daily % shows the largest signed move from the broker's D1 open
-on the selected broker date. It uses the active terminal's candles on brokers
+on the selected broker date. It uses that group's MT5 candles on brokers
 with a configured clock. Spread shows the live Ask–Bid gap in whole MT5 points.
 The selected column also controls the live value beside the focused symbol
 above the chart.

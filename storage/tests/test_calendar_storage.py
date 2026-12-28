@@ -43,6 +43,23 @@ def chunk(job, rows=(), index=0, count=1, total=None):
 
 
 class StorageTests(unittest.TestCase):
+    def test_only_configured_calendar_publisher_can_lease_or_submit_backfill(self):
+        with tempfile.TemporaryDirectory() as directory:
+            store = CalendarStore(Path(directory) / "calendar.sqlite3", lambda: NOW, primary_source="Broker-Demo", publisher_key="main")
+            try:
+                for standby in (context(source_id="Other-Demo", publisher_key="main"), context(publisher_key="other")):
+                    self.assertFalse(store.register(standby))
+                    self.assertFalse(store.next_job(standby)["available"])
+                self.assertEqual(store.publisher_sources(), [])
+                owner = context(publisher_version="2.0.6", publisher_key="main")
+                job = store.next_job(owner)
+                self.assertTrue(job["available"])
+                with self.assertRaisesRegex(ValueError, "different calendar publisher"):
+                    store.receive(chunk(job))
+                self.assertTrue(store.receive(chunk(job).model_copy(update={"publisher_key": "main"}))["committed"])
+            finally:
+                store.close()
+
     def test_gbp_archive_extension_is_additive_idempotent_and_preserves_live_corrections(self):
         manifest = {"calendar_from_timestamp": str(HISTORY_START), "calendar_to_timestamp": str(NOW),
                     "snapshot_trade_server_timestamp": str(NOW), "snapshot_gmt_timestamp": str(NOW - 10800),

@@ -52,8 +52,9 @@ string RawValuesJson(const MqlCalendarValue &value)
 
 string PublisherContextJson()
   {
-   return "{\"protocol_version\":1,\"publisher_version\":\"2.0.5\",\"source_id\":"+
+   return "{\"protocol_version\":1,\"publisher_version\":\"2.0.6\",\"source_id\":"+
           JsonString(AccountInfoString(ACCOUNT_SERVER))+",\"instance_id\":"+JsonString(g_instance_id)+
+          ",\"publisher_key\":"+(PublisherKey=="" ? "null" : JsonString(PublisherKey))+
           ",\"server_time_seconds\":"+IntegerToString((long)TimeTradeServer())+
           ",\"server_utc_offset_seconds\":"+IntegerToString(ServerUtcOffsetSeconds())+"}";
   }
@@ -165,6 +166,9 @@ void BackfillStep()
       g_last_storage_register=now;
       if(!StorageRequest("/publisher",PublisherContextJson(),body))
         { g_backfill_retry_at=now+RetrySeconds; return; }
+      bool accepted=false;
+      if(!JsonBoolean(body,"accepted",accepted) || !accepted)
+        { ResetBackfill(); g_backfill_retry_at=now+HeartbeatSeconds; return; }
      }
    if(!EnableAutomaticBackfill) return;
    if(g_backfill_job=="")
@@ -198,6 +202,7 @@ void BackfillStep()
      {
       string failure="{\"protocol_version\":1,\"job_id\":"+JsonString(g_backfill_job)+
                      ",\"lease_token\":"+JsonString(g_backfill_token)+
+                     ",\"publisher_key\":"+(PublisherKey=="" ? "null" : JsonString(PublisherKey))+
                      ",\"error_code\":"+IntegerToString(g_backfill_error)+"}";
       if(StorageRequest("/jobs/fail",failure,body) || g_storage_status==409) ResetBackfill();
       g_backfill_retry_at=now+RetrySeconds;
@@ -248,6 +253,7 @@ void BackfillStep()
    int end=(int)MathMin(count,start+EventsPerChunk);
    string json="{\"protocol_version\":1,\"job_id\":"+JsonString(g_backfill_job)+
                ",\"lease_token\":"+JsonString(g_backfill_token)+
+               ",\"publisher_key\":"+(PublisherKey=="" ? "null" : JsonString(PublisherKey))+
                ",\"chunk_index\":"+IntegerToString(g_backfill_chunk)+
                ",\"chunk_count\":"+IntegerToString(chunks)+",\"event_count\":"+IntegerToString(count)+",\"events\":[";
    for(int i=start;i<end;i++)

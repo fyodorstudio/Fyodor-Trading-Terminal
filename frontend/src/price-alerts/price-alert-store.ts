@@ -8,6 +8,7 @@ import { validZoneAlert, zoneContainsPrice, type ZoneAlert } from './zone-alert'
 type PriceAlertFields = {
   id: string
   brokerId: string
+  terminalId?: string
   symbol: string
   name?: string
   precision: number
@@ -39,6 +40,10 @@ export type PriceAlert = LinePriceAlert | MaPriceAlert | ZonePriceAlert
 export type PriceAlertStore = AlertSoundSettings & { alerts: PriceAlert[] }
 export const priceAlertStorageKey = 'fyodor.price-alerts.v1'
 
+export function priceAlertMatchesSource(alert: PriceAlert, brokerId: string | null, terminalId?: string | null, allowLegacy = true) {
+  return alert.brokerId === brokerId && (alert.terminalId ? alert.terminalId === terminalId : allowLegacy)
+}
+
 function validAlert(value: unknown): value is PriceAlert {
   if (!value || typeof value !== 'object') return false
   const item = value as PriceAlert
@@ -50,6 +55,7 @@ function validAlert(value: unknown): value is PriceAlert {
     : validMaAlert(item.ma) && item.price === undefined && item.trend === undefined && item.trendArmedAt === undefined
       && (item.maArmedAt === undefined || Number.isFinite(item.maArmedAt))
   return typeof item.id === 'string' && typeof item.brokerId === 'string' && !!item.brokerId
+    && (item.terminalId === undefined || typeof item.terminalId === 'string')
     && typeof item.symbol === 'string' && !!item.symbol && validTarget
     && (item.name === undefined || typeof item.name === 'string')
     && Number.isInteger(item.precision) && item.precision >= 0 && item.precision <= 10
@@ -98,7 +104,8 @@ export function priceAlertQuote(quote: SymbolQuote | undefined, now?: number) {
 // Never use candle highs/lows: those may precede the alert's creation.
 export function evaluatePriceAlerts(alerts: PriceAlert[], brokerId: string, quotes: SymbolQuote[], now: number, draggingId: string | null = null,
   trendSamples = new Map<string, TrendSample>(), waitingSamples = new Map<string, TrendSample[]>(),
-  maTargets?: ReadonlyMap<string, MaAlertTarget>, maProgress = new Map<string, MaAlertProgress>(), zoneSamples = new Map<string, TrendSample>()) {
+  maTargets?: ReadonlyMap<string, MaAlertTarget>, maProgress = new Map<string, MaAlertProgress>(), zoneSamples = new Map<string, TrendSample>(),
+  terminalId?: string | null, allowLegacy = true) {
   const bySymbol = new Map(quotes.map(quote => [quote.symbol, quote]))
   const tracking = new Set<string>()
   const trackingMa = new Set<string>()
@@ -106,7 +113,7 @@ export function evaluatePriceAlerts(alerts: PriceAlert[], brokerId: string, quot
   let changed = false
   const triggered: PriceAlert[] = []
   const next = alerts.map(alert => {
-    if (alert.brokerId !== brokerId || alert.status !== 'armed' || alert.id === draggingId) return alert
+    if (!priceAlertMatchesSource(alert, brokerId, terminalId, allowLegacy) || alert.status !== 'armed' || alert.id === draggingId) return alert
     const quote = bySymbol.get(alert.symbol), bid = priceAlertQuote(quote, now)
     if (bid === undefined) return alert
     if (alert.zone) {

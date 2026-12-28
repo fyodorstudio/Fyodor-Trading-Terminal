@@ -111,6 +111,28 @@ class CalendarClockTests(unittest.TestCase):
         self.assertEqual(self.store.query("Elev8-Demo2", start, end, limit=1, time_basis="chart")["events"], first["events"])
         self.assertEqual([tuple(row) for row in self.store.db.execute("SELECT * FROM observations ORDER BY value_id")], raw_before)
 
+    def test_shared_calendar_projects_pages_to_the_chart_brokers_dst(self):
+        first = at("2026-03-11T12:30:00")
+        self.import_history([
+            event(value_id="1", server_time_seconds=first + 10800, actual=2.5),
+            event(value_id="2", server_time_seconds=first + 10860),
+            event(value_id="3", server_time_seconds=first + 10920, time_mode=1),
+        ])
+        target = "Pepperstone-Demo"
+        start = first + 10800
+        page = self.store.query("Elev8-Demo2", start, start + 180, limit=1,
+                                time_basis="chart", chart_source_id=target)
+        self.assertEqual(page["chart_source_id"], target)
+        self.assertEqual(page["coverage"]["EUR"]["missing"], [])
+        reading = page["events"][0]
+        self.assertEqual((reading["actual"], reading["release_at"], reading["chart_time_seconds"]), (2.5, first * 1000, start))
+        self.assertEqual(self.store.values("Elev8-Demo2", ["1"])[0]["chart_time_seconds"], first + 7200)
+        second = self.store.query("Elev8-Demo2", start, start + 180, time_basis="chart",
+                                  chart_source_id=target, **page["next_cursor"])
+        self.assertEqual([row["value_id"] for row in second["events"]], ["2", "3"])
+        self.assertIsNone(second["events"][-1]["chart_time_seconds"])
+        self.assertIsNone(second["events"][-1]["release_at"])
+
     def test_existing_database_recovers_export_offset_without_mutating_evidence(self):
         self.import_history([event(server_time_seconds=at("2026-01-09T16:30:00"))])
         # Simulate the old service's provenance and absent derived timing.

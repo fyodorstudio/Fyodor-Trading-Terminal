@@ -43,10 +43,11 @@ function useReleaseGroups(readings: EconomicCalendarEvent[], preferences: Inspec
 }
 
 export function useInspector({ events = noEvents, symbol, bars, timeframe, timeDisplay, clockOffsetMs, brokerId, brokerOffsetSeconds = 0,
-  eventIconsVisible, specialActive = false, focusActive = true }: {
+  calendarSourceId = brokerId, eventIconsVisible, specialActive = false, focusActive = true }: {
   events?: EconomicCalendarEvent[]; symbol: string; bars: OhlcBar[]; timeframe: ChartTimeframe
   timeDisplay: TimeDisplayPreference; clockOffsetMs: number
   brokerId?: string | null; brokerOffsetSeconds?: number
+  calendarSourceId?: string | null
   eventIconsVisible?: boolean
   specialActive?: boolean
   focusActive?: boolean
@@ -69,7 +70,7 @@ export function useInspector({ events = noEvents, symbol, bars, timeframe, timeD
   const [customTo, setCustomTo] = useState(initialWeek.end)
   const [selection, setSelection] = useState<{ id: string; special: boolean } | null>(null)
   const [eventFocus, setEventFocus] = useState<{ key: string; valueId: string; currency: MajorCurrency; at: number | null; date: string } | null>(null)
-  const focusKey = `${brokerId}:${preferenceKey}`
+  const focusKey = `${calendarSourceId}:${preferenceKey}`
   if (savedPairKey !== preferenceKey) {
     setSavedPairKey(preferenceKey); setSavedPreferences(readInspectorPreferences(symbol)); setPreview({}); setSelection(null); setStorageFailed(false)
   }
@@ -82,7 +83,8 @@ export function useInspector({ events = noEvents, symbol, bars, timeframe, timeD
     setCustomFrom(from); setCustomTo(to); setRangePreset('custom')
   }, [rangeDisplay])
   // Include neighboring legacy policy companions before exact-time presentation.
-  const clock = useMemo(() => ({ brokerId: brokerId ?? null, brokerOffsetSeconds }), [brokerId, brokerOffsetSeconds])
+  const clock = useMemo(() => ({ brokerId: brokerId ?? calendarSourceId ?? null, brokerOffsetSeconds }),
+    [brokerId, calendarSourceId, brokerOffsetSeconds])
   const storageRange = useMemo(() => {
     if (!range) return null
     const margin = policyEpisodeWindowMs
@@ -92,18 +94,18 @@ export function useInspector({ events = noEvents, symbol, bars, timeframe, timeD
     return from === null || to === null ? { from: range.from - margin - 86400000, to: range.to + margin + 86400000 } : { from, to }
   }, [range, clock])
   const currencies = inspectorPairCurrencies(symbol)
-  const storage = useStoredCalendar(brokerId, storageRange, (supported || specialActive) && brokerTime,
-    { currencies: specialActive ? majorCurrencies : currencies })
+  const storage = useStoredCalendar(calendarSourceId, storageRange, (supported || specialActive) && brokerTime,
+    { currencies: specialActive ? majorCurrencies : currencies }, brokerId)
   const focus = focusActive && eventFocus?.key === focusKey ? eventFocus : null
   const focusRange = useMemo(() => {
     if (!focus) return null
-    const center = focus.at ?? Date.parse(focus.date + 'T12:00:00Z'), scope = { brokerId: brokerId ?? null, brokerOffsetSeconds }
-    const from = utcToChartClock(center - 86400000, scope), to = utcToChartClock(center + 86400000, scope)
+    const center = focus.at ?? Date.parse(focus.date + 'T12:00:00Z')
+    const from = utcToChartClock(center - 86400000, clock), to = utcToChartClock(center + 86400000, clock)
     return { from: from ?? center - 2 * 86400000, to: to ?? center + 2 * 86400000 }
-  }, [focus, brokerId, brokerOffsetSeconds])
+  }, [focus, clock])
   const focusCurrency = focus?.currency
   const focusCurrencies = useMemo(() => focusCurrency ? [focusCurrency] : [], [focusCurrency])
-  const focusStorage = useStoredCalendar(brokerId, focusRange, !!focus && brokerTime, { currencies: focusCurrencies })
+  const focusStorage = useStoredCalendar(calendarSourceId, focusRange, !!focus && brokerTime, { currencies: focusCurrencies }, brokerId)
   const focusedRelease = useMemo(() => !focus ? null : groupSimultaneousReleases(groupInspectorReleases(focusStorage.events, false))
     .find(release => release.events.some(event => event.value_id === focus.valueId)) ?? null, [focus, focusStorage.events])
   const focusEvent = useCallback((reading: { value_id: string; at: number | null; date: string }, currency: string) => {
@@ -157,10 +159,10 @@ export function useInspector({ events = noEvents, symbol, bars, timeframe, timeD
   return useMemo(() => ({ supported, preferences, applyPreferences, specialActive, specialPreferences, applySpecialPreferences, clearFilterPreview,
     markerColors: activePreferences.currencyColors, selectMarkerRelease, storageFailed, rangePreset, setRangePreset, customFrom, setCustomFrom,
     customTo, setCustomTo, range, rangeDates, today, selectCustomRange, allReleases, releases, markers, selectedRelease, selectRelease, now,
-    markerBars, buildMarkersForBars, brokerTime, brokerOffsetSeconds, brokerId, storage, focusEvent, focusedValueId, focusError, focusLoading }),
+    markerBars, buildMarkersForBars, brokerTime, brokerOffsetSeconds, brokerId, calendarSourceId, storage, focusEvent, focusedValueId, focusError, focusLoading }),
     [supported, preferences, applyPreferences, specialActive, specialPreferences, applySpecialPreferences, clearFilterPreview, activePreferences.currencyColors,
       selectMarkerRelease, storageFailed, rangePreset, customFrom, customTo, range, rangeDates, today,
       selectCustomRange, allReleases, releases, markers, selectedRelease, selectRelease, now, markerBars, buildMarkersForBars,
-      brokerTime, brokerOffsetSeconds, brokerId, storage, focusEvent, focusedValueId, focusError, focusLoading])
+      brokerTime, brokerOffsetSeconds, brokerId, calendarSourceId, storage, focusEvent, focusedValueId, focusError, focusLoading])
 }
 export type InspectorView = ReturnType<typeof useInspector>

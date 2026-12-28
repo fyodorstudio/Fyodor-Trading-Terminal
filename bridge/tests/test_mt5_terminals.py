@@ -59,6 +59,27 @@ async def request(path, terminal, payload=None, tab='tab-a'):
 
 
 class TerminalRoutingTest(IsolatedAsyncioTestCase):
+    async def test_primary_calendar_is_independent_of_the_chart_terminal_and_instance(self):
+        primary = 'Pepperstone-Demo'
+        server = 1_800_000_000
+        payload = dict(protocol_version=1, source_id=primary, publisher_key='main', instance_id='first',
+                       kind='snapshot', snapshot_id='snapshot', sent_at_local_seconds=server, server_time_seconds=server,
+                       gmt_time_seconds=server - 7200, server_utc_offset_seconds=7200)
+        with (patch.object(bridge, 'calendar_store', CalendarStore(ActivityLedger(), primary, 'main')),
+              patch('fyodor_bridge.calendar_ingestion.utc_milliseconds', return_value=server * 1000) as now):
+            for standby in ({**payload, 'source_id': CLASSIC_SERVER}, {**payload, 'publisher_key': 'standby'}):
+                self.assertTrue((await request('/calendar/ingest', 'classic', standby))[1]['standby'])
+            self.assertTrue((await request('/calendar/ingest', 'pepperstone', payload))[1]['committed'])
+            for terminal in ('pepperstone', 'classic'):
+                self.assertEqual((await request('/calendar', terminal))[1]['source']['instance_id'], 'first')
+                self.assertEqual((await request('/health', terminal))[1]['calendar_source_id'], primary)
+            restarted = {**payload, 'instance_id': 'second'}
+            self.assertTrue((await request('/calendar/ingest', 'classic', restarted))[1]['standby'])
+            now.return_value += 31_000
+            self.assertEqual((await request('/calendar', 'classic'))[1]['source']['status'], 'stale')
+            self.assertTrue((await request('/calendar/ingest', 'classic', restarted))[1]['committed'])
+            self.assertEqual((await request('/calendar', 'pepperstone'))[1]['source']['instance_id'], 'second')
+
     async def test_calendar_snapshots_survive_interleaved_publishers(self):
         server = 1_800_000_000
         publisher = dict(protocol_version=1, instance_id='same-id', sent_at_local_seconds=server,

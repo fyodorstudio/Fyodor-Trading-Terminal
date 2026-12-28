@@ -5,25 +5,38 @@ import { readChartDrawings, saveChartDrawings } from './chart-drawing-storage'
 import { isSupplyDemandTool, type DrawingToolId } from './drawing-tool'
 
 const noDrawings: ChartDrawingRecord[] = []
+export const drawingInstrumentKey = (symbol: string, source?: string) => JSON.stringify([source, symbol])
 
-export function useChartDrawings(symbol: string, timeframe: ChartTimeframe) {
+export function useChartDrawings(symbol: string, timeframe: ChartTimeframe, source?: string) {
   const [allDrawings, setAllDrawings] = useState<ChartDrawingRecord[]>(readChartDrawings)
   const drawingsBySymbol = useMemo(() => {
     const groups = new Map<string, ChartDrawingRecord[]>()
     for (const drawing of allDrawings) {
-      const group = groups.get(drawing.symbol)
+      const key = drawingInstrumentKey(drawing.symbol, drawing.source)
+      const group = groups.get(key)
       if (group) group.push(drawing)
-      else groups.set(drawing.symbol, [drawing])
+      else groups.set(key, [drawing])
     }
     return groups
   }, [allDrawings])
-  const drawings = drawingsBySymbol.get(symbol) ?? noDrawings
+  const drawings = drawingsBySymbol.get(drawingInstrumentKey(symbol, source)) ?? noDrawings
+
+  const assignLegacyDrawings = useCallback((target: string, instrument?: string) => {
+    setAllDrawings(current => {
+      if (!current.some(drawing => !drawing.source && (!instrument || drawing.symbol === instrument))) return current
+      const next = current.map(drawing => !drawing.source && (!instrument || drawing.symbol === instrument)
+        ? { ...drawing, source: target } : drawing)
+      saveChartDrawings(next)
+      return next
+    })
+  }, [])
 
   const addDrawing = useCallback(
     (tool: DrawingToolId, points: ChartDrawingPoint[]) => {
       const nextDrawing: ChartDrawingRecord = {
         id: globalThis.crypto?.randomUUID?.() ?? `${Date.now()}-${Math.random()}`,
         symbol,
+        source,
         timeframe,
         tool,
         points,
@@ -31,7 +44,7 @@ export function useChartDrawings(symbol: string, timeframe: ChartTimeframe) {
       }
       setAllDrawings((current) => {
         const retained = isSupplyDemandTool(tool)
-          ? current.filter(drawing => drawing.symbol !== symbol || drawing.tool !== tool)
+          ? current.filter(drawing => drawing.symbol !== symbol || drawing.source !== source || drawing.tool !== tool)
           : current
         const next = [...retained, nextDrawing]
         saveChartDrawings(next)
@@ -39,7 +52,7 @@ export function useChartDrawings(symbol: string, timeframe: ChartTimeframe) {
       })
       return nextDrawing.id
     },
-    [symbol, timeframe],
+    [symbol, timeframe, source],
   )
 
   const updateDrawingPoint = useCallback((drawingId: string, pointIndex: number, point: ChartDrawingPoint, persist: boolean) => {
@@ -111,16 +124,17 @@ export function useChartDrawings(symbol: string, timeframe: ChartTimeframe) {
 
   const clearPairDrawings = useCallback(() => {
     setAllDrawings((current) => {
-      const next = current.filter((drawing) => drawing.symbol !== symbol)
+      const next = current.filter((drawing) => drawing.symbol !== symbol || drawing.source !== source)
       saveChartDrawings(next)
       return next
     })
-  }, [symbol])
+  }, [symbol, source])
 
   return {
     drawings,
     drawingsBySymbol,
     pairDrawingCount: drawings.length,
+    assignLegacyDrawings,
     addDrawing,
     updateDrawingPoint,
     updateDrawingPoints,

@@ -101,15 +101,22 @@ class StoreObservations:
             self.db.execute("DELETE FROM query_absences WHERE source_id=? AND value_id=? AND observed_at<=?",
                             (source_id, event["value_id"], observed_at))
 
+    def accepts_publisher(self, source_id, publisher_key):
+        return (self.primary_source is None or source_id == self.primary_source) and (
+            self.publisher_key is None or publisher_key == self.publisher_key)
+
     def register(self, context: PublisherContext):
+        if not self.accepts_publisher(context.source_id, context.publisher_key):
+            return False
         with self.lock, self.db:
             now = self.clock()
             self.db.execute("INSERT OR IGNORE INTO sources(id, server_now) VALUES (?,?)",
                             (context.source_id, context.server_time_seconds))
-            self.db.execute("""UPDATE sources SET instance_id=?,offset_seconds=?,publisher_seen_at=?,server_now=max(server_now,?)
+            updated = self.db.execute("""UPDATE sources SET instance_id=?,offset_seconds=?,publisher_seen_at=?,server_now=max(server_now,?)
                 WHERE id=? AND (instance_id IS NULL OR instance_id=? OR publisher_seen_at IS NULL OR publisher_seen_at<=?)""",
                 (context.instance_id, context.server_utc_offset_seconds, now, context.server_time_seconds,
                  context.source_id, context.instance_id, now - 30))
+            return updated.rowcount == 1
 
     def collect(self, source_id, events, instance_id, observed_at=None, capture_offset_seconds=None, snapshot_at=None):
         with self.lock, self.db:

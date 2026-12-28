@@ -17,10 +17,13 @@ import type { BacktestRun } from '../backtest/backtest-run'
 import type { BacktestTrade } from '../backtest/market-structure-backtest'
 import { MarketChartErrorBoundary } from '../market-data/candlestick-chart/MarketChartErrorBoundary'
 import { FloatingDrawingToolbar } from '../market-data/chart-drawings/FloatingDrawingToolbar'
+import { drawingInstrumentKey } from '../market-data/chart-drawings/use-chart-drawings'
 import { drawingStyleVariables, readDrawingToolbarPreferences, saveDrawingToolbarPreferences, type DrawingToolbarPreferences } from '../market-data/chart-drawings/drawing-toolbar-preferences'
 import { ChartSettingsPopover } from '../market-data/chart-settings/ChartSettingsPopover'
 import { readSymbolLabelPosition, saveSymbolLabelPosition, type SymbolLabelPosition } from '../market-data/chart-settings/chart-appearance-preference'
 import { CandleHistoryLoadingNotice, MarketDataNotice } from '../market-data/mt5-feed/MarketDataNotice'
+import { TerminalMarketFeed } from '../market-data/mt5-feed/TerminalMarketFeeds'
+import { BridgeConnectionContext } from '../system-connectivity/bridge-status/bridge-status-context'
 import { BottomDockPanel } from '../workspace-docking/bottom-dock/BottomDockPanel'
 import { readBottomDockLayout, saveBottomDockLayout, type BottomDockLayout } from '../workspace-docking/bottom-dock/bottom-dock-layout'
 import { LeftDockPanel } from '../workspace-docking/left-dock/LeftDockPanel'
@@ -44,6 +47,8 @@ import { NewsFlowPanel } from '../news-flow/NewsFlowPanel'
 import { NewsSoundAlerts } from '../news-flow/NewsSoundAlerts'
 import { PriceAlertDeliveryNotice } from '../price-alerts/PriceAlertDeliveryNotice'
 import { priceAlertDrawings } from '../price-alerts/price-alert-drawings'
+import { priceAlertMatchesSource } from '../price-alerts/price-alert-store'
+import { isUniqueBroker } from '../system-connectivity/bridge-status/terminal-source'
 import { heatmapNewsSelection } from '../news-flow/date-range'
 import { selectNewsDate } from '../news-flow/settings'
 import { VolumeSettingsDialog } from '../market-data/indicators/volume/VolumeSettingsDialog'
@@ -170,7 +175,8 @@ function TerminalWorkspaceContent() {
     renameChartGroup, moveChartGroup, changeChartLabelSuffix, matchVisibleTimeframes, cycleChartFollowMode, setSoundOnVpChange,
     theme, chartAppearance, timeDisplay, activeDrawingTool, selectedDrawingId, setSelectedDrawingId,
     drawingToolbarVisible, eventIconMode, cycleEventIcons, bottomDockWindow, dockSize, settingsOpen, setSettingsOpen, marketWatch, appendActivity,
-    bridge, marketData, activeSymbol, bars, brokerId, inspector, quote, drawings, drawingsBySymbol, pairDrawingCount,
+    bridge, catalogSources, publishCatalog, sourceForTab, connectionForTab, selectInstrument, selectChartTerminal,
+    marketData, activeSymbol, bars, brokerId, calendarSourceId, inspector, quote, drawings, drawingsBySymbol, pairDrawingCount,
     updateDrawingPoint, updateDrawingPoints, updateDrawingText, updatePositionWidth, handleDeleteDrawing, changeAlertDrawingDrag,
     selectSymbol, selectTimeframe, recordChartData, changeTheme, changeChartAppearance, changeTimeDisplay,
     createDrawing, chooseDrawingTool, selectCrosshair, deletePairDrawings, toggleBottomDock, exitDrawingMode,
@@ -203,16 +209,17 @@ function TerminalWorkspaceContent() {
   if (!chartViewports) setViewportsByGroup(current => ({ ...current, [groupId]: { 1: {}, 2: {}, 3: {}, 4: {}, 5: {}, 6: {} } }))
   const visiblePanes = chartTabs.panes.slice(0, chartTabs.layout)
   const visibleTabs = visiblePanes.map(id => chartTabs.tabs.find(tab => tab.id === id)!)
-  const multiPaneScope = JSON.stringify([brokerId, bridge.generation, groupId, visibleTabs.map(({ id, symbol }) => [id, symbol])])
+  const compatibleChartClocks = Boolean(brokerId && visibleTabs.every(({ id }) => sourceForTab(id).brokerId === brokerId))
+  const multiPaneScope = JSON.stringify([groupId, visibleTabs.map(({ id, terminalId, symbol }) => [id, terminalId, sourceForTab(id).generation, symbol])])
   const [multiPaneRequest, setMultiPaneRequest] = useState<MultiPaneRequest | null>(null)
   const [appliedMultiPaneRequest, setAppliedMultiPaneRequest] = useState<MultiPaneRequest | null>(null)
   const [mergePaneTimelines] = useState(createSharedChartTimeline)
-  const matchedRequest = multiPaneRequest?.scope === multiPaneScope &&
+  const matchedRequest = compatibleChartClocks && multiPaneRequest?.scope === multiPaneScope &&
     visibleTabs.every(tab => tab.timeframe === multiPaneRequest.timeframe) ? multiPaneRequest : null
   if (multiPaneRequest && !matchedRequest) setMultiPaneRequest(null)
   const focusPane = (id: ChartSlot) => { focusChart(id); setPaneFocused(true) }
   const matchVisibleCharts = () => {
-    if (!paneFocused) return
+    if (!paneFocused || !compatibleChartClocks) return
     const view = chartViewportRefs[chartTabs.focused].current?.readView()
     if (!view) return
     for (const id of visiblePanes) chartViewportRefs[id].current?.matchView({ dates: view.dates }, timeframe)
@@ -233,9 +240,6 @@ function TerminalWorkspaceContent() {
     return () => window.removeEventListener('pointerdown', clearOutsideFocus, true)
   }, [paneFocused])
   const brokerOffsetSeconds = bridge.brokerOffsetSeconds
-  const passiveDrawings = useMemo(() => new Map(chartTabs.tabs.map(tab => [tab.id, [
-    ...(drawingsBySymbol.get(tab.symbol) ?? []), ...priceAlertDrawings(priceAlerts.brokerAlerts, tab.symbol, tab.timeframe),
-  ]])), [chartTabs.tabs, drawingsBySymbol, priceAlerts.brokerAlerts])
   const passivePriceLines = useMemo(() => ({ alerts: priceAlerts.brokerAlerts, dragEnabled: false, selectedAlertId: null,
     onPriceChange: priceAlerts.moveAlert, onDragChange: priceAlerts.setDraggingAlertId, onDeleteAlert: priceAlerts.deleteAlert,
   }), [priceAlerts.brokerAlerts, priceAlerts.moveAlert, priceAlerts.setDraggingAlertId, priceAlerts.deleteAlert])
@@ -244,12 +248,12 @@ function TerminalWorkspaceContent() {
   const chartScope = `${viewportScope}:${chartTabs.focused}:${activeSymbol}:${timeframe}`
   const backtestOpen = bottomDockWindow === 'backtest'
   const replayOpen = bottomDockWindow === 'replay'
-  const replayInstrument = { symbol: activeSymbol, timeframe, generation: bridge.generation, precision: quote?.precision ?? 5,
+  const replayInstrument = { symbol: activeSymbol, timeframe, generation: bridge.generation, terminalId: bridge.terminalId, precision: quote?.precision ?? 5,
     ticksAvailable: bridge.connected && !quote?.synthetic, detailed: reactionBand.enabled }
   const replay = useChartReplay(replayOpen, chartScope, bars, timeframeToSeconds(timeframe), brokerOffsetSeconds, backtestOpen, replayInstrument)
   const manual = useManualReplayTrades(replayOpen, chartScope, replay, replayInstrument, { brokerId, brokerOffsetSeconds }, quote)
   const backtest = useBacktest(backtestOpen, chartScope, bars, replay.latest, {
-    connected: bridge.connected, generation: bridge.generation, symbol: activeSymbol, synthetic: quote?.synthetic,
+    connected: bridge.connected, generation: bridge.generation, symbol: activeSymbol, synthetic: quote?.synthetic, terminalId: bridge.terminalId,
     marketStructure, changeMarketStructure,
   })
   const trueReplay = backtest.replay.view
@@ -418,7 +422,7 @@ function TerminalWorkspaceContent() {
   const pickerScope = !chartPicking && !trueReplay && (ledgerSupported || detailOpen) && (bottomDockWindow === 'ledger' || detailOpen) && replay.bars.length && brokerClockProfile(brokerId) && !activeDrawingTool && !wildcards.placing && !wildcards.editor
     ? `${brokerId}:${activeSymbol}:${timeframe}` : null
   const wildcardIconsVisible = eventIconMode === 'wildcards' || eventIconMode === 'all'
-  const [tradeDraft, setTradeDraft] = useState<TradeChartDraft | null>(null)
+  const [tradeDraftState, setTradeDraftState] = useState<{ scope: string; draft: TradeChartDraft } | null>(null)
   const [chartTradeSelection, setChartTradeSelection] = useState<{ position: Position; scope: string }>()
   const [paperDraft, setPaperDraft] = useState<TradeChartDraft | null>(null)
   const [paperLadderReveal, setPaperLadderReveal] = useState(0)
@@ -427,10 +431,19 @@ function TerminalWorkspaceContent() {
     showPaperTradeLevels(id, open)
     if (open) setPaperLadderReveal(value => value + 1)
   }, [manualExpanded, paperDraft, showPaperTradeLevels])
-  const [tradeAccount, setTradeAccount] = useState<TradeEntryChartRows | null>(null)
+  const [tradeAccountState, setTradeAccountState] = useState<{ scope: string; account: TradeEntryChartRows } | null>(null)
   const [tradeEntry, setTradeEntry] = useState<{ scope: string; account: string; key: string; unavailable?: boolean } | null>(null)
   const tradeEntryOpen = bottomDockWindow === 'trade-entry'
-  const tradeChartLive = tradeEntryOpen && bridge.connected && chartReplayEnd === null && !quote?.synthetic
+  const tradeUiScope = `${viewportScope}:${bridge.accountLogin}:${chartTabs.focused}`
+  const tradeDraft = tradeDraftState?.scope === tradeUiScope ? tradeDraftState.draft : null
+  const tradeAccount = tradeAccountState?.scope === tradeUiScope ? tradeAccountState.account : null
+  const setTradeDraft = useCallback((draft: TradeChartDraft | null) => {
+    setTradeDraftState(current => draft ? { scope: tradeUiScope, draft } : current?.scope === tradeUiScope ? null : current)
+  }, [tradeUiScope])
+  const setTradeAccount = useCallback((account: TradeEntryChartRows | null) => {
+    setTradeAccountState(current => account ? { scope: tradeUiScope, account } : current?.scope === tradeUiScope ? null : current)
+  }, [tradeUiScope])
+  const tradeChartLive = tradeEntryOpen && bridge.connected && chartReplayEnd === null && Boolean(quote && !quote.synthetic)
   const tradeAccountScope = `${tradeAccount?.server}:${tradeAccount?.login}`
   const tradeLadderScope = `${chartScope}:${tradeAccountScope}`
   const selectChartTrade = useCallback((position: Position) => setChartTradeSelection({ position, scope: tradeLadderScope }), [tradeLadderScope])
@@ -532,7 +545,11 @@ function TerminalWorkspaceContent() {
   const toggleVolumeLayer = useCallback((layer: 'barsVisible' | 'relativeLineVisible' | 'averageVisible') => changeVolume({ ...volume, [layer]: !volume[layer] }), [volume, changeVolume])
   const recordChartTrace = useCallback((trace: string) => appendActivity('Chart', 'Timeframe trace', trace), [appendActivity])
   return (
+    <BridgeConnectionContext.Provider value={bridge}>
     <DisplayClockProvider brokerId={brokerId} brokerOffsetSeconds={brokerOffsetSeconds} preference={timeDisplay}>
+    {catalogSources.map(source => <TerminalMarketFeed key={source.terminalId} source={source}
+      enrich={!marketWatch.collapsed && leftDockTab === 'market-watch' && marketWatch.metric === 'daily'}
+      selected={source.terminalId === bridge.terminalId ? selectedTab?.symbol ?? '' : ''} onFeed={publishCatalog} />)}
     <NewsSoundAlerts />
     <PriceAlertDeliveryNotice controller={priceAlerts} />
     {bridge.connected && vpAlerts.monitors.map(monitor =>
@@ -544,7 +561,7 @@ function TerminalWorkspaceContent() {
         monitor={vpReplayMonitor} bars={bars} index={replay.index} step={timeframeToSeconds(timeframe)}
         lookback={volumeProfile.autoLookbackMinutes} generation={bridge.generation} offset={brokerOffsetSeconds}
         precision={quote?.precision ?? 5} onReading={vpAlerts.onReading} onEvents={vpAlerts.onEvents} />}
-    <LedgerProvider broker={brokerId} enabled={ledgerCurrencies.length > 0 && (detailOpen || bottomDockWindow === 'ledger')} pickerScope={pickerScope} currencies={ledgerCurrencies}>
+    <LedgerProvider broker={calendarSourceId} enabled={ledgerCurrencies.length > 0 && (detailOpen || bottomDockWindow === 'ledger')} pickerScope={pickerScope} currencies={ledgerCurrencies}>
     <div className={`terminal-shell${bottomDockWindow ? ' bottom-dock-open' : ''}`}
       style={{ '--bottom-dock-height': `${dockSize.height}px` } as CSSProperties}>
       <main className={`terminal-workspace${marketWatch.collapsed ? ' market-watch-collapsed' : ''}`}>
@@ -554,10 +571,9 @@ function TerminalWorkspaceContent() {
           selectedSymbol={activeSymbol}
           timeframe={timeframe}
           brokerId={brokerId}
-          generation={bridge.generation}
-          marketWatchStatus={marketData.marketWatchStatus}
-          marketWatchError={marketData.marketWatchError}
-          onSelectSymbol={selectSymbol}
+          terminals={catalogSources}
+          focusedTerminalId={bridge.terminalId}
+          onSelectInstrument={selectInstrument}
           onSelectAlertChart={selectAlertChart}
           selectedZoneId={selectedZoneId}
           activeTab={leftDockTab}
@@ -590,7 +606,8 @@ function TerminalWorkspaceContent() {
             onRefocus={() => refocusChart(activeSymbol)}
             refocusDisabled={!bars.length}
             onMatchVisibleCharts={matchVisibleCharts}
-            matchVisibleChartsDisabled={!paneFocused || !bars.length || visiblePanes.length < 2}
+            matchVisibleChartsDisabled={!compatibleChartClocks || !paneFocused || !bars.length || visiblePanes.length < 2}
+            matchVisibleChartsHint={visiblePanes.length > 1 && !compatibleChartClocks ? 'Refocus requires charts on the same broker server.' : undefined}
             chartFollowMode={selectedTab?.chartFollowMode}
             chartFollowDisabled={!selectedTab || chartPicking}
             onCycleChartFollowMode={cycleChartFollowMode}
@@ -647,10 +664,10 @@ function TerminalWorkspaceContent() {
             dailyRangeTrigger={dailyRangeTrigger}
             onToggleDailyRange={() => toggleRightPanel('daily-range')}
           />
-          <ChartTabStrip state={chartTabs} chartGroups={chartGroups} paneFocused={paneFocused} symbols={marketData.symbols}
+          <ChartTabStrip state={chartTabs} chartGroups={chartGroups} paneFocused={paneFocused} terminals={catalogSources}
             popup={chartPopup} setPopup={setChartPopup} onFocus={focusPane} onLayout={selectChartLayout}
             chartSettings={settingsButtonHidden ? { open: settingsOpen, toggle: toggleChartSettings } : undefined}
-            onAddChart={symbol => { addChart(symbol); setPaneFocused(true) }} onCancelAdd={() => addChartTrigger.current?.focus()}
+            onAddChart={instrument => { addChart(instrument); setPaneFocused(true) }} onCancelAdd={() => addChartTrigger.current?.focus()}
             onAddGroup={() => { setChartPopup(null); setPaneFocused(false); setSessionCursorTime(null); addChartGroup() }}
             onSelectGroup={switchGroup} onRenameGroup={renameChartGroup} onDeleteGroup={removeGroup} onMoveGroup={moveChartGroup} onClose={id => {
               setViewportsByGroup(current => ({ ...current, [groupId]: { ...current[groupId], [id]: {} } }))
@@ -660,13 +677,19 @@ function TerminalWorkspaceContent() {
             <div className="chart-grid" data-layout={chartTabs.layout}>
               {visiblePanes.map((id) => {
                 const tab = chartTabs.tabs.find(tab => tab.id === id)!
+                const paneSource = sourceForTab(id)
+                const liveServer = catalogSources.find(source => source.terminalId === tab.terminalId)?.brokerId
+                const chooseBroker = tab.terminalId === null || Boolean(liveServer && tab.brokerId && liveServer !== tab.brokerId)
                 const focused = id === chartTabs.focused
                 const feed = marketData.chartFeeds[id]
                 const symbol = feed.activeSymbol
                 const paneTimeframe = tab.timeframe
-                const paneQuote = focused ? quote : marketData.symbols.find(item => item.symbol === symbol)
+                const paneQuote = focused ? quote : paneSource.marketWatch.symbols.find(item => item.symbol === symbol)
+                const paneAlertRows = focused ? priceAlerts.brokerAlerts
+                  : priceAlerts.alerts.filter(alert => priceAlertMatchesSource(alert, paneSource.brokerId, paneSource.terminalId,
+                    isUniqueBroker(paneSource.terminals, paneSource.brokerId)))
                 const paneBars = focused ? chartBars : feed.bars
-                const spreadQuote = chartAppearance.priceLineMode === 'spread' && marketData.marketWatchStatus === 'live' &&
+                const spreadQuote = chartAppearance.priceLineMode === 'spread' && paneSource.marketWatch.marketWatchStatus === 'live' &&
                   feed.chartStatus === 'live' && (!focused || chartReplayEnd === null) && !paneQuote?.synthetic ? paneQuote : undefined
                 const refocus = refocusRequests[id]
                 const focusedControls = focused ? {
@@ -712,36 +735,41 @@ function TerminalWorkspaceContent() {
                   renderChartOverlay: chartPicking ? undefined : renderChartWithLedger,
                 } : inactiveChartControls
 
-                return <ChartFrame key={`${groupId}:${id}`} focused={focused && paneFocused} onFocus={() => focusPane(id)}
+                return <BridgeConnectionContext.Provider key={`${groupId}:${id}`} value={connectionForTab(id)}>
+                  <DisplayClockProvider brokerId={paneSource.brokerId} brokerOffsetSeconds={paneSource.brokerOffsetSeconds} preference={timeDisplay}>
+                  <ChartFrame focused={focused && paneFocused} onFocus={() => focusPane(id)}
                   onError={error => appendActivity('Chart', 'Chart error caught', error.message, { severity: 'error' })}
                   chart={{ ...focusedControls, symbol, bars: paneBars, timeframe: paneTimeframe, zoneStyle: currentDrawingPreferences.zoneAlert,
                     liveBid: spreadQuote?.bid, liveAsk: spreadQuote?.ask,
                     volumeProfile: volumeProfileEnabled && (!focused || !trueReplay) ? {
-                      symbol, scope: `${brokerId}:${bridge.generation}:${groupId}:${id}:${symbol}`, generation: bridge.generation, precision: paneQuote?.precision ?? 5,
-                      connected: bridge.connected, brokerOffset: brokerOffsetSeconds, replayEnd: focused ? replay.end : null,
+                      symbol, scope: `${paneSource.terminalId}:${paneSource.generation}:${groupId}:${id}:${symbol}`, generation: paneSource.generation, precision: paneQuote?.precision ?? 5,
+                      connected: paneSource.connected, brokerOffset: paneSource.brokerOffsetSeconds, replayEnd: focused ? replay.end : null,
                       replaySeekRevision: replay.seekRevision, replayFocusRevision: replay.focusRevision, replayAnchorTime: replay.anchor,
                       drawingActive: !focused || Boolean(activeDrawingTool || wildcards.placing || wildcards.editor || chartPicking),
                       onStartDrawing: () => { selectCrosshair(); wildcards.setPlacing(false) },
                       preferences: volumeProfile, onChangePreferences: changeVolumeProfile,
-                      onMonitor: bridge.connected ? () => monitorFromProfile(symbol, paneTimeframe) : undefined,
+                      onMonitor: focused && paneSource.connected ? () => monitorFromProfile(symbol, paneTimeframe) : undefined,
                       zoneSound: { band: tab.soundOnVpChange === true, poc: tab.soundOnVpPocChange === true,
                         onToggle: (trigger, enabled) => toggleVpZoneSound(id, trigger, enabled),
                         onChange: focused ? vpAlerts.playConfiguredSound : ignoreChartAction },
                     } : undefined,
-                    fitContentKey: `${symbol}:${paneTimeframe}`, viewportMemory: chartViewports?.[id], timeViewportRef: chartViewportRefs[id], sharedTimeline,
+                    fitContentKey: `${paneSource.terminalId}:${symbol}:${paneTimeframe}`, viewportMemory: chartViewports?.[id], timeViewportRef: chartViewportRefs[id], sharedTimeline,
                     chartFollowMode: tab.chartFollowMode,
                     precision: paneQuote?.precision ?? 5, theme, appearance: chartAppearance, timeDisplay,
                     refocusRequest: refocus?.scope === `${viewportScope}:${symbol}` ? refocus.revision : undefined,
                     hasDailyCloseHistory: paneQuote?.synthetic === true && paneTimeframe === 'D1' && paneBars.some(bar => bar.closeOnly),
-                    drawings: focused ? drawings : passiveDrawings.get(id) ?? inactiveChartControls.drawings,
+                    drawings: focused ? drawings : [
+                      ...drawingsBySymbol.get(drawingInstrumentKey(symbol, tab.terminalId ? `${tab.terminalId}:${paneSource.brokerId}` : undefined)) ?? [],
+                      ...priceAlertDrawings(paneAlertRows, symbol, paneTimeframe),
+                    ],
                     readOnlyDrawings: !focused,
-                    priceAlertLines: focused ? chartPicking || trueReplay ? undefined : focusedPriceLines : passivePriceLines,
+                    priceAlertLines: focused ? chartPicking || trueReplay ? undefined : focusedPriceLines : { ...passivePriceLines, alerts: paneAlertRows },
                     hasOlderData: !feed.chartHistoryComplete, isLoadingOlderData: feed.chartHistoryLoading,
                     onRequestOlderData: feed.requestOlderBars,
                   }}>
                   {focused && vpAlerts.notice && <div className="vp-alert-notice" role="status">{vpAlerts.notice}
                     <button type="button" onClick={vpAlerts.dismissNotice} aria-label="Dismiss VP alert">×</button></div>}
-                  <MarketDataNotice status={feed.chartStatus} symbol={symbol} timeframe={paneTimeframe} error={feed.chartError} />
+                  <MarketDataNotice status={feed.chartStatus} symbol={symbol} timeframe={paneTimeframe} error={feed.chartError} chooseBroker={chooseBroker} />
                   {feed.chartStatus === 'live' && feed.chartHistoryLoading && <CandleHistoryLoadingNotice symbol={symbol} timeframe={paneTimeframe} />}
                   {focused && drawingToolbarVisible && <FloatingDrawingToolbar
                     key={activeSymbol}
@@ -763,7 +791,7 @@ function TerminalWorkspaceContent() {
                     <div className="chart-watermark-column">
                       <div className="chart-watermark-text">
                         <strong>{symbol}{tab.labelSuffix ? ` | ${tab.labelSuffix}` : ''}</strong>
-                        <span>{[paneTimeframe, bridge.terminalLabel ? sourceLabel : null,
+                        <span>{[paneTimeframe, paneSource.terminalLabel,
                           focused && chartReplayEnd !== null ? trueReplay ? 'MS Backtest Replay' : 'Replay'
                             : paneQuote?.synthetic ? 'Synthetic index'
                               : feed.chartStatus === 'live' ? null : feed.chartStatus === 'unavailable' ? 'Data unavailable' : 'Awaiting data',
@@ -771,19 +799,21 @@ function TerminalWorkspaceContent() {
                       </div>
                     </div>
                   </div>
-                </ChartFrame>
+                  </ChartFrame>
+                  </DisplayClockProvider>
+                </BridgeConnectionContext.Provider>
               })}
               {Array.from({ length: Math.max(0, chartTabs.layout - chartTabs.tabs.length) }, (_, index) =>
                 <div className="chart-empty-pane" key={`empty-${index}`}>
                   <button type="button" onClick={event => { addChartTrigger.current = event.currentTarget; setChartPopup('add') }}>+ Add chart</button>
                 </div>)}
             </div>
-            {recentEventsOpen && <RecentEventsPanel brokerId={brokerId} symbol={activeSymbol} onClose={() => closeRightPanel('events')} />}
+            {recentEventsOpen && <RecentEventsPanel brokerId={calendarSourceId} symbol={activeSymbol} onClose={() => closeRightPanel('events')} />}
             {rankingOpen && <aside id="heatmap-ranking-panel" className="heatmap-ranking-slot" aria-label="Heatmap Ranking" onKeyDown={e=>{if(e.key==='Escape'){e.stopPropagation();closeRanking()}}}>
               <header><strong>Heatmap Ranking</strong><button type="button" aria-label="Close Heatmap Ranking" autoFocus onClick={closeRanking}>×</button></header>
               <div ref={setRankingTarget}/>
             </aside>}
-            {detailOpen && <CurrencyDetailPanel brokerId={brokerId} symbol={activeSymbol} onClose={() => closeRightPanel('detail')} />}
+            {detailOpen && <CurrencyDetailPanel brokerId={calendarSourceId} symbol={activeSymbol} onClose={() => closeRightPanel('detail')} />}
             {newsOpen && <NewsFlowPanel onClose={() => closeRightPanel('news')} />}
             {dailyRangeOpen && <DailyRangePanel symbol={activeSymbol} synthetic={quote?.synthetic === true} onClose={() => {
               closeRightPanel('daily-range')
@@ -816,16 +846,18 @@ function TerminalWorkspaceContent() {
             precision={quote?.precision ?? 5} onPickStart={() => {
               selectCrosshair(); wildcards.setPlacing(false); backtest.startPicking()
             }} />}
-          {bottomDockWindow === 'ledger' && <LedgerDock supported={ledgerSupported} broker={brokerId} onOpenDetail={openLedgerDetail} onViewEvent={viewLedgerEvent} />}
+          {bottomDockWindow === 'ledger' && <LedgerDock supported={ledgerSupported} broker={calendarSourceId} onOpenDetail={openLedgerDetail} onViewEvent={viewLedgerEvent} />}
           {bottomDockWindow === 'activity' && (
             <ActivityDock timeDisplay={timeDisplay} />
           )}
           <TechnicalDock visible={bottomDockWindow === 'technical'} symbol={activeSymbol} timeframe={timeframe}
             quotes={marketData.symbols} onSelectChart={selectSymbol} />
           {bottomDockWindow === 'profile' && <ProfileDock brokerId={brokerId} generation={bridge.generation} connected={bridge.connected} quotes={marketData.symbols} />}
-          {bottomDockWindow === 'alert' && <EventsDock brokerId={brokerId} focus={alertFocus} />}
-          {tradeEntryOpen && <TradeEntryDock key={`${viewportScope}:${bridge.accountLogin}:${chartTabs.focused}`} symbol={activeSymbol} timeframe={timeframe}
-            synthetic={quote?.synthetic === true} terminalId={bridge.terminalId}
+          {bottomDockWindow === 'alert' && <EventsDock sourceId={calendarSourceId} focus={alertFocus} />}
+          {tradeEntryOpen && <TradeEntryDock key={tradeUiScope} symbol={activeSymbol} timeframe={timeframe}
+            synthetic={quote?.synthetic === true} terminalId={bridge.terminalId} brokerLabel={bridge.terminalLabel}
+            expectedAccount={bridge.accountLogin === null || !brokerId ? undefined : { server: brokerId, login: String(bridge.accountLogin) }}
+            entryBlocked={!quote || chartReplayEnd !== null || marketData.marketWatchStatus !== 'live' || marketData.chartStatus !== 'live'}
             accountScope={bridge.terminalId && bridge.accountLogin !== null ? `${bridge.terminalId}:${brokerId}:${bridge.accountLogin}` : undefined}
             generation={bridge.connected ? bridge.generation : undefined} onChartDraft={setTradeDraft} onChartRowsChange={setTradeAccount}
             onSelectSymbol={symbol => { setTradeEntry(null); showTradeChart(symbol) }} chartSelection={chartTradeSelection} onShowEntry={showTradeEntry}
@@ -844,7 +876,7 @@ function TerminalWorkspaceContent() {
         sourceSymbolCount={marketData.brokerSymbols.length}
         terminalId={bridge.terminalId}
         terminals={bridge.terminals}
-        onSelectTerminal={bridge.selectTerminal}
+        onSelectTerminal={selectChartTerminal}
         selectedSymbol={activeSymbol}
         timeframe={timeframe}
         barCount={bars.length}
@@ -904,5 +936,6 @@ function TerminalWorkspaceContent() {
     </div>
     </LedgerProvider>
     </DisplayClockProvider>
+    </BridgeConnectionContext.Provider>
   )
 }

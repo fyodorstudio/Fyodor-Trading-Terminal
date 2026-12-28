@@ -69,8 +69,8 @@ export const AlertDock = memo(function AlertDock({ sourceId, alarms, focus = nul
       <div className="alert-date-scroll" ref={scrollport}>
         <div className="alert-date-meta"><span>{date} · Jakarta · MT5 calendar</span></div>
         {(storage.error || alarms.error) && <p className="alert-feed-message" role="status">{storage.error ?? alarms.error}</p>}
-        {storage.source?.publisher_status === 'offline' && <p className="alert-feed-message" role="status">Pepperstone publisher offline · showing saved readings.</p>}
-        {!storage.loading && !storage.source && !storage.error && <p role="status">No stored Pepperstone calendar. Start its publisher to populate this date.</p>}
+        {storage.source?.publisher_status === 'offline' && <p className="alert-feed-message" role="status">{sourceId} publisher offline · showing saved readings.</p>}
+        {!storage.loading && !storage.source && !storage.error && <p role="status">No saved calendar for {sourceId}. Start its publisher to populate this date.</p>}
         {partial && <p className="alert-feed-message" role="status">Partial calendar coverage for this date. Missing events may not have been captured.</p>}
         <div className="alert-table-scroll"><AlertCalendarTable groups={groups} sourceId={sourceId} alarms={alarms} now={boundaryNow} date={date} focusKey={selectedFocusKey} focusRequest={navigation?.request} /></div>
         {!groups.length && <p className="alert-empty" role="status">{storage.loading ? 'Loading events…' : 'No matching events in the available data for this date.'}</p>}

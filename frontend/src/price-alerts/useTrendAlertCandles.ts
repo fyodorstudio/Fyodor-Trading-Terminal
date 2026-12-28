@@ -15,7 +15,7 @@ type CandlePage = {
 }
 type CandleRequest = { symbol: string; timeframe: ChartTimeframe; through: number; time: number; synthetic: boolean }
 
-export async function readTrendCandles(request: CandleRequest, generation: number, signal: AbortSignal): Promise<TrendAlertChart | undefined> {
+export async function readTrendCandles(request: CandleRequest, generation: number, signal: AbortSignal, terminalId?: string | null): Promise<TrendAlertChart | undefined> {
   const { symbol, timeframe, through, time, synthetic } = request
   const step = timeframeToSeconds(timeframe)
   const count = Math.min(5000, Math.max(3, Math.ceil((time - through) / step) + 2))
@@ -23,7 +23,7 @@ export async function readTrendCandles(request: CandleRequest, generation: numbe
   const pages: CandlePage['bars'][] = []
   while (!signal.aborted) {
     const response: CandlePage = await bridgeRequest<CandlePage>(`/ohlc?symbol=${encodeURIComponent(symbol)}&timeframe=${timeframe}`
-      + `&start_pos=${start}&count=${count}&trend_alert=true${before === null ? '' : `&before=${before}`}`, signal)
+      + `&start_pos=${start}&count=${count}&trend_alert=true${before === null ? '' : `&before=${before}`}`, signal, 'GET', { terminalId })
     if (response.symbol !== symbol || response.timeframe !== timeframe || response.source_generation !== generation
       || response.start_pos !== start || !response.bars.length) return
     const first = response.bars[0].time
@@ -49,7 +49,7 @@ export async function readTrendCandles(request: CandleRequest, generation: numbe
 }
 
 export function useTrendAlertCandles(alerts: PriceAlert[], quotes: SymbolQuote[], brokerId: string | null, live: boolean, generation: number,
-  chart: TrendAlertChart | undefined, onCandles: (chart: TrendAlertChart) => void) {
+  chart: TrendAlertChart | undefined, onCandles: (chart: TrendAlertChart) => void, terminalId?: string | null) {
   const pending = useRef(new Map<string, AbortController>())
   const retryTimer = useRef<number | undefined>(undefined)
   const [retry, setRetry] = useState(0)
@@ -61,7 +61,7 @@ export function useTrendAlertCandles(alerts: PriceAlert[], quotes: SymbolQuote[]
       window.clearTimeout(retryTimer.current)
       retryTimer.current = undefined
     }
-  }, [brokerId, generation, live])
+  }, [brokerId, generation, live, terminalId])
 
   useLayoutEffect(() => {
     if (live && chart) onCandles(chart)
@@ -97,7 +97,7 @@ export function useTrendAlertCandles(alerts: PriceAlert[], quotes: SymbolQuote[]
           setRetry(value => value + 1)
         }, 1000)
       }
-      void readTrendCandles(request, generation, abort.signal).then(result => {
+      void readTrendCandles(request, generation, abort.signal, terminalId).then(result => {
         if (abort.signal.aborted) return
         if (result) onCandles(result)
         const last = result?.bars.at(-1)
@@ -107,5 +107,5 @@ export function useTrendAlertCandles(alerts: PriceAlert[], quotes: SymbolQuote[]
         if (pending.current.get(key) === abort) pending.current.delete(key)
       })
     }
-  }, [alerts, quotes, brokerId, live, generation, chart, onCandles, retry])
+  }, [alerts, quotes, brokerId, live, generation, chart, onCandles, retry, terminalId])
 }

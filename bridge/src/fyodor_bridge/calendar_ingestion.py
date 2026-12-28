@@ -203,15 +203,25 @@ class PublisherCalendar:
 
 
 class CalendarStore:
-    def __init__(self, activity: ActivityLedger) -> None:
+    def __init__(self, activity: ActivityLedger, primary_source: str | None = None, publisher_key: str | None = None) -> None:
         self._activity = activity
         self._lock = RLock()
         self._publishers: dict[tuple[str | None, str], PublisherCalendar] = {}
         self._empty = PublisherCalendar(activity)
+        self.primary_source = primary_source
+        self.publisher_key = publisher_key
+        self._primary_instance: str | None = None
 
     def ingest(self, payload: dict[str, Any]) -> dict[str, object]:
         key = (payload.get("source_id"), payload["instance_id"])
         with self._lock:
+            if self.primary_source is not None:
+                if key[0] != self.primary_source or (self.publisher_key and payload.get("publisher_key") != self.publisher_key):
+                    return {"accepted": False, "standby": True, "event_count": 0}
+                current = self._publishers.get((self.primary_source, self._primary_instance))
+                if current and self._primary_instance != key[1] and current.health()["status"] != "stale":
+                    return {"accepted": False, "standby": True, "event_count": 0}
+                self._primary_instance = key[1]
             publisher = self._publishers.get(key)
             if publisher is None:
                 publisher = PublisherCalendar(self._activity, *key)
@@ -221,7 +231,7 @@ class CalendarStore:
                                     if item.health()["last_heartbeat_at"] >= cutoff}
                 self._publishers[key] = publisher
                 return result
-        return publisher.ingest(payload)
+            return publisher.ingest(payload)
 
     def publishers(self) -> list[dict[str, object]]:
         with self._lock:
@@ -233,6 +243,8 @@ class CalendarStore:
                 return self._publishers.get((source_id, instance_id), self._empty)
             matching = [item for (_, identity), item in self._publishers.items() if identity == instance_id]
             return matching[0] if len(matching) == 1 else self._empty
+        if source_id is None:
+            source_id = self.primary_source
         if source_id is None:
             return self._empty
         matching = [item for (source, _), item in self._publishers.items() if source == source_id]

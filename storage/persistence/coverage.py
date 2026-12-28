@@ -24,8 +24,9 @@ class StoreCoverage:
             "SELECT start,end FROM coverage WHERE source_id=? AND currency=? AND (expires IS NULL OR expires>?)",
             (source_id, currency, server_now)))
 
-    def _covered_chart(self, source_id, currency, server_now):
+    def _covered_chart(self, source_id, currency, server_now, chart_source_id=None):
         intervals = []
+        chart_source = chart_source_id or source_id
         for row in self.db.execute("""SELECT start,end,reference FROM coverage
             WHERE source_id=? AND currency=? AND (expires IS NULL OR expires>?)""",
             (source_id, currency, server_now)):
@@ -33,13 +34,13 @@ class StoreCoverage:
             # query, including empty dates. Transform coverage with that same
             # clock rather than reporting a spurious midnight gap.
             offset, _ = self._capture_offset(source_id, 0, {"import_id": row[2], "job_id": row[2]})
-            _, left = project(source_id, row[0], offset)
-            _, right = project(source_id, row[1], offset)
+            _, left = project(chart_source, row[0], offset)
+            _, right = project(chart_source, row[1], offset)
             if left is not None and right is not None:
                 intervals.append((left, right))
-            elif source_id not in PROFILES:
+            elif chart_source not in PROFILES and chart_source_id is None:
                 intervals.append((row[0], row[1]))
-            elif row[1] - row[0] > 7200:
+            elif chart_source in PROFILES and row[1] - row[0] > 7200:
                 intervals.append((row[0] + 3600, row[1] - 3600))
         return merged_intervals(intervals)
 

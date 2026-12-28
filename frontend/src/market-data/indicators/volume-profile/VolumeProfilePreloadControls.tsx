@@ -1,4 +1,5 @@
 import { useEffect, useId, useRef, useState } from 'react'
+import { useBridgeConnection } from '../../../system-connectivity/bridge-status/bridge-status-context'
 import { bridgeRequest } from '../../../system-connectivity/bridge-status/bridge-client'
 
 type PreloadJob = {
@@ -23,6 +24,7 @@ export function VolumeProfilePreloadControls({ symbol, connected, brokerOffset, 
   symbol: string; connected: boolean; brokerOffset: number; timeout?: number
   onTimeoutChange: (timeout: number | undefined) => void
 }) {
+  const { terminalId } = useBridgeConnection()
   const [job, setJob] = useState<PreloadJob | null>(null)
   const [exactTicks, setExactTicks] = useState<boolean | null>(null)
   const [symbolGroups, setSymbolGroups] = useState<PreloadStatus['symbol_groups']>()
@@ -41,7 +43,7 @@ export function VolumeProfilePreloadControls({ symbol, connected, brokerOffset, 
       if (!action.current) {
         const started = revision.current
         try {
-          const result = await bridgeRequest<PreloadStatus>(endpoint, controller.signal)
+          const result = await bridgeRequest<PreloadStatus>(endpoint, controller.signal, 'GET', { terminalId })
           if (!controller.signal.aborted && started === revision.current) {
             setJob(result.job)
             setExactTicks(result.exact_ticks === true)
@@ -62,7 +64,7 @@ export function VolumeProfilePreloadControls({ symbol, connected, brokerOffset, 
       window.clearTimeout(timer)
       action.current?.abort()
     }
-  }, [])
+  }, [terminalId])
 
   async function submit(path: string) {
     if (action.current) return
@@ -72,7 +74,7 @@ export function VolumeProfilePreloadControls({ symbol, connected, brokerOffset, 
     setBusy(true)
     setError('')
     try {
-      const result = await bridgeRequest<{ job: PreloadJob }>(path, controller.signal, 'POST')
+      const result = await bridgeRequest<{ job: PreloadJob }>(path, controller.signal, 'POST', { terminalId })
       if (!controller.signal.aborted) setJob(result.job)
     } catch (failure) {
       if (!controller.signal.aborted) setError(failure instanceof Error ? failure.message : 'Preload request failed')

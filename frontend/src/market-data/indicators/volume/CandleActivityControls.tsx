@@ -3,6 +3,7 @@ import { createPortal } from 'react-dom'
 import type { IChartApi, LogicalRange, MouseEventParams, Time } from 'lightweight-charts'
 import { chartClockToUtc } from '../../../appearance/time-display/chart-clock'
 import { useDisplayClock } from '../../../appearance/time-display/useDisplayClock'
+import { useBridgeConnection } from '../../../system-connectivity/bridge-status/bridge-status-context'
 import { bridgeRequest } from '../../../system-connectivity/bridge-status/bridge-client'
 import { timeframeToSeconds } from '../../chart-drawings/position-drawing-geometry'
 import { projectLogicalSlot, type DrawingTimeline } from '../../chart-drawings/drawing-coordinates'
@@ -19,8 +20,9 @@ const tickDeltaLineLabels = [['up', 'Upticks'], ['down', 'Downticks'], ['total',
 const totalTicks = ({ up, down, flat, unknown }: TickCounts) => up + down + flat + unknown
 
 function useCandleReading<T>(request: string | null, refreshUntil?: number | null) {
+  const { terminalId } = useBridgeConnection()
   const [retry, setRetry] = useState(0)
-  const key = request ? `${request}:${retry}` : null
+  const key = request ? `${terminalId}:${request}:${retry}` : null
   const [reading, setReading] = useState<{ key: string; data?: T; error?: string } | null>(null)
   useEffect(() => {
     if (!key || !request) return
@@ -29,7 +31,7 @@ function useCandleReading<T>(request: string | null, refreshUntil?: number | nul
     const read = async () => {
       const started = Date.now()
       try {
-        const data = await bridgeRequest<T>(request, controller.signal)
+        const data = await bridgeRequest<T>(request, controller.signal, 'GET', { terminalId })
         if (!controller.signal.aborted) setReading({ key, data })
       } catch (error) {
         if (!controller.signal.aborted) setReading({ key, error: error instanceof Error ? error.message : 'MT5 data unavailable' })
@@ -42,7 +44,7 @@ function useCandleReading<T>(request: string | null, refreshUntil?: number | nul
     }
     void read()
     return () => { controller.abort(); window.clearTimeout(timer) }
-  }, [key, request, refreshUntil])
+  }, [key, request, refreshUntil, terminalId])
   return { current: reading?.key === key ? reading : null, retry: () => setRetry(value => value + 1) }
 }
 

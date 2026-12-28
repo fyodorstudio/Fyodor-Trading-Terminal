@@ -13,6 +13,7 @@ export type BridgeConnection = {
   accountCurrency: string | null
   terminalId: string | null
   terminalLabel: string | null
+  calendarSourceId?: string | null
   terminals: readonly Mt5TerminalConnection[]
   selectTerminal: (id: string) => void
 }

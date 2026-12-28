@@ -67,13 +67,14 @@ export function TerminalStatusBar({
         }
       }}>
         <button type="button" className="status-message status-terminal-button" ref={terminalButton}
-          title="Select MT5 terminal for this tab" aria-label={`Select MT5 terminal · ${sourceLabel}`}
+          title="Select MT5 terminal for the focused chart" aria-label={`Select MT5 terminal · ${sourceLabel}`}
           aria-expanded={terminalsOpen} aria-controls={terminalPickerId} onClick={() => setTerminalsOpen(open => !open)}>
           <i className={`status-dot ${sourceState}`} /> <span>{sourceLabel} · {sourceSymbolCount} symbols</span>
           <span aria-hidden="true">▾</span>
         </button>
         {terminalsOpen && <div className="status-terminal-options" id={terminalPickerId} role="group" aria-label="MT5 terminals">
           {terminals.map(terminal => <button type="button" key={terminal.id} aria-pressed={terminal.id === terminalId}
+            disabled={!terminal.connected}
             onClick={() => {
               onSelectTerminal(terminal.id)
               setTerminalsOpen(false)

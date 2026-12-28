@@ -10,7 +10,7 @@ import { initializeMacroWorkspace } from './macro-workspace'
 import { applyMacroEssentials } from './macro-essentials'
 const noMacroEvents: MacroTextEvent[] = []
 
-export function useMacroIndicator(symbol: string, brokerId: string | null) {
+export function useMacroIndicator(symbol: string, brokerId: string | null, calendarSource = brokerId) {
   const [macroPreferences, setPreferences] = useState<MacroPreferences>(() => {
     const saved = readMacroPreferences(symbol)
     const current = { ...saved, activeCurrency: saved.activeCurrency ?? saved.currencies?.[0] ?? 'USD' }
@@ -29,11 +29,11 @@ export function useMacroIndicator(symbol: string, brokerId: string | null) {
   const meetings = forecasts.meetings
   // Selected exact series share one paged snapshot and one calendar polling clock.
   const [range] = useState(() => ({ from: 0, to: Date.UTC(new Date().getUTCFullYear() + 2, 0, 1) }))
-  const stored = useStoredCalendar(brokerId, range, active && keys.length > 0, { currencies: [...new Set(keys.map(key => macroCatalog[key].currency))] as ('USD' | 'EUR' | 'GBP' | 'JPY' | 'CHF' | 'CAD' | 'AUD' | 'NZD')[], eventIds: keys.map(key => macroCatalog[key].eventId) })
+  const stored = useStoredCalendar(calendarSource, range, active && keys.length > 0, { currencies: [...new Set(keys.map(key => macroCatalog[key].currency))] as ('USD' | 'EUR' | 'GBP' | 'JPY' | 'CHF' | 'CAD' | 'AUD' | 'NZD')[], eventIds: keys.map(key => macroCatalog[key].eventId) }, brokerId)
   const textCurrency = macroPreferences.activeCurrency
   const textSelection = (macroPreferences.eventsByCurrency?.[textCurrency ?? ''] ?? []).filter(key => isMacroTextEvent(key) && macroPreferences.series[key]?.visible).join('|')
   const textKeys = useMemo(() => textSelection ? textSelection.split('|') : [], [textSelection])
-  const textStored = useStoredCalendar(brokerId, range, active && macroPreferences.showEventRow !== false && textKeys.length > 0, { eventIds: textKeys.map(key => macroCatalog[key].eventId) })
+  const textStored = useStoredCalendar(calendarSource, range, active && macroPreferences.showEventRow !== false && textKeys.length > 0, { eventIds: textKeys.map(key => macroCatalog[key].eventId) }, brokerId)
   const wildcards = useOptionalWildcards()
   const events = useMemo(() => {
     if (!active || macroPreferences.showEventRow === false) return noMacroEvents
@@ -77,12 +77,13 @@ export function useMacroIndicator(symbol: string, brokerId: string | null) {
     const timer = window.setTimeout(() => setReleaseBoundary(Date.now()), Math.min(2147483647, Math.max(1, nextRelease - Date.now())))
     return () => window.clearTimeout(timer)
   }, [active, nextRelease, releaseBoundary])
-  const status = !preferencesSaved ? 'MFDI layout could not be saved. Local storage is full or unavailable.' : !brokerId ? 'Connect a broker to load stored macro data'
+  const status = !preferencesSaved ? 'MFDI layout could not be saved. Local storage is full or unavailable.' : !calendarSource ? 'Waiting for calendar source'
     : stored.loading ? 'Loading macro releases…'
     : stored.error ? `Macro history unavailable · ${stored.error}`
     : stored.collectorError ? 'Calendar collector unavailable'
+    : stored.source?.publisher_status === 'offline' ? 'Calendar publisher offline · showing saved readings'
     : ''
   const eventStatus = active && macroPreferences.showEventRow !== false ? [textStored.error, wildcards?.error].filter(Boolean).join(' · ') : ''
-  const macro: MacroIndicator = useMemo(() => ({ enabled: active, history, forecastHistory, upcoming, missing, status, forecasts, preferences: macroPreferences, sourceId: brokerId, events, eventStatus }), [active, history, forecastHistory, upcoming, missing, status, forecasts, macroPreferences, brokerId, events, eventStatus])
+  const macro: MacroIndicator = useMemo(() => ({ enabled: active, history, forecastHistory, upcoming, missing, status, forecasts, preferences: macroPreferences, sourceId: calendarSource, events, eventStatus }), [active, history, forecastHistory, upcoming, missing, status, forecasts, macroPreferences, calendarSource, events, eventStatus])
   return { macro, macroPreferences, changeMacro, toggleMacro, macroSettingsOpen, setMacroSettingsOpen }
 }

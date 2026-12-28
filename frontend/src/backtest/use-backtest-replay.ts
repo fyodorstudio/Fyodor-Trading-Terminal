@@ -18,7 +18,8 @@ type Cursor = {
 }
 type CandleLoad = { source: Source; index: number; retry: number } & ({ open: number; frames: CandleFrame[] } | { error: string })
 
-export function useBacktestReplay(active: boolean, scope: string, ticksAvailable: boolean, onFinish: (run: BacktestRun) => void) {
+export function useBacktestReplay(active: boolean, scope: string, ticksAvailable: boolean, onFinish: (run: BacktestRun) => void,
+  terminalId?: string | null) {
   const [cursor, setCursor] = useState<Cursor | null>(null)
   const [speed, setSpeed] = useState<HistoricalReplaySpeed>({ kind: 'ticks', value: 2 })
   const [retry, setRetry] = useState(0)
@@ -43,7 +44,7 @@ export function useBacktestReplay(active: boolean, scope: string, ticksAvailable
     const { symbol, timeframe, precision } = source.run
     const request = new AbortController()
     const key = { source, index, retry }
-    void readCandleFrames(candle, { symbol, timeframe, generation: source.generation, precision }, request.signal)
+    void readCandleFrames(candle, { symbol, timeframe, generation: source.generation, precision, terminalId }, request.signal)
       .then(response => {
         if (!request.signal.aborted) {
           setLoad({ ...key, ...response })
@@ -53,7 +54,7 @@ export function useBacktestReplay(active: boolean, scope: string, ticksAvailable
         if (!request.signal.aborted) setLoad({ ...key, error: reason instanceof Error ? reason.message : 'Unable to load ticks' })
       })
     return () => request.abort()
-  }, [source, candle, index, retry, ticksAvailable, fastForward])
+  }, [source, candle, index, retry, ticksAvailable, fastForward, terminalId])
 
   useEffect(() => {
     if (!current?.playing || !candle) return

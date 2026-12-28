@@ -1,18 +1,18 @@
 import { useEffect, useId, useLayoutEffect, useRef, useState } from 'react'
-import type { SymbolQuote } from '../contracts/SymbolQuote'
-import { chartGroupNameLimit, chartSlots, type ChartGroup, type ChartGroupsState, type ChartSlot, type ChartTabsState } from './chart-tabs'
+import type { TerminalMarketSource } from '../mt5-feed/TerminalMarketFeeds'
+import { chartGroupNameLimit, chartSlots, type ChartGroup, type ChartGroupsState, type ChartInstrument, type ChartSlot, type ChartTabsState } from './chart-tabs'
 import './chart-tabs.css'
 
 const layouts = ['Single', 'Double', 'Triple', 'Quad', 'Five', 'Six']
 export type ChartTabPopup = 'add' | 'layout' | 'charts' | null
 
-export function ChartTabStrip({ state, chartGroups, paneFocused, symbols, popup, setPopup, onFocus, onClose, onLayout, chartSettings,
+export function ChartTabStrip({ state, chartGroups, paneFocused, terminals, popup, setPopup, onFocus, onClose, onLayout, chartSettings,
   onAddChart, onCancelAdd, onAddGroup, onSelectGroup, onRenameGroup, onDeleteGroup, onMoveGroup }: {
-  state: ChartTabsState; chartGroups: ChartGroupsState; paneFocused: boolean; symbols: SymbolQuote[];
+  state: ChartTabsState; chartGroups: ChartGroupsState; paneFocused: boolean; terminals: readonly TerminalMarketSource[];
   popup: ChartTabPopup; setPopup: (popup: ChartTabPopup) => void;
   onFocus: (id: ChartSlot) => void; onClose: (id: ChartSlot) => void; onLayout: (layout: ChartSlot) => void;
   chartSettings?: { open: boolean; toggle: () => void };
-  onAddChart: (symbol: string) => void; onCancelAdd: () => void;
+  onAddChart: (instrument: ChartInstrument) => void; onCancelAdd: () => void;
   onAddGroup: () => void; onSelectGroup: (id: number) => void; onRenameGroup: (id: number, name: string) => void; onDeleteGroup: (id: number) => void;
   onMoveGroup: (id: number, before: number | null) => void;
 }) {
@@ -175,12 +175,12 @@ export function ChartTabStrip({ state, chartGroups, paneFocused, symbols, popup,
           layoutButton.current?.focus()
         }}>{layouts[index]}</button>)}
       </div>
-      {state.tabs.length > 0 && <GroupCharts state={state} onFocus={openChart} onClose={onClose} />}
+      {state.tabs.length > 0 && <GroupCharts state={state} terminals={terminals} onFocus={openChart} onClose={onClose} />}
     </div>}
     {popup === 'charts' && <div ref={groupMenu} className="chart-tab-popover chart-group-popover">
-      <GroupCharts state={state} onFocus={openChart} onClose={onClose} />
+      <GroupCharts state={state} terminals={terminals} onFocus={openChart} onClose={onClose} />
     </div>}
-    {popup === 'add' && !full && <ChartSymbolPicker symbols={symbols} onAdd={symbol => { onAddChart(symbol); setPopup(null) }} />}
+    {popup === 'add' && !full && <ChartSymbolPicker terminals={terminals} onAdd={instrument => { onAddChart(instrument); setPopup(null) }} />}
     {deleting && <GroupDeleteDialog group={deleting} onCancel={() => setEditing(current => current && { ...current, confirmDelete: false })}
       onDelete={() => {
         focusAfterDelete.current = true
@@ -212,13 +212,17 @@ function GroupDeleteDialog({ group, onCancel, onDelete }: { group: ChartGroup; o
   </dialog>
 }
 
-function GroupCharts({ state, onFocus, onClose }: { state: ChartTabsState; onFocus: (id: ChartSlot) => void; onClose: (id: ChartSlot) => void }) {
+function GroupCharts({ state, terminals, onFocus, onClose }: {
+  state: ChartTabsState; terminals: readonly TerminalMarketSource[]; onFocus: (id: ChartSlot) => void; onClose: (id: ChartSlot) => void
+}) {
   return <div className="chart-layout-panes" role="group" aria-label="Charts in this group">
     {state.panes.map(id => {
       const chart = state.tabs.find(item => item.id === id)!
+      const broker = terminals.find(source => source.terminalId === chart.terminalId)?.terminalLabel
+        ?? chart.brokerId ?? (chart.terminalId ? 'MT5 unavailable' : 'Choose broker')
       return <div className="chart-layout-pane" key={id}>
         <button type="button" aria-pressed={id === state.focused} onClick={() => onFocus(id)}>
-          {chart.symbol} <small>{chart.timeframe}</small>
+          {chart.symbol} <small>{chart.timeframe}</small><small> · {broker}</small>
         </button>
         <button type="button" aria-label={`Close ${chart.symbol} ${chart.timeframe} chart`} onClick={() => onClose(id)}>×</button>
       </div>
@@ -227,19 +231,26 @@ function GroupCharts({ state, onFocus, onClose }: { state: ChartTabsState; onFoc
   </div>
 }
 
-function ChartSymbolPicker({ symbols, onAdd }: { symbols: SymbolQuote[]; onAdd: (symbol: string) => void }) {
+function ChartSymbolPicker({ terminals, onAdd }: {
+  terminals: readonly TerminalMarketSource[]; onAdd: (instrument: ChartInstrument) => void
+}) {
   const [query, setQuery] = useState('')
   const term = query.trim().toUpperCase()
-  const matches = symbols.filter(quote => !term || quote.symbol.toUpperCase().includes(term)
-    || quote.description.toUpperCase().includes(term)).slice(0, 40)
+  const matches = terminals.flatMap(({ terminalId, terminalLabel, marketWatch }) => {
+    if (!terminalId || marketWatch.marketWatchStatus !== 'live') return []
+    return marketWatch.symbols.filter(quote => !term || `${quote.symbol} ${quote.description} ${terminalLabel ?? ''}`.toUpperCase().includes(term))
+      .slice(0, 40).map(quote => ({ ...quote, terminalId, terminalLabel }))
+  })
   return <div className="chart-tab-popover chart-symbol-popover" role="group" aria-label="Pin symbol">
     <input aria-label="Find a symbol to pin" autoFocus placeholder="Search symbols…" value={query} onChange={event => setQuery(event.target.value)}
-      onKeyDown={event => { if (event.key === 'Enter' && matches[0]) onAdd(matches[0].symbol) }} />
+      onKeyDown={event => { if (event.key === 'Enter' && matches.length === 1) onAdd(matches[0]) }} />
     <div className="chart-symbol-options">
-      {matches.map(quote => <button type="button" key={quote.symbol} onClick={() => onAdd(quote.symbol)}>
-        <strong>{quote.symbol}</strong><small>{quote.description}</small>
+      {matches.map(quote => <button type="button" key={`${quote.terminalId}:${quote.symbol}`}
+        onClick={() => onAdd({ terminalId: quote.terminalId, symbol: quote.symbol })}>
+        <strong>{quote.symbol}</strong><small>{quote.terminalLabel}<span>{quote.description}</span></small>
       </button>)}
-      {!matches.length && <p role="status">{symbols.length ? 'No matching symbols.' : 'Waiting for MT5 symbols.'}</p>}
+      {!matches.length && <p role="status">{terminals.some(source => source.marketWatch.symbols.length)
+        ? 'No matching live symbols.' : 'Waiting for MT5 symbols.'}</p>}
     </div>
   </div>
 }

@@ -12,9 +12,11 @@ from ..calendar_evidence import CalendarEvidence
 
 class StoreSchema:
 
-    def __init__(self, path: Path, clock: Callable[[], float] = time.time, readonly=False):
+    def __init__(self, path: Path, clock: Callable[[], float] = time.time, readonly=False, primary_source=None, publisher_key=None):
         self.path = path
         self.clock = clock
+        self.primary_source = primary_source
+        self.publisher_key = publisher_key
         self.lock = threading.RLock()
         if not readonly:
             path.parent.mkdir(parents=True, exist_ok=True)

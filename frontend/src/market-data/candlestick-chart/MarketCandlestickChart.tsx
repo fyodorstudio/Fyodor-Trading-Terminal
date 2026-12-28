@@ -1,5 +1,6 @@
 import { memo, useCallback, useEffect, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState, type ComponentProps, type ReactNode, type Ref } from 'react'
 import { useDisplayClock } from '../../appearance/time-display/useDisplayClock'
+import { useBridgeConnection } from '../../system-connectivity/bridge-status/bridge-status-context'
 import {
   CandlestickSeries,
   LineSeries,
@@ -245,6 +246,8 @@ function MarketCandlestickChartComponent({
 }: MarketCandlestickChartProps) {
   const containerRef = useRef<HTMLDivElement>(null)
   const { scope: clock, utc: formatUtc } = useDisplayClock()
+  const { terminalId } = useBridgeConnection()
+  const viewportSource = terminalId ? `${terminalId}:${clock.brokerId}` : clock.brokerId
   const macroEnabled = Boolean(macro?.enabled && supportsMacro(symbol ?? ''))
   const initialClock = useRef(clock)
   const initialAppearanceRef = useRef(appearance)
@@ -309,7 +312,7 @@ function MarketCandlestickChartComponent({
   const dateWindowRef = useRef<ChartDateWindow | null>(null)
   const matchedPriceRef = useRef<MatchedPrice | null>(null)
   const previousStepRef = useRef(timeframeToSeconds(timeframe))
-  const viewportBrokerRef = useRef(clock.brokerId)
+  const viewportBrokerRef = useRef(viewportSource)
   const applyingDataRef = useRef(false)
   const pendingWindowRef = useRef(false)
   const lastHistoryAttemptRef = useRef<string | null>(null)
@@ -772,18 +775,18 @@ function MarketCandlestickChartComponent({
     }
     const queuedMatch = matchedPriceRef.current
     if (queuedMatch) {
-      if (queuedMatch.broker !== clock.brokerId || (fitContentKey !== queuedMatch.key && fitContentKey !== queuedMatch.previousKey))
+      if (queuedMatch.broker !== viewportSource || (fitContentKey !== queuedMatch.key && fitContentKey !== queuedMatch.previousKey))
         matchedPriceRef.current = null
       else if (fitContentKey === queuedMatch.key) queuedMatch.previousKey = fitContentKey
     }
     const instrument = symbol ?? fitContentKey.slice(0, fitContentKey.lastIndexOf(':'))
-    priceViewsRef.current?.switchScope(`${clock.brokerId}:${fitContentKey}`, `${clock.brokerId}:${instrument}`, clock.brokerId,
+    priceViewsRef.current?.switchScope(`${viewportSource}:${fitContentKey}`, `${viewportSource}:${instrument}`, viewportSource,
       priceScale.getVisibleRange())
     const step = timeframeToSeconds(timeframe)
-    const brokerChanged = viewportBrokerRef.current !== clock.brokerId
+    const brokerChanged = viewportBrokerRef.current !== viewportSource
     if (brokerChanged) {
       liveFollowingRef.current = true
-      viewportBrokerRef.current = clock.brokerId
+      viewportBrokerRef.current = viewportSource
       dateWindowRef.current = null
       pendingWindowRef.current = false
       lastHistoryAttemptRef.current = null
@@ -908,7 +911,7 @@ function MarketCandlestickChartComponent({
         const last = bars.at(-1)!
         const saved = restoreViewport.current
         restoreViewport.current = undefined
-        const restored = saved?.key === fitContentKey && saved.broker === clock.brokerId && !replayRefocused ? saved : undefined
+        const restored = saved?.key === fitContentKey && saved.broker === viewportSource && !replayRefocused ? saved : undefined
         if (restored && !pendingWindowRef.current) {
           const advance = restored.following ? Math.max(0, last.time - restored.last) : 0
           dateWindowRef.current = restored.dates && { from: restored.dates.from + advance, to: restored.dates.to + advance }
@@ -973,7 +976,7 @@ function MarketCandlestickChartComponent({
       applyingDataRef.current = false
       updateAxisYear(readLogicalRange())
     }
-  }, [bars, sharedTimeline, hasDailyCloseHistory, fitContentKey, symbol, onDataApplied, precision, timeframe, clock.brokerId, readLogicalRange, setLogicalRange, updateRightGutter,
+  }, [bars, sharedTimeline, hasDailyCloseHistory, fitContentKey, symbol, onDataApplied, precision, timeframe, viewportSource, readLogicalRange, setLogicalRange, updateRightGutter,
     replaySeekRevision, replayFocusRevision, replayAdvanceRevision, replayEnd, chartFollowMode, applyMatchedPrice, updateAxisYear])
 
   useLayoutEffect(() => {
@@ -992,9 +995,9 @@ function MarketCandlestickChartComponent({
 
   const indicatorReplaying = replayEnd != null
   const reactionHistory = useReactionHistory(symbol ?? '', reactionBand?.enabled ? reactionHistoryGeneration : undefined,
-    clock.brokerOffsetSeconds, replayEnd ?? null, reactionBand?.historyDays ?? 730)
+    clock.brokerOffsetSeconds, replayEnd ?? null, reactionBand?.historyDays ?? 730, terminalId)
   const reactionQuotes = useReactionQuotes(Boolean(reactionBand?.enabled && reactionQuoteGeneration !== undefined),
-    symbol ?? '', reactionQuoteGeneration ?? 0, clock.brokerOffsetSeconds, replayEnd ?? null, candles.at(-1)?.time)
+    symbol ?? '', reactionQuoteGeneration ?? 0, clock.brokerOffsetSeconds, replayEnd ?? null, candles.at(-1)?.time, terminalId)
   useLayoutEffect(() => {
     const chart = chartRef.current
     const series = seriesRef.current
@@ -1345,7 +1348,7 @@ function MarketCandlestickChartComponent({
       return true
     },
     matchView({ dates, price }, targetTimeframe) {
-      const instrument = symbol ?? fitContentKey.slice(0, fitContentKey.lastIndexOf(':'))
+      const instrument = fitContentKey.slice(0, fitContentKey.lastIndexOf(':')) || symbol
       const key = `${instrument}:${targetTimeframe}`
       const ready = fitContentKey === key && fittedKeyRef.current === key
       const candles = ready ? prevBarsRef.current : []
@@ -1355,7 +1358,7 @@ function MarketCandlestickChartComponent({
       historyPagingArmedRef.current = false
       liveFollowingRef.current = false
       dateWindowRef.current = dates
-      matchedPriceRef.current = price ? { price, from: dates.from, key, previousKey: fitContentKey, broker: clock.brokerId } : null
+      matchedPriceRef.current = price ? { price, from: dates.from, key, previousKey: fitContentKey, broker: viewportSource } : null
       const missing = Boolean(candles.length && dates.from < candles[0].time - step / 2)
       pendingWindowRef.current = !range || missing
       lastHistoryAttemptRef.current = null
@@ -1385,7 +1388,7 @@ function MarketCandlestickChartComponent({
       liveFollowingRef.current = false
       if (range) setLogicalRange(range)
     },
-  }), [fitContentKey, symbol, clock.brokerId, clock.brokerOffsetSeconds, replayEnd, readLogicalRange, applyMatchedPrice, requestViewportHistory,
+  }), [fitContentKey, symbol, viewportSource, clock.brokerOffsetSeconds, replayEnd, readLogicalRange, applyMatchedPrice, requestViewportHistory,
     setLogicalRange, updateRightGutter, cancelEntryPriceFit])
 
   return (

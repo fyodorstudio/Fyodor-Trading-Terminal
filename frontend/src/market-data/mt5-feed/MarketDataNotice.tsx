@@ -7,11 +7,12 @@ type MarketDataNoticeProps = {
   symbol: string
   timeframe: string
   error: string | null
+  chooseBroker?: boolean
 }
 
-export function MarketDataNotice({ status, symbol, timeframe, error }: MarketDataNoticeProps) {
+export function MarketDataNotice({ status, symbol, timeframe, error, chooseBroker }: MarketDataNoticeProps) {
   if (status === 'live') return null
-  const title = status === 'loading'
+  const title = chooseBroker ? 'Choose a chart broker' : status === 'loading'
     ? `Loading ${symbol} ${timeframe}`
     : status === 'stale'
       ? `Live refresh paused for ${symbol} ${timeframe}`
@@ -23,7 +24,8 @@ export function MarketDataNotice({ status, symbol, timeframe, error }: MarketDat
       <i />
       <div>
         <strong>{title}</strong>
-        <span>{error ?? (status === 'loading' ? 'Requesting broker candle history…' : 'Start MT5 and wait for the bridge to connect.')}</span>
+        <span>{chooseBroker ? 'Select a source in Market Watch or the footer.' :
+          error ?? (status === 'loading' ? 'Requesting broker candle history…' : 'Start MT5 and wait for the bridge to connect.')}</span>
       </div>
     </div>
   )

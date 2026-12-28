@@ -67,7 +67,7 @@ function AlertRow({ alert, controller, onSelectSymbol, brokerId, selectedZoneId,
   const renameActive = useRef(false)
   const [name, setName] = useState('')
   const eventId = useId()
-  const waitingForBroker = alert.brokerId !== brokerId
+  const waitingForBroker = alert.brokerId !== brokerId || !controller.brokerAlerts.some(item => item.id === alert.id)
   const chartTime = controller.trendQuoteTimes.get(alert.symbol)
   const waitingForQuote = !controller.live || (alert.trend ? chartTime === undefined : !controller.liveSymbols.has(alert.symbol))
   const segmentStatus = alert.trend && chartTime !== undefined

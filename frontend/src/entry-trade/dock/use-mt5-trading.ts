@@ -118,7 +118,7 @@ function readPending(key: string) {
 export function useTradeSubmission(refresh: () => void, terminalId?: string | null, accountScope?: string,
   onReceipt?: (receipt: TradeReceipt) => void) {
   const key = accountScope ? `${pendingKey}:${accountScope}` : pendingKey
-  const [pending, setPending] = useState(() => readPending(key) ?? readPending(pendingKey))
+  const [pending, setPending] = useState(() => readPending(key))
   const active = useRef(pending)
   const [receipt, setReceipt] = useState<TradeReceipt | null>(null)
   const [busy, setBusy] = useState(false)
@@ -152,7 +152,7 @@ export function useTradeSubmission(refresh: () => void, terminalId?: string | nu
   async function submit(request: EntryOrder | PositionStops | PositionStrategyEdit | WorkingLimitEdit | WorkingLimitCancel | PositionClose,
     onStart?: () => void) {
     if (active.current) return
-    const existing = readPending(key) ?? readPending(pendingKey)
+    const existing = readPending(key)
     if (existing) {
       active.current = existing
       setPending(existing)

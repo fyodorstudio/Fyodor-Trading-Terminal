@@ -183,7 +183,7 @@ try {
   assert.equal(tradeCell(openTable(), 'USDCADc', 'P/L CNT'), '-1.00')
   assert.equal(tradeCell(openTable(), 'BE', 'P/L CNT'), '0.00')
   assert.deepEqual([...headerAccount().children].map(cell => cell.textContent), [
-    'Balance 431.78', 'Equity 439.45', 'Margin 42.79', 'Free margin 396.66', 'Margin level 1026.99%', 'Broker-Demo · CNT',
+    'Balance 431.78', 'Equity 439.45', 'Margin 42.79', 'Free margin 396.66', 'Margin level 1026.99%', 'Broker-Demo · #12345 · CNT',
   ])
   await click(headerSettings())
   assert.equal(control('One-click market orders').checked, false)

@@ -18,15 +18,28 @@ pnpm dev:all
 ```
 
 `bridge/.venv` contains the Python dependencies. Open each MT5 installation from
-its own directory and use the footer to select the terminal for each browser
-tab. Market Watch, charts, and Trade Entry use that terminal. The optional
-`FYODOR_MT5_TERMINAL_PATH` sets the initial choice to its `terminal64.exe`.
+its own directory. Market Watch lists the symbols from each connected terminal.
+A chart keeps the terminal selected with its symbol, and Trade Entry follows the
+focused chart. The footer can change the focused chart's terminal. The optional
+`FYODOR_MT5_TERMINAL_PATH` points the bridge at a specific `terminal64.exe`.
 Classic execution requires fresh MT5 ticks to confirm the server's seasonal clock offset.
 
 Copy `mql5/Active/FyodorCalendarPublisherV2.ex5` into the terminal's
-`MQL5/Experts` folder and attach it in each terminal that should provide
-calendar data. Allow `http://127.0.0.1:8001` and `http://127.0.0.1:8002` in MT5's
-WebRequest settings. When updating the EA, reattach it to load the new build.
+`MQL5/Experts` folder and attach it to a chart. Allow `http://127.0.0.1:8001`
+and `http://127.0.0.1:8002` in MT5's WebRequest settings. Reattach the EA after
+replacing the file to load the new build.
+
+The bridge and storage use one primary publisher for the shared MT5 calendar.
+The default server is `Pepperstone-Demo`. To use a different publishing
+terminal, set `FYODOR_CALENDAR_SOURCE` to its exact MT5 account server before
+starting `pnpm dev:all`. If two publishers share that server, give the intended
+primary a unique `PublisherKey` in the EA inputs and set
+`FYODOR_CALENDAR_PUBLISHER_KEY` to the same value. Use letters, digits, periods,
+underscores, or hyphens. A publisher that does not match the configuration stays
+on standby. Switching or disconnecting a chart leaves the primary selection in
+place. The shared calendar shows the selected server's saved archive while its
+publisher is offline.
+
 The Activity dock shows **Live · partial** while MT5 is missing event metadata.
 The publisher retries those lookups while valid events continue to arrive.
 

@@ -169,7 +169,8 @@ def create_alarm_app(directory=ALARM_DIRECTORY, loader=None, notify=None, clock=
                     'at': (now + 3600) * 1000}])
                 return snapshot() if identity=='preview' else {'accepted': True}
             if data.get('action') == 'subscribe':
-                store = CalendarStore(database, readonly=True)
+                store = CalendarStore(database, readonly=True,
+                                      primary_source=os.getenv("FYODOR_CALENDAR_SOURCE", "").strip() or "Pepperstone-Demo")
                 try:
                     key, subscription = calendar_subscription(store, data.get('broker'), data.get('value_ids'), data.get('title'), data.get('enabled'))
                     rows = store.values(subscription['broker'], subscription['value_ids'])

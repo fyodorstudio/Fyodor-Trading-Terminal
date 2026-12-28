@@ -137,12 +137,20 @@ class StoreQueries:
         # A scalar JSON field preserves calendar row identity across unchanged polls.
         return {value_id: canonical(items) for value_id, items in vintages.items()}
 
-    def query(self, source_id, start, end, currency=None, limit=1000, after_time=None, after_id=None, time_basis="raw", event_ids=None, r1_as_of=None, r1_history=False, currencies=None):
+    def query(self, source_id, start, end, currency=None, limit=1000, after_time=None, after_id=None,
+              time_basis="raw", event_ids=None, r1_as_of=None, r1_history=False, currencies=None, chart_source_id=None):
         with self.lock:
             chart = time_basis == "chart"
-            axis = "coalesce(e.chart_time_seconds,e.server_time)" if chart else "e.server_time"
+            target = chart_source_id if chart and chart_source_id != source_id else None
+            projected = "CASE WHEN e.release_at IS NOT NULL THEN calendar_chart_time((SELECT broker FROM target_clock),e.release_at) END"
+            axis = (f"coalesce({projected},e.release_at/1000,e.server_time)" if target else
+                    "coalesce(e.chart_time_seconds,e.server_time)" if chart else "e.server_time")
+            clock_query = "WITH target_clock(broker) AS (VALUES (?)) " if target else ""
+            coordinates = f",{projected} projected_time" if target else ""
             # Native chart dates can differ from raw calendar dates near midnight.
-            params = [source_id, max(0, start - DAY) if chart else start, end + DAY if chart else end]
+            padding = (2 if target else 1) * DAY if chart else 0
+            params = [target] if target else []
+            params.extend((source_id, max(0, start - padding), end + padding))
             where = "e.source_id=? AND e.server_time>=? AND e.server_time<? AND e.displayed"
             if chart:
                 where += f" AND {axis}>=? AND {axis}<?"
@@ -159,11 +167,15 @@ class StoreQueries:
             if after_time is not None and after_id is not None:
                 where += f" AND ({axis}>? OR ({axis}=? AND e.value_id>?))"
                 params.extend((after_time, after_time, after_id))
-            rows = self.db.execute(f"""SELECT e.*,{axis} axis_time FROM calendar_readings e WHERE {where}
+            rows = self.db.execute(f"""{clock_query}SELECT e.*,{axis} axis_time{coordinates} FROM calendar_readings e WHERE {where}
                 ORDER BY {axis},e.value_id LIMIT ?""", (*params, limit + 1)).fetchall()
             has_more = len(rows) > limit
             rows = rows[:limit]
             events = self.event_rows(rows, chart)
+            if target:
+                for row, event in zip(rows, events):
+                    event["chart_time_seconds"] = row["projected_time"]
+                    event["chart_clock_profile"] = PROFILES.get(target)
             if r1_as_of is not None or r1_history:
                 vintages = self.r1_vintages(source_id, [row['value_id'] for row in rows])
                 for event in events:
@@ -173,10 +185,12 @@ class StoreQueries:
             scoped = (currency,) if currency else tuple(currencies) if currencies else CURRENCIES
             coverage = {}
             for item in scoped:
-                intervals = (self._covered_chart if chart else self._covered)(source_id, item, source[0] if source else 0)
+                server_now = source[0] if source else 0
+                intervals = self._covered_chart(source_id, item, server_now, target) if chart else self._covered(source_id, item, server_now)
                 coverage[item] = {"missing": missing_intervals(start, end, intervals)}
             last = rows[-1] if rows and has_more else None
             return {"source_id": source_id, "timestamp_convention": "trade_server_time", "events": events,
+                    **({"chart_source_id": target} if target else {}),
                     **({'r1_source_version': 1} if r1_as_of is not None or r1_history else {}),
                     **({"r1_schedules": self.planned_schedules(source_id, r1_as_of)} if r1_as_of is not None and after_time is None else {}),
                     "time_basis": time_basis, "event_ids": event_ids, "coverage": coverage, "revision": self.db.execute("SELECT value FROM data_revision WHERE id=1").fetchone()[0],

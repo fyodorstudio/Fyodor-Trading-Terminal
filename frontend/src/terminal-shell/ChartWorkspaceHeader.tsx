@@ -36,6 +36,7 @@ type ChartWorkspaceHeaderProps = {
   refocusDisabled?: boolean
   onMatchVisibleCharts?: () => void
   matchVisibleChartsDisabled?: boolean
+  matchVisibleChartsHint?: string
   chartFollowMode?: ChartFollowMode
   chartFollowDisabled?: boolean
   onCycleChartFollowMode?: () => void
@@ -130,6 +131,7 @@ export function ChartWorkspaceHeader({
   refocusDisabled = false,
   onMatchVisibleCharts,
   matchVisibleChartsDisabled = false,
+  matchVisibleChartsHint,
   chartFollowMode = 'off',
   chartFollowDisabled = false,
   onCycleChartFollowMode,
@@ -428,7 +430,7 @@ export function ChartWorkspaceHeader({
           <span aria-hidden="true">⛶</span>
         </button>}
         {onMatchVisibleCharts && <button type="button" className="chart-sync-time-button" aria-label="Refocus Multi-Pane"
-          title="Refocus Multi-Pane" disabled={matchVisibleChartsDisabled} onClick={onMatchVisibleCharts}>
+          title={matchVisibleChartsHint ?? 'Refocus Multi-Pane'} disabled={matchVisibleChartsDisabled} onClick={onMatchVisibleCharts}>
           <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8"
             strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
             <path d="M4 5v14M20 5v14M7 12h10m-7-3-3 3 3 3m4-6 3 3-3 3" />
