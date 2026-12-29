@@ -1,4 +1,5 @@
-import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties } from 'react'
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties } from 'react'
+import qrcode from 'qrcode-generator'
 import type { NewsSettings } from './model'
 import { useNewsSettings } from './settings'
 import { enableNewsSound, playNewsSound } from './sound'
@@ -67,31 +68,48 @@ export function NewsAlarmControls({ settings, onChange }: { settings: NewsSettin
 export function PhoneNewsSettings() {
   const profile = useNewsAlertProfile(), status = profile.data
   const [error, setError] = useState(''), [message, setMessage] = useState('')
-  const [busy, setBusy] = useState(false), [showLogin, setShowLogin] = useState(false)
+  const [busy, setBusy] = useState(false)
   const request = useRef<AbortController | null>(null)
+  const topic = status?.connection?.topic
+  const subscribe = topic ? `ntfy://ntfy.sh/${encodeURIComponent(topic)}?display=Fyodor%20News` : ''
+  const qr = useMemo(() => {
+    if (!subscribe) return ''
+    const code = qrcode(0, 'M')
+    code.addData(subscribe)
+    code.make()
+    return code.createDataURL(4, 16)
+  }, [subscribe])
   useEffect(() => () => request.current?.abort(), [])
   async function test() {
     const controller = new AbortController(); request.current = controller
     setBusy(true); setMessage('')
     try {
       const response = await fetch('/storage-api/news-flow/notifications/test', { method: 'POST', signal: controller.signal })
-      if (!response.ok) throw new Error('Test could not reach ntfy. Check the local phone service.')
+      if (!response.ok) throw new Error('Could not send the test through ntfy.sh. Check the PC’s Internet connection.')
       if (!controller.signal.aborted) { setMessage('Test sent to ntfy. Check your phone; this does not confirm phone receipt.'); setError('') }
     } catch (cause) { if (!controller.signal.aborted) setError(cause instanceof Error ? cause.message : 'Phone test failed') }
     finally { if (!controller.signal.aborted) setBusy(false) }
   }
-  return <fieldset className="news-phone-setup"><legend>Phone connection · ntfy</legend>
-    <p>Uses the shared News alerts settings above. Android/ntfy controls phone sound.</p>
+  return <fieldset className="news-phone-setup"><legend>Android alerts</legend>
     {status?.connection ? <>
-      <p>In ntfy, add a subscription using your own server:</p>
-      <label>Server<input aria-label="ntfy server" readOnly value={status.connection.server} onFocus={event => event.currentTarget.select()} /></label>
-      <label>Topic<input aria-label="ntfy topic" readOnly value={status.connection.topic} onFocus={event => event.currentTarget.select()} /></label>
-      <button type="button" aria-expanded={showLogin} onClick={() => setShowLogin(value => !value)}>{showLogin ? 'Hide' : 'Show'} reader login</button>
-      {showLogin && <><p>Username: <strong>reader</strong></p><label>Password<input aria-label="Phone reader password" readOnly value={status.connection.reader_password} onFocus={event => event.currentTarget.select()} /></label></>}
-      <label>Phone news page<input aria-label="Phone news address" readOnly value={status.connection.reader} onFocus={event => event.currentTarget.select()} /></label>
-      <p>Open the news page in your phone browser with the same reader login. Same home Wi-Fi only. Allow ntfy notifications and keep Instant delivery enabled. Use this private LAN connection on trusted Wi-Fi.</p>
-      <button type="button" disabled={busy} onClick={() => void test()}>Send test notification</button>
-    </> : <p>Start pnpm run dev:all to prepare the private local ntfy server and phone reader.</p>}
+      <p>Install ntfy on Android, scan the code, and allow notifications. Works on mobile data.</p>
+      <div className="news-phone-subscribe">
+        <img src={qr} alt="Scan to subscribe in ntfy" width="164" height="164" />
+        <div><a href={subscribe}>Subscribe in ntfy</a>
+          <a href={status.connection.feed} target="_blank" rel="noopener noreferrer">Open alert feed</a>
+          <button type="button" disabled={busy} onClick={() => void test()}>Send test notification</button></div>
+      </div>
+      <details><summary>Enter topic manually</summary>
+        <p>Use the default server, ntfy.sh, and enter this topic.</p>
+        <label>Topic<input aria-label="ntfy topic" readOnly value={topic} onFocus={event => event.currentTarget.select()} /></label>
+      </details>
+      <p>Keep the topic link private. Anyone with it can read or post alerts.</p>
+      {status.connection.home_reader && <details><summary>Home news reader</summary>
+        <a href={status.connection.home_reader.url} target="_blank" rel="noopener noreferrer">Open full News Flow on your home network</a>
+        <p>Username <strong>reader</strong></p>
+        <label>Password<input aria-label="Phone reader password" readOnly value={status.connection.home_reader.password} onFocus={event => event.currentTarget.select()} /></label>
+      </details>}
+    </> : <p>Start pnpm run dev:all to prepare News Flow.</p>}
     {status?.last_sent && <p>Last sent to ntfy: <a href={status.last_sent.url} target="_blank" rel="noopener noreferrer">{status.last_sent.title}</a> ({status.last_sent.count} headline(s)). Phone receipt unconfirmed.</p>}
     {(error || status?.error) && <p role="alert">{error || status?.error}</p>}
     {message && <p role="status">{message}</p>}

@@ -1,6 +1,6 @@
 # News Flow source pack
 
-The source of truth is `providers.py`: 52 active default provider entries. The v3 pack
+The source of truth is `providers.py`. The current pack has 53 active default providers. The v3 pack
 added 20 entries to the previous 14; v4 adds 13 public market-news subscriptions. All use free public feeds or Google News RSS;
 no account, paid API or article-body extraction is required.
 
@@ -157,3 +157,9 @@ BeInCrypto is not added: occasional macro coverage overlaps existing sources,
 while most of its output falls outside the target trading universe.
 
 Classification and its limits are documented in [RELEVANCE.md](RELEVANCE.md).
+
+`rba-minutes` reads released minutes from the RBA's Monetary Policy Board
+calendar every 60 seconds. The calendar supplies the publication date. The
+meeting date stays in the original link. Future entries and entries without a
+published link are skipped. History searches can use the minutes still listed
+in the official calendar. [RBA calendar](https://www.rba.gov.au/schedules-events/calendar/?topics=monetary-policy-board)

@@ -1,4 +1,4 @@
-"""Small plain-text ntfy cards; destinations live in actions, never the body."""
+"""Compact ntfy cards with article and reader destinations."""
 from datetime import datetime, timezone, timedelta
 
 JAKARTA = timezone(timedelta(hours=7), 'WIB')
@@ -35,7 +35,6 @@ def metadata(item):
 
 
 def payload(items, topic, reader=''):
-    # Reader comes from the existing LAN runtime address, without embedded login.
     actions = [{'action': 'view', 'label': 'Open News Flow', 'url': reader}] if reader else []
     if len(items) == 1:
         item = items[0]
@@ -65,3 +64,21 @@ def payload(items, topic, reader=''):
     return {'topic': topic, 'title': f'News Flow · {len(items)} new headlines',
             'message': bounded(message, 3800), 'actions': actions,
             'click': reader or items[0]['url'], 'priority': 4}
+
+
+def hosted_payload(items, topic, feed):
+    # The feed is the remote reader. Split oversized batches so each headline
+    # keeps a complete article link and can be delivered on the next poll.
+    feed_action = {'action': 'view', 'label': 'Open alert feed', 'url': feed}
+    for count in range(len(items), 1, -1):
+        batch = items[:count]
+        card = payload(batch, topic, feed)
+        links = '\n'.join(f"{index}. {item['url']}" for index, item in enumerate(batch, 1))
+        message = f"{card['message']}\n\nArticle links\n{links}"
+        if len(message.encode('utf-8')) <= 4096:
+            card['message'] = message
+            card['actions'] = [{'action': 'view', 'label': 'Open first article', 'url': batch[0]['url']}, feed_action]
+            return card, count
+    card = payload(items[:1], topic)
+    card['actions'].append(feed_action)
+    return card, 1

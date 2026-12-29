@@ -4,11 +4,8 @@ import re
 
 from .headline_filters import catalyst_reason
 from .rules import normalized
-from .signals import market_signal
+from .signals import INDICES, ROUTINE_COMMODITY_REPORT, exceptional_index_move, market_signal
 from .attention import clear_attention
-
-INDEX_SHOCK_PERCENT = 3
-VIX_SHOCK_PERCENT = 20
 
 _bank = r'(?:fed|fomc|ecb|boe|boj|boc|rba|rbnz|snb|central bank|federal reserve|bank of england|bank of japan|bank of canada|reserve bank of (?:australia|new zealand)|swiss national bank)'
 _decision = re.compile(r'\b' + _bank + r"(?:'s)?\b.{0,65}?\b(?P<action>raises?|raised|hikes?|hiked|cuts?|cut|holds?|held|keeps?|kept|leaves?|left)\b.{0,45}\b(?:rates|(?:interest|cash|policy|deposit|benchmark|key|lending) rates?|borrowing costs?)\b")
@@ -36,8 +33,7 @@ _trade = re.compile(r'\b(?:tariffs?|export (?:curbs|controls|bans?|restrictions)
 _enact = re.compile(r'\b(?:imposes?|announces?|implements?|enacts?|approves?|bans?|blocks?|restricts?|lifts?|scraps?|removes?|suspends?|tightens?|widens?|raises?|hikes?|cuts?|expands?)\b')
 _state_action = re.compile(r'^(?:(?:breaking|update \d+)[: -]*)?' + _state.pattern + r"(?:'s)?\s+(?:(?:and \w+|government|administration|officials|authorities)\s+)?" + _enact.pattern)
 _systemic = re.compile(r'\b(?:bank run|banking crisis|credit freeze|credit crunch|emergency bailout|sovereign default|liquidity crisis|funding crisis|capital controls|emergency liquidity)\b')
-_index = re.compile(r'\b(?:nasdaq|s&p ?500|dow jones|global (?:stocks|equities)|nikkei|dax|ftse|vix)\b')
-_shock = re.compile(r'^\s*(?:(?:100|250|500)\s+)?(?:index\s+)?(?:plung\w*|crash\w*|tumbles?|sinks?|falls?|drops?|surges?|jumps?)\s+(?:(?:more than|nearly|almost|over)\s+)?[+-]?(\d+(?:\.\d+)?)%')
+_index = re.compile(r'\b' + INDICES + r'\b')
 
 
 @lru_cache(maxsize=8192)
@@ -46,11 +42,10 @@ def attention_reason(title, summary='', semantic=True):
     text = normalized(title)
     # Exchange listings are metadata, not evidence that the index itself moved.
     text = re.sub(r'\s*\([^)]*:[^)]*\)\s*$', '', text)
-    if '?' not in text and not _research.search(title) and not _format.search(text):
-        for index in _index.finditer(text):
-            shock = _shock.search(text[index.end():])
-            if shock and float(shock[1]) >= (VIX_SHOCK_PERCENT if index[0] == 'vix' else INDEX_SHOCK_PERCENT):
-                return 'Reported exceptional broad-market move'
+    if exceptional_index_move(title):
+        return 'Reported exceptional broad-market move'
+    if signal == ROUTINE_COMMODITY_REPORT:
+        return ''
     if semantic and important:
         return signal if clear_attention(title, summary, signal) else ''
     future_statement = re.search(r'\b(?:could|may|might|expected to|set to) (?:warn|signal|announce|say|urge|call)\b', text)

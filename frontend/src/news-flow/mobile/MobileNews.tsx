@@ -7,6 +7,7 @@ import { NewsFilterChecks } from '../NewsTabs'
 import { NewsCopy } from '../NewsCopy'
 import { NewsSort } from '../NewsSort'
 import { readFilterPolicy } from '../filter-policy'
+import { NewsResearch } from '../NewsResearch'
 
 export function MobileNews() {
   const [settings, change] = useNewsSettings(), { sources, error: sourceError } = useNewsSources()
@@ -56,6 +57,7 @@ export function MobileNews() {
       <input type="search" aria-label="Search phone headlines" placeholder="Search headlines…" value={search} onChange={event => setSearch(event.target.value)} maxLength={500} />
       <small>Calendar: publication date · Phone timezone. Searches use headlines already collected on your PC.</small>
     </section>
+    <NewsResearch settings={settings} />
     {(error || sourceError) && <p role="alert">{error || sourceError}</p>}
     {pending && <button className="news-new-items" type="button" onClick={() => { paused.current = false; if (scroll.current) scroll.current.scrollTop = 0; reveal() }}>Updated headlines · show latest</button>}
     <div id="phone-news-items" role="region" aria-label="News headlines" className="news-items" ref={scroll} onScroll={event => { paused.current = event.currentTarget.scrollTop > 60 }}>

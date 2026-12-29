@@ -38,12 +38,14 @@ try {
   dom.localStorage.setItem('fyodor.news-flow.v1', JSON.stringify({ presetVersion: 3, marketRelevance: false, include: 'oil', exclude: 'India', hiddenSources: ['sports'] }))
   await React.act(async () => root.render(React.createElement(NewsAlarmButton)))
   await click('Headline alarms')
-  const phone = { mode: 'off', max_age_seconds: 86400, unified_alerts: true, error: '', last_sent: null, connection: { server: 'http://192.168.1.10:8004',
-    reader: 'http://192.168.1.10:8005/news', topic: 'private-topic', reader_password: 'private-password' } }
+  const phone = { mode: 'off', max_age_seconds: 86400, unified_alerts: true, error: '', last_sent: null, connection: {
+    topic: 'fyodor-news-test', feed: 'https://ntfy.sh/fyodor-news-test',
+    home_reader: { url: 'http://192.168.1.10:8005/news', password: 'private-password' } } }
   await reply(pending('/notifications'), phone)
-  assert.equal(control('Phone reader password'), null, 'Credentials are concealed until requested')
-  assert.equal(control('ntfy server').value, phone.connection.server)
-  await React.act(async () => [...host.querySelectorAll('button')].find(button => button.textContent === 'Show reader login').click())
+  assert.equal(control('Phone reader password').closest('details').open, false, 'Home login is behind a separate control')
+  assert.equal(control('ntfy server'), null, 'Android uses the default hosted service')
+  assert.match(host.querySelector('img[alt="Scan to subscribe in ntfy"]').src, /^data:image\/gif;base64,/)
+  assert.equal([...host.querySelectorAll('a')].find(link => link.textContent === 'Subscribe in ntfy').getAttribute('href'), 'ntfy://ntfy.sh/fyodor-news-test?display=Fyodor%20News')
   assert.equal(control('Phone reader password').value, 'private-password')
   assert.equal(control('Phone reader password').readOnly, true)
   assert.equal(control('Phone news trigger'),null,'Phone has no separate trigger')
@@ -135,6 +137,12 @@ try {
   await reply(pending('/items'),{items:[priority],total:1})
   assert.equal(host.querySelector('article').dataset.newsCategory,'priority')
   assert.match(host.textContent,/Priority 1 · Reported currency intervention/)
+  const research = host.querySelector('.news-research')
+  await React.act(async () => { research.open = true; research.dispatchEvent(new dom.Event('toggle')) })
+  const references = pending('source=p1-references')
+  assert.equal(new URL(references.url, 'http://localhost').searchParams.get('mode'), 'priority')
+  await reply(references, {items:[{...priority, title:'AUD/JPY historical prices'}],total:1})
+  assert.equal(research.querySelector('a').textContent, 'AUD/JPY historical prices')
   assert.ok(requests.slice(before).every(request => !request.method || request.method === 'GET'), 'Phone browsing only reads the API')
   assert.equal(pending('/history'), undefined, 'Phone dates do not initiate external historical searches')
   await React.act(async () => root.render(null))

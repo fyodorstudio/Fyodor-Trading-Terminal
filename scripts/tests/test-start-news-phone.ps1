@@ -30,15 +30,18 @@ $script:processes[42].CommandLine = 'ntfy serve --config C:\other\server.yml'
 Must-Fail { Assert-FyodorNtfyProcess 42 $directory } 'not this checkout'
 
 $script:firewall = $null
-function Get-NetIPConfiguration { [pscustomobject]@{ IPv4DefaultGateway='router'; IPv4Address=[pscustomobject]@{IPAddress='192.168.1.10'}; InterfaceAlias='Ethernet' } }
+function Get-NetIPConfiguration {
+    [pscustomobject]@{ IPv4DefaultGateway='vpn'; IPv4Address=[pscustomobject]@{IPAddress='172.16.0.2'}; InterfaceAlias='CloudflareWARP' }
+    [pscustomobject]@{ IPv4DefaultGateway='router'; IPv4Address=[pscustomobject]@{IPAddress='192.168.1.10'}; InterfaceAlias='Ethernet' }
+}
 function Get-NetFirewallRule { param($Name,$ErrorAction); return $script:firewall }
 function New-NetFirewallRule {
     param($Name,$DisplayName,$Description,$Direction,$Action,$Protocol,$LocalPort,$RemoteAddress,$Profile,$LocalAddress,$InterfaceAlias)
-    Assert ($Protocol -eq 'TCP' -and ($LocalPort -join ',') -eq '8004,8005') 'Only news phone ports opened'
+    Assert ($Protocol -eq 'TCP' -and ($LocalPort -join ',') -eq '8005') 'Only the home reader port is opened'
     Assert ($RemoteAddress -eq 'LocalSubnet' -and $LocalAddress -eq '192.168.1.10' -and $InterfaceAlias -eq 'Ethernet') 'Scoped to the routed LAN; no global firewall or network-profile change'
     $script:firewall = @{Name=$Name}
 }
-Initialize-FyodorPhoneFirewall $root
+Initialize-FyodorPhoneFirewall $root (Get-FyodorPhoneNetwork)
 Assert ($script:firewall.Name -eq 'Fyodor-News-Phone-LAN') 'Private server rule created'
 
 Write-Output 'News phone startup: verified process ownership, foreign config rejection and scoped LAN firewall passed.'

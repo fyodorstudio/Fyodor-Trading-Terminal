@@ -9,7 +9,7 @@ from urllib.error import HTTPError
 from urllib.parse import urlsplit, urljoin
 from urllib.request import Request, urlopen
 import xml.etree.ElementTree as ET
-from .providers import TREASURY_URL
+from .providers import RBA_MINUTES_URL, TREASURY_URL
 
 MAX_FEED_BYTES = 4 * 1024 * 1024
 
@@ -138,6 +138,54 @@ def parse_treasury(body):
     return items
 
 
+class RbaMinutesCalendar(HTMLParser):
+    def __init__(self, now):
+        super().__init__(convert_charrefs=True)
+        self.now = now
+        self.items = []
+        self.article = False
+        self.link = ''
+        self.published = None
+        self.reading_title = False
+        self.title_parts = []
+
+    def handle_starttag(self, tag, attrs):
+        values = dict(attrs)
+        if tag == 'article':
+            self.article = True
+            self.link, self.published, self.title_parts = '', None, []
+        elif self.article and tag == 'a':
+            link = urlsplit(urljoin(RBA_MINUTES_URL, values.get('href') or ''))
+            if (link.scheme == 'https' and link.netloc == 'www.rba.gov.au'
+                    and re.fullmatch(r'/monetary-policy/rba-board-minutes/\d{4}/\d{4}-\d{2}-\d{2}\.html', link.path)):
+                self.link = f'https://www.rba.gov.au{link.path}'
+                self.reading_title = True
+        elif self.article and tag == 'time' and values.get('itemprop') == 'datePublished':
+            self.published = timestamp(values.get('datetime'))
+
+    def handle_data(self, data):
+        if self.reading_title:
+            self.title_parts.append(data)
+
+    def handle_endtag(self, tag):
+        if tag == 'a':
+            self.reading_title = False
+        elif tag == 'article' and self.article:
+            title = ' '.join(' '.join(self.title_parts).split())
+            self.article = self.reading_title = False
+            if self.link and title and self.published is not None and self.published <= self.now:
+                self.items.append({'identity': sha256(self.link.encode()).hexdigest(), 'title': title,
+                                   'url': self.link, 'summary': '', 'publisher': 'Reserve Bank of Australia',
+                                   'published_at': self.published})
+
+
+def parse_rba_minutes(body, now=None):
+    parser = RbaMinutesCalendar(int(datetime.now(timezone.utc).timestamp() * 1000) if now is None else now)
+    parser.feed(body.decode('utf-8', errors='replace'))
+    parser.close()
+    return parser.items
+
+
 def fetch_feed(source):
     url = source['url']
     if treasury_url(url):
@@ -145,6 +193,8 @@ def fetch_feed(source):
     parsed = urlsplit(url)
     treasury = parsed.hostname == 'home.treasury.gov' and re.fullmatch(r'/news-data/press-releases/search/\d{4}\.json', parsed.path)
     headers = {'User-Agent': 'Fyodor-News-Flow/1.0', 'Accept': 'application/rss+xml, application/atom+xml, application/xml, text/xml'}
+    if url == RBA_MINUTES_URL:
+        headers['Accept'] = 'text/html'
     if source['etag']:
         headers['If-None-Match'] = source['etag']
     if source['modified']:
@@ -155,7 +205,13 @@ def fetch_feed(source):
             body = response.read(MAX_FEED_BYTES + 1)
             if len(body) > MAX_FEED_BYTES:
                 raise ValueError('Oversized provider response')
-            return FeedResult(parse_treasury(body) if treasury else parse_feed(body, response.url), response.headers.get('ETag', ''), response.headers.get('Last-Modified', ''), headers=response.headers)
+            if treasury:
+                items = parse_treasury(body)
+            elif url == RBA_MINUTES_URL:
+                items = parse_rba_minutes(body)
+            else:
+                items = parse_feed(body, response.url)
+            return FeedResult(items, response.headers.get('ETag', ''), response.headers.get('Last-Modified', ''), headers=response.headers)
     except HTTPError as error:
         if error.code == 304:
             result = FeedResult(None, source['etag'], source['modified'], 304, error.headers)

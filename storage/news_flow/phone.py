@@ -1,11 +1,7 @@
-"""LAN-only read-only news gateway and private ntfy child process."""
-import json
+"""LAN-only read-only news gateway."""
 import os
 from pathlib import Path
 import secrets
-import subprocess
-import time
-from contextlib import asynccontextmanager
 from urllib.error import HTTPError, URLError
 from urllib.request import Request as UrlRequest, urlopen
 
@@ -16,7 +12,7 @@ from fastapi.security import HTTPBasic, HTTPBasicCredentials
 from .phone_setup import prepare
 
 
-def phone_app(directory, assets, setup, executable=None, config=None):
+def phone_app(directory, assets, setup):
     directory, assets = Path(directory).resolve(), Path(assets).resolve()
     security = HTTPBasic()
 
@@ -26,38 +22,11 @@ def phone_app(directory, assets, setup, executable=None, config=None):
             raise HTTPException(401, 'Use the reader login shown in the desktop News Flow bell.',
                                 headers={'WWW-Authenticate': 'Basic realm="Fyodor News"'})
 
-    @asynccontextmanager
-    async def lifespan(app):
-        process = None
-        try:
-            if executable is not None:
-                process = subprocess.Popen([str(executable), 'serve', '--config', str(config)],
-                                           env={key: value for key, value in os.environ.items() if not key.startswith('NTFY_')})
-                for _ in range(40):
-                    if process.poll() is not None:
-                        raise RuntimeError('ntfy could not start; check port 8004 and the PHONE log')
-                    try:
-                        with urlopen('http://127.0.0.1:8004/v1/health', timeout=.25) as response:
-                            if json.loads(response.read()).get('healthy'):
-                                break
-                    except (OSError, ValueError):
-                        time.sleep(.1)
-                else:
-                    raise RuntimeError('ntfy did not become ready')
-            yield
-        finally:
-            if process is not None and process.poll() is None:
-                process.terminate()
-                try:
-                    process.wait(timeout=5)
-                except subprocess.TimeoutExpired:
-                    process.kill()
-
-    app = FastAPI(docs_url=None, redoc_url=None, openapi_url=None, lifespan=lifespan)
+    app = FastAPI(docs_url=None, redoc_url=None, openapi_url=None)
 
     @app.get('/health')
     def health():
-        return {'application': 'fyodor-news-phone', 'data_directory': str(directory)}
+        return {'application': 'fyodor-news-phone', 'data_directory': str(directory), 'delivery': 'ntfy.sh'}
 
     @app.get('/news', dependencies=[Depends(authenticate)])
     @app.get('/', dependencies=[Depends(authenticate)])
@@ -103,12 +72,12 @@ def main():
     import uvicorn
     from storage.app import data_directory
     root = data_directory() / 'news-flow' / 'phone'
-    executable, config, setup = prepare(root)
+    setup = prepare(root)
     assets = Path(__file__).resolve().parents[2] / 'frontend' / 'dist-news'
     if not (assets / 'news.html').exists():
         raise RuntimeError('Build the mobile reader with pnpm --dir frontend build:news first')
-    print('[phone] Reader and ntfy ready on your LAN. Open the desktop News Flow bell for connection details.', flush=True)
-    uvicorn.run(phone_app(root, assets, setup, executable, config), host='0.0.0.0', port=8005, access_log=False)
+    print('[phone] Home news reader ready. Android alerts use ntfy.sh.', flush=True)
+    uvicorn.run(phone_app(root, assets, setup), host='0.0.0.0', port=8005, access_log=False)
 
 
 if __name__ == '__main__':

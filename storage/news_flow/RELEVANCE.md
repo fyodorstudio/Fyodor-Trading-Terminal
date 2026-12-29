@@ -19,6 +19,9 @@ Classification runs before counting, pagination, copying and alert selection.
 Desktop and phone use the same rules. Priority 1 and Priority 2 are separate
 reader/export tiers; Excluded contains the rest. Reading checkboxes combine tiers
 before counts, pagination and copying; they do not change the alert trigger.
+Within a provider, date and search scope, versions of the same article URL use one
+tier. A version matched by an explicit Exclude wins, then the strongest tier.
+The same choice applies to pending live arrivals from visible providers.
 
 ## Decision order
 
@@ -44,7 +47,12 @@ before counts, pagination and copying; they do not change the alert trigger.
    topics and unrelated domestic-market stories. Cross-market exceptions keep
    relevant policy, energy, metals, index companies and systemic events included.
 
-Priority 1 keeps clear currency and cross-asset mechanisms: FX intervention,
+Priority 1 includes verified rate decisions (including holds), policy minutes,
+opinion summaries, official projections, and major employment, inflation, and
+GDP releases for the tracked currencies. Publication schedules and ordinary
+central-bank administration stay below P1.
+
+Priority 1 also keeps clear currency and cross-asset mechanisms: FX intervention,
 hawkish/dovish policy and rate-path repricing, risk appetite/aversion, haven flows,
 carry unwinds, capital rotation, positioning, credit/liquidity stress, trade/fiscal
 risk and commodity supply/demand. Research and conditional scenarios can qualify;
@@ -69,8 +77,10 @@ estimate qualifies; changes from the previous fixing alone do not. Comparisons
 such as "biggest move since 2025" describe current news, not historical events.
 
 Explicit policy/data surprises, energy shocks and exceptional index moves also
-qualify. The fallback index thresholds in `priority.py` (3%, or 20% for VIX) are
-not prerequisites for recognizing risk sentiment or cross-asset transmission.
+qualify. The fallback thresholds in `signals.py` are 3% for a broad index and 20%
+for VIX. A smaller move can qualify through a clear macro driver. When an oil
+inventory headline gives both actual and consensus figures, a difference of at
+least one million barrels qualifies. Routine inventory bulletins stay in P2.
 Other relevant context remains Priority 2. No price confirmation is required;
 priority does not verify direction or information novelty. Source-provided
 summaries use at most 8,000 characters; article bodies are not fetched.
@@ -114,6 +124,8 @@ research stars and summary-only mechanisms stay independent. Combined reading,
 P2 and All preserve the wider research view.
 Changing rules keeps the arrival cursor; it does not replay historical alerts.
 Desktop sound and popup permissions remain local to the browser.
+**P1 research references** contains the AUD/JPY, AUD/USD and USD/JPY price-history
+links and the Japan intervention timeline. These curated links do not send alerts.
 
 ## Tests
 

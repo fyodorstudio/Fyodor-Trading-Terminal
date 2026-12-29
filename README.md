@@ -20,11 +20,10 @@ pnpm dev:all
 | Alarm worker | http://127.0.0.1:8003 |
 
 `pnpm dev:all` replaces this checkout's frontend, bridge, storage, alarm worker,
-and private Android news services (ntfy 8004 and read-only phone page 8005).
+and read-only home news reader on port 8005.
 The desktop opens once bridge and storage are ready. The command reports when
 the full stack is ready and reuses current phone frontend assets.
-Open the News Flow bell for connection details. First start downloads the pinned,
-checksum-verified official Windows ntfy binary into ignored local storage.
+Open the News Flow bell and scan the QR code to subscribe to Android alerts on ntfy.sh.
 `pnpm dev:ui` uses existing services. `pnpm alarms:restart` restarts only alarms;
 `pnpm news:phone:restart` rebuilds/restarts only phone news.
 See [Android news setup](storage/news_flow/PHONE.md).

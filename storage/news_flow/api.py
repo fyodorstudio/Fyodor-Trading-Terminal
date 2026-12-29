@@ -203,7 +203,7 @@ def news_router(store, collector, notifier=None):
         try:
             return notifier.test()
         except Exception as error:
-            raise HTTPException(503, 'Could not reach local ntfy. Start pnpm run dev:all and check the phone service.') from error
+            raise HTTPException(503, 'Could not send the test through ntfy.sh. Check the PC’s Internet connection.') from error
 
     @router.put('/priority')
     def pin(body: PinInput):

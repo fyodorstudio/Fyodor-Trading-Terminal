@@ -2,6 +2,7 @@
 from collections import OrderedDict
 from concurrent.futures import Future
 from contextlib import closing, contextmanager, nullcontext
+from itertools import groupby
 from pathlib import Path
 import sqlite3
 import time
@@ -9,12 +10,13 @@ import re
 from threading import Lock, RLock
 from uuid import uuid4
 
-from .providers import FXSTREET_FEED, FXSTREET_FEED_MIGRATION, FXSTREET_LEGACY_URL, PROVIDERS, PROVIDER_MIGRATION, RETIRED
-from .rules import matches, priority_reason
+from .providers import FXSTREET_FEED, FXSTREET_FEED_MIGRATION, FXSTREET_LEGACY_URL, PROVIDERS, PROVIDER_MIGRATION, RBA_MINUTES_URL, RETIRED
+from .rules import priority_reason
 from .policy import policy_currencies, policy_details
 from .diagnostics import SCHEMA, record_check, snapshot as diagnostic_snapshot
-from .importance import decision, level
+from .importance import decision, decision_level, level
 from .priority import attention_reason
+from .references import REFERENCES, REFERENCE_NAME, REFERENCE_SOURCE, REFERENCE_URL, is_reference
 from .relevance import headline_key
 
 # Freeze the fallback against first collection, so a scheduled date never promotes
@@ -40,7 +42,6 @@ class NewsStore:
             with closing(sqlite3.connect(self.path, timeout=10)) as db:
                 db.row_factory = sqlite3.Row
                 db.create_function('casefold', 1, lambda value: value.casefold())
-                db.create_function('news_matches', 2, matches, deterministic=True)
                 db.create_function('news_level', 11, level, deterministic=True)
                 db.create_function('news_headline_key', 1, headline_key, deterministic=True)
                 db.create_function('news_clear_title', 1, lambda title: bool(attention_reason(title)), deterministic=True)
@@ -110,7 +111,8 @@ class NewsStore:
                                 db.execute('UPDATE sources SET retry_at=?,next_fetch_at=?,failures=1 WHERE id=?', (deadline, deadline, source['id']))
                     if not db.execute('SELECT 1 FROM migrations WHERE name=?', (PROVIDER_MIGRATION,)).fetchone():
                         for identity, name, url, _ in PROVIDERS:
-                            db.execute('INSERT OR IGNORE INTO sources(id,name,url) VALUES (?,?,?)', (identity, name, url))
+                            db.execute('INSERT OR IGNORE INTO sources(id,name,url,poll_seconds) VALUES (?,?,?,?)',
+                                       (identity, name, url, 60 if url == RBA_MINUTES_URL else 1))
                         for identity, url in RETIRED.items():
                             db.execute('UPDATE sources SET collect_enabled=0 WHERE id=? AND url=?', (identity, url))
                         db.execute('INSERT INTO migrations VALUES (?)', (PROVIDER_MIGRATION,))
@@ -120,6 +122,19 @@ class NewsStore:
                                 url=?,etag='',modified='',last_success=NULL,error='',next_fetch_at=0,retry_at=0,failures=0
                             WHERE id='fxstreet' AND url=?""", (FXSTREET_FEED, FXSTREET_LEGACY_URL))
                         db.execute('INSERT INTO migrations VALUES (?)', (FXSTREET_FEED_MIGRATION,))
+                    if not db.execute("SELECT 1 FROM migrations WHERE name='rba-minutes-provider'").fetchone():
+                        db.execute("INSERT OR IGNORE INTO sources(id,name,url,poll_seconds) VALUES ('rba-minutes','RBA · Board minutes',?,60)",
+                                   (RBA_MINUTES_URL,))
+                        db.execute("INSERT INTO migrations VALUES ('rba-minutes-provider')")
+                    if not db.execute("SELECT 1 FROM migrations WHERE name='p1-research-references'").fetchone():
+                        db.execute('INSERT OR IGNORE INTO sources(id,name,url,collect_enabled) VALUES (?,?,?,0)',
+                                   (REFERENCE_SOURCE, REFERENCE_NAME, REFERENCE_URL))
+                        now = int(time.time() * 1000)
+                        db.executemany('''INSERT OR IGNORE INTO items(id,source_id,identity,title,summary,publisher,url,published_at,first_seen)
+                            VALUES (?,?,?,?,'','Investing.com',?,?,?)''',
+                            [(f'{REFERENCE_SOURCE}:{key}', REFERENCE_SOURCE, key, title, url, date, now)
+                             for key, title, url, date in REFERENCES])
+                        db.execute("INSERT INTO migrations VALUES ('p1-research-references')")
                     db.commit()
                     self.initialized = True
                 with db:
@@ -127,7 +142,7 @@ class NewsStore:
 
     def sources(self):
         with self.database() as db:
-            return [dict(row) for row in db.execute('SELECT * FROM sources ORDER BY rowid')]
+            return [dict(row) for row in db.execute('SELECT * FROM sources WHERE id<>? ORDER BY rowid', (REFERENCE_SOURCE,))]
 
     def source(self, identity):
         with self.database() as db:
@@ -135,6 +150,8 @@ class NewsStore:
             return dict(row) if row is not None else None
 
     def save_source(self, name, url, identity=None, poll_seconds=None, collect_enabled=None):
+        if identity == REFERENCE_SOURCE:
+            raise KeyError('Research references are read-only')
         with self.database() as db:
             if identity is None:
                 identity = uuid4().hex
@@ -228,6 +245,9 @@ class NewsStore:
         if sources:
             clauses.append('i.source_id IN (' + ','.join('?' for _ in sources) + ')')
             args.extend(sources)
+        else:
+            clauses.append('i.source_id<>?')
+            args.append(REFERENCE_SOURCE)
         # Reject out-of-range rows before running the text classifiers.
         for bound, sign in ((start, '>='), (end, '<')):
             if bound is not None:
@@ -235,13 +255,7 @@ class NewsStore:
                 args.append(bound)
         levels = {'excluded': (0,), 'included': (1,), 'priority': (2,), 'relevant': (1, 2),
                   'priority-excluded': (0, 2), 'included-excluded': (0, 1), 'none': ()}.get(mode)
-        if levels:
-            # Checkbox combinations are filtered before counts, pagination and
-            # exports. Alert delivery keeps its separate shared trigger.
-            clauses.append('news_level(i.title,i.source_id,i.url,s.url,?,?,?,p.url IS NOT NULL,?,i.summary,i.published_at) IN (' + ','.join('?' for _ in levels) + ')')
-            args.extend((include, exclude, market_relevance, filter_policy))
-            args.extend(levels)
-        elif levels is not None:
+        if levels == ():
             clauses.append('0')
         bank_expression = 'news_banks(i.title,i.summary,i.source_id,i.url,s.url)'
         # Compatibility for old research links. Current reading tabs use
@@ -259,21 +273,33 @@ class NewsStore:
         where = ' WHERE ' + ' AND '.join(clauses) if clauses else ''
         direction = 'ASC' if order == 'oldest' else 'DESC'
         sort_column = 'first_seen' if sort_by == 'collected' else 'timeline_at'
-        # Sort and deduplicate narrow rows before loading the selected headlines and summaries.
+        # All views pick the same version of each URL inside the current scope.
+        # Explicit Exclude wins, then the strongest tier. All can defer the tier
+        # for URLs with only one version until it has selected the visible page.
+        level_expression = 'news_level(i.title,i.source_id,i.url,s.url,?,?,?,p.url IS NOT NULL,?,i.summary,i.published_at)'
+        level_args = [include, exclude, market_relevance, filter_policy]
+        if levels is None:
+            level_expression = ('CASE WHEN EXISTS (SELECT 1 FROM items v WHERE v.url=i.url AND v.id<>i.id) THEN '
+                                + level_expression + ' ELSE 0 END')
         candidates = (
-            f'WITH candidates AS (SELECT i.id,i.url,i.first_seen,{TIMELINE} AS timeline_at,'
-            'p.url IS NOT NULL AS pinned,ROW_NUMBER() OVER (PARTITION BY i.url ORDER BY i.first_seen,i.id) AS duplicate '
-            'FROM items i JOIN sources s ON s.id=i.source_id LEFT JOIN pins p ON p.url=i.url' + where + ')'
+            f'WITH scoped AS (SELECT i.id,i.url,i.first_seen,{TIMELINE} AS timeline_at,{level_expression} AS tier,'
+            'p.url IS NOT NULL AS pinned FROM items i JOIN sources s ON s.id=i.source_id '
+            'LEFT JOIN pins p ON p.url=i.url' + where + '), candidates AS (SELECT *, '
+            'ROW_NUMBER() OVER (PARTITION BY url ORDER BY tier=-1 DESC,tier DESC,first_seen,id) AS duplicate FROM scoped)'
         )
-        relation, selected = 'candidates', 'duplicate=1'
+        args = level_args + args
+        selected = 'duplicate=1'
+        if levels:
+            selected += ' AND max(tier,0) IN (' + ','.join('?' for _ in levels) + ')'
+            args.extend(levels)
         if mode == 'priority':
             candidates += (
                 ', grouped AS (SELECT c.*,ROW_NUMBER() OVER (PARTITION BY '
                 'CASE WHEN c.pinned OR NOT news_clear_title(i.title) THEN c.url ELSE news_headline_key(i.title) END,'
                 'CAST(c.timeline_at/86400000 AS INTEGER) ORDER BY c.first_seen,c.id) AS repeat '
-                'FROM candidates c JOIN items i ON i.id=c.id WHERE c.duplicate=1)'
+                'FROM candidates c JOIN items i ON i.id=c.id WHERE ' + selected + ')'
             )
-            relation, selected = 'grouped', 'repeat=1'
+        relation, selected = ('grouped', 'repeat=1') if mode == 'priority' else ('candidates', selected)
         candidates += f', matched AS MATERIALIZED (SELECT id,url,first_seen,timeline_at,pinned FROM {relation} WHERE {selected})'
         order_by = f'p.{sort_column} {direction},p.id {direction}'
         if headlines_only:
@@ -343,51 +369,67 @@ class NewsStore:
         text = '\n\n'.join(row['title'] + '\n' + row['url'] for row in page['items'])
         return {'text': text, 'count': page['total']}
 
-    def arrivals(self, after=None, include='', exclude='', hidden=(), now=None, mode='included', market_relevance=False, max_age_seconds=None, filter_policy=''):
+    def arrivals(self, after=None, include='', exclude='', hidden=(), now=None, mode='included', market_relevance=False, max_age_seconds=None, filter_policy='', limit=200):
         now = int(time.time() * 1000) if now is None else now
         with self.database() as db:
+            db.execute('BEGIN')
             cursor = db.execute('SELECT COALESCE(MAX(sequence),0) FROM arrivals').fetchone()[0]
-            if after is None:
+            if after is None or after >= cursor:
                 return {'cursor': cursor, 'items': []}
-            # Live discovery, not publication age. A feed may expose an article
-            # long after publication. Backfills never enter this table.
-            clauses = ['a.sequence>?', 'a.sequence<=?', 'a.received_at>=?']
-            args = [after, cursor, now - 900_000]
-            if max_age_seconds is not None:
-                # Publication age, not discovery age. Unknown/scheduled dates
-                # must not turn an old story into a fresh alert via first_seen.
-                clauses.extend(('i.published_at IS NOT NULL', 'i.published_at-i.first_seen<60000',
-                                'i.published_at>=?', 'i.published_at<=?'))
-                args.extend((now - max_age_seconds * 1000, now))
-            if mode in ('priority', 'included'):
-                # Delivery can select Priority 1 only or Priority 1 + Priority 2.
-                clauses.append('news_level(i.title,i.source_id,i.url,s.url,?,?,?,p.url IS NOT NULL,?,i.summary,i.published_at)' + ('=2' if mode == 'priority' else '>0'))
-                args.extend((include, exclude, market_relevance, filter_policy))
+            fresh_since = now - 900_000
+            # P1 title deduplication needs the preceding two hours, including
+            # versions that were consumed in an earlier polling batch.
+            replay_since = fresh_since - 7_200_000 if mode == 'priority' else fresh_since
+            clauses = ['a.sequence<=?', 'a.received_at>=?']
+            args = [cursor, replay_since]
+            if mode != 'priority':
+                clauses.append('a.sequence>?')
+                args.append(after)
             if hidden:
                 clauses.append('i.source_id NOT IN (' + ','.join('?' for _ in hidden) + ')')
                 args.extend(hidden)
-            if mode == 'priority':
-                # Both delivery channels derive suppression from arrival history,
-                # so separate polling batches still suppress title republication.
-                previous = ['earlier.sequence<a.sequence', 'earlier.received_at>=a.received_at-7200000',
-                            'news_headline_key(e.title)=news_headline_key(i.title)',
-                            'news_level(e.title,e.source_id,e.url,es.url,?,?,?,ep.url IS NOT NULL,?,e.summary,e.published_at)=2']
-                args.extend((include, exclude, market_relevance, filter_policy))
-                if hidden:
-                    previous.append('e.source_id NOT IN (' + ','.join('?' for _ in hidden) + ')')
-                    args.extend(hidden)
-                if max_age_seconds is not None:
-                    previous.extend(('e.published_at IS NOT NULL', 'e.published_at-e.first_seen<60000',
-                                     'e.published_at>=earlier.received_at-?', 'e.published_at<=earlier.received_at'))
-                    args.append(max_age_seconds * 1000)
-                clauses.append('NOT EXISTS (SELECT 1 FROM arrivals earlier JOIN items e ON e.id=earlier.item_id '
-                               'JOIN sources es ON es.id=e.source_id LEFT JOIN pins ep ON ep.url=e.url WHERE ' +
-                               ' AND '.join(previous) + ')')
-            rows = db.execute('SELECT i.*,' + TIMELINE + ' AS timeline_at,s.name AS source_name,s.url AS source_feed,p.url IS NOT NULL AS pinned,a.sequence,a.received_at FROM arrivals a JOIN items i ON i.id=a.item_id JOIN sources s ON s.id=i.source_id LEFT JOIN pins p ON p.url=i.url WHERE ' + ' AND '.join(clauses) + ' ORDER BY a.sequence LIMIT 200', args)
-            items = [{**{key: value for key, value in dict(row).items() if key != 'source_feed'},
-                      'relevance': decision(row['title'], row['source_id'], row['url'], row['source_feed'], include, exclude, market_relevance, row['pinned'], filter_policy, row['summary'], row['published_at'])} for row in rows]
-            # A large batch must not skip eligible arrivals beyond this page.
-            return {'cursor': items[-1]['sequence'] if len(items) == 200 else cursor, 'items': items}
+            rows = db.execute('SELECT i.*,' + TIMELINE + ' AS timeline_at,s.name AS source_name,s.url AS source_feed,'
+                              'p.url IS NOT NULL AS pinned,a.sequence,a.received_at FROM arrivals a '
+                              'JOIN items original ON original.id=a.item_id JOIN items i ON i.url=original.url '
+                              'JOIN sources s ON s.id=i.source_id LEFT JOIN pins p ON p.url=i.url WHERE ' +
+                              ' AND '.join(clauses) + ' ORDER BY a.sequence,i.first_seen,i.id', args)
+            items, previous_titles = [], {}
+            for sequence, variants in groupby(rows, key=lambda row: row['sequence']):
+                best, best_rank = None, (-1, -1)
+                for row in variants:
+                    if is_reference(row['url']):
+                        continue
+                    received_at = row['received_at']
+                    fresh = sequence > after and received_at >= fresh_since
+                    published = row['published_at']
+                    reference_time = now if fresh else received_at
+                    if max_age_seconds is not None and (published is None or published - row['first_seen'] >= 60_000
+                            or not reference_time - max_age_seconds * 1000 <= published <= reference_time):
+                        continue
+                    relevance = decision(row['title'], row['source_id'], row['url'], row['source_feed'], include, exclude,
+                                         market_relevance, row['pinned'], filter_policy, row['summary'], published)
+                    tier = decision_level(relevance)
+                    rank = (tier == -1, tier)
+                    if rank > best_rank:
+                        best, best_rank = (row, relevance), rank
+                if best is None:
+                    continue
+                row, relevance = best
+                tier = relevance['tier']
+                if mode == 'priority':
+                    if tier != 'priority':
+                        continue
+                    key = headline_key(row['title'])
+                    previous = previous_titles.get(key, -7_200_001)
+                    previous_titles[key] = max(previous, row['received_at'])
+                    if previous >= row['received_at'] - 7_200_000:
+                        continue
+                if not fresh or (mode == 'included' and tier == 'excluded'):
+                    continue
+                items.append({**{key: value for key, value in dict(row).items() if key != 'source_feed'}, 'relevance': relevance})
+                if len(items) == limit:
+                    return {'cursor': sequence, 'items': items}
+            return {'cursor': cursor, 'items': items}
 
 
 def backup_news(source, destination):

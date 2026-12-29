@@ -2,7 +2,7 @@ import { useSyncExternalStore } from 'react'
 
 export type NewsAlertProfile = {
   mode: 'off' | 'priority' | 'included' | 'all'; max_age_seconds: number | null; unified_alerts: boolean
-  connection: null | { server: string; reader: string; topic: string; reader_password: string }
+  connection: null | { topic: string; feed: string; home_reader: null | { url: string; password: string } }
   error: string; last_sent: null | { at: number; count: number; title: string; url: string }
 }
 type Snapshot = { data: NewsAlertProfile | null; loading: boolean; saving: boolean; error: string }

@@ -146,7 +146,7 @@ The tag button opens **News Flow Extended View**, a wide centered modal with
 dropdown and arrows. Browse has its own date and Recent control; it does not
 change the combined right panel's date. Provider tabs scroll horizontally.
 
-The expanded pack has 52 active default subscriptions, including targeted Reuters
+The expanded pack has 53 active default subscriptions, including targeted Reuters
 FX/oil/equities/metals/Japan economic news, Kitco, RBNZ, SNB, regional economic
 releases, Japan MOF and EIA. New public feeds add Bloomberg, WSJ, MarketWatch,
 Barron's, Financial Times, CNBC, investingLive and Investing.com. Fetching
@@ -216,14 +216,12 @@ sound recoverable within one minute after a gesture; older sounds do not replay.
 The bell retains matching links plus collection/publication times for the last
 alert. Desktop sound works with the panel closed while the page stays open.
 
-For Android, install **ntfy** from Google Play. `pnpm dev:all` also builds the
-mobile reader and starts private local ntfy. The bell shows Server, Topic and a
-concealed reader login: add your own server subscription in ntfy, allow Android
-notifications and keep Instant delivery enabled. Choose the shared News alert trigger and Send
-test notification, then confirm receipt on the handset. Open Phone news page in
-the phone browser with the same login. It shares PC headlines and keyword rules;
-phone browsing filters do not change PC alerts. Notifications continue when the
-browser closes while PC/storage run. Home LAN only; no public hosting or paid API.
+For Android, install **ntfy** and scan the code under **News Flow → bell → Phone
+connection and delivery test**. The app uses the default server, ntfy.sh. Choose
+the shared alert trigger and send a test with Wi-Fi off. The alert feed and its
+article links work on mobile data while the PC and storage service are running.
+Open **Home news reader** for full News Flow browsing on your local network. It
+uses the existing reader login and shares the PC's classification settings.
 See [Android setup and troubleshooting](storage/news_flow/PHONE.md).
 
 Provider settings also has **Fetch diagnostics**: recent minute summaries of
@@ -862,12 +860,11 @@ closed-trade arrow to show its prices.
 
 ## News Flow notifications
 
-Phone notifications show each headline once, without raw Google News URLs in the
-body. Open article opens a single story; Open News Flow opens your authenticated
-phone reader. Batches show a count and up to eight compact previews, with the rest
-available in the reader. Publication and collection times use Jakarta/WIB with AM/PM; Android
-notification urgency is separate from the market Priority label. Existing ntfy
-subscriptions and credentials need no change. Old notification cards are unchanged.
+Phone notifications open the article or the hosted alert feed. Batches show up
+to eight previews with numbered article links. Large batches are split to keep
+their links within ntfy's message size limit. Publication and collection times
+use Jakarta/WIB with AM/PM. Android notification urgency is separate from the
+market priority. Use the QR code once to replace an old local ntfy subscription.
 
 News Flow alarms now have one **News alerts - desktop + phone** trigger. Off
 stops both, **Priority 1 only** covers important headlines, **Priority 1 + Priority 2**

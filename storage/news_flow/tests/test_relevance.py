@@ -236,7 +236,7 @@ class NewsRelevanceTests(unittest.TestCase):
         for title in ['OCR held at 2.75%', 'OCR increased by 25 basis points to 2.75%', 'OCR on hold at 2.25%']:
             with self.subTest(title=title):
                 result = decision(title, feed_url='https://www.rbnz.govt.nz/rss', include=INCLUDE, enabled=True)
-                self.assertEqual(result['tier'], 'priority' if 'increased' in title else 'included', result)
+                self.assertEqual(result['tier'], 'priority', result)
                 self.assertFalse(decision(title, feed_url='https://www.rbnz.govt.nz/rss', include=INCLUDE, exclude='OCR', enabled=True)['included'])
         self.assertFalse(classify('New OCR software reads banknotes', include=INCLUDE, enabled=True)['included'])
         for title in ['Energy supply and demand, 2025', 'Monthly credit aggregates, August 2026', 'New motor vehicle sales, September 2026']:
@@ -357,6 +357,7 @@ class NewsRelevanceTests(unittest.TestCase):
         self.assertFalse(classify('New Guidance Unlocks Economic Opportunity for Communities', url='https://home.treasury.gov/news/release', enabled=True)['included'])
 
     def test_audited_cases_agree_across_reader_export_arrivals_and_notifier(self):
+        from storage.news_flow.tests.test_notifications import drain_notifier
         cases = json.loads(Path(__file__).with_name('relevance_audit_cases.json').read_text(encoding='utf-8'))
         with TemporaryDirectory() as root:
             store = NewsStore(root); now = int(time.time() * 1000)
@@ -390,11 +391,10 @@ class NewsRelevanceTests(unittest.TestCase):
             notifier.configure(dict(include=INCLUDE, exclude='', hidden=[], market_relevance=True, preset_version=3), 'included')
             notifier.root.joinpath('setup.json').write_text(json.dumps({'topic':'test'}), encoding='utf-8')
             notifier.cursor = cursor
+            self.assertEqual(drain_notifier(notifier, len(expected)), len(expected))
+            batches = len(sent)
             notifier.tick()
-            self.assertEqual(notifier.last_sent['count'], len(expected))
-            self.assertEqual(len(sent), 1)
-            notifier.tick()
-            self.assertEqual(len(sent), 1, 'Reclassification cannot replay already consumed arrivals')
+            self.assertEqual(len(sent), batches, 'Reclassification cannot replay already consumed arrivals')
 
     def test_labeled_cross_asset_recall_and_noise_cases(self):
         for title in POSITIVE:
@@ -441,6 +441,7 @@ class NewsRelevanceTests(unittest.TestCase):
                 self.assertFalse(classify(title,'custom',url.replace('ecb.europa.eu','example.com').replace('boj.or.jp','example.com'),'https://example.com/feed','','',True)['included'])
 
     def test_reader_export_arrivals_and_phone_share_one_decision(self):
+        from storage.news_flow.tests.test_notifications import drain_notifier
         with TemporaryDirectory() as root:
             store = NewsStore(root); source = store.sources()[0]; now = int(time.time()*1000)
             store.success(source, [], '', '', now)
@@ -466,9 +467,7 @@ class NewsRelevanceTests(unittest.TestCase):
             self.assertEqual({url for text in (copied['text'], priority_copy['text']) for url in text.splitlines() if url.startswith('https://')}, expected)
             page = store.query(include=INCLUDE, market_relevance=True)['items']
             self.assertTrue(all(item['relevance']['included'] == (item['url'] in expected) for item in page))
-            notifier.tick()
-            self.assertEqual(notifier.last_sent['count'], len(expected))
-            self.assertEqual(len(sent), 1, 'The backend phone notifier uses the same relevance selection')
+            self.assertEqual(drain_notifier(notifier, len(expected)), len(expected))
 
     def test_migration_preserves_custom_excludes_and_pauses_only_known_retired_feed(self):
         migrated = migrate_include('Nvidia, surprise, MY CUSTOM PHRASE', 1)

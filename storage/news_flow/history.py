@@ -7,10 +7,12 @@ from urllib.error import HTTPError
 
 from .collector import retry_delay
 from .feeds import fetch_feed, treasury_url, treasury_data_url
-from .providers import historical_feed_url
+from .providers import RBA_MINUTES_URL, historical_feed_url
 
 
 def historical_url(url, start, end):
+    if url == RBA_MINUTES_URL:
+        return url
     if treasury_url(url):
         return treasury_data_url(datetime.fromtimestamp(start / 1000, timezone.utc).year)
     url = historical_feed_url(url)

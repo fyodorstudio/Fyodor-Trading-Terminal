@@ -54,8 +54,8 @@ historical imports stay silent; blocked sounds can recover after a user gesture
 for up to one minute. Old alerts do not replay when settings change.
 
 Desktop sounds and popups need the terminal page open. Browser popup permission
-is requested from the enable button. Android delivery runs in storage after the
-browser closes. Phone provider filters are device-local; classification rules
+is requested from the enable button. Android delivery through ntfy.sh runs in
+storage after the browser closes. Home reader provider filters are device-local. Classification rules
 come from the shared profile. See [phone setup](../../../storage/news_flow/PHONE.md).
 
 ## Tests

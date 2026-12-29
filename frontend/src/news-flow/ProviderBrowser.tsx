@@ -8,18 +8,20 @@ import { useNewsSettings } from './settings'
 import { NewsFilterChecks } from './NewsTabs'
 import { NewsSort } from './NewsSort'
 import { NewsCopy } from './NewsCopy'
+import { encodeFilterPolicy } from './filter-policy'
 
 export function ProviderBrowser({ sources, selectedId, date, onDateChange }: { sources: NewsSource[]; selectedId?: string; date: string; onDateChange: (date: string) => void }) {
   const [paging, setPaging] = useState({ scope: '', offset: 0 }), [mode, setMode] = useState<NewsMode>('all')
   const [settings, change] = useNewsSettings()
-  const scope = `${selectedId}:${date}:${mode}:${settings.order}:${settings.sortBy}:${settings.include}:${settings.exclude}:${settings.marketRelevance}`
+  const filterPolicy = encodeFilterPolicy(settings.automaticFilters)
+  const scope = `${selectedId}:${date}:${mode}:${settings.order}:${settings.sortBy}:${settings.include}:${settings.exclude}:${settings.marketRelevance}:${filterPolicy}`
   const offset = paging.scope === scope ? paging.offset : 0
   const paused = useRef(false), clock = useDisplayClock()
   const bounds = useMemo(() => newsDateBounds(date, clock.preference), [date, clock.preference])
   const source = sources.find(entry => entry.id === selectedId)
   const visible = source ? [source] : []
   const query = new URLSearchParams({ order: settings.order, sort_by: settings.sortBy, limit: '100', offset: String(offset), mode,
-    include: settings.include, exclude: settings.exclude, market_relevance: String(settings.marketRelevance) })
+    include: settings.include, exclude: settings.exclude, market_relevance: String(settings.marketRelevance), filter_policy: filterPolicy })
   for (const entry of visible) query.append('source', entry.id)
   if (!visible.length) query.append('source', '__none__')
   if (bounds[0] !== null && bounds[1] !== null) { query.set('start', String(bounds[0])); query.set('end', String(bounds[1])) }

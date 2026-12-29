@@ -1,22 +1,39 @@
-"""Backend-owned, best-effort local ntfy delivery; independent of browser audio."""
-from base64 import b64encode
+"""Backend-owned Android delivery through ntfy.sh, independent of browser audio."""
+from ipaddress import ip_address
 import json
 from threading import Event, RLock, Thread
 import time
+from urllib.error import HTTPError
+from urllib.parse import urlsplit
 from urllib.request import Request, urlopen
+from .collector import retry_delay
 from .relevance import migrate_include, PROFILE
 from .filter_policy import migrate_policy
-from .notification_format import payload
+from .notification_format import hosted_payload
+from .phone_setup import NTFY_SERVER, home_reader, hosted_topic
 
 
 def publish(setup, payload):
-    credentials = b64encode(f"publisher:{setup['publisher_password']}".encode()).decode()
-    request = Request('http://127.0.0.1:8004/', data=json.dumps(payload, ensure_ascii=False).encode(), headers={
-        'Content-Type': 'application/json', 'Authorization': 'Basic ' + credentials})
+    request = Request(NTFY_SERVER + '/', data=json.dumps({**payload, 'topic': setup['topic']}, ensure_ascii=False).encode(),
+                      headers={'Content-Type': 'application/json', 'User-Agent': 'Fyodor-News-Flow/1.0'})
     with urlopen(request, timeout=5) as response:
         result = json.loads(response.read(32768))
         if not result.get('id'):
             raise ValueError('ntfy did not acknowledge the message')
+
+
+def public_article(url):
+    try:
+        parsed = urlsplit(url)
+    except ValueError:
+        return False
+    host = parsed.hostname or ''
+    if parsed.scheme not in ('http', 'https') or parsed.username or parsed.password:
+        return False
+    try:
+        return ip_address(host).is_global
+    except ValueError:
+        return '.' in host and not host.rstrip('.').endswith(('.local', '.localhost', '.internal', '.lan', '.home.arpa'))
 
 
 class NewsNotifier:
@@ -73,19 +90,15 @@ class NewsNotifier:
             return self.status()
 
     def setup(self):
-        return json.loads((self.root / 'setup.json').read_text())
+        topic = hosted_topic(self.root)
+        return {'topic': topic, 'feed': f'{NTFY_SERVER}/{topic}'}
 
     def status(self):
         with self.lock:
             configured = self.settings()
             try:
-                setup = self.setup()
-                # Only the loopback desktop API exposes setup credentials. The
-                # phone gateway explicitly does not proxy this route.
-                connection = {key: setup[key] for key in ('topic', 'reader_password')}
-                runtime = json.loads((self.root / 'address.json').read_text())
-                connection.update(runtime)
-            except (FileNotFoundError, KeyError, ValueError):
+                connection = {**self.setup(), 'home_reader': home_reader(self.root)}
+            except (OSError, ValueError):
                 connection = None
             return {'mode': configured['mode'], 'max_age_seconds': configured['max_age_seconds'], 'unified_alerts': configured.get('unified_alerts', False), 'connection': connection,
                     'error': self.error, 'last_sent': self.last_sent}
@@ -94,7 +107,8 @@ class NewsNotifier:
         with self.lock:
             setup = self.setup()
             self.sender(setup, {'topic': setup['topic'], 'title': 'Fyodor News Flow test',
-                               'message': 'Phone notifications are connected.', 'priority': 4})
+                               'message': 'Fyodor sent this test through ntfy.sh.', 'priority': 4,
+                               'click': setup['feed']})
             return {'sent': True}
 
     def start(self):
@@ -134,11 +148,13 @@ class NewsNotifier:
         while not self.stopped.is_set():
             try:
                 self.tick()
-            except Exception:
-                # Do not log credentials, provider content or full HTTP errors.
+            except Exception as error:
                 with self.lock:
-                    self.error = 'Phone delivery unavailable; retrying. Check the local phone service.'
-                    self.retry_at = time.time() + 5
+                    now = time.time()
+                    limited = isinstance(error, HTTPError) and error.code == 429
+                    self.error = ('ntfy.sh is rate-limiting Android alerts. Delivery will retry.' if limited else
+                                  'Could not reach ntfy.sh. Android delivery will retry.')
+                    self.retry_at = now + (max(60, retry_delay(error, 2, now)) if limited else 5)
             self.stopped.wait(.5)
 
     def tick(self):
@@ -150,19 +166,19 @@ class NewsNotifier:
                 self.cursor = self._resume_cursor(self.store.arrivals(mode='all')['cursor'])
             page = self.store.arrivals(self.cursor, config['include'], config['exclude'], config['hidden'],
                                        mode='all' if config['mode'] == 'off' else config['mode'], market_relevance=config.get('market_relevance', True), max_age_seconds=config['max_age_seconds'], filter_policy=config.get('filter_policy', '{}'))
-            if config['mode'] != 'off' and page['items']:
+            items = [item for item in page['items'] if public_article(item['url'])]
+            cursor = page['cursor']
+            if config['mode'] != 'off' and items:
                 setup = self.setup()
-                items = page['items']
                 first = items[0]
-                try:
-                    reader = json.loads((self.root / 'address.json').read_text(encoding='utf-8')).get('reader', '')
-                except (FileNotFoundError, ValueError):
-                    reader = ''
-                self.sender(setup, payload(items, setup['topic'], reader))
-                self.last_sent = {'at': int(time.time() * 1000), 'count': len(items),
+                card, count = hosted_payload(items[:8], setup['topic'], setup['feed'])
+                self.sender(setup, card)
+                if count < len(items):
+                    cursor = items[count - 1]['sequence']
+                self.last_sent = {'at': int(time.time() * 1000), 'count': count,
                                   'title': first['title'], 'url': first['url'],
                                   'received_at': first['received_at'], 'published_at': first['published_at']}
-            if self.cursor != page['cursor'] or not (self.root / 'delivery-cursor.json').exists():
-                self._checkpoint(page['cursor'])
-                self.cursor = page['cursor']
+            if self.cursor != cursor or not (self.root / 'delivery-cursor.json').exists():
+                self._checkpoint(cursor)
+                self.cursor = cursor
             self.retry_at, self.error = 0, ''

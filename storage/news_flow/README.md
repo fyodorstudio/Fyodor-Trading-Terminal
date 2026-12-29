@@ -18,7 +18,7 @@ of MT5 and whether the news panel is open.
 | `history.py` | Historical lookup for supported sources |
 | `diagnostics.py` | Provider check summaries and collector status |
 | `notifications.py`, `notification_format.py` | Android alerts and message formatting |
-| `phone.py`, `phone_setup.py` | Authenticated phone reader and local ntfy setup |
+| `phone.py`, `phone_setup.py` | Authenticated home reader and hosted ntfy topic |
 | `api.py` | HTTP routes |
 
 ## Reading and collection
@@ -34,6 +34,7 @@ Repeated page requests reuse results until headline, star or provider content ch
 The newest filtered view can show a recent page while the archive count loads.
 The reader, copy and alert paths reuse headline decisions for the same rules.
 P1, P2 and Excluded checkboxes select any combination of the three disjoint tiers.
+Overlapping feeds contribute one version per URL within the selected scope.
 Selecting all shows every tier; clearing all shows no headlines.
 The backend supplies classification to desktop, phone, copying and notifications;
 see [filter rules](RELEVANCE.md) and the [source catalogue](SOURCES.md).
@@ -52,9 +53,9 @@ keep consumed arrivals silent. First-source loads, historical imports and duplic
 links stay silent. Failed delivery keeps the cursor for retry. Priority 1-only delivery also suppresses identical republished
 titles within two hours across URLs/providers, retaining changed figures and periods. Desktop sounds and browser popups are handled by the frontend.
 
-The phone reader listens on LAN port 8005 with reader authentication and proxies
-only news read routes. Local ntfy uses port 8004 with separate reader/writer
-accounts. [Android setup](PHONE.md) covers credentials and startup.
+The home reader listens on LAN port 8005 with reader authentication and proxies
+only news read routes. Android receives live news through ntfy.sh and can open the
+hosted alert feed on mobile data. [Android setup](PHONE.md) covers subscription.
 
 ## Tests
 

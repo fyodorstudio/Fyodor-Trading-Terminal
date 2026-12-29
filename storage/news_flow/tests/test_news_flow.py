@@ -245,6 +245,9 @@ class NewsFlowTests(unittest.TestCase):
         for identity, name, url, _ in expanded:
             with self.subTest(provider=identity):
                 history_url = historical_url(url, self.now - 86400000, self.now)
+                if identity == 'rba-minutes':
+                    self.assertEqual(history_url, url)
+                    continue
                 self.assertIn('after%3A', history_url)
                 self.assertNotIn('when%3A', history_url)
                 if urlsplit(url).hostname == 'news.google.com':

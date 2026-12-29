@@ -27,3 +27,6 @@ body { margin:0; background:var(--surface-panel); color:var(--text); }
 .news-mobile article[data-news-category='priority'] { border-left-width:6px; }
 .news-mobile article > small { display:block; margin-top:8px; }
 .news-mobile button[aria-expanded='true'] { color:var(--accent); border-color:var(--accent); background:var(--surface-hover); }
+.news-research { padding:4px 12px; }
+.news-research > summary { cursor:pointer; }
+.news-research ul { margin:4px 0; padding-left:20px; }

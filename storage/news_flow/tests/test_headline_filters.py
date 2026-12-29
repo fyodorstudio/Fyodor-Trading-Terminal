@@ -154,6 +154,7 @@ class HeadlineFilterTests(unittest.TestCase):
         self.assertFalse(self.classify(NOISE[0], feed_url='https://www.fxstreet.com/rss')['included'])
 
     def test_reader_copy_desktop_arrivals_and_phone_share_filtered_selection(self):
+        from storage.news_flow.tests.test_notifications import drain_notifier
         with TemporaryDirectory() as root:
             store = NewsStore(root)
             source = store.sources()[0]
@@ -179,8 +180,8 @@ class HeadlineFilterTests(unittest.TestCase):
                                     preset_version=4, filter_policy='{}', max_age_seconds=3600), 'included')
             notifier.root.joinpath('setup.json').write_text(json.dumps({'topic': 'test'}), encoding='utf-8')
             notifier.cursor = cursor
-            notifier.tick()
-            self.assertEqual(notifier.last_sent['count'], len(expected))
+            self.assertEqual(drain_notifier(notifier, len(expected)), len(expected))
+            batches = len(sent)
             notifier.configure({'filter_policy': '{"routine":false}'})
             notifier.tick()
-            self.assertEqual(len(sent), 1, 'Changed rules must not replay old arrivals')
+            self.assertEqual(len(sent), batches, 'Changed rules must not replay old arrivals')

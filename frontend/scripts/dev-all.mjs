@@ -45,7 +45,7 @@ const ready = Promise.all([
   runPhase('Phone build', process.execPath, ['scripts/build-news-if-needed.mjs'], frontend)
     .then(() => restart('Phone services', 'start-news-phone.ps1')),
 ]).then(() => {
-  log('All six services ready.')
+  log('Desktop, alarms, and home news reader ready.')
 }).catch(error => {
   console.error(error.message)
   process.exitCode = 1

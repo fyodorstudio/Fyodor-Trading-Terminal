@@ -2,6 +2,7 @@
 from urllib.parse import urlencode
 
 TREASURY_URL = 'https://home.treasury.gov/news/press-releases'
+RBA_MINUTES_URL = 'https://www.rba.gov.au/schedules-events/calendar/?topics=monetary-policy-board'
 DEFAULT_URL = 'https://news.google.com/rss/search?q=when:24h+site:reuters.com&ceid=US:en&hl=en-US&gl=US'
 PROVIDER_MIGRATION = 'starter-providers-v5'
 FXSTREET_FEED_MIGRATION = 'fxstreet-google-feed-v1'
@@ -81,6 +82,7 @@ PROVIDERS = (
     ('china-nbs', 'China NBS · Economic releases (Google News)', google_feed('site:stats.gov.cn/english/PressRelease/ -intitle:"Latest Releases"', '30d'), ''),
     ('seekingalpha-macro', 'Seeking Alpha · Macro markets (Google News)', google_feed('site:seekingalpha.com/news ("Asian markets" OR "European markets" OR forex OR "central bank" OR "oil market" OR "gold prices" OR "stock index")'), ''),
     ('intellinews-macro', 'IntelliNews · FX & energy (Google News)', google_feed('site:intellinews.com (Japan OR yen OR oil OR "bond yields" OR sanctions OR "central bank")'), ''),
+    ('rba-minutes', 'RBA · Board minutes', RBA_MINUTES_URL, ''),
 )
 
 # Broad regional syndication produced substantial duplicate/small-company noise.

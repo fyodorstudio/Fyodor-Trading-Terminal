@@ -12,6 +12,7 @@ import { NewsDateFilter } from './NewsDateFilter'
 import { NewsCopy } from './NewsCopy'
 import { NewsAlarmButton } from './NewsAlarm'
 import { NewsSort } from './NewsSort'
+import { NewsResearch } from './NewsResearch'
 import './news-flow.css'
 
 export const NewsFlowPanel = memo(function NewsFlowPanel({ onClose }: { onClose: () => void }) {
@@ -81,6 +82,7 @@ export const NewsFlowPanel = memo(function NewsFlowPanel({ onClose }: { onClose:
     }}><input ref={searchInput} type="search" aria-label="Search headlines" maxLength={500} placeholder="Search headlines…" value={search} onChange={event => setSearch(event.target.value)} />
       <button type="button" aria-label="Clear news search" disabled={!search} onClick={() => { setSearch(''); setSearchTerm(''); searchInput.current?.focus() }}>×</button></div>}
     <HistoryStatus history={history} />
+    <NewsResearch settings={settings} />
     {(error || sourceError || refreshError) && <p className="news-message" role="alert">{error || sourceError || refreshError}</p>}
     {pending && <button type="button" className="news-new-items" onClick={() => { paused.current = false; if (scroll.current) scroll.current.scrollTop = 0; reveal() }}>Updated headlines · show latest</button>}
     <div id="news-items-panel" role="region" aria-label="News headlines" className="news-items" ref={scroll} onScroll={event => { paused.current = event.currentTarget.scrollTop > 60 }}>

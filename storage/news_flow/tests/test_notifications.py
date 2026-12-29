@@ -9,10 +9,10 @@ import unittest
 from unittest.mock import patch
 
 from storage.news_flow.collector import NewsCollector, WORKERS
-from storage.news_flow.notifications import NewsNotifier
+from storage.news_flow.notifications import NewsNotifier, publish
 from storage.news_flow.phone import phone_app
 from storage.news_flow.store import NewsStore
-from storage.news_flow.phone_setup import prepare, VERSION
+from storage.news_flow.phone_setup import NTFY_SERVER, hosted_topic, prepare
 
 
 async def request(app, method, path, body=None, login=None):
@@ -28,6 +28,21 @@ async def request(app, method, path, body=None, login=None):
                'path': path.partition('?')[0], 'query_string': path.partition('?')[2].encode(), 'headers': headers,
                'client': ('127.0.0.1', 1), 'server': ('test', 80)}, receive, send)
     return messages[0]['status'], b''.join(message.get('body', b'') for message in messages if message['type'] == 'http.response.body')
+
+
+def drain_notifier(notifier, expected):
+    latest = notifier.store.arrivals(mode='all')['cursor']
+    delivered = 0
+    for _ in range(expected):
+        if notifier.cursor == latest:
+            break
+        previous = notifier.last_sent
+        notifier.tick()
+        if notifier.last_sent is not previous:
+            delivered += notifier.last_sent['count']
+    if notifier.cursor != latest:
+        raise AssertionError('The notifier did not consume the complete batch')
+    return delivered
 
 
 class NewsNotificationTests(unittest.TestCase):
@@ -92,9 +107,12 @@ class NewsNotificationTests(unittest.TestCase):
                 self.notifier.tick()
         self.assertEqual(self.notifier.cursor, baseline)
         self.notifier.tick()
-        self.assertEqual(len(self.sent), 1)
+        self.assertEqual(self.notifier.last_sent['count'], 8)
         self.assertLess(len(self.sent[0]['message'].encode()), 4096)
-        self.assertEqual(self.notifier.last_sent['count'], 15)
+        self.notifier.tick()
+        self.assertEqual(len(self.sent), 2)
+        self.assertEqual(self.notifier.last_sent['count'], 7)
+        self.assertIn('https://example.com/14', self.sent[1]['message'])
         self.assertNotIn('publisher_password', self.notifier.status())
 
     def test_restart_recovers_unsent_live_collection_without_replaying_sent_items(self):
@@ -205,32 +223,45 @@ class NewsNotificationTests(unittest.TestCase):
             self.assertEqual((await request(app, 'PUT', prefix + '/notifications', {'mode': 'all', 'include': ','.join(f'word{i}' for i in range(501))}))[0], 422)
         asyncio.run(run())
 
-    def test_setup_pins_download_and_hashes_exact_password_without_windows_crlf(self):
-        root = self.root / 'install'
-        binary = root / f'ntfy-{VERSION}' / 'ntfy.exe'
-        binary.parent.mkdir(parents=True)
-        binary.write_bytes(b'fake executable; all subprocesses mocked')
-        class Result:
-            stdout = b'$2a$10$' + b'a' * 53 + b'\n'
-        with patch('storage.news_flow.phone_setup.subprocess.run', return_value=Result()) as hashing, patch('storage.news_flow.phone_setup.lan_ip', return_value='192.168.1.10'):
-            executable, config, setup = prepare(root)
-            self.assertEqual(executable, binary.resolve())
-            self.assertEqual(hashing.call_count, 2)
-            for call in hashing.call_args_list:
-                value = call.kwargs['input']
-                self.assertIsInstance(value, bytes, 'Raw stdin is required: text mode changes LF to CRLF on Windows')
-                self.assertNotIn(b'\r', value)
-                self.assertEqual(len(value.splitlines()), 2)
-            self.assertNotIn(setup['reader_password'], config.read_text())
-            self.assertNotIn(setup['publisher_password'], config.read_text())
-            hashing.reset_mock()
-            self.assertEqual(prepare(root)[2], setup, 'Reader credentials survive restarts')
-            hashing.assert_not_called()
-        class Download:
+    def test_hosted_topic_is_new_and_stable_and_home_login_is_preserved(self):
+        with patch.dict('os.environ', {'FYODOR_PHONE_LAN_ADDRESS': '192.168.1.10'}):
+            self.assertEqual(prepare(self.notifier.root)['reader_password'], 'phone-login')
+        topic = hosted_topic(self.notifier.root)
+        self.assertRegex(topic, r'^fyodor-news-[0-9a-f]{32}$')
+        self.assertNotEqual(topic, 'private-test')
+        self.assertEqual(hosted_topic(self.notifier.root), topic)
+        status = self.notifier.status()['connection']
+        self.assertEqual(status, {'topic': topic, 'feed': f'{NTFY_SERVER}/{topic}',
+                                  'home_reader': {'url': 'http://192.168.1.10:8005/news', 'password': 'phone-login'}})
+        self.assertNotIn('never-expose', json.dumps(status))
+
+    def test_hosted_publisher_uses_https_without_credentials_and_links_articles(self):
+        class Acknowledgement:
             def __enter__(self): return self
             def __exit__(self, *args): pass
-            def read(self, size): return b'corrupt archive'
-        with patch('storage.news_flow.phone_setup.urlopen', return_value=Download()), patch('storage.news_flow.phone_setup.subprocess.run') as execute:
-            with self.assertRaisesRegex(ValueError, 'checksum mismatch'):
-                prepare(self.root / 'bad-download')
-            execute.assert_not_called()
+            def read(self, size): return b'{"id":"ack"}'
+        self.notifier.configure({'include': 'oil', 'exclude': '', 'hidden': []}, 'included')
+        self.add('first')
+        self.add('second')
+        with patch.object(self.notifier, 'sender', publish), patch('storage.news_flow.notifications.urlopen', return_value=Acknowledgement()) as send:
+            self.notifier.tick()
+        request = send.call_args.args[0]
+        self.assertEqual(request.full_url, NTFY_SERVER + '/')
+        self.assertEqual(request.get_method(), 'POST')
+        self.assertIsNone(request.get_header('Authorization'))
+        message = json.loads(request.data)
+        self.assertEqual(message['topic'], hosted_topic(self.notifier.root))
+        self.assertEqual(message['click'], f"{NTFY_SERVER}/{message['topic']}")
+        self.assertIn('https://example.com/first', message['message'])
+        self.assertIn('https://example.com/second', message['message'])
+        self.assertNotIn('phone-login', json.dumps(message))
+
+    def test_hosted_delivery_skips_local_article_links_without_holding_the_cursor(self):
+        self.notifier.configure({'include': '', 'exclude': '', 'hidden': []}, 'all')
+        self.store.success(self.source, [dict(identity='local', title='Local-only title',
+                          url='http://172.16.0.2/private', summary='', publisher='Local feed',
+                          published_at=self.now)], '', '', self.now + 1)
+        self.add('public')
+        self.notifier.tick()
+        self.assertEqual([card['click'] for card in self.sent], ['https://example.com/public'])
+        self.assertEqual(self.notifier.cursor, self.store.arrivals(mode='all')['cursor'])
