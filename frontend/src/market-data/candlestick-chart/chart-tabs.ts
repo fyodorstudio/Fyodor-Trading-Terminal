@@ -28,7 +28,7 @@ function validChartTabs(saved: ChartTabsState | null | undefined): saved is Char
   return ids.size === saved.tabs.length && saved.panes.length === ids.size && new Set(saved.panes).size === ids.size
     && saved.panes.every(id => ids.has(id)) && (ids.size ? saved.panes.slice(0, saved.layout).includes(saved.focused) : saved.focused === 1)
     && saved.tabs.every(tab => tab && chartSlots.includes(tab.id) && typeof tab.symbol === 'string'
-      && /^[A-Za-z0-9._#-]{1,64}$/.test(tab.symbol) && timeframes.has(tab.timeframe))
+      && /^[A-Za-z0-9._#$-]{1,64}$/.test(tab.symbol) && timeframes.has(tab.timeframe))
 }
 
 function readChartTabs(saved: Omit<ChartTabsState, 'tabs'> & { tabs: (ChartTab & { scrollOnNewCandle?: boolean })[] }): ChartTabsState {
@@ -47,7 +47,7 @@ function readChartTabs(saved: Omit<ChartTabsState, 'tabs'> & { tabs: (ChartTab &
 
 type ChartTabsAction = { type: 'focus' | 'close'; id: ChartSlot }
   | { type: 'layout'; layout: ChartSlot }
-  | ({ type: 'add' } & ChartInstrument)
+  | ({ type: 'add'; timeframe?: ChartTimeframe } & ChartInstrument)
   | { type: 'select'; symbol?: string; timeframe?: ChartTimeframe; terminalId?: string; brokerId?: string }
   | { type: 'set-label-suffix'; suffix: string }
   | { type: 'cycle-chart-follow-mode' }
@@ -106,7 +106,7 @@ function changeChartTabs(state: ChartTabsState, action: ChartTabsAction): ChartT
   if (action.type === 'add') {
     const id = chartSlots.find(id => !state.panes.includes(id))
     if (!id) return state
-    const timeframe = state.tabs.find(tab => tab.id === state.focused)?.timeframe ?? 'H1'
+    const timeframe = action.timeframe ?? state.tabs.find(tab => tab.id === state.focused)?.timeframe ?? 'H1'
     const added = { ...state, tabs: [...state.tabs, { id, symbol: action.symbol, terminalId: action.terminalId, brokerId: action.brokerId, timeframe }],
       panes: [...state.panes, id] }
     return state.tabs.length ? changeChartTabs(added, { type: 'focus', id }) : added

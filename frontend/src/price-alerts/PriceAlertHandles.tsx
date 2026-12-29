@@ -15,7 +15,7 @@ export function PriceAlertHandles({ chartApi, seriesApi, alerts, lines, onPriceC
   onDeleteAlert: (id: string) => void
 }) {
   const overlay = useRef<SVGSVGElement>(null)
-  const viewport = useDrawingViewport(chartApi, seriesApi, overlay)
+  const viewport = useDrawingViewport(chartApi, seriesApi, overlay, 'price')
   const crosshair = useDrawingCrosshair(chartApi)
   const drag = useRef<Drag | null>(null)
   const frame = useRef<number | null>(null)

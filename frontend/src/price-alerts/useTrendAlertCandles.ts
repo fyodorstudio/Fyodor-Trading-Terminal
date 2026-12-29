@@ -61,9 +61,9 @@ export function useTrendAlertCandles(alerts: PriceAlert[], quotes: SymbolQuote[]
       window.clearTimeout(retryTimer.current)
       retryTimer.current = undefined
     }
-  }, [brokerId, generation, live, terminalId])
+  }, [brokerId, generation, live, terminalId, onCandles])
 
-  useLayoutEffect(() => {
+  useEffect(() => {
     if (live && chart) onCandles(chart)
   }, [live, chart, onCandles])
 

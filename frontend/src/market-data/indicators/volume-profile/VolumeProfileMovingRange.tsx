@@ -18,7 +18,7 @@ export function VolumeProfileMovingRange({ chart, series, bars, step, settings, 
   const svg = useRef<SVGSVGElement>(null)
   const drag = useRef<{ id: number; edge: Edge } | null>(null)
   const [draft, setDraft] = useState<Partial<WindowSettings> | null>(null)
-  const { width, height } = useDrawingViewport(chart, series, svg, true)
+  const { width, height } = useDrawingViewport(chart, series, svg, 'time')
   const { lookbackMinutes, anchorRatio } = { ...settings, ...draft }
   const paneWidth = chart.timeScale().width()
   const range = automatic ? movingProfileWindow(bars, step, lookbackMinutes) : cameraProfileWindow(chart, bars, step, lookbackMinutes, anchorRatio)

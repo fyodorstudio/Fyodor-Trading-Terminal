@@ -7,6 +7,7 @@ import type { MarketWatchDock } from './useMarketWatchDock'
 import './left-dock-panel.css'
 import { PriceAlertsDock } from '../../price-alerts/PriceAlertsDock'
 import type { PriceAlertsController } from '../../price-alerts/usePriceAlerts'
+import type { AlertChartSource, PriceAlertMonitorStore, PriceAlertSource } from '../../price-alerts/price-alert-sources'
 import type { ChartInstrument } from '../../market-data/candlestick-chart/chart-tabs'
 import type { TerminalMarketSource } from '../../market-data/mt5-feed/TerminalMarketFeeds'
 
@@ -20,11 +21,13 @@ type LeftDockPanelProps = {
   terminals: readonly TerminalMarketSource[]
   focusedTerminalId: string | null
   onSelectInstrument: (instrument: ChartInstrument) => void
-  onSelectAlertChart: (symbol: string, timeframe?: ChartTimeframe, zoneId?: string) => void
+  onSelectAlertChart: (symbol: string, timeframe?: ChartTimeframe, zoneId?: string, source?: AlertChartSource) => void
   brokerId?: string | null
   activeTab: LeftDockTab
   onSelectTab: (tab: LeftDockTab) => void
   priceAlerts: PriceAlertsController
+  priceAlertSources: readonly PriceAlertSource[]
+  priceAlertStatuses: PriceAlertMonitorStore
   selectedZoneId: string | null
   drawingTool: DrawingToolId | null
   drawingEnabled: boolean
@@ -35,7 +38,7 @@ type LeftDockPanelProps = {
 
 function LeftDockPanelComponent({ marketWatch, symbols, selectedSymbol, timeframe, terminals, focusedTerminalId,
   onSelectInstrument, brokerId, activeTab, onSelectTab, priceAlerts, onCreatePriceAlert,
-  onSelectAlertChart, selectedZoneId, drawingTool, drawingEnabled, vpAlerts, armedVpAlerts }: LeftDockPanelProps) {
+  onSelectAlertChart, selectedZoneId, drawingTool, drawingEnabled, vpAlerts, armedVpAlerts, priceAlertSources, priceAlertStatuses }: LeftDockPanelProps) {
   const { collapsed, contentId } = marketWatch
   return <aside className={`left-dock${collapsed ? ' collapsed' : ''}`} hidden={collapsed} aria-label="Market Watch and alerts dock">
     <header className="left-dock-tabs">
@@ -43,7 +46,7 @@ function LeftDockPanelComponent({ marketWatch, symbols, selectedSymbol, timefram
         Market Watch <span>{terminals.reduce((count, source) => count + source.marketWatch.symbols.length, 0)}</span>
       </button>
       <button type="button" className={activeTab === 'price-alerts' ? 'active' : ''} onClick={() => onSelectTab('price-alerts')} aria-pressed={activeTab === 'price-alerts'}>
-        Price Alerts <span>{priceAlerts.brokerAlerts.filter(alert => alert.status === 'armed').length}</span>
+        Price Alerts <span>{priceAlerts.alerts.filter(alert => alert.status === 'armed').length}</span>
       </button>
       <button type="button" className={activeTab === 'vp-alerts' ? 'active' : ''} onClick={() => onSelectTab('vp-alerts')} aria-pressed={activeTab === 'vp-alerts'}>
         VP Alerts <span>{armedVpAlerts}</span>
@@ -53,6 +56,7 @@ function LeftDockPanelComponent({ marketWatch, symbols, selectedSymbol, timefram
       <MarketWatchSources dock={marketWatch} terminals={terminals} focusedTerminalId={focusedTerminalId} selectedSymbol={selectedSymbol}
         visible={!collapsed && activeTab === 'market-watch'} onSelect={onSelectInstrument} />
       <div hidden={activeTab !== 'price-alerts'}><PriceAlertsDock controller={priceAlerts} onSelectSymbol={onSelectAlertChart} selectedZoneId={selectedZoneId}
+        sources={priceAlertSources} monitorStore={priceAlertStatuses}
         symbols={symbols} selectedSymbol={selectedSymbol} timeframe={timeframe} drawingTool={drawingTool} drawingEnabled={drawingEnabled}
         onCreate={onCreatePriceAlert} brokerId={brokerId ?? null} active={activeTab === 'price-alerts'}
         visible={!collapsed && activeTab === 'price-alerts'} /></div>

@@ -177,6 +177,8 @@ const server = await createServer({ root: path.resolve(path.dirname(fileURLToPat
       if (id.endsWith('/MarketCandlestickChart.tsx')) return code.replace('  const { terminalId } = useChartTerminal()',
         "  const { terminalId } = useChartTerminal(); globalThis.__terminalProbe.count('chartRender:' + terminalId)").replace('}: MarketCandlestickChartProps) {',
         "}: MarketCandlestickChartProps) { globalThis.__terminalProbe.inspectMacro = onInspectMacroRelease; globalThis.__terminalProbe.count('chartRender');")
+      if (id.endsWith('/PriceAlertsDock.tsx')) return code.replace('  const eventId = useId()',
+        "  globalThis.__terminalProbe.count('priceAlertRows'); const eventId = useId()")
       if (id.endsWith('/volume-calculation.ts')) return code.replace('for (let i = from; i < bars.length; i++) {',
         "for (let i = from; i < bars.length; i++) { globalThis.__terminalProbe.count('volumeCandle');")
       if (id.endsWith('/rsi-calculation.ts')) return code.replace('for (let i = from; i < bars.length; i++) {',
@@ -195,6 +197,7 @@ let classicConnected = false
 let classicClock = 3600
 const classicServer = 'EGlobalTrade-Classic'
 const classicQuote = { symbol: 'EURUSD', description: 'Classic Euro Dollar', bid: 1.4, ask: 1.401, daily_change: 0, precision: 5 }
+let classicQuotes = [classicQuote]
 const multiTerminalTrades = []
 let quotes = Array.from({ length: 200 }, (_, i) => ({ symbol: i === 0 ? 'EURUSD' : `TEST${i}`, description: `Quote ${i}`,
   bid: 1.1, ask: 1.2, daily_change: 0, precision: i === 1 ? 3 : 5 }))
@@ -508,7 +511,7 @@ async function reply(name) {
     if (name === 'health' && failHealth) { request.reject(new Error('Bridge offline')); return }
     let body = health()
     const classic = request.terminal === 'classic-fixture'
-    if (name === 'watch') body = { symbols: (classic ? [classicQuote] : quotes).map(quote => ({ ...quote })),
+    if (name === 'watch') body = { symbols: (classic ? classicQuotes : quotes).map(quote => ({ ...quote })),
       observed_at: ++observed, source_generation: classic ? 777 : generation }
     if (name === 'ohlc' || name === 'pinned') {
       const params = new URL(request.url, 'http://localhost').searchParams, start = Number(params.get('start_pos')), count = Number(params.get('count'))
@@ -4852,13 +4855,23 @@ try {
   broker = 'Pepperstone-Demo'
   connected = true
   quotes = [{ ...classicQuote, description: 'Pepperstone Euro Dollar', bid: 1.1, ask: 1.101 }]
+  classicQuotes = [classicQuote, { ...classicQuote, symbol: '$US100c', description: 'US Tech 100 Index', bid: 25000, ask: 25001 }]
+  const line = { brokerId: broker, terminalId: 'terminal-fixture', symbol: 'EURUSD', price: 1.45, direction: 'above',
+    precision: 5, status: 'armed', createdAt: now, triggeredAt: null, triggeredBid: null }
+  localStorage.setItem(priceAlertKey, JSON.stringify({ playSound: false, alerts: [
+    { ...line, id: 'pepper-euro', name: 'Pepper Euro' },
+    { ...line, id: 'classic-euro', name: 'Classic Euro', brokerId: classicServer, terminalId: 'classic-fixture' },
+    { ...line, id: 'classic-cash', name: 'Classic cash', brokerId: classicServer, terminalId: undefined,
+      symbol: '$US100c', price: 30000, status: 'paused' },
+    ...Array.from({ length: 120 }, (_, index) => ({ ...line, id: `other-${index}`, symbol: 'AUDUSD', price: 1 + index / 100 })),
+  ] }))
   localStorage.setItem('fyodor.chart-tabs.v1', JSON.stringify({
     tabs: [{ id: 1, symbol: 'EURUSD', timeframe: 'H1' }], panes: [1], focused: 1, layout: 2,
   }))
   await React.act(async () => root.render(React.createElement(ActivityLogProvider, null, React.createElement(FyodorTerminalShell))))
   await reply('health')
   while (pending.get('watch')?.length) await reply('watch')
-  assert.equal(container.querySelectorAll('.market-watch-row').length, 2)
+  assert.equal(container.querySelectorAll('.market-watch-row').length, 3)
   assert.ok(container.querySelector('[aria-label="2 connected MT5 terminals"]'))
   assert.equal(savedGroups().groups[0].charts.tabs[0].terminalId, null, 'Ambiguous legacy charts require an explicit source')
   const brokerRows = () => [...container.querySelectorAll('.market-watch-source-groups section:not([hidden]) .market-watch-row')]
@@ -4900,6 +4913,40 @@ try {
   await click(button('Check MT5 result'))
   assert.equal(button('Check MT5 result'), undefined, 'Reconciliation completes on the original account')
   await pointer(container.querySelectorAll('.chart-frame')[0], 'pointerdown', 0, 0)
+  await click(button('Price Alerts'))
+  const alertBox = name => [...container.querySelectorAll('.price-alert-summary')].find(row => row.getAttribute('aria-label').includes(name))
+  assert.equal(container.querySelectorAll('.price-alert-summary').length, 123)
+  assert.match(alertBox('Classic Euro').textContent, /Active/, 'The other terminal monitors its own quotes')
+  await click(alertBox('Classic Euro'))
+  assert.equal(savedGroups().groups[0].charts.focused, 2, 'An existing matching terminal pane receives focus')
+  assert.equal(alertBox('Classic Euro').getAttribute('aria-pressed'), 'true')
+  await click(alertBox('Classic cash'))
+  assert.equal(new URL(pending.get('pinned').at(-1).url, 'http://localhost').searchParams.get('symbol'), '$US100c')
+  assert.equal(pending.get('pinned').at(-1).terminal, 'classic-fixture', 'A legacy alert opens the single matching broker')
+  assert.equal(readChartGroups().groups[0].charts.tabs[1].symbol, '$US100c', 'The cash-index symbol survives saved-chart validation')
+  while (pending.get('pinned')?.length) await reply('pinned')
+  await click(alertBox('Classic Euro'))
+  while (pending.get('pinned')?.length) await reply('pinned')
+  await click(alertBox('Pepper Euro'))
+  reset()
+  await React.act(async () => {
+    container.querySelector('.market-chart-canvas').dispatchEvent(new dom.Event('wheel', { bubbles: true }))
+    scale.setVisibleLogicalRange({ from: logicalRange.from - 4, to: logicalRange.to - 4 })
+  })
+  await flush()
+  assert.equal(counters.priceAlertRows ?? 0, 0, 'Panning does not render the 123 alert rows')
+  classicQuote.bid = 1.47
+  classicQuote.ask = 1.471
+  reset()
+  for (let index = 0; index < 2; index++) {
+    await tick('poll', 2500)
+    while (pending.get('watch')?.length) await reply('watch')
+  }
+  assert.match(alertBox('Classic Euro').textContent, /Stopped.*Triggered/, 'The nonfocused broker can fire a price alert')
+  assert.match(alertBox('Pepper Euro').textContent, /Active/, 'A quote from the other broker cannot trigger a same-symbol alert')
+  assert.equal(counters['chartRender:terminal-fixture'] ?? 0, 0, 'A background alert does not render the unrelated chart')
+  assert.equal(counters.priceAlertRows, 1, 'Only the changed alert row renders')
+  await click(button('Market Watch'))
   await click(container.querySelector('[aria-label="Volume settings"]'))
   await React.act(async () => {
     const mode = container.querySelector('.rsi-settings-dialog select')
@@ -4936,6 +4983,8 @@ try {
   await tick('pollHealth', 2000)
   await reply('health')
   assert.equal(container.querySelector('.trade-entry-long'), null, 'The offline pane cannot trade through the other terminal')
+  await click(button('Price Alerts'))
+  assert.equal(alertBox('Classic Euro').getAttribute('aria-disabled'), 'true')
   assert.deepEqual(savedGroups().groups[0].charts.tabs.map(tab => tab.terminalId), ['terminal-fixture', 'classic-fixture'])
   console.log('✓ Assembled Lite: chart and dock regressions, two-terminal Market Watch, identical symbol panes, and focused-account trade routing')
 } finally {

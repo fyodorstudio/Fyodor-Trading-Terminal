@@ -34,6 +34,8 @@ from .volume_profile_preload import PRELOAD_SYMBOL_GROUPS, PRELOAD_SYMBOLS, Volu
 
 API_VERSION = "1"
 BRIDGE_VERSION = "1.0.0"
+# MT5 returns cash indices with a leading $ (for example, $US100c).
+MT5_SYMBOL_PATTERN = r"^[A-Za-z0-9._#$-]+$"
 settings = load_settings()
 activity = ActivityLedger()
 heartbeat = HeartbeatRegistry()
@@ -305,7 +307,7 @@ def get_market_watch() -> dict[str, object]:
 
 @app.get("/api/v1/ohlc")
 def get_ohlc(
-    symbol: str = Query(min_length=1, max_length=64, pattern=r"^[A-Za-z0-9._#-]+$"),
+    symbol: str = Query(min_length=1, max_length=64, pattern=MT5_SYMBOL_PATTERN),
     timeframe: str = Query(pattern="^(M1|M5|M15|M30|H1|H4|D1)$"),
     start_pos: int = Query(default=0, ge=0, le=10_000_000),
     count: int = Query(default=800, ge=2, le=5000),
@@ -318,7 +320,7 @@ def get_ohlc(
 
 @app.get("/api/v1/chart/candles")
 def get_pinned_chart_candles(
-    symbol: str = Query(min_length=1, max_length=64, pattern=r"^[A-Za-z0-9._#-]+$"),
+    symbol: str = Query(min_length=1, max_length=64, pattern=MT5_SYMBOL_PATTERN),
     timeframe: str = Query(pattern="^(M1|M5|M15|M30|H1|H4|D1)$"),
     pane: int = Query(ge=2, le=6),
     start_pos: int = Query(default=0, ge=0, le=10_000_000),
@@ -416,7 +418,7 @@ CandleStart = Annotated[int, Query(ge=1, le=253402214399)]
 @app.get("/api/v1/technical/candles")
 def get_technical_candles(
     timeframe: CandleTimeframe,
-    symbol: str = Query(min_length=1, max_length=64, pattern=r"^[A-Za-z0-9._#-]+$"),
+    symbol: str = Query(min_length=1, max_length=64, pattern=MT5_SYMBOL_PATTERN),
     count: int = Query(default=800, ge=2, le=5000),
     before: int | None = Query(default=None, ge=1, le=253402300799),
 ) -> dict[str, object]:
@@ -425,7 +427,7 @@ def get_technical_candles(
 
 @app.get("/api/v1/daily-range")
 def get_daily_range(
-    symbol: Annotated[str, Query(min_length=1, max_length=64, pattern=r"^[A-Za-z0-9._#-]+$")],
+    symbol: Annotated[str, Query(min_length=1, max_length=64, pattern=MT5_SYMBOL_PATTERN)],
     week_start: Annotated[int, Query(ge=FIRST_MONDAY, le=253401782399)],
     lots: Annotated[FiniteFloat, Query(gt=0)],
     generation: Annotated[int, Query(ge=0)],
@@ -474,7 +476,7 @@ def get_candle_replay(
 
 @app.get("/api/v1/reaction-history")
 def get_reaction_history(
-    symbol: Annotated[str, Query(min_length=1, max_length=64, pattern=r"^[A-Za-z0-9._#-]+$")],
+    symbol: Annotated[str, Query(min_length=1, max_length=64, pattern=MT5_SYMBOL_PATTERN)],
     before: CandleStart,
     generation: Annotated[int, Query(ge=0)],
     count: Annotated[int, Query(ge=2, le=5000)] = 5000,
@@ -518,7 +520,7 @@ def get_reaction_quotes(
 @app.get("/api/v1/candle-ticks")
 async def get_candle_ticks(
     request: Request,
-    symbol: Annotated[str, Query(min_length=1, max_length=64, pattern=r"^[A-Za-z0-9._#-]+$")],
+    symbol: Annotated[str, Query(min_length=1, max_length=64, pattern=MT5_SYMBOL_PATTERN)],
     timeframe: CandleTimeframe,
     start: CandleStart,
 ) -> dict[str, object]:
@@ -528,7 +530,7 @@ async def get_candle_ticks(
 @app.get("/api/v1/candle-tick-history")
 async def get_candle_tick_history(
     request: Request,
-    symbol: Annotated[str, Query(min_length=1, max_length=64, pattern=r"^[A-Za-z0-9._#-]+$")],
+    symbol: Annotated[str, Query(min_length=1, max_length=64, pattern=MT5_SYMBOL_PATTERN)],
     timeframe: CandleTimeframe,
     start: Annotated[list[CandleStart], Query(min_length=1, max_length=MAX_TICK_HISTORY_CANDLES)],
 ) -> dict[str, object]:
@@ -599,7 +601,7 @@ def read_exact_window(scope, symbol, start, end, generation, observed_until, ret
 
 @app.get("/api/v1/volume-profile")
 def get_volume_profile(
-    symbol: Annotated[str, Query(min_length=1, max_length=64, pattern=r"^[A-Za-z0-9._#-]+$")],
+    symbol: Annotated[str, Query(min_length=1, max_length=64, pattern=MT5_SYMBOL_PATTERN)],
     start: CandleStart,
     end: CandleStart,
     method: Literal["ticks"] = "ticks",
@@ -628,7 +630,7 @@ def get_volume_profile(
 @app.get("/api/v1/volume-profile/range")
 async def get_volume_profile_range(
     request: Request,
-    symbol: Annotated[str, Query(min_length=1, max_length=64, pattern=r"^[A-Za-z0-9._#-]+$")],
+    symbol: Annotated[str, Query(min_length=1, max_length=64, pattern=MT5_SYMBOL_PATTERN)],
     start: CandleStart,
     end: CandleStart,
     broker_offset: Annotated[int, Query(ge=-50_400, le=50_400)] = 0,
@@ -730,7 +732,7 @@ async def start_volume_profile_preload(
     timeout_seconds: Annotated[int | None, Query(ge=1, le=600)] = None,
     start: Annotated[int | None, Query(ge=1, le=253402214399)] = None,
     broker_offset: Annotated[int, Query(ge=-50_400, le=50_400)] = 0,
-    symbol: Annotated[str | None, Query(min_length=1, max_length=64, pattern=r"^[A-Za-z0-9._#-]+$")] = None,
+    symbol: Annotated[str | None, Query(min_length=1, max_length=64, pattern=MT5_SYMBOL_PATTERN)] = None,
 ):
     source = active_worker().snapshot()
     if not source["connected"] or not source["account_server"] or source["account_login"] is None:

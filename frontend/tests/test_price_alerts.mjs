@@ -34,7 +34,7 @@ const seriesApi = { createPriceLine(options) { const line = { options, applyOpti
 let api, renderCount = 0
 const selectedSymbols = []
 try {
-  const { usePriceAlerts } = await server.ssrLoadModule('./src/price-alerts/usePriceAlerts.ts')
+  const { usePriceAlerts } = await server.ssrLoadModule('./tests/fixtures/use-price-alerts.mjs')
   const { PriceAlertLines } = await server.ssrLoadModule('./src/price-alerts/PriceAlertLines.tsx')
   const { PriceAlertsDock } = await server.ssrLoadModule('./src/price-alerts/PriceAlertsDock.tsx')
   const { evaluatePriceAlerts, readPriceAlerts, priceAlertStorageKey } = await server.ssrLoadModule('./src/price-alerts/price-alert-store.ts')

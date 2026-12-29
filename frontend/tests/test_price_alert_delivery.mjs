@@ -26,7 +26,7 @@ const root=createRoot(host)
 const command=fn=>React.act(async()=>{await fn()})
 async function tick(ms){await command(()=>{for(const [id,timer] of [...timers])if(timer.ms===ms){timers.delete(id);timer.fn()}})}
 try{
-  const {usePriceAlerts}=await server.ssrLoadModule('./src/price-alerts/usePriceAlerts.ts')
+  const {usePriceAlerts}=await server.ssrLoadModule('./tests/fixtures/use-price-alerts.mjs')
   const {PriceAlertDeliveryNotice}=await server.ssrLoadModule('./src/price-alerts/PriceAlertDeliveryNotice.tsx')
   const {PriceAlertsDock}=await server.ssrLoadModule('./src/price-alerts/PriceAlertsDock.tsx')
   const {priceAlertStorageKey}=await server.ssrLoadModule('./src/price-alerts/price-alert-store.ts')

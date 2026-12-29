@@ -20,6 +20,7 @@ class FakeWorker:
         self.status = dict(connected=True, account_server=server, account_login=login, generation=generation)
         self.symbol = symbol
         self.orders = []
+        self.candle_symbols = []
 
     def snapshot(self):
         return self.status.copy()
@@ -28,6 +29,7 @@ class FakeWorker:
         if operation == 'market-watch':
             return [{'symbol': self.symbol}]
         if operation == 'ohlc':
+            self.candle_symbols.append(arguments['symbol'])
             return dict(bars=[{'time': self.status['generation']}], start_pos=0, next_start_pos=1, has_older=False)
         if operation == 'trade-submit':
             self.orders.append(arguments['request'])
@@ -59,6 +61,20 @@ async def request(path, terminal, payload=None, tab='tab-a'):
 
 
 class TerminalRoutingTest(IsolatedAsyncioTestCase):
+    async def test_cash_index_symbol_from_market_watch_reaches_its_terminal(self):
+        classic = FakeWorker(CLASSIC_SERVER, 20, 1, '$US100c')
+        pepperstone = FakeWorker('Pepperstone-Demo', 10, 2, 'US100')
+        with patch.object(bridge.terminals, 'workers', {'classic': classic, 'pepperstone': pepperstone}):
+            watch = await request('/market-watch', 'classic')
+            self.assertEqual(watch[1]['symbols'][0]['symbol'], '$US100c')
+            for route, query in (('/ohlc', ''), ('/chart/candles', '&pane=2'), ('/technical/candles', '')):
+                status, response = await request(f'{route}?symbol=%24US100c&timeframe=H1&count=2{query}', 'classic')
+                self.assertEqual(status, 200)
+                self.assertEqual(response['symbol'], '$US100c')
+            self.assertEqual(classic.candle_symbols, ['$US100c'] * 3)
+            self.assertEqual(pepperstone.candle_symbols, [])
+            self.assertEqual((await request('/ohlc?symbol=%24US100c%2Fwrong&timeframe=H1', 'classic'))[0], 422)
+
     async def test_auto_calendar_accepts_single_classic_and_requires_a_sole_terminal_to_switch(self):
         server = 1_800_000_000
         payload = dict(protocol_version=1, sent_at_local_seconds=server, kind='snapshot', snapshot_id='one',

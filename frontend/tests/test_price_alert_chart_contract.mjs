@@ -48,7 +48,7 @@ const key = name => React.act(async () => window.dispatchEvent(new dom.KeyboardE
 const command = fn => React.act(async () => fn())
 try {
   const { PriceAlertLines } = await server.ssrLoadModule('./src/price-alerts/PriceAlertLines.tsx')
-  const { usePriceAlerts } = await server.ssrLoadModule('./src/price-alerts/usePriceAlerts.ts')
+  const { usePriceAlerts } = await server.ssrLoadModule('./tests/fixtures/use-price-alerts.mjs')
   chart = createChart(chartHost, { width: 800, height: 400, autoSize: false, layout: { colorParsers: [color => /^#[\da-f]{6}$/i.test(color) ? [1, 3, 5].map(index => parseInt(color.slice(index, index + 2), 16)).concat(1) : null] }, crosshair: { mode: 0 }, localization: { locale: 'en-US' } })
   const series = chart.addSeries(CandlestickSeries)
   const create = series.createPriceLine.bind(series), remove = series.removePriceLine.bind(series)
@@ -214,6 +214,24 @@ try {
   assert.equal(writes, afterDelete, 'A pending drop cannot restore the deleted alert')
   host.removeEventListener('contextmenu', onContextMenu)
   assert.equal(JSON.stringify(series.data()), originalCandles, 'Alert dragging never changes candles')
+  await command(() => {
+    for (let index = 0; index < 120; index++) api.addAlert('EURUSD', 12 + index / 100, 2)
+  })
+  await paint()
+  const project = series.priceToCoordinate.bind(series)
+  let projections = 0
+  series.priceToCoordinate = price => { projections++; return project(price) }
+  assert.equal(svg().querySelectorAll('.price-alert-handle').length, 120)
+  const y = svg().querySelector('.price-alert-handle').getAttribute('y1')
+  for (let step = 1; step <= 6; step++) {
+    chart.timeScale().setVisibleLogicalRange({ from: -1 - step, to: 18 - step })
+    await paint()
+  }
+  assert.ok(projections < 30, `Horizontal panning checks the price scale without projecting 120 handles: ${projections}`)
+  assert.equal(svg().querySelector('.price-alert-handle').getAttribute('y1'), y)
+  chart.priceScale('right').setVisibleRange({ from: 10, to: 15 })
+  await paint()
+  assert.notEqual(svg().querySelector('.price-alert-handle').getAttribute('y1'), y, 'A price-scale change still moves the handles')
   await React.act(async () => root.unmount()); await paint()
   assert.equal(nativeLines.size, 0); assert.equal(captures.size, 0)
   console.log('✓ Price alert chart: native drag/crosshair/zoom, one write on drop, bounded preview work, keyboard precision, paused state, quote suppression, cancellation, stale scopes and cleanup')

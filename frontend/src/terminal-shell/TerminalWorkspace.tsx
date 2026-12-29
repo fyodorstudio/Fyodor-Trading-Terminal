@@ -47,7 +47,9 @@ import { NewsFlowPanel } from '../news-flow/NewsFlowPanel'
 import { NewsSoundAlerts } from '../news-flow/NewsSoundAlerts'
 import { PriceAlertDeliveryNotice } from '../price-alerts/PriceAlertDeliveryNotice'
 import { priceAlertDrawings } from '../price-alerts/price-alert-drawings'
-import { priceAlertMatchesSource, type PriceAlert } from '../price-alerts/price-alert-store'
+import type { PriceAlert } from '../price-alerts/price-alert-store'
+import { PriceAlertSourceMonitor } from '../price-alerts/PriceAlertSourceMonitor'
+import { createPriceAlertMonitorStore, usePriceAlertSubset, type AlertChartSource } from '../price-alerts/price-alert-sources'
 import type { ChartDrawingRecord } from '../market-data/chart-drawings/chart-drawing-record'
 import { isUniqueBroker } from '../system-connectivity/bridge-status/terminal-source'
 import { heatmapNewsSelection } from '../news-flow/date-range'
@@ -92,6 +94,7 @@ const inactiveChartControls = {
   onSelectDrawing: ignoreChartAction, onCreateDrawing: () => '', onUpdateDrawingPoint: ignoreChartAction,
   onUpdatePositionWidth: ignoreChartAction, onExitDrawingMode: ignoreChartAction, onDataApplied: ignoreChartAction,
 }
+const noPriceAlerts: PriceAlert[] = []
 
 type PaneChart = ComponentProps<typeof MarketCandlestickChart> & { symbol: string; timeframe: ChartTimeframe }
 type PanePriceLines = NonNullable<PaneChart['priceAlertLines']>
@@ -116,14 +119,13 @@ function ChartFrame({ id, chart, source, passiveAlerts, savedDrawings, allowLega
   const terminal = useMemo(() => ({ terminalId, connected, generation, brokerId, brokerOffsetSeconds }),
     [terminalId, connected, generation, brokerId, brokerOffsetSeconds])
   const { symbol, timeframe } = chart
-  const alerts = useMemo(() => passiveAlerts?.filter(alert => alert.symbol === symbol
-    && priceAlertMatchesSource(alert, brokerId, terminalId, allowLegacyAlerts)),
-  [passiveAlerts, symbol, brokerId, terminalId, allowLegacyAlerts])
-  const passiveDrawings = useMemo(() => alerts && [
+  const alerts = usePriceAlertSubset(passiveAlerts ?? noPriceAlerts, brokerId, terminalId, allowLegacyAlerts, symbol)
+  const passive = passiveAlerts !== undefined
+  const passiveDrawings = useMemo(() => passive ? [
     ...(savedDrawings ?? []), ...priceAlertDrawings(alerts, symbol, timeframe),
-  ], [alerts, savedDrawings, symbol, timeframe])
-  const passiveLines = useMemo(() => alerts && { ...priceLineActions, alerts, dragEnabled: false, selectedAlertId: null },
-    [alerts, priceLineActions])
+  ] : undefined, [passive, alerts, savedDrawings, symbol, timeframe])
+  const passiveLines = useMemo(() => passive && alerts.length ? { ...priceLineActions, alerts, dragEnabled: false, selectedAlertId: null } : undefined,
+    [passive, alerts, priceLineActions])
   const { scope, preferences, onChangePreferences, drawingActive, onStartDrawing, replayEnd, replaySeekRevision,
     replayFocusRevision, replayAnchorTime, monitor, bandSound, pocSound, toggleSound, playSound } = profile ?? {}
   const precision = chart.precision
@@ -227,17 +229,27 @@ function TerminalWorkspaceContent() {
     toggleDrawingToolbar, renderChartOverlay, sourceState, sourceLabel,
     alertFocus, viewReleaseInAlert, rightPanel, toggleRightPanel, closeRightPanel, openNews, openDetail,
     viewLedgerEvent, viewMacroRelease, returnToLedger,
-    priceAlerts, leftDockTab, setLeftDockTab } = useTerminalWorkspace()
-  const { brokerAlerts, selectAlert } = priceAlerts
-  const selectedZoneId = brokerAlerts.some(alert => alert.zone && alert.id === selectedDrawingId) ? selectedDrawingId : null
-  const selectAlertChart = useCallback((symbol: string, frame?: ChartTimeframe, zoneId?: string) => {
-    selectSymbol(symbol, frame)
+    priceAlerts, chartAlerts, alertChart, leftDockTab, setLeftDockTab } = useTerminalWorkspace()
+  const [priceAlertStatuses] = useState(createPriceAlertMonitorStore)
+  const priceAlertSources = useMemo(() => bridge.terminals.map(terminal => {
+    const brokerId = terminal.account_server ?? terminal.label
+    return { terminalId: terminal.id, brokerId, connected: bridge.reachable && terminal.connected && terminal.account_server !== null,
+      allowLegacy: isUniqueBroker(bridge.terminals, brokerId) }
+  }), [bridge.terminals, bridge.reachable])
+  const { selectAlert } = priceAlerts
+  const selectedZoneId = chartAlerts.some(alert => alert.zone && alert.id === selectedDrawingId) ? selectedDrawingId : null
+  const selectAlertChart = useCallback((symbol: string, frame?: ChartTimeframe, zoneId?: string, source?: AlertChartSource) => {
+    const existing = source && chartTabs.tabs.find(tab => tab.terminalId === source.terminalId && (!tab.brokerId || tab.brokerId === source.brokerId)
+      && tab.symbol === symbol && (!frame || tab.timeframe === frame))
+    if (existing) focusChart(existing.id)
+    else selectSymbol(symbol, frame, source)
+    setPaneFocused(true)
     if (zoneId || selectedZoneId) setSelectedDrawingId(zoneId ?? null)
-  }, [selectSymbol, selectedZoneId, setSelectedDrawingId])
+  }, [chartTabs.tabs, focusChart, selectSymbol, selectedZoneId, setSelectedDrawingId])
   const selectDrawing = useCallback((id: string | null) => {
     setSelectedDrawingId(id)
-    if (id && (activeDrawingTool === 'zone-price-alert' || brokerAlerts.some(alert => alert.zone && alert.id === id))) selectAlert(id)
-  }, [activeDrawingTool, brokerAlerts, selectAlert, setSelectedDrawingId])
+    if (id && (activeDrawingTool === 'zone-price-alert' || chartAlerts.some(alert => alert.zone && alert.id === id))) selectAlert(id)
+  }, [activeDrawingTool, chartAlerts, selectAlert, setSelectedDrawingId])
   const recentEventsOpen = rightPanel === 'events', rankingOpen = rightPanel === 'ranking'
   const detailOpen = rightPanel === 'detail', newsOpen = rightPanel === 'news', dailyRangeOpen = rightPanel === 'daily-range'
   const closeRanking = useCallback(() => closeRightPanel('ranking'), [closeRightPanel])
@@ -287,9 +299,9 @@ function TerminalWorkspaceContent() {
   const priceLineActions = useMemo(() => ({ onPriceChange: priceAlerts.moveAlert,
     onDragChange: priceAlerts.setDraggingAlertId, onDeleteAlert: priceAlerts.deleteAlert }),
   [priceAlerts.moveAlert, priceAlerts.setDraggingAlertId, priceAlerts.deleteAlert])
-  const focusedPriceLines = useMemo(() => ({ ...priceLineActions, alerts: priceAlerts.brokerAlerts,
+  const focusedPriceLines = useMemo(() => ({ ...priceLineActions, alerts: chartAlerts,
     dragEnabled: !activeDrawingTool, selectedAlertId: priceAlerts.selectedAlertId }),
-  [priceLineActions, priceAlerts.brokerAlerts, activeDrawingTool, priceAlerts.selectedAlertId])
+  [priceLineActions, chartAlerts, activeDrawingTool, priceAlerts.selectedAlertId])
   const chartScope = `${viewportScope}:${chartTabs.focused}:${activeSymbol}:${timeframe}`
   const backtestOpen = bottomDockWindow === 'backtest'
   const replayOpen = bottomDockWindow === 'replay'
@@ -618,6 +630,14 @@ function TerminalWorkspaceContent() {
         brokerId={brokerId} brokerOffsetSeconds={brokerOffsetSeconds}
         enrich={!marketWatch.collapsed && leftDockTab === 'market-watch' && marketWatch.metric === 'daily'}
         selected={terminalId === bridge.terminalId ? selectedTab?.symbol ?? '' : ''} onFeed={publishCatalog} />)}
+    {priceAlertSources.map(source => {
+      const market = catalogSources.find(item => item.terminalId === source.terminalId)!
+      return <PriceAlertSourceMonitor key={source.terminalId} terminalId={source.terminalId} brokerId={source.brokerId}
+        allowLegacy={source.allowLegacy} quotes={market.marketWatch.symbols}
+        live={source.connected && market.marketWatch.marketWatchStatus === 'live'} generation={market.generation}
+        chart={source.terminalId === bridge.terminalId ? alertChart : undefined}
+        alerts={priceAlerts.alerts} monitoring={priceAlerts.monitoring} statuses={priceAlertStatuses} />
+    })}
     <NewsSoundAlerts />
     <PriceAlertDeliveryNotice controller={priceAlerts} />
     {bridge.connected && vpAlerts.monitors.map(monitor =>
@@ -647,6 +667,8 @@ function TerminalWorkspaceContent() {
           activeTab={leftDockTab}
           onSelectTab={setLeftDockTab}
           priceAlerts={priceAlerts}
+          priceAlertSources={priceAlertSources}
+          priceAlertStatuses={priceAlertStatuses}
           drawingTool={activeDrawingTool}
           drawingEnabled={!trueReplay && Boolean(brokerId && quote && priceAlerts.live)}
           onCreatePriceAlert={chooseDrawingTool}

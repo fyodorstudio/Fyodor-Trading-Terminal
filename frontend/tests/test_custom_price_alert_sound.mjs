@@ -56,7 +56,7 @@ const host = document.createElement('div'); document.body.append(host)
 const root = createRoot(host)
 let api, quotes = []
 try {
-  const { usePriceAlerts } = await server.ssrLoadModule('./src/price-alerts/usePriceAlerts.ts')
+  const { usePriceAlerts } = await server.ssrLoadModule('./tests/fixtures/use-price-alerts.mjs')
   const { PriceAlertsDock } = await server.ssrLoadModule('./src/price-alerts/PriceAlertsDock.tsx')
   const { customAlertSoundKey, customAlertSoundMaxBytes, readCustomAlertSound, decodeCustomAlertSound } = await server.ssrLoadModule('./src/price-alerts/custom-alert-sound.ts')
   const { priceAlertStorageKey } = await server.ssrLoadModule('./src/price-alerts/price-alert-store.ts')

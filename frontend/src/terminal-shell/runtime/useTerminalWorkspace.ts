@@ -21,7 +21,8 @@ import type { BottomDockWindow } from '../../workspace-docking/bottom-dock/botto
 import type { LeftDockTab } from '../../workspace-docking/left-dock/LeftDockPanel'
 import { useBottomDockSize } from '../../workspace-docking/bottom-dock/useBottomDockSize'
 import { useMarketWatchDock } from '../../workspace-docking/left-dock/useMarketWatchDock'
-import { usePriceAlerts } from '../../price-alerts/usePriceAlerts'
+import { usePriceAlertStore } from '../../price-alerts/usePriceAlerts'
+import { usePriceAlertSubset } from '../../price-alerts/price-alert-sources'
 import { createTrendAlertScale, extendTrendAlertScale, type TrendAlertScale } from '../../price-alerts/trend-alert-scale'
 import { trendAlertPoints, type TrendAlertOptions } from '../../price-alerts/trend-alert'
 import { readTrendCandles } from '../../price-alerts/useTrendAlertCandles'
@@ -121,8 +122,10 @@ export function useTerminalWorkspace() {
   const macroState = useMacroIndicator(activeSymbol, brokerId, calendarSourceId)
   const alertChart = useMemo(() => marketData.chartStatus === 'live' ? { symbol: activeSymbol, timeframe, bars } : undefined,
     [marketData.chartStatus, activeSymbol, timeframe, bars])
-  const priceAlerts = usePriceAlerts(brokerId, marketData.symbols, mt5Connected && marketData.marketWatchStatus === 'live',
-    bridge.generation, alertChart, bridge.terminalId, isUniqueBroker(bridge.terminals, brokerId))
+  const allowLegacyAlerts = isUniqueBroker(bridge.terminals, brokerId)
+  const priceAlerts = usePriceAlertStore(brokerId, marketData.symbols, mt5Connected && marketData.marketWatchStatus === 'live',
+    bridge.terminalId, allowLegacyAlerts)
+  const chartAlerts = usePriceAlertSubset(priceAlerts.brokerAlerts, brokerId, bridge.terminalId, allowLegacyAlerts, activeSymbol)
   const addPriceAlert = priceAlerts.addAlert
   const addZoneAlert = priceAlerts.addZoneAlert
   const enablePriceAlertSound = priceAlerts.enableSound
@@ -152,8 +155,8 @@ export function useTerminalWorkspace() {
 
   const [alertPreview, setAlertPreview] = useState<{ id: string; points: ChartDrawingPoint[]; scale?: TrendAlertScale } | null>(null)
   const pendingTrendEdit = useRef<AbortController | null>(null)
-  const alertDrawings = useMemo(() => priceAlertDrawings(priceAlerts.brokerAlerts, activeSymbol, timeframe, alertPreview),
-    [activeSymbol, priceAlerts.brokerAlerts, timeframe, alertPreview])
+  const alertDrawings = useMemo(() => priceAlertDrawings(chartAlerts, activeSymbol, timeframe, alertPreview),
+    [activeSymbol, chartAlerts, timeframe, alertPreview])
   const drawings = useMemo(() => alertDrawings.length ? [...savedDrawings, ...alertDrawings] : savedDrawings, [savedDrawings, alertDrawings])
   const { moveTrendAlert, moveZoneAlert, setDraggingAlertId, deleteAlert } = priceAlerts
   const changeAlertDrawingDrag = useCallback((id: string | null) => {
@@ -172,7 +175,7 @@ export function useTerminalWorkspace() {
   }, [activeSymbol, timeframe, brokerId, bridge.generation, setDraggingAlertId])
 
   const updateDrawingPoints = useCallback((id: string, points: ChartDrawingPoint[], persist: boolean) => {
-    const alert = priceAlerts.brokerAlerts.find(item => item.id === id && item.symbol === activeSymbol)
+    const alert = chartAlerts.find(item => item.id === id)
     if (alert?.zone) {
       if (persist) moveZoneAlert(id, points)
       else setAlertPreview({ id, points })
@@ -219,7 +222,7 @@ export function useTerminalWorkspace() {
       setAlertPreview(null)
       setDraggingAlertId(null)
     })
-  }, [priceAlerts.brokerAlerts, activeSymbol, alertChart, moveTrendAlert, moveZoneAlert, updateSavedPoints, quote?.synthetic,
+  }, [chartAlerts, activeSymbol, alertChart, moveTrendAlert, moveZoneAlert, updateSavedPoints, quote?.synthetic,
     bridge.generation, bridge.terminalId, appendActivity, setDraggingAlertId])
   const updateDrawingPoint = useCallback((id: string, index: number, point: ChartDrawingPoint, persist: boolean) => {
     const alertDrawing = alertDrawings.find(drawing => drawing.id === id)
@@ -244,7 +247,7 @@ export function useTerminalWorkspace() {
     const terminalId = source?.terminalId
     const targetBroker = source?.brokerId ?? (terminalId === selectedTab?.terminalId ? selectedTab?.brokerId : undefined)
     if (!selectedSymbol) {
-      if (terminalId) changeTabs({ type: 'add', symbol, terminalId, brokerId: targetBroker })
+      if (terminalId) changeTabs({ type: 'add', symbol, terminalId, brokerId: targetBroker, timeframe: alertTimeframe })
       return
     }
     const sameSource = !terminalId || (terminalId === selectedTab?.terminalId && targetBroker === selectedTab?.brokerId)
@@ -468,5 +471,5 @@ export function useTerminalWorkspace() {
     renderChartOverlay, sourceState, sourceLabel,
     alertFocus, viewReleaseInAlert, rightPanel, toggleRightPanel, closeRightPanel, openNews, openDetail,
     viewLedgerEvent, viewMacroRelease, returnToLedger: inspectorFromLedger ? returnToLedger : undefined,
-    priceAlerts, leftDockTab, setLeftDockTab }
+    priceAlerts, chartAlerts, alertChart, leftDockTab, setLeftDockTab }
 }

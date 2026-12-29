@@ -419,7 +419,7 @@ try {
 
   await React.act(async () => root.render(null))
 
-  const { usePriceAlerts } = await server.ssrLoadModule('./src/price-alerts/usePriceAlerts.ts')
+  const { usePriceAlerts } = await server.ssrLoadModule('./tests/fixtures/use-price-alerts.mjs')
   const { utcToChartClock } = await server.ssrLoadModule('./src/appearance/time-display/chart-clock.ts')
   const brokerId = 'Pepperstone-Demo'
   const tick = Math.floor(utcToChartClock(Date.now(), { brokerId, brokerOffsetSeconds: 0 }) / 1000)
