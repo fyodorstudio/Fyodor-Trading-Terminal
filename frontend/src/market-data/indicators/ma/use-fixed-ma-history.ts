@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useState } from 'react'
 import type { IChartApi } from 'lightweight-charts'
 import { brokerClockProfile, utcToChartClock } from '../../../appearance/time-display/chart-clock'
-import { useBridgeConnection } from '../../../system-connectivity/bridge-status/bridge-status-context'
+import { useChartTerminal } from '../../../system-connectivity/bridge-status/bridge-status-context'
 import { timeframeToSeconds } from '../../chart-drawings/position-drawing-geometry'
 import type { ChartTimeframe } from '../../contracts/ChartTimeframe'
 import type { OhlcBar } from '../../contracts/OhlcBar'
@@ -13,7 +13,7 @@ const bufferBars = 32
 
 export function useFixedMaHistory(chart: IChartApi | null, symbol: string | undefined, timeframe: ChartTimeframe | undefined,
   bars: readonly OhlcBar[], preferences: MaPreferences | undefined, replayEnd?: number | null) {
-  const { connected, terminalId, generation, brokerId, brokerOffsetSeconds } = useBridgeConnection()
+  const { connected, terminalId, generation, brokerId, brokerOffsetSeconds } = useChartTerminal()
   const scope = `${terminalId}:${generation}:${brokerId}:${symbol}:${timeframe}`
   const chartStep = timeframeToSeconds(timeframe)
   const buffer = chartStep * bufferBars

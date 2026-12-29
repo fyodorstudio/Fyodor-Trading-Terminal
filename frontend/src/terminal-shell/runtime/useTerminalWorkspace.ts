@@ -240,9 +240,9 @@ export function useTerminalWorkspace() {
     appendActivity('Chart', 'Timeframe selected', `${activeSymbol} ${nextTimeframe}`)
   }, [timeframe, activeSymbol, selectedSymbol, appendActivity])
 
-  const selectSymbol = useCallback((symbol: string, alertTimeframe?: ChartTimeframe, terminalId?: string) => {
-    const target = terminalId ? desktopBridge.terminals.find(terminal => terminal.id === terminalId) : undefined
-    const targetBroker = target?.account_server ?? (terminalId === selectedTab?.terminalId ? selectedTab?.brokerId : undefined)
+  const selectSymbol = useCallback((symbol: string, alertTimeframe?: ChartTimeframe, source?: Omit<ChartInstrument, 'symbol'>) => {
+    const terminalId = source?.terminalId
+    const targetBroker = source?.brokerId ?? (terminalId === selectedTab?.terminalId ? selectedTab?.brokerId : undefined)
     if (!selectedSymbol) {
       if (terminalId) changeTabs({ type: 'add', symbol, terminalId, brokerId: targetBroker })
       return
@@ -251,17 +251,19 @@ export function useTerminalWorkspace() {
     if (sameSource && symbol === selectedSymbol && (!alertTimeframe || alertTimeframe === timeframe)) return
     changeTabs({ type: 'select', symbol, timeframe: alertTimeframe, terminalId, brokerId: targetBroker })
     if (!selectedTab?.terminalId && terminalId && symbol === selectedSymbol) {
-      if (target?.account_server) assignLegacyDrawings(`${terminalId}:${target.account_server}`, symbol)
+      if (source?.brokerId) assignLegacyDrawings(`${terminalId}:${source.brokerId}`, symbol)
     }
     setSelectedDrawingId(null)
     if (alertTimeframe && alertTimeframe !== timeframe) appendActivity('Chart', 'Timeframe selected', `${symbol} ${alertTimeframe}`)
     if (symbol !== selectedSymbol || !sameSource) appendActivity('Market Watch', 'Symbol selected', symbol)
-  }, [selectedSymbol, selectedTab?.terminalId, selectedTab?.brokerId, timeframe, appendActivity, desktopBridge.terminals, assignLegacyDrawings])
+  }, [selectedSymbol, selectedTab?.terminalId, selectedTab?.brokerId, timeframe, appendActivity, assignLegacyDrawings])
 
-  const selectInstrument = useCallback(({ symbol, terminalId }: ChartInstrument) => selectSymbol(symbol, undefined, terminalId), [selectSymbol])
+  const selectInstrument = useCallback((instrument: ChartInstrument) => selectSymbol(instrument.symbol, undefined, instrument), [selectSymbol])
   const selectChartTerminal = useCallback((terminalId: string) => {
-    if (selectedSymbol) selectSymbol(selectedSymbol, undefined, terminalId)
-  }, [selectSymbol, selectedSymbol])
+    const terminal = desktopBridge.terminals.find(terminal => terminal.id === terminalId)
+    if (selectedSymbol && terminal?.connected)
+      selectSymbol(selectedSymbol, undefined, { terminalId, brokerId: terminal.account_server ?? undefined })
+  }, [desktopBridge.terminals, selectSymbol, selectedSymbol])
 
   const focusChart = useCallback((id: ChartSlot) => {
     if (id === chartTabs.focused) return
@@ -271,11 +273,10 @@ export function useTerminalWorkspace() {
   }, [chartTabs.focused])
 
   const addChart = useCallback((instrument: ChartInstrument) => {
-    const source = desktopBridge.terminals.find(terminal => terminal.id === instrument.terminalId)
-    changeTabs({ type: 'add', ...instrument, brokerId: source?.account_server ?? undefined })
+    changeTabs({ type: 'add', ...instrument })
     setSelectedDrawingId(null)
     setActiveDrawingTool(null)
-  }, [desktopBridge.terminals])
+  }, [])
 
   const closeChart = useCallback((id: ChartSlot) => {
     changeTabs({ type: 'close', id })
@@ -375,10 +376,10 @@ export function useTerminalWorkspace() {
     setSelectedDrawingId(null)
   }
 
-  const selectCrosshair = () => {
+  const selectCrosshair = useCallback(() => {
     setActiveDrawingTool(null)
     setSelectedDrawingId(null)
-  }
+  }, [])
 
   const deletePairDrawings = () => {
     clearPairDrawings()
@@ -459,7 +460,7 @@ export function useTerminalWorkspace() {
     focusChart, addChart, closeChart, selectChartLayout, addChartGroup, selectChartGroup, deleteChartGroup, renameChartGroup, moveChartGroup, changeChartLabelSuffix,
     theme, chartAppearance, timeDisplay, activeDrawingTool, selectedDrawingId, setSelectedDrawingId,
     drawingToolbarVisible, eventIconMode, cycleEventIcons, bottomDockWindow, dockSize, settingsOpen, setSettingsOpen, marketWatch, appendActivity,
-    bridge, catalogSources, publishCatalog, sourceForTab, connectionForTab, selectInstrument, selectChartTerminal,
+    bridge, catalogSources, publishCatalog, sourceForTab, selectInstrument, selectChartTerminal,
     marketData, activeSymbol, bars, brokerId, calendarSourceId, inspector, quote, drawings, drawingsBySymbol, pairDrawingCount, updateDrawingPoint,
     updateDrawingPoints, updateDrawingText, updatePositionWidth, handleDeleteDrawing, changeAlertDrawingDrag, selectSymbol, selectTimeframe,
     recordChartData, changeTheme, changeChartAppearance, changeTimeDisplay, createDrawing, chooseDrawingTool,

@@ -236,18 +236,18 @@ function ChartSymbolPicker({ terminals, onAdd }: {
 }) {
   const [query, setQuery] = useState('')
   const term = query.trim().toUpperCase()
-  const matches = terminals.flatMap(({ terminalId, terminalLabel, marketWatch }) => {
+  const matches = terminals.flatMap(({ terminalId, terminalLabel, brokerId, marketWatch }) => {
     if (!terminalId || marketWatch.marketWatchStatus !== 'live') return []
     return marketWatch.symbols.filter(quote => !term || `${quote.symbol} ${quote.description} ${terminalLabel ?? ''}`.toUpperCase().includes(term))
-      .slice(0, 40).map(quote => ({ ...quote, terminalId, terminalLabel }))
+      .slice(0, 40).map(({ symbol, description }) => ({ instrument: { symbol, terminalId, brokerId: brokerId ?? undefined }, terminalLabel, description }))
   })
   return <div className="chart-tab-popover chart-symbol-popover" role="group" aria-label="Pin symbol">
     <input aria-label="Find a symbol to pin" autoFocus placeholder="Search symbols…" value={query} onChange={event => setQuery(event.target.value)}
-      onKeyDown={event => { if (event.key === 'Enter' && matches.length === 1) onAdd(matches[0]) }} />
+      onKeyDown={event => { if (event.key === 'Enter' && matches.length === 1) onAdd(matches[0].instrument) }} />
     <div className="chart-symbol-options">
-      {matches.map(quote => <button type="button" key={`${quote.terminalId}:${quote.symbol}`}
-        onClick={() => onAdd({ terminalId: quote.terminalId, symbol: quote.symbol })}>
-        <strong>{quote.symbol}</strong><small>{quote.terminalLabel}<span>{quote.description}</span></small>
+      {matches.map(({ instrument, terminalLabel, description }) => <button type="button" key={`${instrument.terminalId}:${instrument.symbol}`}
+        onClick={() => onAdd(instrument)}>
+        <strong>{instrument.symbol}</strong><small>{terminalLabel}<span>{description}</span></small>
       </button>)}
       {!matches.length && <p role="status">{terminals.some(source => source.marketWatch.symbols.length)
         ? 'No matching live symbols.' : 'Waiting for MT5 symbols.'}</p>}

@@ -1,6 +1,6 @@
 import { memo, useCallback, useEffect, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState, type ComponentProps, type ReactNode, type Ref } from 'react'
 import { useDisplayClock } from '../../appearance/time-display/useDisplayClock'
-import { useBridgeConnection } from '../../system-connectivity/bridge-status/bridge-status-context'
+import { useChartTerminal } from '../../system-connectivity/bridge-status/bridge-status-context'
 import {
   CandlestickSeries,
   LineSeries,
@@ -246,7 +246,7 @@ function MarketCandlestickChartComponent({
 }: MarketCandlestickChartProps) {
   const containerRef = useRef<HTMLDivElement>(null)
   const { scope: clock, utc: formatUtc } = useDisplayClock()
-  const { terminalId } = useBridgeConnection()
+  const { terminalId } = useChartTerminal()
   const viewportSource = terminalId ? `${terminalId}:${clock.brokerId}` : clock.brokerId
   const macroEnabled = Boolean(macro?.enabled && supportsMacro(symbol ?? ''))
   const initialClock = useRef(clock)

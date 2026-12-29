@@ -21,11 +21,15 @@ const { createRoot } = await import('react-dom/client')
 const container = document.createElement('div'); document.body.appendChild(container)
 const root = createRoot(container)
 let calendar = { status: 'live', instance_id: 'A' }, calendarSource = null, startedAt = 100, unreachable = false, entries
+let clockSkew = 0, healthDelay = 0, roundTripMs, clockOffsetMs
 globalThis.fetch = async (url) => {
   if (url.includes('/health') && unreachable) throw new Error('Bridge offline')
-  return { ok: true, json: async () => url.includes('/health') ? {
-    api_version: '1', bridge: { started_at: startedAt, now: Date.now() }, calendar, calendar_source_id: calendarSource, operations: {},
-  } : { events: [], latest_sequence: 0 } }
+  if (!url.includes('/health')) return { ok: true, json: async () => ({ events: [], latest_sequence: 0 }) }
+  const serverNow = Date.now() + clockSkew
+  now += healthDelay
+  return { ok: true, json: async () => ({
+    api_version: '1', bridge: { started_at: startedAt, now: serverNow }, calendar, calendar_source_id: calendarSource, operations: {},
+  }) }
 }
 try {
   const { ActivityLogProvider } = await server.ssrLoadModule('./src/system-observability/activity-log/activity-log-store.tsx')
@@ -35,7 +39,11 @@ try {
   function Probe() {
     const bridge = useBridgeStatus()
     const currentEntries = useActivityEntries()
-    React.useEffect(() => { entries = currentEntries }, [currentEntries])
+    React.useEffect(() => {
+      entries = currentEntries
+      roundTripMs = bridge.roundTripMs
+      clockOffsetMs = bridge.clockOffsetMs
+    }, [currentEntries, bridge.roundTripMs, bridge.clockOffsetMs])
     return React.createElement(DataHeartbeatPanel, bridge)
   }
   const poll = async () => {
@@ -71,6 +79,14 @@ try {
   calendar = { status: 'live', instance_id: 'C', event_count: 2500, last_heartbeat_at: Date.now() }
   await poll()
   assert.match(container.textContent, /EGlobalTrade-Classic · 2500 events/)
+  clockSkew = 2400
+  healthDelay = 3400
+  await poll()
+  assert.equal(roundTripMs, 3400, 'Activity retains the timing of a slow but successful probe')
+  assert.equal(clockOffsetMs, 0, 'A slow probe leaves the last reliable clock sample in place')
+  healthDelay = 20
+  await poll()
+  assert.equal(clockOffsetMs, 2390, 'A fast reply still applies a real UTC correction')
   console.log('✓ Publisher Activity transitions, unchanged polling, stale/recovery, generation/restart and bridge outage handling')
 } finally {
   await React.act(async () => root.unmount())

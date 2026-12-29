@@ -121,8 +121,8 @@ function MarketWatchSource({ source, dock, selectedSymbol, shown, visible, query
 }) {
   const { terminalId, terminalLabel, brokerId, generation, marketWatch } = source
   const select = useCallback((symbol: string) => {
-    if (terminalId) onSelect({ symbol, terminalId })
-  }, [terminalId, onSelect])
+    if (terminalId) onSelect({ symbol, terminalId, brokerId: brokerId ?? undefined })
+  }, [terminalId, brokerId, onSelect])
   return <section hidden={!shown} aria-label={terminalLabel ?? 'MT5'}>
     {query !== undefined && <div className="market-watch-broker-heading">{terminalLabel}</div>}
     <MarketWatchPanel symbols={marketWatch.symbols} selectedSymbol={selectedSymbol}

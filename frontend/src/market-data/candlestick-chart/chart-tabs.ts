@@ -7,7 +7,7 @@ export type ChartTab = {
   id: ChartSlot; symbol: string; timeframe: ChartTimeframe; labelSuffix?: string; chartFollowMode?: ChartFollowMode
   soundOnVpChange?: boolean; soundOnVpPocChange?: boolean; terminalId?: string | null; brokerId?: string
 }
-export type ChartInstrument = { terminalId: string; symbol: string }
+export type ChartInstrument = { terminalId: string; symbol: string; brokerId?: string }
 export type ChartTabsState = { tabs: ChartTab[]; panes: ChartSlot[]; focused: ChartSlot; layout: ChartSlot }
 export const symbolLabelSuffixLimit = 80
 
@@ -47,7 +47,7 @@ function readChartTabs(saved: Omit<ChartTabsState, 'tabs'> & { tabs: (ChartTab &
 
 type ChartTabsAction = { type: 'focus' | 'close'; id: ChartSlot }
   | { type: 'layout'; layout: ChartSlot }
-  | ({ type: 'add'; brokerId?: string } & ChartInstrument)
+  | ({ type: 'add' } & ChartInstrument)
   | { type: 'select'; symbol?: string; timeframe?: ChartTimeframe; terminalId?: string; brokerId?: string }
   | { type: 'set-label-suffix'; suffix: string }
   | { type: 'cycle-chart-follow-mode' }

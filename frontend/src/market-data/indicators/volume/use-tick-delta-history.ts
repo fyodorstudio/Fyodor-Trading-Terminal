@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
-import { useBridgeConnection } from '../../../system-connectivity/bridge-status/bridge-status-context'
+import { useChartTerminal } from '../../../system-connectivity/bridge-status/bridge-status-context'
 import { bridgeRequest } from '../../../system-connectivity/bridge-status/bridge-client'
 
 export type TickCounts = { up: number; down: number; flat: number; unknown: number }
@@ -9,7 +9,7 @@ const maxCandles = 32
 const maxWindowSeconds = 4 * 3600
 
 export function useTickDeltaHistory(path: string | null, candles: readonly number[], hover: number | null, step: number) {
-  const { terminalId } = useBridgeConnection()
+  const { terminalId } = useChartTerminal()
   const [history, setHistory] = useState<TickHistory>(() => new Map())
   const request = useRef<AbortController | null>(null)
   useEffect(() => () => { request.current?.abort(); request.current = null }, [path])

@@ -65,12 +65,17 @@ export function useProfileAlerts(broker: string | null, onNotice: (message: stri
     }
   }, [enableConfiguredSound])
 
-  const commit = (next: ProfileMonitor[]) => {
+  const commit = useCallback((next: ProfileMonitor[]) => {
     current.current = next
     setMonitors(next)
     try { window.localStorage.setItem(monitorStorageKey, JSON.stringify(next)) }
     catch { setNotice('VP monitors could not be saved on this device.') }
-  }
+  }, [])
+
+  const monitor = useCallback((symbol: string, timeframe: ProfileMonitor['timeframe'], lookbackMinutes: number) => {
+    if (!broker || !symbol || current.current.some(item => item.broker === broker && item.symbol === symbol)) return
+    commit([...current.current, { broker, symbol, timeframe, lookbackMinutes, nodes: [], pocChanges: false }])
+  }, [broker, commit])
 
   const onReading = useCallback((key: string, reading: ProfileMonitorReading | null) => {
     setReadings(previous => {
@@ -99,10 +104,7 @@ export function useProfileAlerts(broker: string | null, onNotice: (message: stri
     enableSound: enableConfiguredSound, playConfiguredSound,
     sound: { ...soundSettings, ...sound, storageError: soundStorageError },
     notice, dismissNotice: () => setNotice(null),
-    monitor(symbol: string, timeframe: ProfileMonitor['timeframe'], lookbackMinutes: number) {
-      if (!broker || !symbol || current.current.some(item => item.broker === broker && item.symbol === symbol)) return
-      commit([...current.current, { broker, symbol, timeframe, lookbackMinutes, nodes: [], pocChanges: false }])
-    },
+    monitor,
     update(next: ProfileMonitor) {
       if (next.nodes.length || next.pocChanges) enableConfiguredSound()
       commit(current.current.map(item => item.broker === next.broker && item.symbol === next.symbol ? next : item))

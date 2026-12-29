@@ -1,5 +1,6 @@
 import { useEffect, useState, type ReactNode } from 'react'
 import type { BridgeHealth, BridgeOperation } from './bridge-contract'
+import { slowBridgeProbeMs } from './use-bridge-status'
 import './data-heartbeat-panel.css'
 
 type DataHeartbeatPanelProps = {
@@ -74,7 +75,7 @@ export function DataHeartbeatPanel({ health, reachable, lastContactAt, roundTrip
     || probeAge > 5_000
     || now - lastContactAt > 7_000
   const healthFresh = !healthOverdue
-  const slowProbe = probeAge >= 500
+  const slowProbe = probeAge >= slowBridgeProbeMs
   const mt5Available = healthFresh && mt5?.connected === true
   const terminalName = mt5?.terminal_path ? mt5.terminal_path.split(/[\\/]/).pop() : null
   const mt5Offset = mt5Available ? mt5.clock_offset_seconds : null

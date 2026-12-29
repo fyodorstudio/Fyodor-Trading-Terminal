@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
-import { useBridgeConnection } from '../../../system-connectivity/bridge-status/bridge-status-context'
+import { useChartTerminal } from '../../../system-connectivity/bridge-status/bridge-status-context'
 import { bridgeRequest, bridgeResponse } from '../../../system-connectivity/bridge-status/bridge-client'
 import { buildTickProfile, mergeTickLevels, type ProfileRowResolution, type ProfileWindow, type TickLevel } from './volume-profile'
 
@@ -46,7 +46,7 @@ function subtractWindow(window: ProfileWindow, other: ProfileWindow) {
 
 export function useVolumeProfile(symbol: string, scope: string, generation: number, offset: number, range: ProfileWindow | null,
   refreshLive = true, moving = false, refreshInterval = 20_000, keepPrevious = false, splitTicks = false, rowResolution?: ProfileRowResolution) {
-  const { terminalId } = useBridgeConnection()
+  const { terminalId } = useChartTerminal()
   const [reading, setReading] = useState<Reading | null>(null)
   const [retry, setRetry] = useState({ window: '', version: 0 })
   const [rollover, setRollover] = useState(0)

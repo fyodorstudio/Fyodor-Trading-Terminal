@@ -174,7 +174,8 @@ const server = await createServer({ root: path.resolve(path.dirname(fileURLToPat
         "globalThis.__terminalProbe.count('quoteRows'); const positive = value != null")
       if (id.endsWith('/WildcardsDock.tsx')) return code.replace('  return <tr data-news-story=',
         "  globalThis.__terminalProbe.count('newsRows'); return <tr data-news-story=")
-      if (id.endsWith('/MarketCandlestickChart.tsx')) return code.replace('}: MarketCandlestickChartProps) {',
+      if (id.endsWith('/MarketCandlestickChart.tsx')) return code.replace('  const { terminalId } = useChartTerminal()',
+        "  const { terminalId } = useChartTerminal(); globalThis.__terminalProbe.count('chartRender:' + terminalId)").replace('}: MarketCandlestickChartProps) {',
         "}: MarketCandlestickChartProps) { globalThis.__terminalProbe.inspectMacro = onInspectMacroRelease; globalThis.__terminalProbe.count('chartRender');")
       if (id.endsWith('/volume-calculation.ts')) return code.replace('for (let i = from; i < bars.length; i++) {',
         "for (let i = from; i < bars.length; i++) { globalThis.__terminalProbe.count('volumeCandle');")
@@ -191,6 +192,7 @@ const server = await createServer({ root: path.resolve(path.dirname(fileURLToPat
 const pending = new Map(), requests = []
 let broker = 'Pepperstone-Demo', generation = 1, observed = 0, connected = true, clockOffset = 0, failHealth = false
 let classicConnected = false
+let classicClock = 3600
 const classicServer = 'EGlobalTrade-Classic'
 const classicQuote = { symbol: 'EURUSD', description: 'Classic Euro Dollar', bid: 1.4, ask: 1.401, daily_change: 0, precision: 5 }
 const multiTerminalTrades = []
@@ -239,7 +241,7 @@ const health = () => {
       { ...mt5, id: 'terminal-fixture', label: broker, last_success_at: ++healthSample },
       { id: 'classic-fixture', label: classicServer, connected: classicConnected, process_running: classicConnected,
         account_server: classicConnected ? classicServer : null, account_login: classicConnected ? 321 : null,
-        generation: classicConnected ? 777 : 0, clock_offset_seconds: 3600 },
+        generation: classicConnected ? 777 : 0, clock_offset_seconds: classicClock },
     ], calendar: { status: 'live', instance_id: 'fixture', server_utc_offset_seconds: 10800 }, operations: {} }
 }
 let wildcardFixture = { schema: 1, revision: 0, items: [] }
@@ -3200,6 +3202,24 @@ try {
   await reply('health')
   assertQuiet('Bridge reply with the same terminal connections and new diagnostics', true)
   assert.equal(counters.workspaceContent ?? 0, 0, 'An equivalent terminal list leaves the workspace content idle')
+  await tick('pollHealth', 2000)
+  now += 3400
+  await React.act(async () => { for (const timer of intervals.values()) if (timer.ms === 250) timer.fn() })
+  const bridgeCardStatus = () => container.querySelector('.heartbeat-card strong').textContent
+  assert.equal(bridgeCardStatus(), 'Checking')
+  const panWindow = { from: logicalRange.from - 4, to: logicalRange.to - 4 }
+  await React.act(async () => {
+    container.querySelector('.market-chart-canvas').dispatchEvent(new dom.Event('wheel', { bubbles: true }))
+    scale.setVisibleLogicalRange(panWindow)
+  })
+  await flush()
+  reset()
+  await reply('health')
+  assert.equal(bridgeCardStatus(), 'Running')
+  assertQuiet('A slow health reply during chart navigation', true)
+  assert.equal(counters.workspaceContent ?? 0, 0, 'A slow probe cannot correct the workspace clock')
+  assert.deepEqual(logicalRange, panWindow)
+  now -= 3400
   await click([...container.querySelectorAll('.market-watch-row')].find(row => row.textContent.includes('EURUSD')))
   while (pending.get('ohlc')?.length) await reply('ohlc')
   await flush()
@@ -4879,6 +4899,39 @@ try {
   await pointer(container.querySelectorAll('.chart-frame')[1], 'pointerdown', 0, 0)
   await click(button('Check MT5 result'))
   assert.equal(button('Check MT5 result'), undefined, 'Reconciliation completes on the original account')
+  await pointer(container.querySelectorAll('.chart-frame')[0], 'pointerdown', 0, 0)
+  await click(container.querySelector('[aria-label="Volume settings"]'))
+  await React.act(async () => {
+    const mode = container.querySelector('.rsi-settings-dialog select')
+    mode.value = 'tick-delta'
+    mode.dispatchEvent(new dom.Event('change', { bubbles: true }))
+  })
+  await click([...container.querySelectorAll('.rsi-settings-dialog button')].find(button => button.textContent === 'OK'))
+  const showVolume = container.querySelector('[aria-label="Show Volume"]')
+  if (showVolume) await click(showVolume)
+  assert.ok(container.querySelector('[aria-label="Candle volume"]'))
+  await click(container.querySelector('[aria-label="Show Volume Profile"]'))
+  await click(button('Activity'))
+  const brokerCanvases = [...container.querySelectorAll('.market-chart-canvas')]
+  quotes = [...quotes, { ...quotes[0], symbol: 'TEST20', description: 'Unrelated quote' }]
+  reset()
+  await tick('poll', 2500)
+  while (pending.get('watch')?.length) await reply('watch')
+  assert.equal(counters.chartRender ?? 0, 0, 'An unrelated quote leaves both live charts idle with Tick Delta and Volume Profile open')
+  const unrelatedRow = () => [...container.querySelectorAll('.market-watch-row')].find(row => row.textContent.includes('TEST20'))
+  assert.ok(unrelatedRow(), 'The same quote update reaches Market Watch')
+
+  classicClock = null
+  reset()
+  await tick('pollHealth', 2000)
+  await reply('health')
+  assert.equal(counters['chartRender:terminal-fixture'] ?? 0, 0, 'A change to the other terminal clock leaves the focused chart idle')
+  assert.ok(counters['chartRender:classic-fixture'] > 0, 'The affected chart receives its clock change')
+  assert.equal(counters.quoteRows ?? 0, 0, 'An unrelated clock change does not render quote rows')
+  assert.deepEqual([...container.querySelectorAll('.market-chart-canvas')], brokerCanvases)
+  await click(container.querySelector('[aria-label="Hide Volume Profile"]'))
+  await click(button('Trade Entry'))
+  await pointer(container.querySelectorAll('.chart-frame')[1], 'pointerdown', 0, 0)
   classicConnected = false
   await tick('pollHealth', 2000)
   await reply('health')

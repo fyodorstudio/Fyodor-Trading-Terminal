@@ -3,7 +3,7 @@ import { createPortal } from 'react-dom'
 import type { IChartApi, LogicalRange, MouseEventParams, Time } from 'lightweight-charts'
 import { chartClockToUtc } from '../../../appearance/time-display/chart-clock'
 import { useDisplayClock } from '../../../appearance/time-display/useDisplayClock'
-import { useBridgeConnection } from '../../../system-connectivity/bridge-status/bridge-status-context'
+import { useChartTerminal } from '../../../system-connectivity/bridge-status/bridge-status-context'
 import { bridgeRequest } from '../../../system-connectivity/bridge-status/bridge-client'
 import { timeframeToSeconds } from '../../chart-drawings/position-drawing-geometry'
 import { projectLogicalSlot, type DrawingTimeline } from '../../chart-drawings/drawing-coordinates'
@@ -20,7 +20,7 @@ const tickDeltaLineLabels = [['up', 'Upticks'], ['down', 'Downticks'], ['total',
 const totalTicks = ({ up, down, flat, unknown }: TickCounts) => up + down + flat + unknown
 
 function useCandleReading<T>(request: string | null, refreshUntil?: number | null) {
-  const { terminalId } = useBridgeConnection()
+  const { terminalId } = useChartTerminal()
   const [retry, setRetry] = useState(0)
   const key = request ? `${terminalId}:${request}:${retry}` : null
   const [reading, setReading] = useState<{ key: string; data?: T; error?: string } | null>(null)

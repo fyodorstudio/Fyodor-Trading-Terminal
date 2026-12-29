@@ -11,19 +11,19 @@ type ActivityResponse = {
 
 const supportedRemoteSources = new Set<ActivitySource>(['Bridge', 'MT5', 'Calendar'])
 const noTerminals: readonly Mt5TerminalConnection[] = []
+export const slowBridgeProbeMs = 500
 
 function terminalConnections(current: readonly Mt5TerminalConnection[], terminals: BridgeHealth['mt5_terminals']) {
   if (!terminals?.length) return noTerminals
-  if (current.length === terminals.length && current.every((terminal, index) => {
-    const next = terminals[index]
-    return terminal.id === next.id && terminal.label === next.label && terminal.connected === next.connected
-      && terminal.process_running === next.process_running && terminal.generation === next.generation
-      && terminal.account_server === next.account_server && terminal.account_login === next.account_login
-      && terminal.account_currency === next.account_currency && terminal.clock_offset_seconds === next.clock_offset_seconds
-  })) return current
-  return terminals.map(({ id, label, connected, process_running, generation, account_server, account_login,
-    account_currency, clock_offset_seconds }) => ({ id, label, connected, process_running, generation, account_server,
-    account_login, account_currency, clock_offset_seconds }))
+  const byId = new Map(current.map(terminal => [terminal.id, terminal]))
+  const next = terminals.map(({ id, label, connected, process_running, generation, account_server, account_login, account_currency, clock_offset_seconds }) => {
+    const previous = byId.get(id)
+    if (previous && previous.label === label && previous.connected === connected && previous.process_running === process_running
+      && previous.generation === generation && previous.account_server === account_server && previous.account_login === account_login
+      && previous.account_currency === account_currency && previous.clock_offset_seconds === clock_offset_seconds) return previous
+    return { id, label, connected, process_running, generation, account_server, account_login, account_currency, clock_offset_seconds }
+  })
+  return current.length === next.length && next.every((terminal, index) => terminal === current[index]) ? current : next
 }
 
 export type BridgeStatusState = {
@@ -103,7 +103,9 @@ export function useBridgeStatus(): BridgeStatusState {
           lastContactAt: finishedAt,
           roundTripMs,
           probeStartedAt: null,
-          clockOffsetMs: estimatedBridgeNow - finishedAt,
+          // A delayed response can make a correct clock look hundreds of milliseconds off.
+          clockOffsetMs: roundTripMs >= 0 && roundTripMs < slowBridgeProbeMs && Number.isFinite(estimatedBridgeNow)
+            ? estimatedBridgeNow - finishedAt : current.clockOffsetMs,
           error: null,
         }))
       } catch (error) {

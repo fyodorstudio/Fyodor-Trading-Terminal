@@ -23,7 +23,7 @@ import { ChartSettingsPopover } from '../market-data/chart-settings/ChartSetting
 import { readSymbolLabelPosition, saveSymbolLabelPosition, type SymbolLabelPosition } from '../market-data/chart-settings/chart-appearance-preference'
 import { CandleHistoryLoadingNotice, MarketDataNotice } from '../market-data/mt5-feed/MarketDataNotice'
 import { TerminalMarketFeed } from '../market-data/mt5-feed/TerminalMarketFeeds'
-import { BridgeConnectionContext } from '../system-connectivity/bridge-status/bridge-status-context'
+import { BridgeConnectionContext, ChartTerminalContext, type ChartTerminal } from '../system-connectivity/bridge-status/bridge-status-context'
 import { BottomDockPanel } from '../workspace-docking/bottom-dock/BottomDockPanel'
 import { readBottomDockLayout, saveBottomDockLayout, type BottomDockLayout } from '../workspace-docking/bottom-dock/bottom-dock-layout'
 import { LeftDockPanel } from '../workspace-docking/left-dock/LeftDockPanel'
@@ -47,7 +47,8 @@ import { NewsFlowPanel } from '../news-flow/NewsFlowPanel'
 import { NewsSoundAlerts } from '../news-flow/NewsSoundAlerts'
 import { PriceAlertDeliveryNotice } from '../price-alerts/PriceAlertDeliveryNotice'
 import { priceAlertDrawings } from '../price-alerts/price-alert-drawings'
-import { priceAlertMatchesSource } from '../price-alerts/price-alert-store'
+import { priceAlertMatchesSource, type PriceAlert } from '../price-alerts/price-alert-store'
+import type { ChartDrawingRecord } from '../market-data/chart-drawings/chart-drawing-record'
 import { isUniqueBroker } from '../system-connectivity/bridge-status/terminal-source'
 import { heatmapNewsSelection } from '../news-flow/date-range'
 import { selectNewsDate } from '../news-flow/settings'
@@ -92,22 +93,65 @@ const inactiveChartControls = {
   onUpdatePositionWidth: ignoreChartAction, onExitDrawingMode: ignoreChartAction, onDataApplied: ignoreChartAction,
 }
 
-function ChartFrame({ chart, focused, onFocus, onError, children }: {
-  chart: ComponentProps<typeof MarketCandlestickChart> & { symbol: string; timeframe: ChartTimeframe }; focused: boolean; onFocus: () => void;
+type PaneChart = ComponentProps<typeof MarketCandlestickChart> & { symbol: string; timeframe: ChartTimeframe }
+type PanePriceLines = NonNullable<PaneChart['priceAlertLines']>
+type PriceLineActions = Pick<PanePriceLines, 'onPriceChange' | 'onDragChange' | 'onDeleteAlert'>
+type ProfileOptions = NonNullable<PaneChart['volumeProfile']>
+type PaneProfile = Omit<ProfileOptions, 'symbol' | 'precision' | 'generation' | 'connected' | 'brokerOffset' | 'onMonitor' | 'zoneSound'> & {
+  monitor?: (symbol: string, timeframe: ChartTimeframe) => void
+  bandSound: boolean
+  pocSound: boolean
+  toggleSound: (id: ChartSlot, trigger: 'band' | 'poc', enabled: boolean) => void
+  playSound: ProfileOptions['zoneSound']['onChange']
+}
+
+function ChartFrame({ id, chart, source, passiveAlerts, savedDrawings, allowLegacyAlerts, priceLineActions, profile, focused, onFocus, onError, children }: {
+  id: ChartSlot; chart: PaneChart; source: ChartTerminal; passiveAlerts?: PriceAlert[]; savedDrawings?: ChartDrawingRecord[]; allowLegacyAlerts: boolean
+  profile?: PaneProfile
+  priceLineActions: PriceLineActions; focused: boolean; onFocus: () => void
   onError: (error: Error) => void; children: ReactNode
 }) {
   const [toolbar, setToolbar] = useState<HTMLDivElement | null>(null)
-  return <div className="chart-frame" role="group" aria-label={`${chart.symbol} ${chart.timeframe} chart`}
+  const { terminalId, connected, generation, brokerId, brokerOffsetSeconds } = source
+  const terminal = useMemo(() => ({ terminalId, connected, generation, brokerId, brokerOffsetSeconds }),
+    [terminalId, connected, generation, brokerId, brokerOffsetSeconds])
+  const { symbol, timeframe } = chart
+  const alerts = useMemo(() => passiveAlerts?.filter(alert => alert.symbol === symbol
+    && priceAlertMatchesSource(alert, brokerId, terminalId, allowLegacyAlerts)),
+  [passiveAlerts, symbol, brokerId, terminalId, allowLegacyAlerts])
+  const passiveDrawings = useMemo(() => alerts && [
+    ...(savedDrawings ?? []), ...priceAlertDrawings(alerts, symbol, timeframe),
+  ], [alerts, savedDrawings, symbol, timeframe])
+  const passiveLines = useMemo(() => alerts && { ...priceLineActions, alerts, dragEnabled: false, selectedAlertId: null },
+    [alerts, priceLineActions])
+  const { scope, preferences, onChangePreferences, drawingActive, onStartDrawing, replayEnd, replaySeekRevision,
+    replayFocusRevision, replayAnchorTime, monitor, bandSound, pocSound, toggleSound, playSound } = profile ?? {}
+  const precision = chart.precision
+  const volumeProfile = useMemo(() => {
+    if (!scope || !preferences || !onChangePreferences || !onStartDrawing || !toggleSound || !playSound) return
+    return {
+      symbol, scope, precision, generation, connected, brokerOffset: brokerOffsetSeconds,
+      preferences, onChangePreferences, drawingActive: Boolean(drawingActive), onStartDrawing,
+      replayEnd, replaySeekRevision, replayFocusRevision, replayAnchorTime,
+      onMonitor: monitor && (() => monitor(symbol, timeframe)),
+      zoneSound: { band: Boolean(bandSound), poc: Boolean(pocSound), onChange: playSound,
+        onToggle: (trigger: 'band' | 'poc', enabled: boolean) => toggleSound(id, trigger, enabled) },
+    }
+  }, [id, symbol, timeframe, scope, precision, generation, connected, brokerOffsetSeconds,
+    preferences, onChangePreferences, drawingActive, onStartDrawing, replayEnd, replaySeekRevision, replayFocusRevision,
+    replayAnchorTime, monitor, bandSound, pocSound, toggleSound, playSound])
+  return <ChartTerminalContext.Provider value={terminal}><div className="chart-frame" role="group" aria-label={`${symbol} ${timeframe} chart`}
     data-focused={focused} tabIndex={focused ? undefined : 0}
     onPointerDownCapture={focused ? undefined : onFocus} onFocus={focused ? undefined : onFocus}>
-    {chart.volumeProfile && <div className="market-chart-vp-toolbar" ref={setToolbar} />}
+    {volumeProfile && <div className="market-chart-vp-toolbar" ref={setToolbar} />}
     <div className="chart-frame-plot">
       <MarketChartErrorBoundary symbol={chart.symbol} timeframe={chart.timeframe} onError={onError}>
-        <MarketCandlestickChart {...chart} volumeProfileToolbar={toolbar} />
+        <MarketCandlestickChart {...chart} drawings={passiveDrawings ?? chart.drawings}
+          priceAlertLines={passiveLines ?? chart.priceAlertLines} volumeProfile={volumeProfile} volumeProfileToolbar={toolbar} />
       </MarketChartErrorBoundary>
       {children}
     </div>
-  </div>
+  </div></ChartTerminalContext.Provider>
 }
 
 export function TerminalWorkspace() {
@@ -175,7 +219,7 @@ function TerminalWorkspaceContent() {
     renameChartGroup, moveChartGroup, changeChartLabelSuffix, matchVisibleTimeframes, cycleChartFollowMode, setSoundOnVpChange,
     theme, chartAppearance, timeDisplay, activeDrawingTool, selectedDrawingId, setSelectedDrawingId,
     drawingToolbarVisible, eventIconMode, cycleEventIcons, bottomDockWindow, dockSize, settingsOpen, setSettingsOpen, marketWatch, appendActivity,
-    bridge, catalogSources, publishCatalog, sourceForTab, connectionForTab, selectInstrument, selectChartTerminal,
+    bridge, catalogSources, publishCatalog, sourceForTab, selectInstrument, selectChartTerminal,
     marketData, activeSymbol, bars, brokerId, calendarSourceId, inspector, quote, drawings, drawingsBySymbol, pairDrawingCount,
     updateDrawingPoint, updateDrawingPoints, updateDrawingText, updatePositionWidth, handleDeleteDrawing, changeAlertDrawingDrag,
     selectSymbol, selectTimeframe, recordChartData, changeTheme, changeChartAppearance, changeTimeDisplay,
@@ -240,11 +284,12 @@ function TerminalWorkspaceContent() {
     return () => window.removeEventListener('pointerdown', clearOutsideFocus, true)
   }, [paneFocused])
   const brokerOffsetSeconds = bridge.brokerOffsetSeconds
-  const passivePriceLines = useMemo(() => ({ alerts: priceAlerts.brokerAlerts, dragEnabled: false, selectedAlertId: null,
-    onPriceChange: priceAlerts.moveAlert, onDragChange: priceAlerts.setDraggingAlertId, onDeleteAlert: priceAlerts.deleteAlert,
-  }), [priceAlerts.brokerAlerts, priceAlerts.moveAlert, priceAlerts.setDraggingAlertId, priceAlerts.deleteAlert])
-  const focusedPriceLines = useMemo(() => ({ ...passivePriceLines, dragEnabled: !activeDrawingTool, selectedAlertId: priceAlerts.selectedAlertId }),
-    [passivePriceLines, activeDrawingTool, priceAlerts.selectedAlertId])
+  const priceLineActions = useMemo(() => ({ onPriceChange: priceAlerts.moveAlert,
+    onDragChange: priceAlerts.setDraggingAlertId, onDeleteAlert: priceAlerts.deleteAlert }),
+  [priceAlerts.moveAlert, priceAlerts.setDraggingAlertId, priceAlerts.deleteAlert])
+  const focusedPriceLines = useMemo(() => ({ ...priceLineActions, alerts: priceAlerts.brokerAlerts,
+    dragEnabled: !activeDrawingTool, selectedAlertId: priceAlerts.selectedAlertId }),
+  [priceLineActions, priceAlerts.brokerAlerts, activeDrawingTool, priceAlerts.selectedAlertId])
   const chartScope = `${viewportScope}:${chartTabs.focused}:${activeSymbol}:${timeframe}`
   const backtestOpen = bottomDockWindow === 'backtest'
   const replayOpen = bottomDockWindow === 'replay'
@@ -367,21 +412,42 @@ function TerminalWorkspaceContent() {
   const recordVpAlert = useCallback((message: string) => appendActivity('Chart', 'Volume Profile alert', message), [appendActivity])
   const vpAlerts = useProfileAlerts(brokerId, recordVpAlert)
   const enableVpSound = vpAlerts.enableSound
-  const toggleVpZoneSound = (id: ChartSlot, trigger: 'band' | 'poc', enabled: boolean) => {
+  const toggleVpZoneSound = useCallback((id: ChartSlot, trigger: 'band' | 'poc', enabled: boolean) => {
     setSoundOnVpChange(id, trigger, enabled)
     if (enabled) enableVpSound()
-  }
+  }, [setSoundOnVpChange, enableVpSound])
   const [vpReplayTestScope, setVpReplayTestScope] = useState<string | null>(null)
   const vpReplayScope = `${brokerId}:${bridge.generation}:${groupId}:${activeSymbol}:${timeframe}`
   if (vpReplayTestScope !== null && (!replaying || vpReplayTestScope !== vpReplayScope)) setVpReplayTestScope(null)
   const vpReplayMonitor = vpAlerts.monitors.find(monitor => monitor.symbol === activeSymbol)
   const vpReplayTesting = replaying && bridge.connected && vpReplayTestScope === vpReplayScope && Boolean(vpReplayMonitor)
-  const monitorFromProfile = (symbol: string, timeframe: ChartTimeframe) => {
-    vpAlerts.monitor(symbol, timeframe, volumeProfile.autoLookbackMinutes)
+  const { monitor: addProfileMonitor } = vpAlerts
+  const openLeftDock = marketWatch.open
+  const monitorFromProfile = useCallback((symbol: string, timeframe: ChartTimeframe) => {
+    addProfileMonitor(symbol, timeframe, volumeProfile.autoLookbackMinutes)
     setLeftDockTab('vp-alerts')
-    marketWatch.open()
-  }
-  const tickActivityOpen = volume.enabled && (quote?.synthetic === true || volume.mode === 'tick-delta')
+    openLeftDock()
+  }, [addProfileMonitor, volumeProfile.autoLookbackMinutes, setLeftDockTab, openLeftDock])
+  const setWildcardPlacing = wildcards.setPlacing
+  const startProfileDrawing = useCallback(() => {
+    selectCrosshair()
+    setWildcardPlacing(false)
+  }, [selectCrosshair, setWildcardPlacing])
+  const syntheticQuote = quote?.synthetic === true
+  const tickActivityOpen = volume.enabled && (syntheticQuote || volume.mode === 'tick-delta')
+  const showTickDelta = !trueReplay && (tickActivityOpen || volume.tickDeltaLabels.position !== 'off')
+  const tickDelta = useMemo(() => showTickDelta ? {
+    showPane: tickActivityOpen,
+    tickDeltaView: volume.tickDeltaView, onTickDeltaViewChange: changeTickDeltaView,
+    tickDeltaLines: volume.tickDeltaLines, onToggleTickDeltaLine: toggleTickDeltaLine,
+    tickDeltaAxis: volume.tickDeltaAxis, onTickDeltaAxisChange: changeTickDeltaAxis,
+    symbol: activeSymbol, timeframe, synthetic: syntheticQuote, canRank: brokerId === 'Pepperstone-Demo',
+    connected: bridge.connected, generation: bridge.generation, upColor: volume.upColor, downColor: volume.downColor,
+    totalTicksColor: volume.totalTicksColor, tickDeltaColor: volume.tickDeltaColor,
+    redCandleDivergenceColor: volume.redCandleDivergenceColor, greenCandleDivergenceColor: volume.greenCandleDivergenceColor,
+    tickDeltaDotsVisible: volume.tickDeltaDotsVisible, totalTicksDotsVisible: volume.totalTicksDotsVisible,
+  } : undefined, [showTickDelta, tickActivityOpen, volume, changeTickDeltaView, toggleTickDeltaLine, changeTickDeltaAxis,
+    activeSymbol, timeframe, syntheticQuote, brokerId, bridge.connected, bridge.generation])
   const [sessionCursorTime, setSessionCursorTime] = useState<number | null>(null)
   const switchGroup = (id: number) => {
     if (id === groupId) return
@@ -547,9 +613,11 @@ function TerminalWorkspaceContent() {
   return (
     <BridgeConnectionContext.Provider value={bridge}>
     <DisplayClockProvider brokerId={brokerId} brokerOffsetSeconds={brokerOffsetSeconds} preference={timeDisplay}>
-    {catalogSources.map(source => <TerminalMarketFeed key={source.terminalId} source={source}
-      enrich={!marketWatch.collapsed && leftDockTab === 'market-watch' && marketWatch.metric === 'daily'}
-      selected={source.terminalId === bridge.terminalId ? selectedTab?.symbol ?? '' : ''} onFeed={publishCatalog} />)}
+    {catalogSources.map(({ terminalId, connected, generation, brokerId, brokerOffsetSeconds }) =>
+      <TerminalMarketFeed key={terminalId} terminalId={terminalId} connected={connected} generation={generation}
+        brokerId={brokerId} brokerOffsetSeconds={brokerOffsetSeconds}
+        enrich={!marketWatch.collapsed && leftDockTab === 'market-watch' && marketWatch.metric === 'daily'}
+        selected={terminalId === bridge.terminalId ? selectedTab?.symbol ?? '' : ''} onFeed={publishCatalog} />)}
     <NewsSoundAlerts />
     <PriceAlertDeliveryNotice controller={priceAlerts} />
     {bridge.connected && vpAlerts.monitors.map(monitor =>
@@ -685,9 +753,6 @@ function TerminalWorkspaceContent() {
                 const symbol = feed.activeSymbol
                 const paneTimeframe = tab.timeframe
                 const paneQuote = focused ? quote : paneSource.marketWatch.symbols.find(item => item.symbol === symbol)
-                const paneAlertRows = focused ? priceAlerts.brokerAlerts
-                  : priceAlerts.alerts.filter(alert => priceAlertMatchesSource(alert, paneSource.brokerId, paneSource.terminalId,
-                    isUniqueBroker(paneSource.terminals, paneSource.brokerId)))
                 const paneBars = focused ? chartBars : feed.bars
                 const spreadQuote = chartAppearance.priceLineMode === 'spread' && paneSource.marketWatch.marketWatchStatus === 'live' &&
                   feed.chartStatus === 'live' && (!focused || chartReplayEnd === null) && !paneQuote?.synthetic ? paneQuote : undefined
@@ -706,17 +771,7 @@ function TerminalWorkspaceContent() {
                   onSessionCursor: chartAppearance.showSessionCursor ? setSessionCursorTime : undefined,
                   volume: quote?.synthetic || volume.mode === 'tick-delta' ? undefined : volume,
                   tickDeltaLabels: volume.tickDeltaLabels,
-                  tickDelta: !trueReplay && (tickActivityOpen || volume.tickDeltaLabels.position !== 'off') ? {
-                    showPane: tickActivityOpen,
-                    tickDeltaView: volume.tickDeltaView, onTickDeltaViewChange: changeTickDeltaView,
-                    tickDeltaLines: volume.tickDeltaLines, onToggleTickDeltaLine: toggleTickDeltaLine,
-                    tickDeltaAxis: volume.tickDeltaAxis, onTickDeltaAxisChange: changeTickDeltaAxis,
-                    symbol: activeSymbol, timeframe, synthetic: quote?.synthetic === true, canRank: brokerId === 'Pepperstone-Demo',
-                    connected: bridge.connected, generation: bridge.generation, upColor: volume.upColor, downColor: volume.downColor,
-                    totalTicksColor: volume.totalTicksColor, tickDeltaColor: volume.tickDeltaColor,
-                    redCandleDivergenceColor: volume.redCandleDivergenceColor, greenCandleDivergenceColor: volume.greenCandleDivergenceColor,
-                    tickDeltaDotsVisible: volume.tickDeltaDotsVisible, totalTicksDotsVisible: volume.totalTicksDotsVisible,
-                  } : undefined,
+                  tickDelta,
                   marketStructure: chartMarketStructure, replayClosedBars: trueReplay?.closedBars ?? (replay.partial ? replay.closedBars : undefined),
                   atr, efficiencyRatio, onChangeVolumeAxis: changeVolumeAxis, onToggleVolumeLayer: toggleVolumeLayer, rsi, ma, macro,
                   msv2Enabled,
@@ -735,35 +790,33 @@ function TerminalWorkspaceContent() {
                   renderChartOverlay: chartPicking ? undefined : renderChartWithLedger,
                 } : inactiveChartControls
 
-                return <BridgeConnectionContext.Provider key={`${groupId}:${id}`} value={connectionForTab(id)}>
-                  <DisplayClockProvider brokerId={paneSource.brokerId} brokerOffsetSeconds={paneSource.brokerOffsetSeconds} preference={timeDisplay}>
-                  <ChartFrame focused={focused && paneFocused} onFocus={() => focusPane(id)}
+                return <DisplayClockProvider key={`${groupId}:${id}`} brokerId={paneSource.brokerId}
+                  brokerOffsetSeconds={paneSource.brokerOffsetSeconds} preference={timeDisplay}>
+                  <ChartFrame id={id} source={paneSource} passiveAlerts={!focused ? priceAlerts.alerts : undefined}
+                  savedDrawings={!focused ? drawingsBySymbol.get(drawingInstrumentKey(symbol,
+                    tab.terminalId ? `${tab.terminalId}:${paneSource.brokerId}` : undefined)) : undefined}
+                  allowLegacyAlerts={isUniqueBroker(paneSource.terminals, paneSource.brokerId)} priceLineActions={priceLineActions}
+                  focused={focused && paneFocused} onFocus={() => focusPane(id)}
                   onError={error => appendActivity('Chart', 'Chart error caught', error.message, { severity: 'error' })}
+                  profile={volumeProfileEnabled && (!focused || !trueReplay) ? {
+                    scope: `${paneSource.terminalId}:${paneSource.generation}:${groupId}:${id}:${symbol}`,
+                    replayEnd: focused ? replay.end : null, replaySeekRevision: focused ? replay.seekRevision : undefined,
+                    replayFocusRevision: focused ? replay.focusRevision : undefined, replayAnchorTime: focused ? replay.anchor : undefined,
+                    drawingActive: !focused || Boolean(activeDrawingTool || wildcards.placing || wildcards.editor || chartPicking),
+                    onStartDrawing: startProfileDrawing, preferences: volumeProfile, onChangePreferences: changeVolumeProfile,
+                    monitor: focused && paneSource.connected ? monitorFromProfile : undefined,
+                    bandSound: tab.soundOnVpChange === true, pocSound: tab.soundOnVpPocChange === true,
+                    toggleSound: toggleVpZoneSound, playSound: focused ? vpAlerts.playConfiguredSound : ignoreChartAction,
+                  } : undefined}
                   chart={{ ...focusedControls, symbol, bars: paneBars, timeframe: paneTimeframe, zoneStyle: currentDrawingPreferences.zoneAlert,
                     liveBid: spreadQuote?.bid, liveAsk: spreadQuote?.ask,
-                    volumeProfile: volumeProfileEnabled && (!focused || !trueReplay) ? {
-                      symbol, scope: `${paneSource.terminalId}:${paneSource.generation}:${groupId}:${id}:${symbol}`, generation: paneSource.generation, precision: paneQuote?.precision ?? 5,
-                      connected: paneSource.connected, brokerOffset: paneSource.brokerOffsetSeconds, replayEnd: focused ? replay.end : null,
-                      replaySeekRevision: replay.seekRevision, replayFocusRevision: replay.focusRevision, replayAnchorTime: replay.anchor,
-                      drawingActive: !focused || Boolean(activeDrawingTool || wildcards.placing || wildcards.editor || chartPicking),
-                      onStartDrawing: () => { selectCrosshair(); wildcards.setPlacing(false) },
-                      preferences: volumeProfile, onChangePreferences: changeVolumeProfile,
-                      onMonitor: focused && paneSource.connected ? () => monitorFromProfile(symbol, paneTimeframe) : undefined,
-                      zoneSound: { band: tab.soundOnVpChange === true, poc: tab.soundOnVpPocChange === true,
-                        onToggle: (trigger, enabled) => toggleVpZoneSound(id, trigger, enabled),
-                        onChange: focused ? vpAlerts.playConfiguredSound : ignoreChartAction },
-                    } : undefined,
                     fitContentKey: `${paneSource.terminalId}:${symbol}:${paneTimeframe}`, viewportMemory: chartViewports?.[id], timeViewportRef: chartViewportRefs[id], sharedTimeline,
                     chartFollowMode: tab.chartFollowMode,
                     precision: paneQuote?.precision ?? 5, theme, appearance: chartAppearance, timeDisplay,
                     refocusRequest: refocus?.scope === `${viewportScope}:${symbol}` ? refocus.revision : undefined,
                     hasDailyCloseHistory: paneQuote?.synthetic === true && paneTimeframe === 'D1' && paneBars.some(bar => bar.closeOnly),
-                    drawings: focused ? drawings : [
-                      ...drawingsBySymbol.get(drawingInstrumentKey(symbol, tab.terminalId ? `${tab.terminalId}:${paneSource.brokerId}` : undefined)) ?? [],
-                      ...priceAlertDrawings(paneAlertRows, symbol, paneTimeframe),
-                    ],
                     readOnlyDrawings: !focused,
-                    priceAlertLines: focused ? chartPicking || trueReplay ? undefined : focusedPriceLines : { ...passivePriceLines, alerts: paneAlertRows },
+                    priceAlertLines: focused && !chartPicking && !trueReplay ? focusedPriceLines : undefined,
                     hasOlderData: !feed.chartHistoryComplete, isLoadingOlderData: feed.chartHistoryLoading,
                     onRequestOlderData: feed.requestOlderBars,
                   }}>
@@ -801,7 +854,6 @@ function TerminalWorkspaceContent() {
                   </div>
                   </ChartFrame>
                   </DisplayClockProvider>
-                </BridgeConnectionContext.Provider>
               })}
               {Array.from({ length: Math.max(0, chartTabs.layout - chartTabs.tabs.length) }, (_, index) =>
                 <div className="chart-empty-pane" key={`empty-${index}`}>
