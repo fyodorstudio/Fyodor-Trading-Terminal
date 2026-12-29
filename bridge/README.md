@@ -30,15 +30,17 @@ and `http://127.0.0.1:8002` in MT5's WebRequest settings. Reattach the EA after
 replacing the file to load the new build.
 
 The bridge and storage use one primary publisher for the shared MT5 calendar.
-The default server is `Pepperstone-Demo`. To use a different publishing
-terminal, set `FYODOR_CALENDAR_SOURCE` to its exact MT5 account server before
-starting `pnpm dev:all`. If two publishers share that server, give the intended
-primary a unique `PublisherKey` in the EA inputs and set
+By default, the first attached publisher to reach the bridge becomes primary.
+If it goes stale and only one other MT5 terminal is connected, an attached EA
+on that terminal can take over. Chart focus does not affect this selection.
+To always use a specific publishing server, set `FYODOR_CALENDAR_SOURCE` to its
+exact MT5 account server before starting `pnpm dev:all`. If two publishers
+share that server, give the intended primary a unique `PublisherKey` in the EA inputs and set
 `FYODOR_CALENDAR_PUBLISHER_KEY` to the same value. Use letters, digits, periods,
 underscores, or hyphens. A publisher that does not match the configuration stays
-on standby. Switching or disconnecting a chart leaves the primary selection in
-place. The shared calendar shows the selected server's saved archive while its
-publisher is offline.
+on standby. Activity shows the selected server and the status of its calendar
+heartbeat. The shared calendar shows the selected server's saved archive while
+its publisher is offline.
 
 The Activity dock shows **Live · partial** while MT5 is missing event metadata.
 The publisher retries those lookups while valid events continue to arrive.

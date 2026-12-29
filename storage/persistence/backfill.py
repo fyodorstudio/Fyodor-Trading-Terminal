@@ -19,6 +19,8 @@ class StoreBackfill:
         admitted = publisher_currencies(context.publisher_version)
         placeholders = ','.join('?' for _ in admitted)
         with self.lock, self.db:
+            if not self.accepts_publisher(context.source_id, context.publisher_key, context.instance_id):
+                return {"available": False, "retry_after_seconds": 30}
             active = self.db.execute("""SELECT * FROM jobs WHERE source_id=? AND state='leased' AND touched_at>?
                 ORDER BY touched_at DESC LIMIT 1""", (context.source_id, now - LEASE_SECONDS)).fetchone()
             if active:
@@ -75,7 +77,7 @@ class StoreBackfill:
             raise ValueError("Unknown job or superseded lease")
         if job["state"] not in ("leased", "complete"):
             raise ValueError("Job must be leased before submission")
-        if not self.accepts_publisher(job["source_id"], publisher_key):
+        if not self.accepts_publisher(job["source_id"], publisher_key, job["instance_id"]):
             raise ValueError("Job belongs to a different calendar publisher")
         return job
 

@@ -67,6 +67,7 @@ export function DataHeartbeatPanel({ health, reachable, lastContactAt, roundTrip
 
   const mt5 = health?.mt5
   const calendar = health?.calendar
+  const calendarSource = health?.calendar_source_id
   const probeAge = probeStartedAt ? now - probeStartedAt : 0
   const healthOverdue = !reachable
     || lastContactAt === null
@@ -122,10 +123,10 @@ export function DataHeartbeatPanel({ health, reachable, lastContactAt, roundTrip
       state: !healthFresh || calendar?.status === 'stale' ? 'bad' : calendarLive && !missingEvents.length ? 'good' : 'warn',
       value: !healthFresh ? 'Unknown' : calendarLive ? (missingEvents.length ? 'Live · partial' : 'Live') : calendar?.status.replaceAll('-', ' ') ?? 'Waiting',
       detail: !healthFresh ? 'Fresh bridge health is unavailable' : missingEvents.length
-        ? `${calendar?.event_count} events · Missing metadata for ${missingEvents.join(', ')}`
+        ? `${calendarSource ? `${calendarSource} · ` : ''}${calendar?.event_count} events · Missing metadata for ${missingEvents.join(', ')}`
         : calendar?.last_heartbeat_at
-        ? `${calendar.event_count} events · send ${elapsedLabel(calendar.publisher_request_duration_ms)} · ${elapsedLabel(now - calendar.last_heartbeat_at)} ago`
-        : 'Attach the calendar publisher EA',
+        ? `${calendarSource ? `${calendarSource} · ` : ''}${calendar.event_count} events · send ${elapsedLabel(calendar.publisher_request_duration_ms)} · ${elapsedLabel(now - calendar.last_heartbeat_at)} ago`
+        : calendarSource ? `Waiting for the EA on ${calendarSource}` : 'Waiting for a calendar EA heartbeat',
       onClick: undefined,
     },
     health?.mt5_terminals ? {

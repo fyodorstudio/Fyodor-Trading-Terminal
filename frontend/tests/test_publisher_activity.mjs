@@ -20,22 +20,23 @@ dom.clearTimeout = (id) => timers.delete(id)
 const { createRoot } = await import('react-dom/client')
 const container = document.createElement('div'); document.body.appendChild(container)
 const root = createRoot(container)
-let calendar = { status: 'live', instance_id: 'A' }, startedAt = 100, unreachable = false, entries
+let calendar = { status: 'live', instance_id: 'A' }, calendarSource = null, startedAt = 100, unreachable = false, entries
 globalThis.fetch = async (url) => {
   if (url.includes('/health') && unreachable) throw new Error('Bridge offline')
   return { ok: true, json: async () => url.includes('/health') ? {
-    api_version: '1', bridge: { started_at: startedAt, now: Date.now() }, calendar,
+    api_version: '1', bridge: { started_at: startedAt, now: Date.now() }, calendar, calendar_source_id: calendarSource, operations: {},
   } : { events: [], latest_sequence: 0 } }
 }
 try {
   const { ActivityLogProvider } = await server.ssrLoadModule('./src/system-observability/activity-log/activity-log-store.tsx')
   const { useActivityEntries } = await server.ssrLoadModule('./src/system-observability/activity-log/use-activity-log.ts')
   const { useBridgeStatus } = await server.ssrLoadModule('./src/system-connectivity/bridge-status/use-bridge-status.ts')
+  const { DataHeartbeatPanel } = await server.ssrLoadModule('./src/system-connectivity/bridge-status/DataHeartbeatPanel.tsx')
   function Probe() {
-    useBridgeStatus()
+    const bridge = useBridgeStatus()
     const currentEntries = useActivityEntries()
     React.useEffect(() => { entries = currentEntries }, [currentEntries])
-    return null
+    return React.createElement(DataHeartbeatPanel, bridge)
   }
   const poll = async () => {
     const next = [...timers].find(([, timer]) => timer.ms === 2000)
@@ -61,6 +62,15 @@ try {
   unreachable = true
   await poll(); assert.equal(publisherEntries().length, 5, 'Bridge failures do not invent publisher state')
   assert.equal(entries.at(-1).action, 'Bridge unreachable')
+  unreachable = false
+  calendarSource = 'Pepperstone-Demo'
+  calendar = { status: 'waiting-for-publisher', instance_id: null }
+  await poll()
+  assert.match(container.textContent, /Waiting for the EA on Pepperstone-Demo/)
+  calendarSource = 'EGlobalTrade-Classic'
+  calendar = { status: 'live', instance_id: 'C', event_count: 2500, last_heartbeat_at: Date.now() }
+  await poll()
+  assert.match(container.textContent, /EGlobalTrade-Classic · 2500 events/)
   console.log('✓ Publisher Activity transitions, unchanged polling, stale/recovery, generation/restart and bridge outage handling')
 } finally {
   await React.act(async () => root.unmount())

@@ -74,7 +74,9 @@ class AlertScheduleTests(TestCase):
     def test_calendar_selection_validates_identity_and_is_default_off(self):
         key, subscription = calendar_subscription(self.store, 'Pepperstone-Demo', ['1', '2'], 'US CPI', True)
         self.assertTrue(key.startswith('calendar:Pepperstone-Demo:'))
-        for broker, ids in [('Elev8-Demo2', ['1']), ('Pepperstone-Demo', ['999']), ('Pepperstone-Demo', ['text'])]:
+        auto_key, _ = calendar_subscription(self.store, 'Elev8-Demo2', ['1'], 'CPI', True)
+        self.assertTrue(auto_key.startswith('calendar:Elev8-Demo2:'))
+        for broker, ids in [('Unknown-Demo', ['1']), ('Pepperstone-Demo', ['999']), ('Pepperstone-Demo', ['text'])]:
             with self.assertRaises(ValueError):
                 calendar_subscription(self.store, broker, ids, 'CPI', True)
         engine = AlarmEngine(Path(self.temp.name) / 'state.json', lambda jobs: None, lambda: self.now)
@@ -178,7 +180,11 @@ class AlertScheduleTests(TestCase):
                 self.assertEqual(saved['events'][0]['at'], self.at, 'Client-supplied clocks and eligibility are ignored')
                 self.assertEqual(len(saved['jobs']), 1, 'The component package gets one reminder')
                 self.assertEqual((await request(worker, '/alarms', body=action))[0], 409, 'Stale optimistic writes cannot replace a choice')
-                action.update(broker='Elev8-Demo2', expected_revision=saved['revision'])
+                action.update(broker='Unknown-Demo', expected_revision=saved['revision'])
                 self.assertEqual((await request(worker, '/alarms', body=action))[0], 409)
+                action.update(broker='Elev8-Demo2')
+                status, saved = await request(worker, '/alarms', body=action)
+                self.assertEqual(status, 200)
+                self.assertEqual({row['broker'] for row in saved['events']}, {'Elev8-Demo2', 'Pepperstone-Demo'})
             self.assertEqual(self.store.values('Pepperstone-Demo', ['1'])[0]['forecast'], .2)
         asyncio.run(run())

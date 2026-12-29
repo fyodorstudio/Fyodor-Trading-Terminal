@@ -43,7 +43,7 @@ export type BridgeHealth = {
   mt5: Mt5Status
   mt5_terminal_id?: string | null
   mt5_terminals?: Mt5Terminal[]
-  calendar_source_id?: string
+  calendar_source_id?: string | null
   calendar: CalendarSourceHealth
   operations: Record<string, BridgeOperation>
 }

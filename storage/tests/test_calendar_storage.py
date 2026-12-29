@@ -7,6 +7,7 @@ import subprocess
 import tempfile
 import threading
 import unittest
+from contextlib import closing
 from pathlib import Path
 from urllib.error import HTTPError
 from urllib.request import Request, urlopen
@@ -43,6 +44,36 @@ def chunk(job, rows=(), index=0, count=1, total=None):
 
 
 class StorageTests(unittest.TestCase):
+    def test_auto_storage_follows_the_live_bridge_publisher_and_retires_its_old_leases(self):
+        with (tempfile.TemporaryDirectory() as directory,
+              closing(CalendarStore(Path(directory) / "calendar.sqlite3", lambda: NOW, automatic=True)) as store):
+            health = {"calendar_source_id": None, "calendar": {"status": "waiting-for-publisher", "instance_id": None}}
+            collector = BridgeCollector(store, fetch=lambda path: health)
+            classic = context(source_id="EGlobalTrade-Classic", instance_id="classic", publisher_version="2.0.6")
+            pepperstone = context(source_id="Pepperstone-Demo", instance_id="pepperstone", publisher_version="2.0.6")
+            collector.poll()
+            self.assertFalse(store.register(classic))
+
+            def select(context, status="live"):
+                health.update(calendar_source_id=context.source_id, calendar={
+                    "source_id": context.source_id, "status": status, "instance_id": context.instance_id})
+                collector.poll()
+                self.assertIsNone(collector.error)
+
+            select(classic)
+            self.assertEqual(store.primary_source, classic.source_id)
+            self.assertFalse(store.next_job(pepperstone)["available"])
+            job = store.next_job(classic)
+            self.assertTrue(job["available"])
+            select(classic, "stale")
+            self.assertFalse(store.register(classic))
+            self.assertEqual(store.primary_source, classic.source_id)
+            select(pepperstone)
+            self.assertFalse(store.next_job(classic)["available"])
+            with self.assertRaisesRegex(ValueError, "different calendar publisher"):
+                store.receive(chunk(job))
+            self.assertTrue(store.next_job(pepperstone)["available"])
+
     def test_only_configured_calendar_publisher_can_lease_or_submit_backfill(self):
         with tempfile.TemporaryDirectory() as directory:
             store = CalendarStore(Path(directory) / "calendar.sqlite3", lambda: NOW, primary_source="Broker-Demo", publisher_key="main")

@@ -74,7 +74,7 @@ def data_directory():
     return Path(os.environ.get("FYODOR_STORAGE_DATA_DIR", Path(__file__).resolve().parent / "data")).resolve()
 
 
-def create_app(directory=None, run_collector=True, primary_source=None, publisher_key=None):
+def create_app(directory=None, run_collector=True, primary_source=None, publisher_key=None, automatic=False):
     news_store = NewsStore(directory or data_directory())
     news_collector = NewsCollector(news_store)
     news_notifier = NewsNotifier(news_store)
@@ -82,8 +82,8 @@ def create_app(directory=None, run_collector=True, primary_source=None, publishe
     async def lifespan(app):
         with data_lock(directory or data_directory()):
             app.state.store = CalendarStore((directory or data_directory()) / "calendar.sqlite3",
-                                           primary_source=primary_source, publisher_key=publisher_key)
-            app.state.collector = BridgeCollector(app.state.store, primary_source=primary_source)
+                                           primary_source=primary_source, publisher_key=publisher_key, automatic=automatic)
+            app.state.collector = BridgeCollector(app.state.store)
             if run_collector:
                 app.state.collector.start()
                 news_notifier.start()
@@ -187,7 +187,8 @@ def create_app(directory=None, run_collector=True, primary_source=None, publishe
 
     @app.get("/api/v1/health")
     def health():
-        return {**app.state.store.status(), "collector_error": app.state.collector.error, "calendar_source_id": primary_source}
+        return {**app.state.store.status(), "collector_error": app.state.collector.error,
+                "calendar_source_id": app.state.store.primary_source}
 
     @app.post("/api/v1/publisher")
     def register(context: PublisherContext):
@@ -249,5 +250,6 @@ def create_app(directory=None, run_collector=True, primary_source=None, publishe
     return app
 
 
-app = create_app(primary_source=os.getenv("FYODOR_CALENDAR_SOURCE", "").strip() or "Pepperstone-Demo",
-                 publisher_key=os.getenv("FYODOR_CALENDAR_PUBLISHER_KEY", "").strip() or None)
+configured_calendar = os.getenv("FYODOR_CALENDAR_SOURCE", "").strip() or None
+app = create_app(primary_source=configured_calendar, publisher_key=os.getenv("FYODOR_CALENDAR_PUBLISHER_KEY", "").strip() or None,
+                 automatic=configured_calendar is None)

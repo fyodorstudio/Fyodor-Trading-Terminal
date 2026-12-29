@@ -101,14 +101,22 @@ class StoreObservations:
             self.db.execute("DELETE FROM query_absences WHERE source_id=? AND value_id=? AND observed_at<=?",
                             (source_id, event["value_id"], observed_at))
 
-    def accepts_publisher(self, source_id, publisher_key):
-        return (self.primary_source is None or source_id == self.primary_source) and (
-            self.publisher_key is None or publisher_key == self.publisher_key)
+    def update_primary(self, source_id, instance_id):
+        with self.lock:
+            self.primary_source = source_id or self.primary_source
+            self.primary_instance = instance_id
+
+    def accepts_publisher(self, source_id, publisher_key, instance_id):
+        if self.publisher_key is not None and publisher_key != self.publisher_key:
+            return False
+        if self.automatic:
+            return source_id == self.primary_source and instance_id is not None and instance_id == self.primary_instance
+        return self.primary_source is None or source_id == self.primary_source
 
     def register(self, context: PublisherContext):
-        if not self.accepts_publisher(context.source_id, context.publisher_key):
-            return False
         with self.lock, self.db:
+            if not self.accepts_publisher(context.source_id, context.publisher_key, context.instance_id):
+                return False
             now = self.clock()
             self.db.execute("INSERT OR IGNORE INTO sources(id, server_now) VALUES (?,?)",
                             (context.source_id, context.server_time_seconds))
@@ -120,6 +128,8 @@ class StoreObservations:
 
     def collect(self, source_id, events, instance_id, observed_at=None, capture_offset_seconds=None, snapshot_at=None):
         with self.lock, self.db:
+            if self.automatic and (source_id, instance_id) != (self.primary_source, self.primary_instance):
+                return False
             source = self.db.execute("SELECT * FROM sources WHERE id=?", (source_id,)).fetchone()
             if not source or source["instance_id"] != instance_id:
                 return False

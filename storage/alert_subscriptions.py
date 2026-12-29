@@ -9,7 +9,7 @@ from .calendar_store import CalendarStore
 
 
 def calendar_subscription(store, broker, ids, title, enabled):
-    if not isinstance(broker, str) or (broker != store.primary_source and not broker.startswith('Pepperstone-')):
+    if not isinstance(broker, str) or not 0 < len(broker) <= 160 or (store.primary_source and broker != store.primary_source):
         raise ValueError('Choose the configured calendar source')
     if not isinstance(ids, list) or not 1 <= len(ids) <= 512 or any(not isinstance(i, str) or not re.fullmatch(r'\d{1,24}|ext-[a-f0-9]{24}', i) for i in ids):
         raise ValueError('Calendar reminder requires exact value IDs')

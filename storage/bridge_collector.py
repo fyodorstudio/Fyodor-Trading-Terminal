@@ -13,11 +13,10 @@ from .currencies import CURRENCIES
 class BridgeCollector:
     """Reads existing endpoints; never changes bridge state or calendar protocol."""
 
-    def __init__(self, store, bridge_url="http://127.0.0.1:8001/api/v1", fetch=None, primary_source=None):
+    def __init__(self, store, bridge_url="http://127.0.0.1:8001/api/v1", fetch=None):
         self.store = store
         self.bridge_url = bridge_url.rstrip("/")
         self.fetch = fetch or self._fetch
-        self.primary_source = primary_source
         self.revisions = {}
         self.error = None
         self.stop_event = threading.Event()
@@ -30,12 +29,16 @@ class BridgeCollector:
     def poll(self):
         try:
             sources = self.store.publisher_sources()
-            if not sources and self.primary_source is None:
+            if not sources and not self.store.automatic and self.store.primary_source is None:
                 return
             status = self.fetch("/health")
             bridge_source = status.get("calendar_source_id")
-            if self.primary_source and bridge_source and bridge_source != self.primary_source:
-                raise ValueError(f"Bridge calendar source is {bridge_source}; storage expects {self.primary_source}.")
+            if self.store.automatic:
+                primary = status['calendar']
+                instance = primary["instance_id"] if bridge_source and primary.get("source_id") == bridge_source and primary["status"] == "live" else None
+                self.store.update_primary(bridge_source, instance)
+            elif self.store.primary_source and bridge_source and bridge_source != self.store.primary_source:
+                raise ValueError(f"Bridge calendar source is {bridge_source}; storage expects {self.store.primary_source}.")
             publishers = status.get("calendar_publishers")
             by_identity = {(item.get("source_id"), item["instance_id"]): item
                            for item in (publishers if publishers is not None else [status["calendar"]])}
@@ -43,7 +46,7 @@ class BridgeCollector:
             self.error = None
             for source in sources:
                 source_id, instance_id = source["id"], source["instance_id"]
-                if self.primary_source is not None and source_id != self.primary_source:
+                if self.store.primary_source is not None and source_id != self.store.primary_source:
                     continue
                 health = by_identity.get((source_id, instance_id))
                 if health is None and legacy_owners[instance_id] == 1:
@@ -54,6 +57,8 @@ class BridgeCollector:
                     except Exception as error:
                         self.error = f"{source_id}: {error}"
         except Exception as error:
+            if self.store.automatic:
+                self.store.update_primary(None, None)
             self.error = str(error)
 
     def _collect(self, source_id, health, scoped):

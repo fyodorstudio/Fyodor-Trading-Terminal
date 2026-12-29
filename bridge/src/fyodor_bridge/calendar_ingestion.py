@@ -203,35 +203,41 @@ class PublisherCalendar:
 
 
 class CalendarStore:
-    def __init__(self, activity: ActivityLedger, primary_source: str | None = None, publisher_key: str | None = None) -> None:
+    def __init__(self, activity: ActivityLedger, primary_source: str | None = None, publisher_key: str | None = None,
+                 automatic: bool = False) -> None:
         self._activity = activity
         self._lock = RLock()
         self._publishers: dict[tuple[str | None, str], PublisherCalendar] = {}
         self._empty = PublisherCalendar(activity)
         self.primary_source = primary_source
+        self.automatic = automatic
         self.publisher_key = publisher_key
         self._primary_instance: str | None = None
 
-    def ingest(self, payload: dict[str, Any]) -> dict[str, object]:
-        key = (payload.get("source_id"), payload["instance_id"])
+    def ingest(self, payload: dict[str, Any], sole_connected_source: str | None = None) -> dict[str, object]:
+        source, instance = key = (payload.get("source_id"), payload["instance_id"])
         with self._lock:
-            if self.primary_source is not None:
-                if key[0] != self.primary_source or (self.publisher_key and payload.get("publisher_key") != self.publisher_key):
-                    return {"accepted": False, "standby": True, "event_count": 0}
+            managed = self.automatic or self.primary_source is not None
+            if managed:
                 current = self._publishers.get((self.primary_source, self._primary_instance))
-                if current and self._primary_instance != key[1] and current.health()["status"] != "stale":
+                current_live = current is not None and current.health()["status"] != "stale"
+                can_switch = self.automatic and not current_live and (self.primary_source is None or source == sole_connected_source)
+                if (not source or (self.publisher_key and payload.get("publisher_key") != self.publisher_key)
+                        or (source != self.primary_source and not can_switch)
+                        or (current_live and instance != self._primary_instance)):
                     return {"accepted": False, "standby": True, "event_count": 0}
-                self._primary_instance = key[1]
             publisher = self._publishers.get(key)
             if publisher is None:
                 publisher = PublisherCalendar(self._activity, *key)
-                result = publisher.ingest(payload)
+            result = publisher.ingest(payload)
+            if key not in self._publishers:
                 cutoff = utc_milliseconds() - 3600_000
                 self._publishers = {identity: item for identity, item in self._publishers.items()
                                     if item.health()["last_heartbeat_at"] >= cutoff}
                 self._publishers[key] = publisher
-                return result
-            return publisher.ingest(payload)
+            if managed:
+                self.primary_source, self._primary_instance = key
+            return result
 
     def publishers(self) -> list[dict[str, object]]:
         with self._lock:

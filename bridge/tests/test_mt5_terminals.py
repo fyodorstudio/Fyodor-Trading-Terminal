@@ -59,6 +59,30 @@ async def request(path, terminal, payload=None, tab='tab-a'):
 
 
 class TerminalRoutingTest(IsolatedAsyncioTestCase):
+    async def test_auto_calendar_accepts_single_classic_and_requires_a_sole_terminal_to_switch(self):
+        server = 1_800_000_000
+        payload = dict(protocol_version=1, sent_at_local_seconds=server, kind='snapshot', snapshot_id='one',
+                       server_time_seconds=server, gmt_time_seconds=server - 3600, server_utc_offset_seconds=3600)
+        classic = FakeWorker(CLASSIC_SERVER, 20, 1, 'EURUSDc')
+        pepperstone = FakeWorker('Pepperstone-Demo', 10, 2, 'EURUSD')
+        pepperstone.status['connected'] = False
+        with (patch.object(bridge, 'calendar_store', CalendarStore(ActivityLedger(), automatic=True)),
+              patch.object(bridge.terminals, 'workers', {'classic': classic, 'pepperstone': pepperstone}),
+              patch('fyodor_bridge.calendar_ingestion.utc_milliseconds', return_value=server * 1000) as now):
+            self.assertIsNone((await request('/health', 'classic'))[1]['calendar_source_id'])
+            classic_payload = {**payload, 'source_id': CLASSIC_SERVER, 'instance_id': 'classic'}
+            self.assertTrue((await request('/calendar/ingest', 'classic', classic_payload))[1]['committed'])
+            self.assertEqual((await request('/health', 'pepperstone'))[1]['calendar_source_id'], CLASSIC_SERVER)
+            self.assertEqual((await request('/calendar', 'pepperstone'))[1]['source']['instance_id'], 'classic')
+            pepper_payload = {**payload, 'source_id': 'Pepperstone-Demo', 'instance_id': 'pepperstone'}
+            pepperstone.status['connected'] = True
+            now.return_value += 31_000
+            self.assertTrue((await request('/calendar/ingest', 'pepperstone', pepper_payload))[1]['standby'])
+            self.assertEqual((await request('/calendar', 'classic'))[1]['source']['status'], 'stale')
+            classic.status['connected'] = False
+            self.assertTrue((await request('/calendar/ingest', 'pepperstone', pepper_payload))[1]['committed'])
+            self.assertEqual((await request('/health', 'classic'))[1]['calendar_source_id'], 'Pepperstone-Demo')
+
     async def test_primary_calendar_is_independent_of_the_chart_terminal_and_instance(self):
         primary = 'Pepperstone-Demo'
         server = 1_800_000_000
